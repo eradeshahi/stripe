@@ -42,6 +42,7 @@ class Subscription extends Model
             'trial_settings' => 'array',
             'incomplete_expires_at' => 'immutable_datetime',
             'trial_will_end_sent_at' => 'immutable_datetime',
+            'upcoming_invoice_sent_at' => 'immutable_datetime',
             'metadata' => 'array',
         ];
     }

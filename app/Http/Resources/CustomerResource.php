@@ -3,6 +3,7 @@
 namespace App\Http\Resources;
 
 use App\Billing\Support\Expand;
+use App\Models\CustomerTaxId;
 use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\JsonResource;
 
@@ -35,6 +36,18 @@ class CustomerResource extends JsonResource
             'test_clock' => Expand::value($request, 'test_clock', $this->test_clock_id, $this->testClock, TestClockResource::class),
             'metadata' => (object) ($this->metadata ?? []),
             'created' => $this->created_at?->getTimestamp(),
+        ] + (Expand::has($request, 'tax_ids') ? ['tax_ids' => $this->taxIdList($request)] : []);
+    }
+
+    private function taxIdList(Request $request): array
+    {
+        $ids = $this->taxIds()->orderByDesc('id')->limit(CustomerTaxId::MAX_PER_CUSTOMER)->get();
+
+        return [
+            'object' => 'list',
+            'data' => $ids->map(fn (CustomerTaxId $id) => (new TaxIdResource($id))->resolve($request))->all(),
+            'has_more' => false,
+            'url' => "/v1/customers/{$this->id}/tax_ids",
         ];
     }
 }

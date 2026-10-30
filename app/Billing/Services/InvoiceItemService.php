@@ -6,8 +6,10 @@ use App\Billing\Enums\InvoiceStatus;
 use App\Billing\Exceptions\BillingException;
 use App\Billing\Support\Patch;
 use App\Models\Customer;
+use App\Models\Discount;
 use App\Models\Invoice;
 use App\Models\InvoiceItem;
+use App\Models\InvoiceLineItem;
 use App\Models\Price;
 use App\Models\Subscription;
 use Illuminate\Support\Facades\DB;
@@ -87,7 +89,7 @@ class InvoiceItemService
             }
 
             if ($invoice) {
-                $this->attach($invoice, $item);
+                $this->attach($invoice, $item->refresh());
             }
 
             $item->refresh();
@@ -176,6 +178,204 @@ class InvoiceItemService
 
             return $item;
         });
+    }
+
+    /**
+     * Batch line editing on a draft invoice: removals, then updates, then additions, one recalculation, one `invoice.updated`.
+     *
+     * @param  list<array<string, mixed>>  $add  create() input, or `invoice_item` to attach a pending item
+     * @param  array<string, array<string, mixed>>  $update  line id => updateLine() input
+     * @param  array<string, string>  $remove  line id => delete | unassign (what happens to the invoice item behind the line)
+     */
+    public function editLines(Invoice $invoice, array $add = [], array $update = [], array $remove = []): Invoice
+    {
+        return DB::transaction(function () use ($invoice, $add, $update, $remove): Invoice {
+            $invoice = Invoice::query()->lockForUpdate()->findOrFail($invoice->id);
+            $this->assertEditableInvoice($invoice);
+            $before = $invoice->toResource()->resolve();
+
+            foreach ($remove as $id => $behavior) {
+                $this->removeLine($invoice, (string) $id, $behavior);
+            }
+
+            foreach ($update as $id => $data) {
+                $this->changeLine($invoice, (string) $id, $data);
+            }
+
+            foreach ($add as $data) {
+                $this->addLine($invoice, $data);
+            }
+
+            $this->invoices->recalculate($invoice);
+
+            $previous = Patch::previous($before, $invoice->refresh()->toResource()->resolve());
+
+            if ($previous !== []) {
+                $this->events->record('invoice.updated', $invoice, $previous);
+            }
+
+            return $invoice;
+        });
+    }
+
+    /**
+     * @param  array<string, mixed>  $data  description, metadata, period, quantity, amount, discountable, tax_rates, discounts
+     */
+    public function updateLine(Invoice $invoice, string $lineId, array $data): InvoiceLineItem
+    {
+        $this->editLines($invoice, update: [$lineId => $data]);
+
+        return InvoiceLineItem::query()->with('invoice')->findOrFail($lineId);
+    }
+
+    private function line(Invoice $invoice, string $id): InvoiceLineItem
+    {
+        return $invoice->lines()->find($id) ?? throw BillingException::missing("No such line item: '{$id}'", 'line_id');
+    }
+
+    /** @param  array<string, mixed>  $data */
+    private function addLine(Invoice $invoice, array $data): void
+    {
+        $customer = Customer::query()->findOrFail($invoice->customer_id);
+
+        if (empty($data['invoice_item'])) {
+            $this->create($customer, $data + ['invoice' => $invoice->id, 'currency' => $invoice->currency]);
+
+            return;
+        }
+
+        $item = InvoiceItem::query()->whereNull('invoice_id')->find($data['invoice_item'])
+            ?? throw BillingException::missing("No such pending invoice item: '{$data['invoice_item']}'", 'invoice_item');
+
+        if ($item->customer_id !== $customer->id || $item->currency !== $invoice->currency) {
+            throw BillingException::invalid("The invoice item does not match this invoice's customer and currency.", 'invoice_item');
+        }
+
+        $this->invoices->addLines($invoice, [$this->invoices->lineFromItem($item)]);
+        $this->events->record('invoiceitem.updated', $item->refresh(), ['invoice' => null]);
+    }
+
+    private function removeLine(Invoice $invoice, string $id, string $behavior): void
+    {
+        $line = $this->line($invoice, $id);
+        $item = $line->invoice_item_id ? InvoiceItem::query()->find($line->invoice_item_id) : null;
+
+        $line->delete();
+
+        if (! $item) {
+            return;
+        }
+
+        if ($behavior === 'unassign') {
+            $item->update(['invoice_id' => null]);
+            $this->events->record('invoiceitem.updated', $item->refresh(), ['invoice' => $invoice->id]);
+
+            return;
+        }
+
+        $this->events->record('invoiceitem.deleted', $item);
+        $item->delete();
+    }
+
+    /** @param  array<string, mixed>  $data */
+    private function changeLine(Invoice $invoice, string $id, array $data): void
+    {
+        $line = $this->line($invoice, $id);
+        $item = $line->invoice_item_id ? InvoiceItem::query()->find($line->invoice_item_id) : null;
+
+        if ($line->proration && array_intersect(['amount', 'quantity', 'discountable', 'discounts'], array_keys($data))) {
+            throw new BillingException('Proration lines can only change their description, metadata, period and tax rates.', param: 'line_id', errorCode: 'invoice_line_not_editable');
+        }
+
+        $changes = array_intersect_key($data, array_flip(['discountable']));
+
+        if (array_key_exists('description', $data)) {
+            $changes['description'] = (string) $data['description'];
+        }
+
+        if (array_key_exists('metadata', $data)) {
+            $changes['metadata'] = Patch::metadata($line->metadata, $data['metadata']);
+        }
+
+        if (array_key_exists('tax_rates', $data)) {
+            $changes['tax_rate_ids'] = $this->invoices->resolveTaxRates($data['tax_rates'] ?? []) ?: null;
+        }
+
+        if (isset($data['period'])) {
+            $changes['period_start'] = $data['period']['start'];
+            $changes['period_end'] = $data['period']['end'];
+        }
+
+        if (isset($data['amount']) || isset($data['quantity'])) {
+            $quantity = (int) ($data['quantity'] ?? $line->quantity);
+
+            if (isset($data['amount'])) {
+                $amount = (int) $data['amount'];
+            } else {
+                $price = $line->price_id && ! $line->subscription_item_id ? Price::query()->find($line->price_id) : null;
+                $amount = $price ? $price->amountForQuantity($quantity) : $line->unit_amount * $quantity;
+            }
+
+            $changes += ['quantity' => $quantity, 'amount' => $amount, 'unit_amount' => $quantity > 0 ? (int) round($amount / $quantity) : $amount];
+        }
+
+        if (array_key_exists('discounts', $data)) {
+            $changes['discount_ids'] = $this->replaceLineDiscounts($invoice, $line, $item, $data['discounts'] ?? []);
+        }
+
+        $line->update($changes);
+
+        if ($item) {
+            $this->mirrorToItem($item, $line->refresh());
+        }
+    }
+
+    /**
+     * @param  list<array<string, string>>  $specs
+     * @return list<string>|null
+     */
+    private function replaceLineDiscounts(Invoice $invoice, InvoiceLineItem $line, ?InvoiceItem $item, array $specs): ?array
+    {
+        if ($specs !== [] && ! $item) {
+            throw new BillingException('Discounts can only be set on lines created from invoice items.', param: 'discounts', errorCode: 'invoice_line_not_editable');
+        }
+
+        $customer = Customer::query()->findOrFail($invoice->customer_id);
+        $ids = [];
+
+        foreach ($specs as $spec) {
+            $ids[] = $this->discounts->redeem(
+                $this->discounts->resolve($spec['coupon'] ?? null, $spec['promotion_code'] ?? null),
+                $customer,
+                null,
+                ['invoice_item_id' => $item->id, 'currency' => $invoice->currency],
+            )->id;
+        }
+
+        foreach ($line->discount_ids ?? [] as $old) {
+            $discount = Discount::query()->find($old);
+
+            if ($discount) {
+                $this->discounts->end($discount);
+            }
+        }
+
+        return $ids ?: null;
+    }
+
+    private function mirrorToItem(InvoiceItem $item, InvoiceLineItem $line): void
+    {
+        $before = $item->toResource()->resolve();
+
+        $item->update($line->only([
+            'description', 'quantity', 'unit_amount', 'amount', 'discountable', 'discount_ids', 'tax_rate_ids', 'period_start', 'period_end', 'metadata',
+        ]));
+
+        $previous = Patch::previous($before, $item->refresh()->toResource()->resolve());
+
+        if ($previous !== []) {
+            $this->events->record('invoiceitem.updated', $item, $previous);
+        }
     }
 
     private function attach(Invoice $invoice, InvoiceItem $item): void

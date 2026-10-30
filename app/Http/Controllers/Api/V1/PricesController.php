@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Api\V1;
 
 use App\Billing\Exceptions\BillingException;
 use App\Billing\Services\PriceService;
+use App\Billing\Support\CatalogSearch;
 use App\Billing\Support\Expand;
 use App\Billing\Support\Page;
 use App\Http\Controllers\Api\V1\Concerns\HandlesCatalogRequests;
@@ -58,6 +59,15 @@ class PricesController extends Controller
             ->when($recurring['usage_type'] ?? null, fn ($q, $usage) => $q->where('usage_type', $usage));
 
         return response()->json(Page::of($query, $request, PriceResource::class));
+    }
+
+    public function search(Request $request): JsonResponse
+    {
+        Expand::parse($request, self::EXPANDABLE);
+
+        $query = Price::query()->with(array_intersect(Expand::relations($request), ['product']));
+
+        return response()->json(CatalogSearch::result($query, $request, PriceResource::class, 'price'));
     }
 
     public function show(Request $request, Price $price): PriceResource

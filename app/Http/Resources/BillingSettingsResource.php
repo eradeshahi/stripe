@@ -22,6 +22,7 @@ class BillingSettingsResource extends JsonResource
             'mark_uncollectible' => $this->mark_uncollectible,
             'incomplete_expiry_hours' => $this->incomplete_expiry_hours,
             'invoice_prefix' => $this->invoice_prefix,
+            'customer_emails' => $this->customerEmails(),
         ];
     }
 }

@@ -7,6 +7,7 @@ use Illuminate\Support\Facades\Route;
 
 Route::middleware('billing.scope:products,read')->group(function (): void {
     Route::get('products', [ProductsController::class, 'index']);
+    Route::get('products/search', [ProductsController::class, 'search']);
     Route::get('products/{product}', [ProductsController::class, 'show']);
 });
 
@@ -18,6 +19,7 @@ Route::middleware('billing.scope:products,write')->group(function (): void {
 
 Route::middleware('billing.scope:prices,read')->group(function (): void {
     Route::get('prices', [PricesController::class, 'index']);
+    Route::get('prices/search', [PricesController::class, 'search']);
     Route::get('prices/{price}', [PricesController::class, 'show']);
 });
 

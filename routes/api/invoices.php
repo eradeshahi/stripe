@@ -20,6 +20,7 @@ Route::middleware('billing.scope:invoices,write')->group(function (): void {
     Route::post('invoices/{invoice}/finalize', [InvoicesController::class, 'finalize']);
     Route::post('invoices/{invoice}/pay', [InvoicesController::class, 'pay']);
     Route::post('invoices/{invoice}/payment_failed', [InvoicesController::class, 'paymentFailed']);
+    Route::post('invoices/{invoice}/request_payment', [InvoicesController::class, 'requestPayment']);
     Route::post('invoices/{invoice}/send', [InvoicesController::class, 'send']);
     Route::post('invoices/{invoice}/void', [InvoicesController::class, 'void']);
     Route::post('invoices/{invoice}/mark_uncollectible', [InvoicesController::class, 'markUncollectible']);

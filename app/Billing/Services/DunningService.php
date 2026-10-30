@@ -6,6 +6,7 @@ use App\Billing\Enums\CollectionMethod;
 use App\Billing\Enums\InvoiceStatus;
 use App\Billing\Enums\PaymentStatus;
 use App\Billing\Enums\SubscriptionStatus;
+use App\Billing\Exceptions\BillingException;
 use App\Models\BillingSettings;
 use App\Models\Invoice;
 use App\Models\Payment;
@@ -65,6 +66,31 @@ class DunningService
             $this->schedule($invoice, $this->nextRequestAfter($invoice, $now, BillingSettings::current()));
             $this->markPastDue($subscription);
         });
+    }
+
+    /**
+     * Manual re-emit of invoice.payment_requested; the schedule (next request, grace, dunning) is left as it is.
+     */
+    public function requestNow(Invoice $invoice): Invoice
+    {
+        DB::transaction(function () use ($invoice): void {
+            $subscription = $this->lockPair($invoice->id, $invoice->subscription_id);
+            $invoice->refresh();
+
+            if (! $invoice->isOpen() || $invoice->collection_method !== CollectionMethod::ChargeAutomatically) {
+                throw BillingException::invalid('Only open invoices with collection_method=charge_automatically can be requested for payment.');
+            }
+
+            if ($invoice->grace_ends_at === null) {
+                $this->process($invoice->id);
+
+                return;
+            }
+
+            $this->emitRequest($invoice, $invoice->payment_request_count + 1, $invoice->next_payment_request_at, $subscription);
+        });
+
+        return $invoice->refresh();
     }
 
     /**

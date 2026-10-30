@@ -5,6 +5,7 @@ namespace App\Http\Controllers\Api\V1;
 use App\Billing\Enums\CollectionMethod;
 use App\Billing\Enums\InvoiceStatus;
 use App\Billing\Exceptions\BillingException;
+use App\Billing\Services\DunningService;
 use App\Billing\Services\InvoicePreviewService;
 use App\Billing\Services\InvoiceService;
 use App\Billing\Support\Expand;
@@ -150,6 +151,11 @@ class InvoicesController extends Controller
         $data = $request->validate(['failure_code' => ['nullable', 'string', 'max:100'], 'failure_message' => ['nullable', 'string', 'max:500']]);
 
         return $this->respond($this->invoices->paymentFailed($this->find($invoice), $data['failure_code'] ?? null, $data['failure_message'] ?? null));
+    }
+
+    public function requestPayment(string $invoice): JsonResponse
+    {
+        return $this->respond(app(DunningService::class)->requestNow($this->find($invoice)));
     }
 
     public function send(string $invoice): JsonResponse

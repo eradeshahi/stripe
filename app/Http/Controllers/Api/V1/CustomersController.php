@@ -32,7 +32,7 @@ class CustomersController extends Controller
 
     public function index(Request $request): JsonResponse
     {
-        Expand::parse($request, ['test_clock'], list: true);
+        Expand::parse($request, ['test_clock', 'tax_ids'], list: true);
 
         $query = Customer::query()
             ->when($request->query('test_clock'), fn ($q, $id) => $q->where('test_clock_id', $id), fn ($q) => $q->whereNull('test_clock_id'))
@@ -89,7 +89,7 @@ class CustomersController extends Controller
 
     public function show(Request $request, Customer $customer): JsonResponse
     {
-        Expand::parse($request, ['test_clock']);
+        Expand::parse($request, ['test_clock', 'tax_ids']);
 
         if ($customer->trashed() && $customer->test_clock_id) {
             throw BillingException::missing("No such customer: '{$customer->id}'", 'customer');

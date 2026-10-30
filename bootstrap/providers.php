@@ -1,11 +1,15 @@
 <?php
 
 use App\Providers\AppServiceProvider;
+use App\Providers\CheckoutServiceProvider;
 use App\Providers\ClockServiceProvider;
+use App\Providers\DashboardPanelProvider;
+use App\Providers\NotificationsServiceProvider;
 
 return [
     AppServiceProvider::class,
-    App\Providers\CheckoutServiceProvider::class,
+    CheckoutServiceProvider::class,
     ClockServiceProvider::class,
-    App\Providers\DashboardPanelProvider::class,
+    DashboardPanelProvider::class,
+    NotificationsServiceProvider::class,
 ];

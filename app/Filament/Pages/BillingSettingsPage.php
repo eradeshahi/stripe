@@ -7,6 +7,7 @@ use App\Filament\Support\NavGroups;
 use App\Models\BillingSettings;
 use BackedEnum;
 use Filament\Actions\Action;
+use Filament\Forms\Components\CheckboxList;
 use Filament\Forms\Components\Select;
 use Filament\Forms\Components\TagsInput;
 use Filament\Forms\Components\TextInput;
@@ -57,9 +58,14 @@ class BillingSettingsPage extends Page
     {
         $settings = BillingSettings::current();
 
+        $emails = $settings->customerEmails();
+        $requests = $emails['invoice.payment_requested'];
+
         return [
             ...$settings->only(BillingSettingsService::KEYS),
             'dunning_retry_days' => array_map('strval', $settings->dunning_retry_days ?? []),
+            'customer_emails_enabled' => array_keys(array_filter($emails, fn (?bool $on, string $type) => $on && $type !== 'invoice.payment_requested', ARRAY_FILTER_USE_BOTH)),
+            'payment_request_emails' => $requests === null ? 'auto' : ($requests ? 'all' : 'off'),
         ];
     }
 
@@ -93,6 +99,21 @@ class BillingSettingsPage extends Page
                 TextInput::make('invoice_prefix')->maxLength(12)->placeholder('INV')
                     ->helperText('Letters, digits and dashes. Applies to newly finalized invoices.'),
             ]),
+            Section::make('Customer emails')
+                ->description('Emails sent to your customers (only those with an email address) in this mode.')
+                ->schema([
+                    CheckboxList::make('customer_emails_enabled')->label('Send an email when')->options([
+                        'invoice.finalized' => 'An invoice is finalized (with hosted invoice and PDF links)',
+                        'invoice.payment_failed' => 'A payment fails',
+                        'customer.subscription.trial_will_end' => 'A trial ends in 3 days',
+                        'customer.subscription.deleted' => 'A subscription is canceled',
+                    ]),
+                    Select::make('payment_request_emails')->label('Payment reminders')->required()->options([
+                        'auto' => 'Only for invoices sent to the customer',
+                        'all' => 'For every invoice, including merchant-collected ones',
+                        'off' => 'Never',
+                    ]),
+                ]),
         ]);
     }
 
@@ -117,6 +138,12 @@ class BillingSettingsPage extends Page
 
         $state = $this->form->getState();
         $state['dunning_retry_days'] = array_map('intval', $state['dunning_retry_days'] ?? []);
+        $enabled = $state['customer_emails_enabled'] ?? [];
+        $state['customer_emails'] = collect(BillingSettings::EMAIL_DEFAULTS)->keys()
+            ->mapWithKeys(fn (string $type) => [$type => in_array($type, $enabled, true)])
+            ->all();
+        $state['customer_emails']['invoice.payment_requested'] = ['auto' => null, 'all' => true, 'off' => false][$state['payment_request_emails']];
+        unset($state['customer_emails_enabled'], $state['payment_request_emails']);
 
         try {
             app(BillingSettingsService::class)->update($state);

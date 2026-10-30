@@ -3,6 +3,7 @@
 namespace App\Billing\Services;
 
 use App\Billing\Enums\BillingReason;
+use App\Billing\Enums\CollectionMethod;
 use App\Billing\Enums\InvoiceStatus;
 use App\Billing\Enums\SubscriptionStatus;
 use App\Billing\Payments\PaymentManager;
@@ -64,6 +65,7 @@ class BillingEngine
         $this->dunning->expireIncompleteSubscriptions();
         $this->resumePausedCollections();
         $this->notifyTrialsEnding();
+        $this->notifyUpcomingInvoices();
         $this->guarded(fn () => app(ScheduleRunner::class)->advance());
 
         Subscription::query()
@@ -153,7 +155,7 @@ class BillingEngine
         $this->lifecycle->transition(
             $subscription,
             $wasTrialing ? SubscriptionStatus::Active : $subscription->status,
-            ['current_period_start' => $next->start, 'current_period_end' => $next->end],
+            ['current_period_start' => $next->start, 'current_period_end' => $next->end, 'upcoming_invoice_sent_at' => null],
             ['current_period_start' => $ended->start->getTimestamp(), 'current_period_end' => $ended->end->getTimestamp()],
         );
 
@@ -303,6 +305,47 @@ class BillingEngine
 
                 $subscription->update(['trial_will_end_sent_at' => now()]);
                 $this->events->record('customer.subscription.trial_will_end', $subscription);
+            })));
+    }
+
+    /**
+     * invoice.upcoming once per period, N days before the renewal, with the preview of the invoice as payload.
+     * Not for send_invoice subscriptions, ones that end this period, or paused collection.
+     */
+    private function notifyUpcomingInvoices(): void
+    {
+        $days = (int) config('billing.collection.upcoming_invoice_days', 7);
+
+        if ($days < 1) {
+            return;
+        }
+
+        Subscription::query()
+            ->whereIn('status', [SubscriptionStatus::Active, SubscriptionStatus::Trialing])
+            ->where('collection_method', CollectionMethod::ChargeAutomatically)
+            ->where('cancel_at_period_end', false)
+            ->whereNull('pause_collection_behavior')
+            ->where('current_period_end', '<=', now()->addDays($days))
+            ->where('current_period_end', '>', now())
+            ->where(fn ($q) => $q->whereNull('upcoming_invoice_sent_at')->orWhereColumn('upcoming_invoice_sent_at', '<', 'current_period_start'))
+            ->pluck('id')
+            ->each(fn (string $id) => $this->guarded(fn () => DB::transaction(function () use ($id, $days): void {
+                $subscription = Subscription::query()->lockForUpdate()->find($id);
+
+                if (! $subscription
+                    || ! in_array($subscription->status, [SubscriptionStatus::Active, SubscriptionStatus::Trialing], true)
+                    || $subscription->cancel_at_period_end
+                    || $subscription->pause_collection_behavior !== null
+                    || ($subscription->cancel_at && $subscription->cancel_at->lessThanOrEqualTo($subscription->current_period_end))
+                    || $subscription->current_period_end->greaterThan(now()->addDays($days))
+                    || ($subscription->upcoming_invoice_sent_at && $subscription->upcoming_invoice_sent_at->greaterThanOrEqualTo($subscription->current_period_start))) {
+                    return;
+                }
+
+                $preview = app(InvoicePreviewService::class)->preview(['subscription' => $subscription->id]);
+
+                $subscription->update(['upcoming_invoice_sent_at' => now()]);
+                $this->events->record('invoice.upcoming', $preview);
             })));
     }
 

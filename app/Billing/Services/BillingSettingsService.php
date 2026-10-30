@@ -10,14 +10,21 @@ class BillingSettingsService
 {
     public const KEYS = [
         'renewal_grace_hours', 'payment_request_interval_hours', 'dunning_retry_days', 'dunning_max_days',
-        'final_action', 'mark_uncollectible', 'incomplete_expiry_hours', 'invoice_prefix',
+        'final_action', 'mark_uncollectible', 'incomplete_expiry_hours', 'invoice_prefix', 'customer_emails',
     ];
 
     /** @param  array<string, mixed>  $input */
     public function update(array $input): BillingSettings
     {
         $current = BillingSettings::current();
-        $merged = array_merge($current->only(self::KEYS), array_intersect_key($this->normalize($input), array_flip(self::KEYS)));
+        $input = $this->normalize($input);
+        $base = ['customer_emails' => $current->customerEmails()] + $current->only(self::KEYS);
+
+        if (is_array($input['customer_emails'] ?? null)) {
+            $input['customer_emails'] = array_merge($base['customer_emails'], $input['customer_emails']);
+        }
+
+        $merged = array_merge($base, array_intersect_key($input, array_flip(self::KEYS)));
 
         $data = Validator::make($merged, [
             'renewal_grace_hours' => ['required', 'integer', 'between:0,168'],
@@ -29,7 +36,16 @@ class BillingSettingsService
             'mark_uncollectible' => ['required', 'boolean'],
             'incomplete_expiry_hours' => ['required', 'integer', 'between:1,72'],
             'invoice_prefix' => ['nullable', 'string', 'max:12', 'regex:/^[A-Za-z0-9-]+$/'],
+            'customer_emails' => ['required', 'array'],
         ])->after(function ($validator) use ($merged): void {
+            foreach (is_array($merged['customer_emails']) ? $merged['customer_emails'] : [] as $type => $value) {
+                if (! array_key_exists($type, BillingSettings::EMAIL_DEFAULTS)) {
+                    $validator->errors()->add('customer_emails', "Unknown customer email type: {$type}.");
+                } elseif ($value !== null && filter_var($value, FILTER_VALIDATE_BOOLEAN, FILTER_NULL_ON_FAILURE) === null) {
+                    $validator->errors()->add('customer_emails', "The customer_emails.{$type} must be true or false.");
+                }
+            }
+
             if ($validator->errors()->isNotEmpty()) {
                 return;
             }
@@ -51,6 +67,7 @@ class BillingSettingsService
 
         $data['dunning_retry_days'] = array_map('intval', $data['dunning_retry_days']);
         $data['mark_uncollectible'] = filter_var($data['mark_uncollectible'], FILTER_VALIDATE_BOOLEAN);
+        $data['customer_emails'] = array_map(fn ($value) => $value === null ? null : filter_var($value, FILTER_VALIDATE_BOOLEAN), $data['customer_emails']);
         $data['invoice_prefix'] = ($data['invoice_prefix'] ?? '') === '' ? null : $data['invoice_prefix'];
 
         if ($current->exists) {
@@ -70,6 +87,13 @@ class BillingSettingsService
     {
         if (isset($input['mark_uncollectible']) && in_array($input['mark_uncollectible'], ['true', 'false'], true)) {
             $input['mark_uncollectible'] = $input['mark_uncollectible'] === 'true';
+        }
+
+        if (is_array($input['customer_emails'] ?? null)) {
+            $input['customer_emails'] = array_map(
+                fn ($value) => is_string($value) && in_array($value, ['true', 'false', ''], true) ? ['true' => true, 'false' => false, '' => null][$value] : $value,
+                $input['customer_emails'],
+            );
         }
 
         if (array_key_exists('dunning_retry_days', $input) && in_array($input['dunning_retry_days'], ['', null], true)) {

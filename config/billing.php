@@ -25,6 +25,8 @@ return [
         'final_action' => 'cancel',
         'mark_uncollectible' => false,
         'incomplete_expiry_hours' => 23,
+        // invoice.upcoming goes out this many days before a renewal (charge_automatically only).
+        'upcoming_invoice_days' => 7,
     ],
 
     'payments' => [

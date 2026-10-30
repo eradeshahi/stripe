@@ -32,7 +32,7 @@ final class CustomerSearch
     }
 
     /** @return array{list<string>, string} */
-    private static function split(string $expression): array
+    public static function split(string $expression): array
     {
         $parts = [];
         $joiners = [];

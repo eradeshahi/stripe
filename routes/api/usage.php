@@ -26,3 +26,6 @@ Route::middleware('billing.scope:billing_meter_events,write')->group(function ()
 
 Route::post('subscription_items/{subscriptionItem}/usage_records', [UsageRecordsController::class, 'store'])
     ->middleware('billing.scope:subscription_items,write');
+
+Route::get('subscription_items/{subscriptionItem}/usage_record_summaries', [UsageRecordsController::class, 'summaries'])
+    ->middleware('billing.scope:subscription_items,read');

@@ -66,6 +66,11 @@ class Customer extends Model
         return $this->hasMany(Discount::class);
     }
 
+    public function taxIds(): HasMany
+    {
+        return $this->hasMany(CustomerTaxId::class);
+    }
+
     public function balanceTransactions(): HasMany
     {
         return $this->hasMany(CustomerBalanceTransaction::class);

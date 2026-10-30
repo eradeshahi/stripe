@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Api\V1;
 
 use App\Billing\Services\ProductService;
+use App\Billing\Support\CatalogSearch;
 use App\Billing\Support\Expand;
 use App\Billing\Support\Page;
 use App\Http\Controllers\Api\V1\Concerns\HandlesCatalogRequests;
@@ -38,6 +39,15 @@ class ProductsController extends Controller
             ->when($request->query('url'), fn ($q, $url) => $q->where('url', $url));
 
         return response()->json(Page::of($query, $request, ProductResource::class));
+    }
+
+    public function search(Request $request): JsonResponse
+    {
+        Expand::parse($request, self::EXPANDABLE);
+
+        $query = Product::query()->with(array_intersect(Expand::relations($request), ['defaultPrice']));
+
+        return response()->json(CatalogSearch::result($query, $request, ProductResource::class, 'product'));
     }
 
     public function show(Request $request, Product $product): ProductResource

@@ -1,0 +1,562 @@
+# API reference
+
+Base URL `https://<host>/v1`. The API mirrors Stripe's shapes and naming: prefixed object ids, an `object` field,
+unix timestamps, `metadata`, list objects, expandable fields, idempotent POSTs.
+
+The platform **never moves money**. Collection is reported to it: `POST /v1/invoices/{id}/pay` and
+`POST /v1/invoices/{id}/payment_failed` (merchant-collected), or a signed provider callback
+(`POST /webhooks/payments/{provider}`, customer-present). Events and webhook signing are in
+[webhooks.md](webhooks.md); setup and renewal/dunning behavior are in the [README](../README.md).
+
+- [Conventions](#conventions)
+- [Customers](#customers) · [Products](#products) · [Prices](#prices) · [Tax rates](#tax-rates)
+- [Coupons](#coupons) · [Promotion codes](#promotion-codes) · [Discounts](#discounts)
+- [Invoices](#invoices) · [Invoice items](#invoice-items) · [Credit notes](#credit-notes)
+- [Subscriptions](#subscriptions) · [Subscription items](#subscription-items) · [Usage records](#usage-records) · [Subscription schedules](#subscription-schedules)
+- [Billing meters](#billing-meters) · [Meter events](#meter-events) · [Meter event summaries](#meter-event-summaries)
+- [Payments and refunds](#payments-and-refunds) · [Billing settings](#billing-settings)
+- [Events](#events) · [Webhook endpoints and deliveries](#webhook-endpoints-and-deliveries)
+- [Test clocks](#test-clocks) · [Checkout sessions](#checkout-sessions) · [Customer portal](#customer-portal)
+- [Inbound payment callbacks](#inbound-payment-callbacks)
+- [Restricted key scopes](#restricted-key-scopes)
+
+## Conventions
+
+### Authentication and modes
+
+```
+Authorization: Bearer sk_test_...
+```
+
+HTTP basic auth with the key as the username also works. Keys are `sk_` (secret) or `rk_` (restricted), `_test` or
+`_live`. The key decides the account and the mode; test and live data are completely separate. Missing or invalid keys
+get `401`, expired or revoked keys `401 api_key_expired`, a restricted key without the needed scope `403`.
+
+### Request bodies
+
+POST and DELETE accept form-encoded (`application/x-www-form-urlencoded`) or JSON bodies. Nested data uses Stripe's
+bracket form: `address[city]=Berlin`, `items[0][price]=price_...`, `metadata[order]=42`. Query strings carry the
+parameters of GET requests the same way. Most mutating endpoints reject unknown parameters
+(`400 parameter_unknown`); parameters kept only for Stripe compatibility are accepted and ignored.
+Updates are `POST /v1/<resource>/{id}` (there is no PUT or PATCH); absent keys stay untouched.
+
+### Ids, amounts, time
+
+Ids are prefixed (`cus_`, `prod_`, `price_`, `sub_`, `si_`, `in_`, `ii_`, `cn_`, `pay_`, `re_`, `evt_`, `we_`, ...).
+Amounts are integers in the currency's minor unit. Currencies are lowercase ISO codes. Timestamps are unix seconds.
+Deleted objects return `{"id", "object", "deleted": true}`.
+
+### Pagination
+
+List endpoints take `limit` (1-100, default 10), `starting_after`, `ending_before` (an object id; only one of the two)
+and `created` (a timestamp meaning `gte`, or `created[gt|gte|lt|lte]`). Results are newest first:
+
+```json
+{"object": "list", "data": [], "has_more": false, "url": "/v1/customers"}
+```
+
+`GET /v1/customers/search?query=...&limit=&page=` returns `{"object":"search_result","data","has_more","next_page"}`;
+pass `next_page` back as `page`.
+
+### Expanding objects
+
+`expand[]=customer` on a retrieve or mutating call replaces an id with the full object. On lists use
+`expand[]=data.customer`. Dotted paths are only accepted where listed below; anything else is
+`400 parameter_invalid` ("cannot be expanded").
+
+### Errors
+
+```json
+{"error": {"type": "invalid_request_error", "code": "parameter_invalid", "message": "...", "param": "amount"}}
+```
+
+| Status | `type` | Typical `code` |
+|---|---|---|
+| 400 | `invalid_request_error` | `parameter_invalid`, `parameter_missing`, `parameter_unknown`, `resource_missing` (unknown referenced id) |
+| 400 | `idempotency_error` | `idempotency_key_mismatch`, `idempotency_key_invalid` |
+| 401 | `invalid_request_error` | `api_key_missing`, `api_key_invalid`, `api_key_expired` |
+| 403 | `invalid_request_error` | `api_key_permission_denied` |
+| 404 | `invalid_request_error` | `resource_missing`, `url_invalid` |
+| 409 | `invalid_request_error` | `state_conflict` (object not in a state that allows the action), `idempotency_key_in_use` |
+| 429 | `invalid_request_error` | `rate_limit` (see `Retry-After`) |
+| 5xx | `api_error` | |
+
+Cross-account and cross-mode access always looks like `404 resource_missing`.
+
+### Idempotency
+
+Send `Idempotency-Key: <1-255 chars>` on any POST or DELETE. The first 2xx result is stored for 24 hours and replayed
+for the same key (response header `Idempotent-Replayed: true`). The same key with different parameters or a different
+path is `400 idempotency_error`; a key whose first request is still running is `409 idempotency_key_in_use`. Failed
+(non-2xx) requests are not stored, so the same key can be retried. Keys are scoped to the account and mode.
+
+### Request-Id
+
+Every response carries `Request-Id: req_...`. It is also stored in the dashboard request log (method, path, status,
+key prefix, duration, idempotency key). Quote it when asking for support.
+
+### Metadata
+
+`metadata` is a flat map of strings on most objects: at most 50 keys, key up to 40 characters, value up to 500
+characters. On update, keys merge: a key is set by sending it, removed by sending it empty, and an empty `metadata` clears everything.
+
+### Rate limits
+
+By default 100 requests per second per API key, with test and live keys limited separately
+(`BILLING_RATE_LIMIT_TEST`, `BILLING_RATE_LIMIT_LIVE`). Beyond that the API answers `429` with `Retry-After`
+(seconds). Unauthenticated hosted pages and the inbound callback endpoint have their own per-IP throttles.
+
+### Test clocks
+
+In test mode, requests that touch an object attached to a test clock (through the route, or a `customer`,
+`subscription`, `invoice` or `test_clock` parameter) run at the clock's frozen time. See [Test clocks](#test-clocks).
+
+---
+
+## Customers
+
+Scopes: `customers`. Object `customer` (`cus_`).
+
+| Method and path | Description |
+|---|---|
+| `GET /v1/customers` | List. Filters: `email`, `external_id`, `test_clock` (default lists customers without a clock). Expand `data.test_clock`. |
+| `GET /v1/customers/search` | Search by `query` (required), `limit`, `page`. |
+| `POST /v1/customers` | Create. |
+| `GET /v1/customers/{id}` | Retrieve; a deleted customer returns `deleted: true`. Expand `test_clock`, `tax_ids`. |
+| `POST /v1/customers/{id}` | Update. `balance` cannot be updated here; the currency cannot change once set. |
+| `DELETE /v1/customers/{id}` | Delete. |
+| `GET /v1/customers/{id}/balance_transactions` | List balance transactions. Expand `data.customer`, `data.invoice`. |
+| `POST /v1/customers/{id}/balance_transactions` | Create `amount` (required, negative credits the customer, positive debits), `currency` (required), `description`, `metadata`. |
+| `GET /v1/customers/{id}/balance_transactions/{cbtxn}` | Retrieve. |
+| `POST /v1/customers/{id}/balance_transactions/{cbtxn}` | Update `description`, `metadata`. |
+| `DELETE /v1/customers/{id}/discount` | Remove the customer-level discount (scope `customers` write). |
+| `GET /v1/customers/{id}/tax_ids` | List tax IDs (object `tax_id`, `txi_`). |
+| `POST /v1/customers/{id}/tax_ids` | Create: `type` (required, e.g. `eu_vat`, `gb_vat`), `value` (required). Max 5 per customer. Event `customer.tax_id.created`. |
+| `GET /v1/customers/{id}/tax_ids/{txi}` | Retrieve. |
+| `DELETE /v1/customers/{id}/tax_ids/{txi}` | Delete. Event `customer.tax_id.deleted`. |
+
+Create/update fields: `name`, `email`, `phone`, `description`, `individual_name`, `business_name`, `external_id`,
+`address{line1,line2,city,state,postal_code,country}`, `shipping{name,phone,address}`, `preferred_locales[]`,
+`tax_exempt` (`none|exempt|reverse`), `invoice_prefix` (`[A-Z0-9]{1,12}`, unique), `next_invoice_sequence`,
+`invoice_settings{custom_fields[{name,value}] (max 4), default_payment_method, footer, rendering_options{amount_tax_display}}`,
+`metadata`, `currency`. Create only: `balance` (initial, integer), `test_clock` (test mode).
+Customer balance is applied to the next finalized invoice automatically.
+
+## Products
+
+Scopes: `products`. Object `product` (`prod_`).
+
+| Method and path | Description |
+|---|---|
+| `GET /v1/products` | List. Filters: `active`, `ids[]` (max 100), `url`. Expand `data.default_price`. |
+| `GET /v1/products/search` | Search: `query` (required; fields `name`, `description`, `url`, `active`, `metadata['k']`, `created`), `limit`, `page`. |
+| `POST /v1/products` | Create: `name` (required), `id` (custom, `[A-Za-z0-9_-]{1,40}`), `active`, `description`, `images[]`, `marketing_features[{name}]`, `statement_descriptor`, `unit_label`, `url`, `metadata`, `default_price_data`. |
+| `GET /v1/products/{id}` | Retrieve. Expand `default_price`. |
+| `POST /v1/products/{id}` | Update the same fields plus `default_price`. |
+| `DELETE /v1/products/{id}` | Delete (rejected while the product has prices; archive with `active=false` instead). |
+
+## Prices
+
+Scopes: `prices`. Object `price` (`price_`). Prices are immutable apart from the fields listed under update.
+
+| Method and path | Description |
+|---|---|
+| `GET /v1/prices` | List. Filters: `active`, `currency`, `product`, `type` (`one_time|recurring`), `lookup_keys[]` (max 10), `recurring[interval]`, `recurring[usage_type]`. Expand `data.product`, `data.tiers`. |
+| `GET /v1/prices/search` | Search: `query` (required; fields `lookup_key`, `nickname`, `currency`, `product`, `type`, `active`, `metadata['k']`, `created`), `limit`, `page`. |
+| `POST /v1/prices` | Create. |
+| `GET /v1/prices/{id}` | Retrieve. Expand `product`, `tiers`. |
+| `POST /v1/prices/{id}` | Update only `active`, `metadata`, `nickname`, `lookup_key`, `transfer_lookup_key`, `tax_behavior`. |
+
+Create: `currency` (required), `product` or `product_data`, `billing_scheme` (`per_unit|tiered`), `unit_amount` or
+`unit_amount_decimal`, `tiers_mode` (`graduated|volume`), `tiers[{up_to ("inf" or integer), unit_amount, flat_amount}]`,
+`transform_quantity{divide_by, round (up|down)}`, `recurring{interval (day|week|month|year), interval_count, usage_type (licensed|metered), meter}`,
+`lookup_key`, `transfer_lookup_key`, `nickname`, `tax_behavior` (`inclusive|exclusive|unspecified`), `metadata`, `active`.
+A metered price references a billing meter through `recurring[meter]` (see [Billing meters](#billing-meters)).
+
+## Tax rates
+
+Scopes: `tax_rates`. Object `tax_rate` (`txr_`).
+
+| Method and path | Description |
+|---|---|
+| `GET /v1/tax_rates` | List. Filters: `active`, `inclusive`. |
+| `POST /v1/tax_rates` | Create: `display_name`, `percentage` (0-100, up to 4 decimals), `inclusive` (all required), `country`, `state`, `tax_type`, `description`, `jurisdiction`, `metadata`, `active`. |
+| `GET /v1/tax_rates/{id}` | Retrieve. |
+| `POST /v1/tax_rates/{id}` | Update `active`, `description`, `display_name`, `jurisdiction`, `metadata` (percentage and inclusive are fixed). |
+
+Attach rates through `default_tax_rates[]` (invoice, subscription) or `tax_rates[]` (items, invoice items).
+
+## Coupons
+
+Scopes: `coupons`. Object `coupon`; the id is the optional custom `id` you create it with.
+
+| Method and path | Description |
+|---|---|
+| `GET /v1/coupons` | List. Expand `data.applies_to`. |
+| `POST /v1/coupons` | Create. |
+| `GET /v1/coupons/{id}` | Retrieve. |
+| `POST /v1/coupons/{id}` | Update `name`, `metadata`. |
+| `DELETE /v1/coupons/{id}` | Delete (existing discounts keep working). |
+
+Create: `id`, `name` (max 40), exactly one of `percent_off` (0-100, 2 decimals) or `amount_off` (with `currency`),
+`duration` (`once|repeating|forever`), `duration_in_months` (for `repeating`), `max_redemptions`, `redeem_by`,
+`applies_to{products[]}`, `metadata`.
+
+## Promotion codes
+
+Scopes: `promotion_codes`. Object `promotion_code` (`promo_`).
+
+| Method and path | Description |
+|---|---|
+| `GET /v1/promotion_codes` | List. Filters: `active`, `code`, `coupon`, `customer`. Expand `data.customer`, `data.promotion.coupon`. |
+| `POST /v1/promotion_codes` | Create: `coupon` (or `promotion{type:coupon, coupon}`), `code` (letters, digits, dashes; generated when omitted), `active`, `customer`, `expires_at`, `max_redemptions`, `restrictions{first_time_transaction, minimum_amount, minimum_amount_currency}`, `metadata`. |
+| `GET /v1/promotion_codes/{id}` | Retrieve. |
+| `POST /v1/promotion_codes/{id}` | Update `active`, `metadata`. |
+
+## Discounts
+
+A discount is a coupon applied to a customer or subscription. Apply it with `coupon`, `promotion_code` or
+`discounts[][coupon|promotion_code]` when creating or updating a subscription or invoice.
+
+| Method and path | Description |
+|---|---|
+| `DELETE /v1/customers/{id}/discount` | Remove the customer discount (emits `customer.discount.deleted`). |
+| `DELETE /v1/subscriptions/{id}/discount` | Remove the subscription discount (scope `subscriptions` write). |
+
+## Invoices
+
+Scopes: `invoices`. Object `invoice` (`in_`). Status: `draft`, `open`, `paid`, `void`, `uncollectible`.
+`collection_method` is `charge_automatically` (the merchant is asked to charge via `invoice.payment_requested` and
+reports back) or `send_invoice` (the customer pays a hosted page at `/i/{token}`, due in `days_until_due`).
+
+| Method and path | Description |
+|---|---|
+| `GET /v1/invoices` | List. Filters: `customer`, `subscription`, `status`, `collection_method`, `due_date` (timestamp or `[gt|gte|lt|lte]`). Expand `data.customer`, `data.payments`. |
+| `POST /v1/invoices` | Create a draft. `customer` required. |
+| `GET /v1/invoices/{id}` | Retrieve. Expand `customer`, `payments`. |
+| `POST /v1/invoices/{id}` | Update a draft (customer, currency, subscription and `pending_invoice_items_behavior` are fixed). |
+| `DELETE /v1/invoices/{id}` | Delete a draft. |
+| `GET /v1/invoices/{id}/lines` | List line items. |
+| `POST /v1/invoices/{id}/lines/{il}` | Update a draft line: `description`, `metadata`, `period{start,end}`, `quantity`, `amount`, `discountable`, `tax_rates[]`, `discounts[]`. |
+| `POST /v1/invoices/{id}/add_lines` | `lines[]`: ad-hoc (`amount`, or `unit_amount`+`quantity`, or `price`) or `invoice_item` to attach a pending item. Draft only. |
+| `POST /v1/invoices/{id}/update_lines` | `lines[{id, ...update fields}]`. Draft only. |
+| `POST /v1/invoices/{id}/remove_lines` | `lines[{id, behavior}]`, `behavior` = `delete` (default) or `unassign` (back to pending). Draft only. |
+| `GET /v1/invoice_payments` | List settled invoice payments. Filters: `invoice`, `payment`, `status`, `created`. |
+| `GET /v1/invoice_payments/{id}` | Retrieve. |
+| `POST /v1/invoices/{id}/finalize` | Draft to open, numbers it, requests payment. Optional `auto_advance`. |
+| `POST /v1/invoices/{id}/pay` | **Report a collected payment.** |
+| `POST /v1/invoices/{id}/payment_failed` | **Report a failed charge attempt.** |
+| `POST /v1/invoices/{id}/request_payment` | Re-emit `invoice.payment_requested` now (open `charge_automatically` invoices only); the grace and dunning schedule is unchanged. |
+| `POST /v1/invoices/{id}/send` | Mark an open invoice as sent to the customer (`sent_at`, `invoice.sent` event) so they can pay at the hosted link. |
+| `POST /v1/invoices/{id}/void` | Void an open invoice. |
+| `POST /v1/invoices/{id}/mark_uncollectible` | Give up collecting an open invoice. |
+| `GET /v1/invoices/upcoming` | Preview the next invoice (query parameters). |
+| `POST /v1/invoices/create_preview` | Same preview with a request body. |
+
+Create/update fields: `customer`, `collection_method`, `auto_advance`, `currency`, `days_until_due` (1-3650),
+`due_date`, `description`, `footer`, `statement_descriptor` (max 22), `custom_fields[{name,value}]` (max 4),
+`default_tax_rates[]`, `discounts[]`, `effective_at`, `automatically_finalizes_at`, `number`, `metadata`;
+create only: `subscription`, `pending_invoice_items_behavior` (`include|exclude`).
+
+**Pay** body: `payment_reference` (your charge id, max 255), `amount` (minor units; defaults to the amount due,
+a smaller amount is a partial payment), `paid_at` (unix), `paid_out_of_band` (boolean, payment happened outside the
+merchant's usual flow). Marks the invoice `paid` and, for a subscription invoice, returns it to `active` when nothing
+else is overdue.
+
+**Payment failed** body: `failure_code`, `failure_message`. Counts as a failed attempt for dunning; it does not close
+the invoice.
+
+**Preview** parameters: `customer` or `subscription`, `currency`, `invoice_items[{amount, unit_amount, quantity, price, description, tax_rates[], period{start,end}}]`,
+`subscription_details{items[{price, quantity}]}`, `discounts[]`. Nothing is stored and no event is emitted.
+
+## Invoice items
+
+Scopes: `invoiceitems`. Object `invoiceitem` (`ii_`). Pending items (no `invoice`) are collected by the next invoice.
+
+| Method and path | Description |
+|---|---|
+| `GET /v1/invoiceitems` | List. Filters: `customer`, `invoice`, `pending` (boolean). Expand `data.customer`, `data.invoice`. |
+| `POST /v1/invoiceitems` | Create: `customer` (required), plus `amount` or `price` or `unit_amount` + `quantity`, `currency`, `description`, `discountable`, `discounts`, `invoice`, `subscription`, `tax_rates[]`, `period{start,end}`, `metadata`. |
+| `GET /v1/invoiceitems/{id}` | Retrieve. Expand `customer`, `invoice`. |
+| `POST /v1/invoiceitems/{id}` | Update (proration items cannot be edited). |
+| `DELETE /v1/invoiceitems/{id}` | Delete. |
+
+## Credit notes
+
+Scopes: `credit_notes`. Object `credit_note` (`cn_`). A credit note reduces an invoice. Because no money moves, the
+refund side is a **reference** you record: credit the customer balance (`credit_amount`), record an out-of-band amount
+(`out_of_band_amount`) or note a refund you made yourself (`refund_amount` with `refund_reference`).
+
+| Method and path | Description |
+|---|---|
+| `GET /v1/credit_notes` | List. Filters: `invoice`, `customer`. Expand `data.customer`, `data.invoice`. |
+| `GET /v1/credit_notes/preview` | Preview with the create parameters as query string. |
+| `GET /v1/credit_notes/preview/lines` | Preview lines. |
+| `POST /v1/credit_notes` | Create: `invoice` (required), `amount` or `lines[]`, `reason`, `memo`, `metadata`, `effective_at`, `credit_amount`, `refund_amount`, `refund_reference`, `refunds`, `out_of_band_amount`. |
+| `GET /v1/credit_notes/{id}` | Retrieve. Expand `customer`, `invoice`. |
+| `GET /v1/credit_notes/{id}/lines` | List lines. |
+| `POST /v1/credit_notes/{id}` | Update `memo`, `metadata`. |
+| `POST /v1/credit_notes/{id}/void` | Void; only allowed for a credit note that reduced the amount due of a still open invoice (`credit_note_not_voidable` otherwise). |
+
+## Subscriptions
+
+Scopes: `subscriptions`. Object `subscription` (`sub_`). Status: `incomplete`, `incomplete_expired`, `trialing`,
+`active`, `past_due`, `unpaid`, `canceled`, `paused`.
+
+| Method and path | Description |
+|---|---|
+| `GET /v1/subscriptions` | List (excludes ended ones unless `status=all|ended|<status>`). Filters: `customer`, `price`, `status`, `collection_method`, `current_period_start`, `current_period_end` (timestamp or operators). Expand `data.customer`, `data.latest_invoice`, `data.discounts`, `data.items.data.price.product`. |
+| `POST /v1/subscriptions` | Create. |
+| `GET /v1/subscriptions/{id}` | Retrieve (same expansions). |
+| `POST /v1/subscriptions/{id}` | Update. |
+| `DELETE /v1/subscriptions/{id}` | Cancel now: `invoice_now`, `prorate`, `cancellation_details{comment, feedback}`. |
+| `POST /v1/subscriptions/{id}/resume` | Resume a paused subscription: `billing_cycle_anchor` (`now|unchanged`), `proration_behavior`. |
+| `DELETE /v1/subscriptions/{id}/discount` | Remove the subscription discount. |
+
+Create: `customer` and `items[{price, quantity, metadata, tax_rates[]}]` (1-20) required, `collection_method`,
+`days_until_due` (required for `send_invoice`), `payment_behavior` (`default_incomplete` default, `allow_incomplete`),
+`proration_behavior` (`create_prorations|none|always_invoice`), `billing_cycle_anchor` (timestamp),
+`backdate_start_date`, `cancel_at` (timestamp or `min_period_end|max_period_end`), `cancel_at_period_end`,
+`trial_end` (timestamp or `now`), `trial_period_days`, `trial_settings{end_behavior{missing_payment_method}}`,
+`default_tax_rates[]`, `description`, `coupon`, `promotion_code`, `discounts[]`, `add_invoice_items[{price, quantity}]`,
+`pause_collection{behavior (keep_as_draft|mark_uncollectible|void), resumes_at}`, `metadata`.
+
+Update takes the same fields except those that only apply on create, plus `proration_date`, `cancellation_details`,
+and `items[{id, price, quantity, deleted, clear_usage, ...}]` (existing items are addressed by `id`;
+`billing_cycle_anchor` is `now|unchanged`). Subscriptions managed by a schedule only accept `metadata` and
+`description` here.
+
+**Activation.** With `default_incomplete` the subscription is `incomplete` until its first invoice is reported paid
+(`POST /v1/invoices/{id}/pay` or a provider callback); unpaid after 23 hours it becomes `incomplete_expired` and the
+invoice is voided. With `allow_incomplete` it is `active` immediately.
+**Renewal.** At period end the renewal invoice is created and the subscription stays `active` through the grace window
+(default 24h) while `invoice.payment_requested` is re-sent (default every 6h); unpaid after the grace window it goes
+`past_due`, then dunning and the final action apply (all configurable under [Billing settings](#billing-settings)).
+
+## Subscription items
+
+Scopes: `subscription_items`. Object `subscription_item` (`si_`). Thin wrappers over a subscription update.
+
+| Method and path | Description |
+|---|---|
+| `GET /v1/subscription_items` | List; `subscription` is required. Expand `data.price.product`. |
+| `POST /v1/subscription_items` | Add: `subscription`, `price` (required), `quantity`, `metadata`, `tax_rates[]`, `proration_behavior`, `proration_date`, `payment_behavior`. |
+| `GET /v1/subscription_items/{id}` | Retrieve. Expand `price.product`. |
+| `POST /v1/subscription_items/{id}` | Update `price`, `quantity`, `metadata`, `tax_rates[]`, `clear_usage`, proration parameters. |
+| `DELETE /v1/subscription_items/{id}` | Remove the item (proration parameters accepted). |
+
+## Usage records
+
+Legacy usage reporting for metered items that are **not** billed from a meter (a meter-based item answers 400 and
+must use [meter events](#meter-events)).
+
+| Method and path | Description |
+|---|---|
+| `POST /v1/subscription_items/{id}/usage_records` | `quantity` (required), `timestamp` (unix or `now`), `action` (`increment|set`). Scope `subscription_items` write. |
+| `GET /v1/subscription_items/{id}/usage_record_summaries` | One `usage_record_summary` per period, newest first (open period first, `invoice: null`). Pagination. Scope `subscription_items` read. |
+
+## Subscription schedules
+
+Scopes: `subscription_schedules`. Object `subscription_schedule` (`sub_sched_`). A schedule drives a subscription
+through phases; the engine performs the transitions.
+
+| Method and path | Description |
+|---|---|
+| `GET /v1/subscription_schedules` | List. Filters: `customer`, `scheduled` (boolean), `canceled_at`, `completed_at`, `released_at`. Expand `data.customer`, `data.subscription`. |
+| `POST /v1/subscription_schedules` | Create: `customer` (or `from_subscription`), `start_date`, `end_behavior` (`release|cancel`), `phases[]`, `default_settings`, `metadata`. |
+| `GET /v1/subscription_schedules/{id}` | Retrieve. Expand `customer`, `subscription`. |
+| `POST /v1/subscription_schedules/{id}` | Update `phases`, `end_behavior`, `default_settings`, `metadata`, `proration_behavior`. The current phase's `start_date` cannot change. |
+| `POST /v1/subscription_schedules/{id}/release` | Detach the subscription and keep it running. |
+| `POST /v1/subscription_schedules/{id}/cancel` | Cancel the schedule and its subscription. |
+
+Phase fields: `start_date`, `end_date` or `iterations` or `duration{interval, interval_count}`,
+`items[{price, quantity, metadata, tax_rates[], discounts[]}]`, `discounts[]`, `add_invoice_items[{price, quantity}]`,
+`billing_cycle_anchor`, `collection_method`, `default_payment_method`, `default_tax_rates[]`, `description`,
+`invoice_settings{days_until_due}`, `metadata`, `proration_behavior`, `trial_end`.
+`default_settings` accepts `billing_cycle_anchor`, `collection_method`, `default_payment_method`, `description`,
+`invoice_settings{days_until_due}`.
+
+## Billing meters
+
+Scopes: `billing_meters`. Object `billing.meter` (`mtr_`). Usage-based billing: ingest [meter events](#meter-events),
+bill them through a metered price whose `recurring[meter]` points at the meter.
+
+| Method and path | Description |
+|---|---|
+| `GET /v1/billing/meters` | List. Filter `status` (`active|inactive`). |
+| `POST /v1/billing/meters` | Create: `display_name`, `event_name`, `default_aggregation{formula: sum|count|last}` (required), `customer_mapping{type: by_id, event_payload_key}`, `value_settings{event_payload_key}`, `event_time_window` (`day|hour`). |
+| `GET /v1/billing/meters/{id}` | Retrieve. |
+| `POST /v1/billing/meters/{id}` | Update `display_name`. |
+| `POST /v1/billing/meters/{id}/deactivate` | Stop accepting events. |
+| `POST /v1/billing/meters/{id}/reactivate` | Accept events again. |
+| `GET /v1/billing/meters/{id}/event_summaries` | See [Meter event summaries](#meter-event-summaries). |
+
+## Meter events
+
+Scope: `billing_meter_events` (write).
+
+| Method and path | Description |
+|---|---|
+| `POST /v1/billing/meter_events` | Record usage: `event_name` (required, matches a meter), `payload` (required; string values, includes the customer id under the meter's `customer_mapping` key and the value under `value_settings`), `identifier` (idempotency key per event, max 100), `timestamp` (unix, defaults to now). |
+| `POST /v1/billing/meter_event_adjustments` | Cancel a recorded event: `event_name`, `type=cancel`, `cancel[identifier]`. |
+
+## Meter event summaries
+
+`GET /v1/billing/meters/{id}/event_summaries` (scope `billing_meters` read): `customer` (required),
+`start_time`, `end_time` (required, aligned to the minute), `value_grouping_window` (`hour|day`, optional),
+plus the usual list cursors. Returns aggregated values per window.
+
+## Payments and refunds
+
+Scopes: `payments`. Object `payment` (`pay_`), `refund` (`re_`). Payments exist for customer-present collection
+(hosted invoice, Checkout, `send_invoice`) and are completed by the provider's signed callback.
+Status: `pending`, `requires_action`, `succeeded`, `failed`, `canceled`.
+
+| Method and path | Description |
+|---|---|
+| `GET /v1/payments` | List. Filters: `invoice`, `customer`, `provider`, `status`. Expand `data.invoice`, `data.customer`. |
+| `POST /v1/payments` | Start a payment for an open invoice: `invoice` (required), `provider`, `return_url` (https only in live mode), `metadata`. The response carries `redirect_url` for the customer. |
+| `GET /v1/payments/{id}` | Retrieve. Expand `invoice`, `customer`. |
+| `GET /v1/payments/{id}/refunds` | List refunds. |
+| `POST /v1/payments/{id}/refunds` | **Record** a refund you issued: `reference` (required), `amount` (defaults to the remainder), `status` (`pending|succeeded`), `reason` (`duplicate|fraudulent|requested_by_customer|other`), `metadata`. |
+| `GET /v1/payments/{id}/refunds/{re}` | Retrieve. |
+| `POST /v1/payments/{id}/refunds/{re}` | Update `status` (`succeeded|failed|canceled`). |
+
+## Billing settings
+
+Scope: `billing_settings`. One settings object per account and mode.
+
+| Method and path | Description |
+|---|---|
+| `GET /v1/billing_settings` | Retrieve. |
+| `POST /v1/billing_settings` | Update any of the fields below. |
+
+| Field | Default | Rules |
+|---|---|---|
+| `renewal_grace_hours` | 24 | 0-168; hours a renewal invoice may stay unpaid before `past_due` |
+| `payment_request_interval_hours` | 6 | 1-48; how often `invoice.payment_requested` is re-sent |
+| `dunning_retry_days` | `[1,3,5,7]` | up to 8 strictly ascending days (1-60) after the grace window |
+| `dunning_max_days` | 14 | 1-90, not below the last retry day |
+| `final_action` | `cancel` | `cancel`, `unpaid`, `keep_past_due` |
+| `mark_uncollectible` | false | also mark the invoice `uncollectible` at the final action |
+| `incomplete_expiry_hours` | 23 | 1-72 |
+| `invoice_prefix` | `INV` | up to 12 characters, letters, digits, dashes |
+| `customer_emails` | all on, `invoice.payment_requested` null | map of `invoice.finalized`, `invoice.payment_requested`, `invoice.payment_failed`, `customer.subscription.trial_will_end`, `customer.subscription.deleted` to a boolean; for payment requests null = only `send_invoice` invoices, true = all, false = never |
+
+## Events
+
+Scope: `events`. Object `event` (`evt_`); events are kept for 30 days. The full catalog is in
+[webhooks.md](webhooks.md) and [PLAN.md](PLAN.md).
+
+| Method and path | Description |
+|---|---|
+| `GET /v1/events` | List. Filters: `type` (exact or `family.*`), `types[]` (max 20, exclusive with `type`), `delivery_success` (boolean), `created`. |
+| `GET /v1/events/{id}` | Retrieve. |
+| `POST /v1/events/{id}/resend` | Resend to one endpoint: `webhook_endpoint` (required), up to 30 days after the event. Scope `webhook_endpoints` write. |
+
+## Webhook endpoints and deliveries
+
+Scopes: `webhook_endpoints`. Objects `webhook_endpoint` (`we_`), `webhook_delivery` (`whd_`). Signing, headers and
+verification code: [webhooks.md](webhooks.md).
+
+| Method and path | Description |
+|---|---|
+| `GET /v1/webhook_endpoints` | List. |
+| `POST /v1/webhook_endpoints` | Create: `url`, `enabled_events[]` (required; exact types, `family.*` or `*`), `description`, `metadata`. The `secret` (`whsec_...`) is returned **only** here, on `rotate_secret` and when the URL changes. Live: https, public host. Max 16 per account and mode. |
+| `GET /v1/webhook_endpoints/{id}` | Retrieve. |
+| `POST /v1/webhook_endpoints/{id}` | Update `url`, `enabled_events`, `description`, `metadata`, `disabled`. Changing the URL generates a new secret. |
+| `DELETE /v1/webhook_endpoints/{id}` | Delete. |
+| `POST /v1/webhook_endpoints/{id}/rotate_secret` | New secret; `expire_current_secret_in_hours` (0-24, default 24) keeps the old one valid, both signatures are sent meanwhile. |
+| `POST /v1/webhook_endpoints/{id}/test` | Send a `test.webhook` event to this endpoint only. |
+| `GET /v1/webhook_endpoints/{id}/deliveries` | List deliveries. Filters: `status`, `event`. Expand `data.attempts`. |
+| `GET /v1/webhook_deliveries/{id}` | Retrieve a delivery. Expand `attempts`. |
+| `POST /v1/webhook_deliveries/{id}/resend` | Resend that delivery. |
+
+## Test clocks
+
+Scopes: `test_clocks`. Object `test_helpers.test_clock` (`clock_`). **Test mode only**; live keys get
+`400 test_clock_livemode_not_allowed`.
+
+| Method and path | Description |
+|---|---|
+| `GET /v1/test_helpers/test_clocks` | List. |
+| `POST /v1/test_helpers/test_clocks` | Create: `frozen_time` (unix, required), `name`. |
+| `GET /v1/test_helpers/test_clocks/{id}` | Retrieve. |
+| `POST /v1/test_helpers/test_clocks/{id}/advance` | Move `frozen_time` forward (`frozen_time` is required) and replay the billing engine synchronously for the attached customers, due moment by due moment; the clock's `status` is `advancing` meanwhile and `ready` afterwards, and `test_helpers.test_clock.advanced` is emitted. |
+| `DELETE /v1/test_helpers/test_clocks/{id}` | Delete the clock and the customers attached to it. |
+
+Attach a clock with `test_clock` on `POST /v1/customers`.
+
+## Checkout sessions
+
+Scopes: `checkout_sessions`. Object `checkout.session` (`cs_`). A hosted page (`/c/pay/{token}`) that collects customer
+details and starts a subscription or payment through the payment provider. Only `mode=subscription` is supported.
+
+| Method and path | Description |
+|---|---|
+| `GET /v1/checkout/sessions` | List. Filters: `customer`, `subscription`, `status` (`open|complete|expired`), `payment_status` (`paid|unpaid|no_payment_required`), `client_reference_id`. Expand `data.line_items`, `data.customer`, `data.subscription`, `data.invoice`. |
+| `POST /v1/checkout/sessions` | Create (response includes the hosted `url`). |
+| `GET /v1/checkout/sessions/{id}` | Retrieve. |
+| `GET /v1/checkout/sessions/{id}/line_items` | List line items. Expand `data.price`. |
+| `POST /v1/checkout/sessions/{id}/expire` | Expire an open session. |
+
+Create: `mode` (required), `line_items[{price, quantity, adjustable_quantity{enabled, minimum, maximum}}]` (required),
+`success_url` (required), `cancel_url`, `customer` or `customer_email`, `client_reference_id`, `allow_promotion_codes`,
+`discounts[{coupon|promotion_code}]` (max 1), `subscription_data{trial_period_days, trial_end, trial_settings, metadata, description, billing_cycle_anchor, proration_behavior}`,
+`payment_method_collection`, `billing_address_collection`, `expires_at`, `locale`, `metadata`.
+Lapsed sessions are expired by `billing:checkout:expire`.
+
+## Customer portal
+
+Scopes: `billing_portal`. A hosted self-service area (`/p/{token}`, then `/portal`): invoice history, pay an open
+invoice, cancel, switch price, according to a configuration.
+
+| Method and path | Description |
+|---|---|
+| `GET /v1/billing_portal/configurations` | List. Filters: `active`, `is_default`. |
+| `POST /v1/billing_portal/configurations` | Create: `name`, `active`, `default_return_url`, `business_profile{headline, privacy_policy_url, terms_of_service_url}`, `features{customer_update, invoice_history, payment_method_update, subscription_cancel{mode, proration_behavior, cancellation_reason}, subscription_update{default_allowed_updates, products[{product, prices[], adjustable_quantity}], proration_behavior, billing_cycle_anchor, schedule_at_period_end, trial_update_behavior}, subscription_pause}`, `metadata`. |
+| `GET /v1/billing_portal/configurations/{id}` | Retrieve. |
+| `POST /v1/billing_portal/configurations/{id}` | Update (same fields). |
+| `POST /v1/billing_portal/sessions` | Create a session: `customer` (required), `configuration`, `return_url`, `locale`, `flow_data{type, after_completion, subscription_cancel{subscription}, subscription_update{subscription}}`. Returns the one-time portal `url`. Expand `configuration`. |
+
+## Inbound payment callbacks
+
+`POST /webhooks/payments/{provider}` (providers: `external`, `fake`). **Unauthenticated by key**; each call is
+verified before any data is touched, and is limited to 600 requests per minute per IP.
+
+Headers: `X-Timestamp` (unix seconds, within 300 seconds of server time) and
+`X-Signature: hex(hmac_sha256("<X-Timestamp>.<raw body>", secret))`, where `secret` is the provider's webhook secret
+(`BILLING_EXTERNAL_PAYMENT_WEBHOOK_SECRET`, test mode has its own; several comma separated secrets allow rotation).
+An optional IP allowlist (`BILLING_EXTERNAL_PAYMENT_ALLOWED_IPS`) is enforced first. The secret decides the mode, so a
+test-mode secret can only settle test payments.
+
+```json
+{"callback_id": "cb_123", "payment_id": "pay_...", "reference": "gateway-ref",
+ "status": "succeeded", "amount": 1000, "currency": "usd",
+ "failure_code": null, "failure_message": null}
+```
+
+`status` is `succeeded|failed|canceled|requires_action`; `payment_id` or `reference` identifies the payment.
+A processed `callback_id` (or, when absent, a hash of timestamp and body) can never be applied twice: the replay gets
+`409 callback_replayed`. Success returns `{"received": true}`; the invoice is marked paid and a
+`payment.succeeded` / `payment.failed` event is recorded.
+
+## Restricted key scopes
+
+A restricted key (`rk_...`) carries a map of resource to `read` or `write` (`write` includes `read`; `*` is a
+wildcard default). Any route that declares no scope is closed to restricted keys. Secret keys pass every check.
+
+| Scope | Covers |
+|---|---|
+| `customers` | customers, balance transactions, customer discount |
+| `products`, `prices`, `tax_rates` | catalog |
+| `coupons`, `promotion_codes` | discounts |
+| `invoices`, `invoiceitems`, `credit_notes` | invoicing, payment reporting (`pay`, `payment_failed`) is `invoices` write |
+| `subscriptions`, `subscription_items`, `subscription_schedules` | subscriptions (usage records need `subscription_items` write) |
+| `billing_meters`, `billing_meter_events` | usage-based billing (`billing_meter_events` is write-only) |
+| `payments` | payments, refunds |
+| `billing_settings` | renewal and dunning settings |
+| `events` | events (resend needs `webhook_endpoints` write) |
+| `webhook_endpoints` | endpoints, deliveries, rotate, test, resend |
+| `test_clocks` | test clocks (test mode only) |
+| `checkout_sessions`, `billing_portal` | Checkout and the customer portal |

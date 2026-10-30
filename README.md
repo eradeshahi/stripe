@@ -1,58 +1,143 @@
-<p align="center"><a href="https://laravel.com" target="_blank"><img src="https://raw.githubusercontent.com/laravel/art/master/logo-lockup/5%20SVG/2%20CMYK/1%20Full%20Color/laravel-logolockup-cmyk-red.svg" width="400" alt="Laravel Logo"></a></p>
+# Billing Platform
 
-<p align="center">
-<a href="https://github.com/laravel/framework/actions"><img src="https://github.com/laravel/framework/workflows/tests/badge.svg" alt="Build Status"></a>
-<a href="https://packagist.org/packages/laravel/framework"><img src="https://img.shields.io/packagist/dt/laravel/framework" alt="Total Downloads"></a>
-<a href="https://packagist.org/packages/laravel/framework"><img src="https://img.shields.io/packagist/v/laravel/framework" alt="Latest Stable Version"></a>
-<a href="https://packagist.org/packages/laravel/framework"><img src="https://img.shields.io/packagist/l/laravel/framework" alt="License"></a>
-</p>
+A Stripe Billing-style subscription platform built on Laravel 13. It owns the catalog, customers, subscriptions,
+invoices, discounts, usage metering, renewals, dunning and signed outbound webhooks, behind a Stripe-shaped REST API
+(`/v1/...`) and a Filament dashboard (`/dashboard`).
 
-## About Laravel
+**It never moves money.** Your own systems (or a pluggable payment provider) charge the customer. The platform tells
+you when to charge (`invoice.payment_requested` webhook) and you report the result back
+(`POST /v1/invoices/{id}/pay` or `/payment_failed`). Customer-present payments (`collection_method=send_invoice`,
+hosted invoice, Checkout) go through a `PaymentProvider` driver whose signed callback reports the outcome.
 
-Laravel is a web application framework with expressive, elegant syntax. We believe development must be an enjoyable and creative experience to be truly fulfilling. Laravel takes the pain out of development by easing common tasks used in many web projects, such as:
+Docs: [docs/api.md](docs/api.md) (API reference), [docs/webhooks.md](docs/webhooks.md) (events, signing, verification),
+[docs/PLAN.md](docs/PLAN.md) (architecture and rules).
 
-- [Simple, fast routing engine](https://laravel.com/docs/routing).
-- [Powerful dependency injection container](https://laravel.com/docs/container).
-- Multiple back-ends for [session](https://laravel.com/docs/session) and [cache](https://laravel.com/docs/cache) storage.
-- Expressive, intuitive [database ORM](https://laravel.com/docs/eloquent).
-- Database agnostic [schema migrations](https://laravel.com/docs/migrations).
-- [Robust background job processing](https://laravel.com/docs/queues).
-- [Real-time event broadcasting](https://laravel.com/docs/broadcasting).
+## Requirements
 
-Laravel is accessible, powerful, and provides tools required for large, robust applications.
+- PHP 8.4 with the usual Laravel extensions (`pdo_sqlite` or `pdo_mysql`/`pdo_pgsql`, `mbstring`, `openssl`)
+- Composer 2 (on this machine: `php C:/wamp64/bin/php/php8.4.15/composer.phar`)
+- SQLite for development and tests; MySQL or PostgreSQL in production
 
-## Learning Laravel
-
-Laravel has the most extensive and thorough [documentation](https://laravel.com/docs) and video tutorial library of all modern web application frameworks, making it a breeze to get started with the framework.
-
-In addition, [Laracasts](https://laracasts.com) contains thousands of video tutorials on a range of topics including Laravel, modern PHP, unit testing, and JavaScript. Boost your skills by digging into our comprehensive video library.
-
-You can also watch bite-sized lessons with real-world projects on [Laravel Learn](https://laravel.com/learn), where you will be guided through building a Laravel application from scratch while learning PHP fundamentals.
-
-## Agentic Development
-
-Laravel's predictable structure and conventions make it ideal for AI coding agents like Claude Code, Cursor, and GitHub Copilot. Install [Laravel Boost](https://laravel.com/docs/ai) to supercharge your AI workflow:
+## Setup
 
 ```bash
-composer require laravel/boost --dev
-
-php artisan boost:install
+composer install                     # also runs `php artisan filament:upgrade`
+cp .env.example .env
+php artisan key:generate
+touch database/database.sqlite      # SQLite only (already present in a fresh checkout)
+php artisan migrate
+php artisan filament:upgrade         # re-publish dashboard assets if composer scripts were skipped
+php artisan billing:account "Acme" owner@example.com
 ```
 
-Boost provides your agent 15+ tools and skills that help agents build Laravel applications while following best practices.
+`billing:account` creates an account, its owner user and one test and one live secret key. The keys and the
+dashboard password are printed **once**; store them. Create more keys later under Developers > API keys in the
+dashboard (secret or restricted, test or live; roll and revoke there too).
 
-## Contributing
+## Running
 
-Thank you for considering contributing to the Laravel framework! The contribution guide can be found in the [Laravel documentation](https://laravel.com/docs/contributions).
+Three processes are needed (run each in its own terminal):
 
-## Code of Conduct
+```bash
+php artisan serve                                 # API + dashboard + hosted pages
+php artisan queue:work --queue=webhooks,default   # outbound webhook delivery and other jobs
+php artisan schedule:work                         # drives the billing engine (every minute)
+```
 
-In order to ensure that the Laravel community is welcoming to all, please review and abide by the [Code of Conduct](https://laravel.com/docs/contributions#code-of-conduct).
+In production run `queue:work` under a supervisor and call `php artisan schedule:run` from cron every minute.
 
-## Security Vulnerabilities
+The scheduler runs:
 
-If you discover a security vulnerability within Laravel, please send an e-mail to Taylor Otwell via [taylor@laravel.com](mailto:taylor@laravel.com). All security vulnerabilities will be promptly addressed.
+| Command | Frequency | Purpose |
+|---|---|---|
+| `billing:advance` | every minute | roll periods, renewal invoices, trial end, cancellations, schedules, grace/past_due, dunning, incomplete expiry |
+| `billing:webhooks:dispatch-due` | every minute | queue webhook deliveries whose retry time has come |
+| `billing:checkout:expire` | every minute | expire lapsed Checkout Sessions, prune old portal sessions |
+| `billing:prune` | hourly | delete idempotency keys older than 24h and old request logs |
+| `billing:webhooks:prune` | daily | prune old events and delivery attempts (30 days) |
 
-## License
+Without the scheduler and the queue worker nothing renews and no webhook is sent.
 
-The Laravel framework is open-sourced software licensed under the [MIT license](https://opensource.org/licenses/MIT).
+## Dashboard
+
+Open `http://localhost:8000/dashboard` and sign in with the owner email and the password printed by
+`billing:account`. The top bar switches between accounts and between **test** and **live** mode. Dashboard roles:
+owner, admin, developer, viewer.
+
+## Test and live keys
+
+- `sk_test_...` / `rk_test_...` act on test data, `sk_live_...` / `rk_live_...` on live data. The two data sets are fully
+  separate, and a test event can never reach a live webhook endpoint.
+- `rk_` keys are restricted per resource (`read` / `write`); a route without a declared scope is closed to them.
+- Test mode has test clocks (`/v1/test_helpers/test_clocks`) to simulate time; they are not available in live mode.
+- Send the key as `Authorization: Bearer sk_test_...`.
+
+```bash
+curl http://localhost:8000/v1/customers -u sk_test_xxx: -d email=jane@example.com -d name="Jane Doe"
+```
+
+## Configuration
+
+Everything lives in `config/billing.php`; these environment variables override it.
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `BILLING_RATE_LIMIT_TEST` / `BILLING_RATE_LIMIT_LIVE` | 100 | requests per second per API key (429 + `Retry-After`) |
+| `BILLING_INVOICE_PREFIX` | `INV` | default invoice number prefix |
+| `BILLING_DAYS_UNTIL_DUE` | 7 | default `days_until_due` for `send_invoice` |
+| `BILLING_PAYMENT_PROVIDER` | `external` | default payment provider driver (`external`, `fake`) |
+| `BILLING_EXTERNAL_PAYMENT_ENDPOINT` | | base URL of the external payment service (`POST {endpoint}/payments`) |
+| `BILLING_EXTERNAL_PAYMENT_TOKEN` | | bearer token sent to that service |
+| `BILLING_EXTERNAL_PAYMENT_WEBHOOK_SECRET` | | secret verifying its callbacks; comma separated to rotate |
+| `BILLING_EXTERNAL_PAYMENT_ALLOWED_IPS` | | optional IP/CIDR allowlist for callbacks, comma separated |
+| `BILLING_EXTERNAL_PAYMENT_TEST_ENDPOINT` / `_TEST_TOKEN` / `_TEST_WEBHOOK_SECRET` | | test-mode credentials; test mode never falls back to live ones in production |
+| `BILLING_FAKE_WEBHOOK_SECRET` | | secret for the local-only `fake` provider |
+| `BILLING_WEBHOOK_QUEUE` | `webhooks` | queue used for webhook deliveries |
+| `BILLING_WEBHOOK_ALLOW_PRIVATE` | `false` | local development only (`APP_ENV=local`): let **test-mode** endpoints point at private/loopback hosts; refused in production |
+| `BILLING_WEBHOOK_EGRESS_IPS` | | comma separated IPs you tell customers to allowlist |
+
+Renewal, grace and dunning values are per-account settings (`GET/POST /v1/billing_settings` or
+Settings in the dashboard) that default to the `collection` block of `config/billing.php`.
+
+## Renewal, grace and dunning
+
+Because the platform cannot see money, the merchant reports payments and the platform waits for the report.
+
+1. At `current_period_end` the engine rolls the period and creates and finalizes the renewal invoice.
+2. The subscription stays `active` during a **grace window** (`renewal_grace_hours`, default 24).
+3. `invoice.payment_requested` is emitted immediately and then every `payment_request_interval_hours` (default 6)
+   while the invoice is open, each with an `attempt` number and `next_request_at`. Charge the customer and report it.
+4. If the invoice is still unpaid when the grace window ends, the subscription becomes `past_due`
+   (`customer.subscription.updated`, `invoice.overdue`).
+5. Requests continue on the dunning schedule (`dunning_retry_days`, default `[1, 3, 5, 7]` days after grace).
+6. After `dunning_max_days` (default 14) the account's `final_action` applies: `cancel`, `unpaid` or `keep_past_due`,
+   optionally marking the invoice `uncollectible`.
+7. A payment report at any point marks the invoice `paid` and returns the subscription to `active` when nothing else
+   is overdue.
+
+`invoice.upcoming` (preview payload) goes out once per period, `billing.collection.upcoming_invoice_days` (default 7)
+before the renewal of `charge_automatically` subscriptions. `POST /v1/invoices/{id}/request_payment` re-emits a
+payment request on demand without changing the schedule. Customer emails (invoice finalized, payment failed, trial
+ending, subscription canceled, optional payment reminders) are toggled per account under `customer_emails` and need
+the queue worker plus a configured mailer.
+
+First invoice: with `payment_behavior=default_incomplete` (default) a subscription stays `incomplete` until its first
+invoice is paid, and expires (`incomplete_expired`, invoice voided) after 23 hours. With `allow_incomplete` it is
+`active` immediately and follows the renewal rules above.
+
+## Webhook security in short
+
+Events are signed (`Billing-Signature: t=...,v1=...`, HMAC-SHA256 with the endpoint's `whsec_` secret, 5 minute
+tolerance), secrets can be rotated with an overlap window, delivery re-checks that event and endpoint share the same
+account and mode, destinations are resolved and blocked when private or reserved (SSRF), redirects are never followed,
+and live endpoints require HTTPS. Inbound payment callbacks are HMAC-signed with timestamp tolerance and replay
+protection. Details and verification snippets: [docs/webhooks.md](docs/webhooks.md).
+
+## Tests
+
+```bash
+php artisan test
+php artisan test tests/Feature/Invoices      # one module
+```
+
+Time-based behavior is tested with `$this->travelTo()`. Tests use an in-memory SQLite database.

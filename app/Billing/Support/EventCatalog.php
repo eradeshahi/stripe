@@ -8,6 +8,7 @@ final class EventCatalog
     public const TYPES = [
         'customer.created', 'customer.updated', 'customer.deleted',
         'customer.discount.created', 'customer.discount.updated', 'customer.discount.deleted',
+        'customer.tax_id.created', 'customer.tax_id.deleted',
         'product.created', 'product.updated', 'product.deleted',
         'price.created', 'price.updated', 'price.deleted',
         'coupon.created', 'coupon.updated', 'coupon.deleted',

@@ -13,6 +13,9 @@
 @if ($testMode)<p><strong>TEST MODE</strong></p>@endif
 <h2>Invoice</h2>
 <p>Status: {{ strtoupper($invoice->status->value) }}</p>
+@if ($invoice->customer && $invoice->customer->taxIds->isNotEmpty())
+    <p>@foreach ($invoice->customer->taxIds as $taxId){{ strtoupper(str_replace('_', ' ', $taxId->type)) }}: {{ $taxId->value }}<br>@endforeach</p>
+@endif
 @include('hosted._body')
 </body>
 </html>

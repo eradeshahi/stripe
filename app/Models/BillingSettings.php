@@ -19,6 +19,15 @@ class BillingSettings extends Model
 
     public const FINAL_ACTIONS = ['cancel', 'unpaid', 'keep_past_due'];
 
+    /** Toggle defaults; null (payment requests) = only for invoices that are sent to the customer. */
+    public const EMAIL_DEFAULTS = [
+        'invoice.finalized' => true,
+        'invoice.payment_requested' => null,
+        'invoice.payment_failed' => true,
+        'customer.subscription.trial_will_end' => true,
+        'customer.subscription.deleted' => true,
+    ];
+
     protected $table = 'billing_settings';
 
     protected function casts(): array
@@ -30,18 +39,25 @@ class BillingSettings extends Model
             'dunning_max_days' => 'integer',
             'mark_uncollectible' => 'boolean',
             'incomplete_expiry_hours' => 'integer',
+            'customer_emails' => 'array',
         ];
     }
 
     /** @return array<string, mixed> */
     public static function defaults(): array
     {
-        return config('billing.collection') + ['invoice_prefix' => null];
+        return config('billing.collection') + ['invoice_prefix' => null, 'customer_emails' => self::EMAIL_DEFAULTS];
     }
 
     /** The effective settings of the active account + mode (an unsaved instance holding defaults when none were stored). */
     public static function current(): self
     {
         return self::query()->first() ?? new self(self::defaults());
+    }
+
+    /** @return array<string, bool|null> */
+    public function customerEmails(): array
+    {
+        return array_merge(self::EMAIL_DEFAULTS, array_intersect_key($this->customer_emails ?? [], self::EMAIL_DEFAULTS));
     }
 }

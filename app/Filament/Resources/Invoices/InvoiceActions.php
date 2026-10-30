@@ -2,7 +2,9 @@
 
 namespace App\Filament\Resources\Invoices;
 
+use App\Billing\Enums\CollectionMethod;
 use App\Billing\Enums\InvoiceStatus;
+use App\Billing\Services\DunningService;
 use App\Billing\Services\InvoiceService;
 use App\Billing\Support\Money;
 use App\Filament\Resources\CreditNotes\CreditNoteActions;
@@ -29,7 +31,7 @@ final class InvoiceActions
     public static function all(): array
     {
         return [
-            self::finalize(), self::markPaid(), self::paymentFailed(), self::send(), self::void(), self::markUncollectible(),
+            self::finalize(), self::markPaid(), self::paymentFailed(), self::requestPayment(), self::send(), self::void(), self::markUncollectible(),
             CreditNoteActions::create(),
             self::hostedPage(), self::pdf(),
         ];
@@ -89,6 +91,16 @@ final class InvoiceActions
                 'invoice.payment_failed',
                 fn () => app(InvoiceService::class)->paymentFailed($record, ($data['failure_code'] ?? null) ?: null, ($data['failure_message'] ?? null) ?: null),
                 'Payment failure recorded', $record, self::WATCH,
+            ));
+    }
+
+    public static function requestPayment(): Action
+    {
+        return Action::make('requestPayment')->label('Request payment again')->icon(Heroicon::OutlinedBellAlert)->requiresConfirmation()
+            ->modalDescription('Re-sends invoice.payment_requested now. The collection schedule is not changed.')
+            ->visible(fn (Invoice $record) => self::in($record, InvoiceStatus::Open) && $record->collection_method === CollectionMethod::ChargeAutomatically)
+            ->action(fn (Invoice $record) => BillingActions::run(
+                'invoice.payment_requested', fn () => app(DunningService::class)->requestNow($record), 'Payment requested', $record, self::WATCH,
             ));
     }
 
