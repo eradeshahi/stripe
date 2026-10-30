@@ -1,0 +1,600 @@
+<?php
+
+namespace App\Billing\Services;
+
+use App\Billing\Enums\InvoiceStatus;
+use App\Billing\Enums\SubscriptionStatus;
+use App\Billing\Exceptions\BillingException;
+use App\Billing\Support\BillingContext;
+use App\Billing\Support\RedirectUrlGuard;
+use App\Http\Rules\Metadata;
+use App\Models\Account;
+use App\Models\CheckoutSession;
+use App\Models\CheckoutSessionItem;
+use App\Models\Customer;
+use App\Models\Invoice;
+use App\Models\Payment;
+use App\Models\Price;
+use App\Models\PromotionCode;
+use Carbon\CarbonImmutable;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Validator;
+use Illuminate\Validation\Rule;
+use Throwable;
+
+/**
+ * Checkout Sessions (mode=subscription). The hosted page is the only place a session is completed; completion creates
+ * the customer and subscription (payment_behavior=default_incomplete) and the first payment is then started through
+ * PaymentService, so no money is ever handled here.
+ */
+class CheckoutService
+{
+    private const MAX_ITEMS_PER_KIND = 20;
+
+    private const MIN_TTL_MINUTES = 30;
+
+    private const MAX_TTL_HOURS = 24;
+
+    private const FIELDS = [
+        'mode', 'ui_mode', 'line_items', 'success_url', 'cancel_url', 'customer', 'customer_email', 'client_reference_id',
+        'allow_promotion_codes', 'discounts', 'subscription_data', 'payment_method_collection', 'billing_address_collection',
+        'expires_at', 'locale', 'metadata', 'submit_type',
+    ];
+
+    public function __construct(
+        private readonly SubscriptionService $subscriptions,
+        private readonly CustomerService $customers,
+        private readonly DiscountService $discounts,
+        private readonly PaymentService $payments,
+        private readonly EventRecorder $events,
+        private readonly RedirectUrlGuard $redirects,
+        private readonly BillingContext $context,
+    ) {}
+
+    /** @param  array<string, mixed>  $input */
+    public function create(array $input): CheckoutSession
+    {
+        $input = $this->booleans($input);
+        CouponService::rejectUnknownParameters($input, self::FIELDS);
+
+        $data = Validator::validate($input, [
+            'mode' => ['required', 'string'],
+            'ui_mode' => ['nullable', Rule::in(['hosted_page', 'hosted'])],
+            'line_items' => ['required', 'array', 'min:1', 'max:'.(self::MAX_ITEMS_PER_KIND * 2)],
+            'line_items.*' => ['array'],
+            'line_items.*.price' => ['required', 'string'],
+            'line_items.*.quantity' => ['nullable', 'integer', 'min:1', 'max:999999'],
+            'line_items.*.adjustable_quantity' => ['nullable', 'array'],
+            'line_items.*.adjustable_quantity.enabled' => ['required_with:line_items.*.adjustable_quantity', 'boolean'],
+            'line_items.*.adjustable_quantity.minimum' => ['nullable', 'integer', 'min:0', 'max:999999'],
+            'line_items.*.adjustable_quantity.maximum' => ['nullable', 'integer', 'min:1', 'max:999999'],
+            'success_url' => ['required', 'string'],
+            'cancel_url' => ['nullable', 'string'],
+            'customer' => ['nullable', 'string'],
+            'customer_email' => ['nullable', 'email', 'max:800'],
+            'client_reference_id' => ['nullable', 'string', 'max:200'],
+            'allow_promotion_codes' => ['nullable', 'boolean'],
+            'discounts' => ['nullable', 'array', 'max:1'],
+            'discounts.*.coupon' => ['nullable', 'string'],
+            'discounts.*.promotion_code' => ['nullable', 'string'],
+            'subscription_data' => ['nullable', 'array'],
+            'subscription_data.trial_period_days' => ['nullable', 'integer', 'min:1', 'max:730'],
+            'subscription_data.trial_end' => ['nullable', 'integer'],
+            'subscription_data.trial_settings.end_behavior.missing_payment_method' => ['nullable', Rule::in(['cancel', 'create_invoice', 'pause'])],
+            'subscription_data.metadata' => ['nullable', new Metadata],
+            'subscription_data.description' => ['nullable', 'string', 'max:500'],
+            'subscription_data.billing_cycle_anchor' => ['nullable', 'integer'],
+            'subscription_data.proration_behavior' => ['nullable', Rule::in(['create_prorations', 'none'])],
+            'payment_method_collection' => ['nullable', Rule::in(['always', 'if_required'])],
+            'billing_address_collection' => ['nullable', Rule::in(['auto', 'required'])],
+            'expires_at' => ['nullable', 'integer'],
+            'locale' => ['nullable', 'string', 'max:20'],
+            'metadata' => ['nullable', new Metadata],
+        ]);
+
+        if ($data['mode'] !== 'subscription') {
+            throw new BillingException("mode '{$data['mode']}' is not supported; only subscription sessions can be created.", param: 'mode', errorCode: 'parameter_unsupported');
+        }
+
+        $success = $this->redirects->assert($data['success_url'], 'success_url');
+        $cancel = $this->redirects->assert($data['cancel_url'] ?? null, 'cancel_url');
+        $customer = $this->findCustomer($data['customer'] ?? null);
+        $subscriptionData = $this->subscriptionData($data['subscription_data'] ?? []);
+        $discountEntries = $this->validatedDiscounts($data);
+        $items = $this->resolveItems($data['line_items']);
+        $expiresAt = $this->expiry($data['expires_at'] ?? null);
+        $currency = $items[0]['price']->currency;
+        [$token, $hash] = CheckoutSession::newSecret();
+        $trial = isset($subscriptionData['trial_period_days']) || isset($subscriptionData['trial_end']);
+
+        return DB::transaction(function () use ($data, $success, $cancel, $customer, $subscriptionData, $discountEntries, $items, $expiresAt, $currency, $token, $hash, $trial): CheckoutSession {
+            $subtotal = array_sum(array_column($items, 'amount'));
+            $discount = $trial ? 0 : $this->estimateDiscount($items, $discountEntries);
+
+            $session = CheckoutSession::create([
+                'secret' => $token,
+                'secret_hash' => $hash,
+                'success_url' => $success,
+                'cancel_url' => $cancel,
+                'client_reference' => $data['client_reference_id'] ?? null,
+                'customer_id' => $customer?->id,
+                'customer_email' => $customer ? null : ($data['customer_email'] ?? null),
+                'currency' => $currency,
+                'amount_subtotal' => $subtotal,
+                'amount_discount' => $discount,
+                'amount_total' => $trial ? 0 : $subtotal - $discount,
+                'discounts' => $discountEntries ?: null,
+                'allow_promotion_codes' => (bool) ($data['allow_promotion_codes'] ?? false),
+                'payment_method_collection' => $data['payment_method_collection'] ?? 'always',
+                'billing_address_collection' => $data['billing_address_collection'] ?? 'auto',
+                'subscription_data' => $subscriptionData ?: null,
+                'locale' => $data['locale'] ?? null,
+                'metadata' => Metadata::normalize($data['metadata'] ?? null) ?: null,
+                'expires_at' => $expiresAt,
+            ]);
+
+            foreach ($items as $item) {
+                CheckoutSessionItem::create([
+                    'checkout_session_id' => $session->id,
+                    'price_id' => $item['price']->id,
+                    'description' => $item['price']->product->name,
+                    'quantity' => $item['quantity'],
+                    'adjustable_quantity' => $item['adjustable'],
+                    'unit_amount' => $item['price']->unit_amount,
+                    'amount_subtotal' => $item['amount'],
+                    'amount_total' => $item['amount'],
+                    'currency' => $currency,
+                    'recurring' => $item['price']->isRecurring(),
+                ]);
+            }
+
+            return $session->load('items');
+        });
+    }
+
+    public function refresh(CheckoutSession $session): CheckoutSession
+    {
+        return $session->hasLapsed() ? $this->expire($session, lapsedOnly: true) : $session;
+    }
+
+    public function expire(CheckoutSession $session, bool $lapsedOnly = false): CheckoutSession
+    {
+        return DB::transaction(function () use ($session, $lapsedOnly): CheckoutSession {
+            $session = CheckoutSession::query()->lockForUpdate()->findOrFail($session->id);
+
+            if ($lapsedOnly && (! $session->isOpen() || ! $session->hasLapsed())) {
+                return $session;
+            }
+
+            if (! $session->isOpen()) {
+                throw new BillingException('Only open Checkout Sessions can be expired.', errorCode: 'checkout_session_not_open');
+            }
+
+            $session->update(['status' => 'expired']);
+            $this->events->record('checkout.session.expired', $session);
+
+            return $session;
+        });
+    }
+
+    /** Sweep: run inside a billing context. */
+    public function expireDue(): int
+    {
+        $due = CheckoutSession::query()->where('status', 'open')->where('expires_at', '<=', now())->pluck('id');
+
+        foreach ($due as $id) {
+            try {
+                $this->expire(CheckoutSession::query()->findOrFail($id), lapsedOnly: true);
+            } catch (Throwable $e) {
+                report($e);
+            }
+        }
+
+        return $due->count();
+    }
+
+    /** Sweeps every account and mode; used by the scheduled command. */
+    public function expireDueEverywhere(): int
+    {
+        $total = 0;
+
+        Account::query()->each(function (Account $account) use (&$total): void {
+            foreach ([false, true] as $livemode) {
+                try {
+                    $total += $this->context->runAs($account, $livemode, fn () => $this->expireDue());
+                } catch (Throwable $e) {
+                    report($e);
+                }
+            }
+        });
+
+        return $total;
+    }
+
+    /**
+     * Customer submitted the hosted page: creates the customer and subscription and marks the session complete.
+     * Starting the payment is a separate step (startPayment) because it must run outside this transaction.
+     *
+     * @param  array<string, mixed>  $input  email, name, address[], promotion_code, quantities[<item id>]
+     */
+    public function complete(CheckoutSession $session, array $input = []): CheckoutSession
+    {
+        $session = $this->refresh($session);
+
+        if (! $session->isOpen()) {
+            throw new BillingException($session->status === 'expired' ? 'This checkout session has expired.' : 'This checkout session is no longer open.', status: 410, errorCode: 'checkout_session_closed');
+        }
+
+        return DB::transaction(function () use ($session, $input): CheckoutSession {
+            $session = CheckoutSession::query()->lockForUpdate()->findOrFail($session->id);
+
+            if (! $session->isOpen()) {
+                throw BillingException::state('This checkout session is no longer open.');
+            }
+
+            $session->load('items');
+            $customer = $this->resolveCustomer($session, $input);
+            [$items, $addInvoiceItems] = $this->subscriptionLines($session, (array) ($input['quantities'] ?? []));
+            $options = $this->subscriptionOptions($session, $input, $customer, $addInvoiceItems);
+
+            $subscription = $this->subscriptions->create($customer, $items, $options);
+            $invoice = $subscription->latest_invoice_id ? Invoice::query()->find($subscription->latest_invoice_id) : null;
+            $settled = ! $invoice || $invoice->status === InvoiceStatus::Paid || $invoice->amount_due <= 0;
+
+            $session->update([
+                'status' => 'complete',
+                'payment_status' => match (true) {
+                    ! $settled => 'unpaid',
+                    $subscription->status === SubscriptionStatus::Trialing || $session->payment_method_collection === 'always' => 'paid',
+                    default => 'no_payment_required',
+                },
+                'customer_id' => $customer->id,
+                'customer_details' => [
+                    'email' => $customer->email,
+                    'name' => $customer->name,
+                    'address' => $customer->address,
+                    'tax_exempt' => 'none',
+                    'tax_ids' => [],
+                ],
+                'subscription_id' => $subscription->id,
+                'invoice_id' => $invoice?->id,
+                'amount_subtotal' => $invoice?->subtotal ?? $session->amount_subtotal,
+                'amount_total' => $invoice?->total ?? 0,
+                'amount_discount' => $invoice?->total_discount_amount ?? 0,
+                'amount_tax' => $invoice?->tax ?? 0,
+                'completed_at' => now(),
+            ]);
+
+            $this->events->record('checkout.session.completed', $session);
+
+            return $session;
+        });
+    }
+
+    /** Starts the provider payment for the session's first invoice; null when there is nothing to pay online. */
+    public function startPayment(CheckoutSession $session): ?Payment
+    {
+        if ($session->payment_status !== 'unpaid' || ! $session->invoice_id || ! $this->providerConfigured()) {
+            return null;
+        }
+
+        $invoice = Invoice::query()->find($session->invoice_id);
+
+        if (! $invoice?->isOpen() || $invoice->amount_remaining <= 0) {
+            return null;
+        }
+
+        return $this->payments->start($invoice, null, ['return_url' => url('/c/pay/'.$session->secret)]);
+    }
+
+    public function providerConfigured(): bool
+    {
+        $default = config('billing.payments.default');
+
+        return match ($default) {
+            'fake' => ! app()->isProduction(),
+            default => filled(config("billing.payments.providers.{$default}.endpoint")),
+        };
+    }
+
+    /** Invoice observer: the first invoice of a completed session was paid or voided later. */
+    public function invoiceUpdated(Invoice $invoice): void
+    {
+        if (! $invoice->wasChanged('status') || ! in_array($invoice->status, [InvoiceStatus::Paid, InvoiceStatus::Void], true)) {
+            return;
+        }
+
+        $session = CheckoutSession::query()->where('invoice_id', $invoice->id)->where('payment_status', 'unpaid')->first();
+
+        if (! $session) {
+            return;
+        }
+
+        if ($invoice->status === InvoiceStatus::Paid) {
+            $session->update(['payment_status' => 'paid']);
+            $this->events->record('checkout.session.async_payment_succeeded', $session);
+        } else {
+            $this->events->record('checkout.session.async_payment_failed', $session);
+        }
+    }
+
+    private function findCustomer(?string $id): ?Customer
+    {
+        return $id === null ? null : (Customer::query()->find($id) ?? throw BillingException::missing("No such customer: '{$id}'", 'customer'));
+    }
+
+    /**
+     * @param  array<string, mixed>  $data
+     * @return array<string, mixed>
+     */
+    private function subscriptionData(array $data): array
+    {
+        if (isset($data['trial_period_days'], $data['trial_end'])) {
+            throw BillingException::invalid('Specify either trial_period_days or trial_end, not both.', 'subscription_data[trial_end]');
+        }
+
+        if (isset($data['trial_end']) && $data['trial_end'] < now()->addHours(48)->getTimestamp()) {
+            throw BillingException::invalid('trial_end must be at least 48 hours in the future.', 'subscription_data[trial_end]');
+        }
+
+        if (isset($data['billing_cycle_anchor']) && $data['billing_cycle_anchor'] <= now()->getTimestamp()) {
+            throw BillingException::invalid('billing_cycle_anchor must be in the future.', 'subscription_data[billing_cycle_anchor]');
+        }
+
+        return array_filter($data, fn ($v) => $v !== null && $v !== []);
+    }
+
+    /**
+     * @param  array<string, mixed>  $data
+     * @return list<array{coupon?: string, promotion_code?: string}>
+     */
+    private function validatedDiscounts(array $data): array
+    {
+        $entries = array_values(array_map(fn (array $e) => array_filter($e, fn ($v) => $v !== null && $v !== ''), $data['discounts'] ?? []));
+
+        if ($entries !== [] && ($data['allow_promotion_codes'] ?? false)) {
+            throw BillingException::invalid('allow_promotion_codes cannot be combined with discounts.', 'allow_promotion_codes');
+        }
+
+        foreach ($entries as $entry) {
+            $source = $this->discounts->resolve($entry['coupon'] ?? null, $entry['promotion_code'] ?? null);
+            $valid = $source instanceof PromotionCode ? $source->isActive() : $source->isRedeemable();
+
+            if (! $valid) {
+                throw new BillingException('This discount can no longer be redeemed.', param: 'discounts', errorCode: $source instanceof PromotionCode ? 'promotion_code_invalid' : 'coupon_expired');
+            }
+        }
+
+        return $entries;
+    }
+
+    /**
+     * @param  list<array<string, mixed>>  $lineItems
+     * @return list<array{price: Price, quantity: ?int, adjustable: ?array<string, mixed>, amount: int}>
+     */
+    private function resolveItems(array $lineItems): array
+    {
+        $items = [];
+        $recurring = [];
+
+        foreach ($lineItems as $line) {
+            $price = Price::query()->with('product')->find($line['price']) ?? throw BillingException::missing("No such price: '{$line['price']}'", 'line_items');
+            $price->assertUsable();
+
+            if ($price->isMetered() && isset($line['quantity'])) {
+                throw BillingException::invalid('quantity cannot be set on metered prices.', 'line_items');
+            }
+
+            $quantity = $price->isMetered() ? null : (int) ($line['quantity'] ?? 1);
+            $adjustable = $line['adjustable_quantity'] ?? null;
+
+            if ($adjustable && ($adjustable['enabled'] ?? false)) {
+                $adjustable = ['enabled' => true, 'minimum' => (int) ($adjustable['minimum'] ?? 0), 'maximum' => (int) ($adjustable['maximum'] ?? 99)];
+
+                if ($adjustable['minimum'] > $adjustable['maximum'] || $quantity > $adjustable['maximum'] || $quantity < $adjustable['minimum']) {
+                    throw BillingException::invalid('quantity must lie within adjustable_quantity minimum and maximum.', 'line_items');
+                }
+            } else {
+                $adjustable = null;
+            }
+
+            $items[] = ['price' => $price, 'quantity' => $quantity, 'adjustable' => $adjustable, 'amount' => $quantity === null ? 0 : $price->amountForQuantity($quantity)];
+
+            if ($price->isRecurring()) {
+                $recurring[] = $price;
+            }
+        }
+
+        if (collect($items)->contains(fn ($i) => $i['price']->currency !== $items[0]['price']->currency)) {
+            throw BillingException::invalid('All line items must share one currency.', 'line_items');
+        }
+
+        if ($recurring === []) {
+            throw BillingException::invalid('At least one recurring price is required in subscription mode.', 'line_items');
+        }
+
+        if (count($recurring) > self::MAX_ITEMS_PER_KIND || count($items) - count($recurring) > self::MAX_ITEMS_PER_KIND) {
+            throw BillingException::invalid('A session may have at most 20 recurring and 20 one-time line items.', 'line_items');
+        }
+
+        if (count(array_unique(array_map(fn (Price $p) => $p->id, $recurring))) !== count($recurring)) {
+            throw BillingException::invalid('A price may appear only once.', 'line_items');
+        }
+
+        foreach ($recurring as $price) {
+            if (! $price->sameIntervalAs($recurring[0])) {
+                throw new BillingException('All recurring prices must share one billing interval.', param: 'line_items', errorCode: 'price_interval_mismatch');
+            }
+        }
+
+        // Recurring items first: the subscription's currency and interval come from the first one.
+        usort($items, fn ($a, $b) => $b['price']->isRecurring() <=> $a['price']->isRecurring());
+
+        return $items;
+    }
+
+    /**
+     * @param  list<array{price: Price, amount: int}>  $items
+     * @param  list<array<string, string>>  $entries
+     */
+    private function estimateDiscount(array $items, array $entries): int
+    {
+        if ($entries === []) {
+            return 0;
+        }
+
+        $source = $this->discounts->resolve($entries[0]['coupon'] ?? null, $entries[0]['promotion_code'] ?? null);
+        $coupon = $source instanceof PromotionCode ? $source->coupon : $source;
+        $eligible = collect($items)->filter(fn ($i) => $coupon->appliesToProduct($i['price']->product_id))->sum('amount');
+
+        return $coupon->discountFor((int) $eligible, $items[0]['price']->currency);
+    }
+
+    private function expiry(?int $requested): CarbonImmutable
+    {
+        if ($requested === null) {
+            return CarbonImmutable::now()->addHours(self::MAX_TTL_HOURS);
+        }
+
+        $at = CarbonImmutable::createFromTimestampUTC($requested);
+
+        if ($at->lt(now()->addMinutes(self::MIN_TTL_MINUTES)->subMinute()) || $at->gt(now()->addHours(self::MAX_TTL_HOURS)->addMinute())) {
+            throw BillingException::invalid('expires_at must be between 30 minutes and 24 hours from now.', 'expires_at');
+        }
+
+        return $at;
+    }
+
+    /** @param  array<string, mixed>  $input */
+    private function resolveCustomer(CheckoutSession $session, array $input): Customer
+    {
+        $address = $session->billing_address_collection === 'required' ? $this->address((array) ($input['address'] ?? [])) : null;
+
+        if ($session->customer_id) {
+            $customer = Customer::query()->find($session->customer_id) ?? throw BillingException::missing('The customer of this session no longer exists.', 'customer');
+
+            return $address ? $this->customers->update($customer, ['address' => $address]) : $customer;
+        }
+
+        $data = Validator::make($input, [
+            'email' => [$session->customer_email ? 'nullable' : 'required', 'email', 'max:800'],
+            'name' => ['nullable', 'string', 'max:255'],
+        ])->validate();
+
+        return $this->customers->create(array_filter([
+            'email' => $session->customer_email ?? $data['email'],
+            'name' => $data['name'] ?? null,
+            'address' => $address,
+        ]));
+    }
+
+    /**
+     * @param  array<string, mixed>  $address
+     * @return array<string, string>
+     */
+    private function address(array $address): array
+    {
+        return Validator::make($address, [
+            'line1' => ['required', 'string', 'max:200'],
+            'line2' => ['nullable', 'string', 'max:200'],
+            'city' => ['required', 'string', 'max:100'],
+            'state' => ['nullable', 'string', 'max:100'],
+            'postal_code' => ['nullable', 'string', 'max:20'],
+            'country' => ['required', 'string', 'size:2'],
+        ])->validate();
+    }
+
+    /**
+     * @param  array<string, mixed>  $quantities  checkout_session_items id => quantity chosen on the page
+     * @return array{0: list<array{price: string, quantity: ?int}>, 1: list<array{price: string, quantity: int}>}
+     */
+    private function subscriptionLines(CheckoutSession $session, array $quantities): array
+    {
+        $recurring = [];
+        $oneTime = [];
+
+        foreach ($session->items as $item) {
+            $quantity = $item->quantity;
+
+            if ($item->adjustable_quantity && isset($quantities[$item->id])) {
+                $quantity = (int) $quantities[$item->id];
+
+                if ($quantity < $item->adjustable_quantity['minimum'] || $quantity > $item->adjustable_quantity['maximum']) {
+                    throw BillingException::invalid('The chosen quantity is outside the allowed range.', 'quantity');
+                }
+            }
+
+            if ($quantity === 0) {
+                continue;
+            }
+
+            if ($item->recurring) {
+                $recurring[] = ['price' => $item->price_id, 'quantity' => $quantity];
+            } else {
+                $oneTime[] = ['price' => $item->price_id, 'quantity' => $quantity];
+            }
+        }
+
+        if ($recurring === []) {
+            throw BillingException::invalid('Choose at least one item.', 'quantity');
+        }
+
+        return [$recurring, $oneTime];
+    }
+
+    /**
+     * @param  array<string, mixed>  $input
+     * @param  list<array{price: string, quantity: int}>  $addInvoiceItems
+     * @return array<string, mixed>
+     */
+    private function subscriptionOptions(CheckoutSession $session, array $input, Customer $customer, array $addInvoiceItems): array
+    {
+        $data = $session->subscription_data ?? [];
+        $discounts = $session->discounts ?? [];
+        $code = trim((string) ($input['promotion_code'] ?? ''));
+
+        if ($code !== '' && $session->allow_promotion_codes) {
+            $promotion = PromotionCode::query()->active()
+                ->where('code_normalized', strtolower($code))
+                ->where(fn ($q) => $q->whereNull('customer_id')->orWhere('customer_id', $customer->id))
+                ->first() ?? throw BillingException::invalid('This promotion code is invalid or has expired.', 'promotion_code');
+
+            $discounts = [['promotion_code' => $promotion->id]];
+        }
+
+        return array_filter([
+            'collection_method' => 'charge_automatically',
+            'payment_behavior' => 'default_incomplete',
+            'metadata' => $data['metadata'] ?? null,
+            'description' => $data['description'] ?? null,
+            'trial_period_days' => $data['trial_period_days'] ?? null,
+            'trial_end' => $data['trial_end'] ?? null,
+            'trial_settings' => $data['trial_settings'] ?? null,
+            'billing_cycle_anchor' => $data['billing_cycle_anchor'] ?? null,
+            'proration_behavior' => $data['proration_behavior'] ?? null,
+            'discounts' => $discounts ?: null,
+            'add_invoice_items' => $addInvoiceItems ?: null,
+        ], fn ($v) => $v !== null);
+    }
+
+    /**
+     * @param  array<string, mixed>  $input
+     * @return array<string, mixed>
+     */
+    private function booleans(array $input): array
+    {
+        foreach ($input as $key => $value) {
+            if ($key === 'metadata') {
+                continue;
+            }
+
+            if (is_array($value)) {
+                $input[$key] = $this->booleans($value);
+            } elseif (in_array($key, ['allow_promotion_codes', 'enabled'], true) && in_array($value, ['true', 'false'], true)) {
+                $input[$key] = $value === 'true';
+            }
+        }
+
+        return $input;
+    }
+}

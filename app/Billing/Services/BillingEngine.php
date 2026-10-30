@@ -7,6 +7,7 @@ use App\Billing\Enums\InvoiceStatus;
 use App\Billing\Enums\SubscriptionStatus;
 use App\Billing\Payments\PaymentManager;
 use App\Billing\Support\BillingContext;
+use App\Billing\Support\Clock;
 use App\Billing\Support\Period;
 use App\Models\Account;
 use App\Models\Invoice;
@@ -34,6 +35,7 @@ class BillingEngine
         private readonly SubscriptionLifecycle $lifecycle,
         private readonly EventRecorder $events,
         private readonly BillingContext $context,
+        private readonly Clock $clock,
     ) {}
 
     public function run(): void
@@ -41,7 +43,7 @@ class BillingEngine
         Account::query()->each(function (Account $account): void {
             foreach ([false, true] as $livemode) {
                 try {
-                    $this->context->runAs($account, $livemode, fn () => $this->runForContext());
+                    $this->context->runAs($account, $livemode, fn () => $this->clock->engineScoped(null, fn () => $this->runForContext()));
                 } catch (Throwable $e) {
                     // One broken account must not stop billing for every other account.
                     report($e);
@@ -50,11 +52,18 @@ class BillingEngine
         });
     }
 
+    /** Processes only the customers of one test clock; the caller pins the clock's time (Clock::at). */
+    public function runClock(string $clockId): void
+    {
+        $this->clock->engineScoped($clockId, fn () => $this->runForContext());
+    }
+
     private function runForContext(): void
     {
         $this->dunning->expireIncompleteSubscriptions();
         $this->resumePausedCollections();
         $this->notifyTrialsEnding();
+        $this->guarded(fn () => app(ScheduleRunner::class)->advance());
 
         Subscription::query()
             ->whereIn('status', SubscriptionStatus::billable())

@@ -1,0 +1,109 @@
+<?php
+
+namespace App\Http\Controllers;
+
+use App\Billing\Exceptions\BillingException;
+use App\Billing\Services\CheckoutService;
+use App\Billing\Support\BillingContext;
+use App\Models\Account;
+use App\Models\CheckoutSession;
+use Illuminate\Http\RedirectResponse;
+use Illuminate\Http\Request;
+use Illuminate\Http\Response;
+use Illuminate\Support\Facades\View;
+
+/**
+ * Hosted checkout page. The unguessable token in the URL is the only credential: the tenant context is taken from
+ * the session it points to, never from the request.
+ */
+class HostedCheckoutController extends Controller
+{
+    public function __construct(private readonly BillingContext $context, private readonly CheckoutService $checkout) {}
+
+    public function show(string $token): RedirectResponse|Response
+    {
+        return $this->withSession($token, function (CheckoutSession $session, Account $account) use ($token) {
+            if ($session->status === 'expired') {
+                return $this->gone($account, 'This checkout session has expired.');
+            }
+
+            if ($session->status === 'complete' && $session->payment_status !== 'unpaid') {
+                return redirect()->away($session->successRedirect());
+            }
+
+            $session->load('items.price');
+
+            if ($session->status === 'complete') {
+                return $this->secure(response(View::make('checkout.waiting', [
+                    'session' => $session,
+                    'account' => $account,
+                    'payUrl' => url("/c/pay/{$token}"),
+                    'canPay' => $this->checkout->providerConfigured(),
+                ])));
+            }
+
+            return $this->secure(response(View::make('checkout.page', [
+                'session' => $session,
+                'account' => $account,
+                'customer' => $session->customer,
+                'action' => url("/c/pay/{$token}"),
+            ])));
+        });
+    }
+
+    public function submit(Request $request, string $token): RedirectResponse|Response
+    {
+        return $this->withSession($token, function (CheckoutSession $session, Account $account) use ($request, $token) {
+            $back = redirect("/c/pay/{$token}");
+
+            if ($session->status === 'expired') {
+                return $this->gone($account, 'This checkout session has expired.');
+            }
+
+            try {
+                if ($session->isOpen()) {
+                    $session = $this->checkout->complete($session, $request->only(['email', 'name', 'address', 'promotion_code', 'quantities']));
+                }
+
+                if ($session->payment_status === 'unpaid') {
+                    $target = $this->checkout->startPayment($session)?->redirect_url;
+
+                    return $target && preg_match('#^https?://#i', $target) ? redirect()->away($target) : $back;
+                }
+            } catch (BillingException $e) {
+                return $e->status === 410 ? $this->gone($account, $e->getMessage()) : $back->withInput($request->except('_token'))->with('error', $e->getMessage());
+            }
+
+            return redirect()->away($session->successRedirect());
+        });
+    }
+
+    /** @param  callable(CheckoutSession, Account): mixed  $callback */
+    private function withSession(string $token, callable $callback): mixed
+    {
+        $found = strlen($token) >= 32 ? CheckoutSession::withoutGlobalScopes()->where('secret_hash', hash('sha256', $token))->first() : null;
+        $account = $found ? Account::query()->find($found->account_id) : null;
+
+        abort_unless($found && $account, 404);
+
+        return $this->context->runAs($account, (bool) $found->livemode, function () use ($found, $account, $callback) {
+            $session = $this->checkout->refresh(CheckoutSession::query()->findOrFail($found->id));
+
+            return $callback($session, $account);
+        });
+    }
+
+    private function gone(Account $account, string $message): Response
+    {
+        return $this->secure(response(View::make('checkout.gone', ['account' => $account, 'message' => $message]), 410));
+    }
+
+    private function secure(mixed $response): mixed
+    {
+        $response->headers->set('X-Robots-Tag', 'noindex, nofollow');
+        $response->headers->set('Cache-Control', 'no-store, private');
+        $response->headers->set('Referrer-Policy', 'no-referrer');
+
+        return $response;
+    }
+}

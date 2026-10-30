@@ -2,6 +2,7 @@
 
 namespace App\Http\Resources;
 
+use App\Billing\Support\Expand;
 use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\JsonResource;
 
@@ -31,6 +32,7 @@ class CustomerResource extends JsonResource
             'invoice_prefix' => $this->invoice_prefix,
             'next_invoice_sequence' => $this->next_invoice_sequence,
             'invoice_settings' => $this->invoiceSettings(),
+            'test_clock' => Expand::value($request, 'test_clock', $this->test_clock_id, $this->testClock, TestClockResource::class),
             'metadata' => (object) ($this->metadata ?? []),
             'created' => $this->created_at?->getTimestamp(),
         ];

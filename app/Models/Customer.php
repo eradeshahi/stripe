@@ -6,6 +6,7 @@ use App\Billing\Support\BelongsToAccount;
 use App\Billing\Support\HasPrefixedId;
 use Illuminate\Database\Eloquent\Attributes\Unguarded;
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Database\Eloquent\SoftDeletes;
 use Illuminate\Support\Str;
@@ -43,6 +44,11 @@ class Customer extends Model
             'invoice_settings' => 'array',
             'metadata' => 'array',
         ];
+    }
+
+    public function testClock(): BelongsTo
+    {
+        return $this->belongsTo(TestClock::class);
     }
 
     public function subscriptions(): HasMany

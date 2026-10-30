@@ -29,6 +29,9 @@ final class EventCatalog
         'test_helpers.test_clock.created', 'test_helpers.test_clock.advancing', 'test_helpers.test_clock.ready',
         'test_helpers.test_clock.advanced', 'test_helpers.test_clock.deleted',
         'webhook_endpoint.disabled',
+        'checkout.session.completed', 'checkout.session.expired', 'checkout.session.async_payment_succeeded',
+        'checkout.session.async_payment_failed',
+        'billing_portal.configuration.created', 'billing_portal.configuration.updated', 'billing_portal.session.created',
     ];
 
     /** Sent only to the endpoint it was requested for, regardless of enabled_events. */

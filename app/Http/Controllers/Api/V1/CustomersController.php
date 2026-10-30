@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Api\V1;
 
 use App\Billing\Exceptions\BillingException;
 use App\Billing\Services\CustomerService;
+use App\Billing\Services\TestClockService;
 use App\Billing\Support\CustomerSearch;
 use App\Billing\Support\Expand;
 use App\Billing\Support\Page;
@@ -27,13 +28,14 @@ class CustomersController extends Controller
 
     private const IGNORED = ['payment_method', 'source', 'marketing_attributions', 'tax'];
 
-    public function __construct(private readonly CustomerService $customers) {}
+    public function __construct(private readonly CustomerService $customers, private readonly TestClockService $clocks) {}
 
     public function index(Request $request): JsonResponse
     {
-        Expand::parse($request, [], list: true);
+        Expand::parse($request, ['test_clock'], list: true);
 
         $query = Customer::query()
+            ->when($request->query('test_clock'), fn ($q, $id) => $q->where('test_clock_id', $id), fn ($q) => $q->whereNull('test_clock_id'))
             ->when($request->query('email'), fn ($q, $email) => $q->whereRaw('lower(email) = ?', [mb_strtolower((string) $email)]))
             ->when($request->query('external_id'), fn ($q, $id) => $q->where('external_id', $id));
 
@@ -68,19 +70,30 @@ class CustomersController extends Controller
 
     public function store(Request $request): JsonResponse
     {
-        $this->rejectUnknown($request, [...self::FIELDS, 'currency', 'balance'], self::IGNORED);
+        $this->rejectUnknown($request, [...self::FIELDS, 'currency', 'balance', 'test_clock'], self::IGNORED);
 
         $data = $request->validate($this->rules() + [
             'currency' => ['nullable', 'string', 'alpha', 'size:3'],
             'balance' => ['nullable', 'integer', 'between:-999999999999,999999999999'],
+            'test_clock' => ['nullable', 'string', 'max:64'],
         ]);
+
+        if (isset($data['test_clock'])) {
+            $data['test_clock_id'] = $this->clocks->forAttachment($data['test_clock'])->id;
+        }
+
+        unset($data['test_clock']);
 
         return $this->respond($this->customers->create($data));
     }
 
     public function show(Request $request, Customer $customer): JsonResponse
     {
-        Expand::parse($request, []);
+        Expand::parse($request, ['test_clock']);
+
+        if ($customer->trashed() && $customer->test_clock_id) {
+            throw BillingException::missing("No such customer: '{$customer->id}'", 'customer');
+        }
 
         return $customer->trashed() ? $this->deleted($customer) : $this->respond($customer);
     }

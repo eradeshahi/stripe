@@ -23,6 +23,7 @@ return Application::configure(basePath: dirname(__DIR__))
         apiPrefix: 'v1',
         then: function (): void {
             Route::middleware('api')->prefix('webhooks')->group(base_path('routes/webhooks.php'));
+            Route::middleware('web')->group(base_path('routes/hosted.php'));
         },
     )
     ->withMiddleware(function (Middleware $middleware): void {

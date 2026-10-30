@@ -3,6 +3,7 @@
 namespace App\Billing\Services;
 
 use App\Billing\Jobs\DeliverWebhook;
+use App\Billing\Support\Clock;
 use App\Billing\Support\EventCatalog;
 use App\Models\Event;
 use App\Models\WebhookDelivery;
@@ -83,6 +84,10 @@ class EventRecorder
 
     public function schedule(Event $event, WebhookEndpoint $endpoint, string $trigger): WebhookDelivery
     {
+        // Delivery runs on real time even while a test clock pins now().
+        $clock = app(Clock::class);
+        $wall = $clock->wall();
+
         $delivery = WebhookDelivery::create([
             'webhook_endpoint_id' => $endpoint->id,
             'event_id' => $event->id,
@@ -90,10 +95,12 @@ class EventRecorder
             'livemode' => $event->livemode,
             'trigger' => $trigger,
             'dedupe_key' => $trigger === 'auto' ? "{$event->id}.{$endpoint->id}" : null,
-            'next_attempt_at' => now(),
+            'next_attempt_at' => $wall,
+            'created_at' => $wall,
         ]);
 
-        DeliverWebhook::dispatch($delivery->id)->afterCommit();
+        $job = DeliverWebhook::dispatch($delivery->id)->afterCommit();
+        $clock->pinned() && $job->delay($wall);
 
         return $delivery;
     }

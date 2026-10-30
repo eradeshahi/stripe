@@ -107,6 +107,10 @@ class SubscriptionsController extends Controller
 
         $data = validator($this->input($request), $this->updateRules())->validate();
 
+        if ($subscription->schedule_id && array_diff(array_keys($data), ['metadata', 'description', 'expand'])) {
+            throw new BillingException("The subscription is managed by the subscription schedule {$subscription->schedule_id}; update the schedule instead.", errorCode: 'subscription_managed_by_schedule');
+        }
+
         return $this->respond($request, fn () => $this->subscriptions->update($subscription, $data));
     }
 

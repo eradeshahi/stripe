@@ -55,8 +55,8 @@ class SubscriptionResource extends JsonResource
                 ? DiscountResource::collection($discounts)->resolve($request)
                 : $discounts->pluck('id')->all(),
             'latest_invoice' => Expand::value($request, 'latest_invoice', $this->latest_invoice_id, Expand::has($request, 'latest_invoice') ? $this->latestInvoice : null, InvoiceResource::class),
-            'schedule' => null,
-            'test_clock' => null,
+            'schedule' => $this->schedule_id,
+            'test_clock' => $this->customer?->test_clock_id,
             'billing_mode' => ['type' => 'classic'],
             'automatic_tax' => ['enabled' => false],
             'metadata' => (object) ($this->metadata ?? []),

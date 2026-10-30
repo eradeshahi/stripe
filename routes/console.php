@@ -13,3 +13,4 @@ Schedule::command('billing:advance')->everyMinute()->withoutOverlapping();
 Schedule::command('billing:prune')->hourly();
 Schedule::command('billing:webhooks:dispatch-due')->everyMinute()->withoutOverlapping();
 Schedule::command('billing:webhooks:prune')->daily();
+Schedule::command('billing:checkout:expire')->everyMinute()->withoutOverlapping();
