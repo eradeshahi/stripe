@@ -13,6 +13,7 @@ class CustomerResource extends JsonResource
         return [
             'id' => $this->id,
             'object' => 'customer',
+            'livemode' => $this->livemode,
             'external_id' => $this->external_id,
             'email' => $this->email,
             'name' => $this->name,

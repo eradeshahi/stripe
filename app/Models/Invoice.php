@@ -5,6 +5,7 @@ namespace App\Models;
 use App\Billing\Enums\BillingReason;
 use App\Billing\Enums\CollectionMethod;
 use App\Billing\Enums\InvoiceStatus;
+use App\Billing\Support\BelongsToAccount;
 use App\Billing\Support\HasPrefixedId;
 use Illuminate\Database\Eloquent\Attributes\Unguarded;
 use Illuminate\Database\Eloquent\Model;
@@ -14,7 +15,7 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
 #[Unguarded]
 class Invoice extends Model
 {
-    use HasPrefixedId;
+    use BelongsToAccount, HasPrefixedId;
 
     public const ID_PREFIX = 'in';
 

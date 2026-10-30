@@ -2,6 +2,8 @@
 
 namespace App\Billing\Jobs;
 
+use App\Billing\Support\BillingContext;
+use App\Models\Account;
 use App\Models\WebhookDelivery;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Queue\Queueable;
@@ -34,7 +36,14 @@ class DeliverWebhook implements ShouldQueue
 
     public function handle(): void
     {
-        $delivery = WebhookDelivery::query()->with(['endpoint', 'event'])->findOrFail($this->deliveryId);
+        $delivery = WebhookDelivery::withoutGlobalScopes()->findOrFail($this->deliveryId);
+        $account = Account::findOrFail($delivery->account_id);
+
+        app(BillingContext::class)->runAs($account, (bool) $delivery->livemode, fn () => $this->send($delivery->load(['endpoint', 'event'])));
+    }
+
+    private function send(WebhookDelivery $delivery): void
+    {
         $event = $delivery->event;
 
         $body = json_encode([
@@ -70,7 +79,7 @@ class DeliverWebhook implements ShouldQueue
 
     public function failed(Throwable $exception): void
     {
-        WebhookDelivery::query()->whereKey($this->deliveryId)->update([
+        WebhookDelivery::withoutGlobalScopes()->whereKey($this->deliveryId)->update([
             'status' => 'failed',
             'last_error' => mb_substr($exception->getMessage(), 0, 2000),
         ]);

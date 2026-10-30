@@ -10,7 +10,10 @@ return new class extends Migration
     {
         Schema::create('invoices', function (Blueprint $table) {
             $table->string('id', 40)->primary();
-            $table->string('number')->nullable()->unique(); // assigned on finalize
+            $table->string('account_id', 40);
+            $table->boolean('livemode')->default(false);
+            $table->index(['account_id', 'livemode']);
+            $table->string('number')->nullable(); // assigned on finalize
             $table->string('customer_id', 40);
             $table->string('subscription_id', 40)->nullable();
             $table->string('status'); // draft | open | paid | void | uncollectible
@@ -42,11 +45,15 @@ return new class extends Migration
             $table->foreign('customer_id')->references('id')->on('customers');
             $table->foreign('subscription_id')->references('id')->on('subscriptions');
             $table->index(['status', 'due_date']);
+            $table->unique(['account_id', 'livemode', 'number']);
             $table->index(['status', 'next_payment_attempt']);
         });
 
         Schema::create('invoice_line_items', function (Blueprint $table) {
             $table->string('id', 40)->primary();
+            $table->string('account_id', 40);
+            $table->boolean('livemode')->default(false);
+            $table->index(['account_id', 'livemode']);
             $table->string('invoice_id', 40);
             $table->string('subscription_item_id', 40)->nullable();
             $table->string('price_id', 40)->nullable();
@@ -66,6 +73,9 @@ return new class extends Migration
         // Pending charges/credits (e.g. prorations) that get swept into the customer's next invoice.
         Schema::create('invoice_items', function (Blueprint $table) {
             $table->string('id', 40)->primary();
+            $table->string('account_id', 40);
+            $table->boolean('livemode')->default(false);
+            $table->index(['account_id', 'livemode']);
             $table->string('customer_id', 40);
             $table->string('subscription_id', 40)->nullable();
             $table->string('invoice_id', 40)->nullable();
@@ -87,8 +97,12 @@ return new class extends Migration
         });
 
         Schema::create('sequences', function (Blueprint $table) {
-            $table->string('name')->primary();
+            $table->string('account_id', 40);
+            $table->boolean('livemode')->default(false);
+            $table->string('name');
             $table->unsignedBigInteger('value')->default(0);
+
+            $table->primary(['account_id', 'livemode', 'name']);
         });
     }
 

@@ -10,6 +10,9 @@ return new class extends Migration
     {
         Schema::create('subscriptions', function (Blueprint $table) {
             $table->string('id', 40)->primary();
+            $table->string('account_id', 40);
+            $table->boolean('livemode')->default(false);
+            $table->index(['account_id', 'livemode']);
             $table->string('customer_id', 40);
             $table->string('status');
             $table->string('collection_method'); // charge_automatically | send_invoice
@@ -33,6 +36,9 @@ return new class extends Migration
 
         Schema::create('subscription_items', function (Blueprint $table) {
             $table->string('id', 40)->primary();
+            $table->string('account_id', 40);
+            $table->boolean('livemode')->default(false);
+            $table->index(['account_id', 'livemode']);
             $table->string('subscription_id', 40);
             $table->string('price_id', 40);
             $table->unsignedInteger('quantity')->nullable(); // null for metered prices
@@ -45,19 +51,26 @@ return new class extends Migration
 
         Schema::create('usage_records', function (Blueprint $table) {
             $table->string('id', 40)->primary();
+            $table->string('account_id', 40);
+            $table->boolean('livemode')->default(false);
+            $table->index(['account_id', 'livemode']);
             $table->string('subscription_item_id', 40);
             $table->unsignedBigInteger('quantity');
             $table->string('action'); // increment | set
             $table->timestamp('timestamp');
-            $table->string('idempotency_key')->nullable()->unique();
+            $table->string('idempotency_key')->nullable();
             $table->timestamps();
 
             $table->foreign('subscription_item_id')->references('id')->on('subscription_items')->cascadeOnDelete();
             $table->index(['subscription_item_id', 'timestamp']);
+            $table->unique(['account_id', 'livemode', 'idempotency_key']);
         });
 
         Schema::create('discounts', function (Blueprint $table) {
             $table->string('id', 40)->primary();
+            $table->string('account_id', 40);
+            $table->boolean('livemode')->default(false);
+            $table->index(['account_id', 'livemode']);
             $table->string('coupon_id', 40);
             $table->string('customer_id', 40);
             $table->string('subscription_id', 40)->nullable();

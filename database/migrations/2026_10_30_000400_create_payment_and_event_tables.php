@@ -11,6 +11,9 @@ return new class extends Migration
         // One row per collection attempt against a payment provider (external gateway today, in-house later).
         Schema::create('payments', function (Blueprint $table) {
             $table->string('id', 40)->primary();
+            $table->string('account_id', 40);
+            $table->boolean('livemode')->default(false);
+            $table->index(['account_id', 'livemode']);
             $table->string('invoice_id', 40);
             $table->string('customer_id', 40);
             $table->string('provider');
@@ -31,6 +34,9 @@ return new class extends Migration
 
         Schema::create('events', function (Blueprint $table) {
             $table->string('id', 40)->primary();
+            $table->string('account_id', 40);
+            $table->boolean('livemode')->default(false);
+            $table->index(['account_id', 'livemode']);
             $table->string('type')->index();
             $table->string('object_id', 40)->index();
             $table->json('data');
@@ -40,6 +46,9 @@ return new class extends Migration
 
         Schema::create('webhook_endpoints', function (Blueprint $table) {
             $table->string('id', 40)->primary();
+            $table->string('account_id', 40);
+            $table->boolean('livemode')->default(false);
+            $table->index(['account_id', 'livemode']);
             $table->string('url');
             $table->string('secret');
             $table->json('enabled_events');
@@ -50,6 +59,9 @@ return new class extends Migration
 
         Schema::create('webhook_deliveries', function (Blueprint $table) {
             $table->string('id', 40)->primary();
+            $table->string('account_id', 40);
+            $table->boolean('livemode')->default(false);
+            $table->index(['account_id', 'livemode']);
             $table->string('webhook_endpoint_id', 40);
             $table->string('event_id', 40);
             $table->string('status')->default('pending'); // pending | succeeded | failed
@@ -65,14 +77,18 @@ return new class extends Migration
 
         Schema::create('idempotency_keys', function (Blueprint $table) {
             $table->id();
+            $table->string('account_id', 40);
+            $table->boolean('livemode')->default(false);
             $table->string('key');
-            $table->string('api_key_hash', 64);
             $table->string('request_hash', 64);
+            $table->string('method', 10);
+            $table->string('path');
             $table->unsignedSmallInteger('response_status')->nullable();
             $table->longText('response_body')->nullable();
             $table->timestamps();
 
-            $table->unique(['api_key_hash', 'key']);
+            $table->unique(['account_id', 'livemode', 'key']);
+            $table->index('created_at');
         });
     }
 

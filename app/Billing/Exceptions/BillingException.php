@@ -10,23 +10,53 @@ use RuntimeException;
  */
 class BillingException extends RuntimeException
 {
+    /**
+     * @param  array<string, string>  $headers
+     */
     public function __construct(
         string $message,
         public readonly string $type = 'invalid_request_error',
         public readonly ?string $param = null,
         public readonly int $status = 400,
+        public readonly ?string $errorCode = null,
+        public readonly array $headers = [],
     ) {
         parent::__construct($message);
     }
 
     public static function invalid(string $message, ?string $param = null): self
     {
-        return new self($message, param: $param);
+        return new self($message, param: $param, errorCode: 'parameter_invalid');
     }
 
     public static function state(string $message): self
     {
-        return new self($message, status: 409);
+        return new self($message, status: 409, errorCode: 'state_conflict');
+    }
+
+    public static function missing(string $message, ?string $param = null): self
+    {
+        return new self($message, param: $param, status: 404, errorCode: 'resource_missing');
+    }
+
+    public static function unauthenticated(string $message, string $code = 'api_key_invalid'): self
+    {
+        return new self($message, status: 401, errorCode: $code, headers: ['WWW-Authenticate' => 'Bearer']);
+    }
+
+    public static function forbidden(string $message): self
+    {
+        return new self($message, status: 403, errorCode: 'api_key_permission_denied');
+    }
+
+    public static function idempotency(string $message, int $status = 400, string $code = 'idempotency_key_mismatch'): self
+    {
+        return new self($message, 'idempotency_error', status: $status, errorCode: $code);
+    }
+
+    public static function rateLimited(int $retryAfter): self
+    {
+        return new self('Too many requests hit the API too quickly.', status: 429, errorCode: 'rate_limit', headers: ['Retry-After' => (string) $retryAfter]);
     }
 
     public function render(): JsonResponse
@@ -34,9 +64,10 @@ class BillingException extends RuntimeException
         return response()->json([
             'error' => array_filter([
                 'type' => $this->type,
+                'code' => $this->errorCode,
                 'message' => $this->getMessage(),
                 'param' => $this->param,
-            ]),
-        ], $this->status);
+            ], fn ($value) => $value !== null),
+        ], $this->status, $this->headers);
     }
 }

@@ -3,6 +3,7 @@
 namespace App\Models;
 
 use App\Billing\Enums\CouponDuration;
+use App\Billing\Support\BelongsToAccount;
 use App\Billing\Support\HasPrefixedId;
 use Illuminate\Database\Eloquent\Attributes\Unguarded;
 use Illuminate\Database\Eloquent\Model;
@@ -10,7 +11,7 @@ use Illuminate\Database\Eloquent\Model;
 #[Unguarded]
 class Coupon extends Model
 {
-    use HasPrefixedId;
+    use BelongsToAccount, HasPrefixedId;
 
     public const ID_PREFIX = 'coupon';
 

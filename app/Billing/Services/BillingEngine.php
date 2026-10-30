@@ -6,10 +6,13 @@ use App\Billing\Enums\BillingReason;
 use App\Billing\Enums\CollectionMethod;
 use App\Billing\Enums\InvoiceStatus;
 use App\Billing\Enums\SubscriptionStatus;
+use App\Billing\Support\BillingContext;
 use App\Billing\Support\Period;
+use App\Models\Account;
 use App\Models\Invoice;
 use App\Models\Subscription;
 use Illuminate\Support\Facades\DB;
+use Throwable;
 
 /**
  * The clock of the system. Run it often (billing:advance every minute); every step is idempotent,
@@ -23,9 +26,24 @@ class BillingEngine
         private readonly DunningService $dunning,
         private readonly SubscriptionLifecycle $lifecycle,
         private readonly EventRecorder $events,
+        private readonly BillingContext $context,
     ) {}
 
     public function run(): void
+    {
+        Account::query()->each(function (Account $account): void {
+            foreach ([false, true] as $livemode) {
+                try {
+                    $this->context->runAs($account, $livemode, fn () => $this->runForContext());
+                } catch (Throwable $e) {
+                    // One broken account must not stop billing for every other account.
+                    report($e);
+                }
+            }
+        });
+    }
+
+    private function runForContext(): void
     {
         Subscription::query()
             ->whereIn('status', SubscriptionStatus::billable())

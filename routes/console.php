@@ -10,3 +10,4 @@ Artisan::command('billing:advance', function (BillingEngine $engine) {
 })->purpose('Roll subscription periods, issue renewal invoices, retry payments and run dunning');
 
 Schedule::command('billing:advance')->everyMinute()->withoutOverlapping();
+Schedule::command('billing:prune')->hourly();

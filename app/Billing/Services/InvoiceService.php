@@ -8,6 +8,7 @@ use App\Billing\Enums\CouponDuration;
 use App\Billing\Enums\InvoiceStatus;
 use App\Billing\Exceptions\BillingException;
 use App\Billing\Support\Period;
+use App\Billing\Support\Sequences;
 use App\Models\Customer;
 use App\Models\Discount;
 use App\Models\Invoice;
@@ -287,11 +288,6 @@ class InvoiceService
 
     private function nextNumber(): string
     {
-        DB::table('sequences')->insertOrIgnore(['name' => 'invoice', 'value' => 0]);
-
-        $value = DB::table('sequences')->where('name', 'invoice')->lockForUpdate()->value('value') + 1;
-        DB::table('sequences')->where('name', 'invoice')->update(['value' => $value]);
-
-        return sprintf('%s-%06d', config('billing.invoice_number_prefix'), $value);
+        return sprintf('%s-%06d', config('billing.invoice_number_prefix'), Sequences::next('invoice'));
     }
 }

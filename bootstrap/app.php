@@ -1,21 +1,49 @@
 <?php
 
+use App\Billing\Exceptions\ApiExceptionRenderer;
+use App\Billing\Exceptions\BillingException;
+use App\Http\Middleware\AssignRequestId;
+use App\Http\Middleware\AuthenticateApiKey;
+use App\Http\Middleware\EnforceKeyScope;
+use App\Http\Middleware\Idempotency;
+use App\Http\Middleware\RateLimitApiKey;
 use Illuminate\Foundation\Application;
 use Illuminate\Foundation\Configuration\Exceptions;
 use Illuminate\Foundation\Configuration\Middleware;
 use Illuminate\Http\Request;
+use Illuminate\Routing\Middleware\SubstituteBindings;
+use Illuminate\Support\Facades\Route;
 
 return Application::configure(basePath: dirname(__DIR__))
     ->withRouting(
         web: __DIR__.'/../routes/web.php',
+        api: __DIR__.'/../routes/api.php',
         commands: __DIR__.'/../routes/console.php',
         health: '/up',
+        apiPrefix: 'v1',
+        then: function (): void {
+            Route::middleware('api')->prefix('webhooks')->group(base_path('routes/webhooks.php'));
+        },
     )
     ->withMiddleware(function (Middleware $middleware): void {
-        //
+        $middleware->api(prepend: [AssignRequestId::class]);
+
+        $middleware->alias([
+            'billing.auth' => AuthenticateApiKey::class,
+            'billing.ratelimit' => RateLimitApiKey::class,
+            'billing.idempotency' => Idempotency::class,
+            'billing.scope' => EnforceKeyScope::class,
+        ]);
+
+        // The tenant context must exist before route-model binding resolves any model.
+        foreach ([AuthenticateApiKey::class, RateLimitApiKey::class, EnforceKeyScope::class, Idempotency::class] as $class) {
+            $middleware->prependToPriorityList(before: SubstituteBindings::class, prepend: $class);
+        }
     })
     ->withExceptions(function (Exceptions $exceptions): void {
         $exceptions->shouldRenderJsonWhen(
-            fn (Request $request) => $request->is('api/*') || $request->expectsJson(),
+            fn (Request $request) => $request->is('v1/*', 'webhooks/*') || $request->expectsJson(),
         );
+        $exceptions->dontReport(BillingException::class);
+        $exceptions->render((new ApiExceptionRenderer)(...));
     })->create();

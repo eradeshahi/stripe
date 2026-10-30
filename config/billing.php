@@ -2,10 +2,12 @@
 
 return [
 
-    /*
-    | Secret keys accepted as "Authorization: Bearer <key>" on /api/v1. Comma separated.
-    */
-    'api_keys' => array_values(array_filter(explode(',', (string) env('BILLING_API_KEYS', '')))),
+    'rate_limit' => [
+        'test_per_second' => (int) env('BILLING_RATE_LIMIT_TEST', 100),
+        'live_per_second' => (int) env('BILLING_RATE_LIMIT_LIVE', 100),
+    ],
+
+    'request_log_retention_days' => 30,
 
     'invoice_number_prefix' => env('BILLING_INVOICE_PREFIX', 'INV'),
 

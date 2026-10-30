@@ -2,24 +2,41 @@
 
 namespace Database\Seeders;
 
+use App\Billing\Support\AccountProvisioner;
+use App\Billing\Support\BillingContext;
+use App\Models\Customer;
+use App\Models\Price;
+use App\Models\Product;
 use App\Models\User;
-use Illuminate\Database\Console\Seeds\WithoutModelEvents;
 use Illuminate\Database\Seeder;
 
 class DatabaseSeeder extends Seeder
 {
-    use WithoutModelEvents;
-
-    /**
-     * Seed the application's database.
-     */
-    public function run(): void
+    public function run(AccountProvisioner $provisioner, BillingContext $context): void
     {
-        // User::factory(10)->create();
+        if (User::query()->where('email', 'demo@example.com')->exists()) {
+            return;
+        }
 
-        User::factory()->create([
-            'name' => 'Test User',
-            'email' => 'test@example.com',
-        ]);
+        $demo = $provisioner->create('Demo Account', 'demo@example.com');
+
+        $context->runAs($demo['account'], false, function (): void {
+            $product = Product::create(['name' => 'Pro plan']);
+            Price::create([
+                'product_id' => $product->id,
+                'currency' => 'usd',
+                'unit_amount' => 2900,
+                'type' => 'recurring',
+                'recurring_interval' => 'month',
+                'recurring_interval_count' => 1,
+                'usage_type' => 'licensed',
+                'lookup_key' => 'pro_monthly',
+            ]);
+            Customer::create(['name' => 'Jenny Rosen', 'email' => 'jenny@example.com']);
+        });
+
+        $this->command?->info("Demo login: demo@example.com / {$demo['password']}");
+        $this->command?->info("Test key: {$demo['test_key']}");
+        $this->command?->info("Live key: {$demo['live_key']}");
     }
 }

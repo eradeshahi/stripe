@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use App\Billing\Support\BelongsToAccount;
 use App\Billing\Support\HasPrefixedId;
 use Carbon\CarbonInterface;
 use Illuminate\Database\Eloquent\Attributes\Unguarded;
@@ -12,7 +13,7 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
 #[Unguarded]
 class Discount extends Model
 {
-    use HasPrefixedId;
+    use BelongsToAccount, HasPrefixedId;
 
     public const ID_PREFIX = 'di';
 

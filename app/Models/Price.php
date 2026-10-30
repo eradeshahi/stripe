@@ -4,6 +4,7 @@ namespace App\Models;
 
 use App\Billing\Enums\RecurringInterval;
 use App\Billing\Enums\UsageType;
+use App\Billing\Support\BelongsToAccount;
 use App\Billing\Support\HasPrefixedId;
 use Illuminate\Database\Eloquent\Attributes\Unguarded;
 use Illuminate\Database\Eloquent\Model;
@@ -12,7 +13,7 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
 #[Unguarded]
 class Price extends Model
 {
-    use HasPrefixedId;
+    use BelongsToAccount, HasPrefixedId;
 
     public const ID_PREFIX = 'price';
 

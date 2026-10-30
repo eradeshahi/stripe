@@ -5,6 +5,7 @@ namespace App\Models;
 use App\Billing\Enums\CollectionMethod;
 use App\Billing\Enums\RecurringInterval;
 use App\Billing\Enums\SubscriptionStatus;
+use App\Billing\Support\BelongsToAccount;
 use App\Billing\Support\HasPrefixedId;
 use Carbon\CarbonImmutable;
 use Illuminate\Database\Eloquent\Attributes\Unguarded;
@@ -15,7 +16,7 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
 #[Unguarded]
 class Subscription extends Model
 {
-    use HasPrefixedId;
+    use BelongsToAccount, HasPrefixedId;
 
     public const ID_PREFIX = 'sub';
 

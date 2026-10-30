@@ -10,6 +10,9 @@ return new class extends Migration
     {
         Schema::create('customers', function (Blueprint $table) {
             $table->string('id', 40)->primary();
+            $table->string('account_id', 40);
+            $table->boolean('livemode')->default(false);
+            $table->index(['account_id', 'livemode']);
             $table->string('external_id')->nullable()->index();
             $table->string('email')->nullable()->index();
             $table->string('name')->nullable();
@@ -22,6 +25,9 @@ return new class extends Migration
 
         Schema::create('products', function (Blueprint $table) {
             $table->string('id', 40)->primary();
+            $table->string('account_id', 40);
+            $table->boolean('livemode')->default(false);
+            $table->index(['account_id', 'livemode']);
             $table->string('name');
             $table->text('description')->nullable();
             $table->boolean('active')->default(true);
@@ -32,8 +38,11 @@ return new class extends Migration
         // Prices are immutable once created: to change a price, create a new one and archive the old.
         Schema::create('prices', function (Blueprint $table) {
             $table->string('id', 40)->primary();
+            $table->string('account_id', 40);
+            $table->boolean('livemode')->default(false);
+            $table->index(['account_id', 'livemode']);
             $table->string('product_id', 40);
-            $table->string('lookup_key')->nullable()->unique();
+            $table->string('lookup_key')->nullable();
             $table->char('currency', 3);
             $table->unsignedBigInteger('unit_amount');
             $table->string('type'); // one_time | recurring
@@ -45,10 +54,14 @@ return new class extends Migration
             $table->timestamps();
 
             $table->foreign('product_id')->references('id')->on('products');
+            $table->unique(['account_id', 'livemode', 'lookup_key']);
         });
 
         Schema::create('coupons', function (Blueprint $table) {
             $table->string('id', 40)->primary();
+            $table->string('account_id', 40);
+            $table->boolean('livemode')->default(false);
+            $table->index(['account_id', 'livemode']);
             $table->string('name')->nullable();
             $table->decimal('percent_off', 5, 2)->nullable();
             $table->unsignedBigInteger('amount_off')->nullable();
