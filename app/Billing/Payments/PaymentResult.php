@@ -17,6 +17,11 @@ final readonly class PaymentResult
         public ?string $failureMessage = null,
         // Our own payment id, when the provider echoes it back (webhooks).
         public ?string $paymentId = null,
+        // The provider's unique id for the callback itself; the replay ledger key.
+        public ?string $callbackId = null,
+        // When the provider reports what it collected, a mismatch blocks marking the payment paid.
+        public ?int $amount = null,
+        public ?string $currency = null,
     ) {}
 
     public static function failed(string $code, string $message, ?string $reference = null): self

@@ -10,6 +10,9 @@ use Illuminate\Http\Request;
  * The only seam between billing and money movement. Billing never charges anyone itself:
  * it asks a provider, then reacts to the PaymentResult. Swap in an in-house driver later
  * by registering it in PaymentManager; nothing else changes.
+ *
+ * Drivers are account-agnostic: they never see or choose a tenant. The payment id they echo back
+ * is what ties a callback to an account.
  */
 interface PaymentProvider
 {
@@ -29,7 +32,21 @@ interface PaymentProvider
     public function chargeOffSession(Payment $payment, Invoice $invoice): PaymentResult;
 
     /**
-     * Verify and decode a provider callback. Must throw on an invalid signature.
+     * Shared secrets accepted for callback signatures (several while rotating). Empty = callbacks refused.
+     *
+     * @return list<string>
+     */
+    public function callbackSecrets(): array;
+
+    /**
+     * Source IPs/CIDRs allowed to call back. Empty = no IP restriction (the signature still applies).
+     *
+     * @return list<string>
+     */
+    public function allowedIps(): array;
+
+    /**
+     * Decode a callback body that CallbackGuard already authenticated.
      */
     public function parseWebhook(Request $request): PaymentResult;
 }

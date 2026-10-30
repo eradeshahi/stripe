@@ -6,6 +6,7 @@ use App\Billing\Support\BelongsToAccount;
 use App\Billing\Support\HasPrefixedId;
 use Illuminate\Database\Eloquent\Attributes\Unguarded;
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\Relations\HasMany;
 
 #[Unguarded]
 class Event extends Model
@@ -19,6 +20,30 @@ class Event extends Model
         return [
             'data' => 'array',
             'previous_attributes' => 'array',
+            'pending_webhooks' => 'integer',
+        ];
+    }
+
+    public function deliveries(): HasMany
+    {
+        return $this->hasMany(WebhookDelivery::class);
+    }
+
+    /** The exact JSON document sent to receivers (stable across retries, so it carries no pending_webhooks). */
+    public function payload(): array
+    {
+        return [
+            'id' => $this->id,
+            'object' => 'event',
+            'api_version' => $this->api_version,
+            'created' => $this->created_at?->getTimestamp(),
+            'data' => array_filter([
+                'object' => $this->data,
+                'previous_attributes' => $this->previous_attributes,
+            ], fn ($value) => $value !== null),
+            'livemode' => (bool) $this->livemode,
+            'request' => ['id' => $this->request_id, 'idempotency_key' => $this->idempotency_key],
+            'type' => $this->type,
         ];
     }
 }

@@ -3,31 +3,22 @@
 namespace App\Billing\Payments\Providers;
 
 use App\Billing\Enums\PaymentStatus;
-use App\Billing\Exceptions\BillingException;
-use App\Billing\Payments\PaymentProvider;
 use App\Billing\Payments\PaymentResult;
 use App\Models\Invoice;
 use App\Models\Payment;
 use Illuminate\Http\Client\ConnectionException;
-use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Http;
 
 /**
  * Talks to an outside payment service over a small HTTP contract:
  *
  *   POST {endpoint}/payments  -> {"reference": "...", "redirect_url": "...", "status": "requires_action"}
- *   callback to /webhooks/payments/external, signed with X-Signature = hex(hmac_sha256(body, secret)):
- *     {"payment_id": "pay_...", "reference": "...", "status": "succeeded|failed", "failure_code": "...", "failure_message": "..."}
+ *   callback to /webhooks/payments/external, see SignedCallbackProvider and CallbackGuard.
  *
  * For a specific gateway, write a sibling class with the same interface and register it in PaymentManager.
  */
-class ExternalGatewayProvider implements PaymentProvider
+class ExternalGatewayProvider extends SignedCallbackProvider
 {
-    /**
-     * @param  array{endpoint: ?string, token: ?string, webhook_secret: ?string, timeout: int}  $config
-     */
-    public function __construct(private readonly array $config) {}
-
     public function name(): string
     {
         return 'external';
@@ -35,10 +26,15 @@ class ExternalGatewayProvider implements PaymentProvider
 
     public function createPayment(Payment $payment, Invoice $invoice, array $options = []): PaymentResult
     {
+        if (blank($this->config['endpoint'] ?? null)) {
+            return PaymentResult::failed('provider_not_configured', 'The payment service endpoint is not configured.');
+        }
+
         try {
             $response = Http::baseUrl((string) $this->config['endpoint'])
-                ->withToken((string) $this->config['token'])
-                ->timeout($this->config['timeout'])
+                ->withToken((string) ($this->config['token'] ?? ''))
+                ->withHeaders(['Idempotency-Key' => $payment->id])
+                ->timeout($this->config['timeout'] ?? 10)
                 ->acceptJson()
                 ->post('/payments', [
                     'payment_id' => $payment->id,
@@ -59,10 +55,17 @@ class ExternalGatewayProvider implements PaymentProvider
             return PaymentResult::failed('provider_error', "Payment service responded with HTTP {$response->status()}.");
         }
 
+        $redirect = $response->json('redirect_url');
+        $schemes = app()->isProduction() ? ['https'] : ['https', 'http'];
+
+        if ($redirect !== null && ! in_array(strtolower((string) parse_url((string) $redirect, PHP_URL_SCHEME)), $schemes, true)) {
+            return PaymentResult::failed('provider_error', 'Payment service returned an unsafe redirect URL.');
+        }
+
         return new PaymentResult(
             status: PaymentStatus::tryFrom((string) $response->json('status')) ?? PaymentStatus::RequiresAction,
             reference: $response->json('reference'),
-            redirectUrl: $response->json('redirect_url'),
+            redirectUrl: $redirect,
         );
     }
 
@@ -71,29 +74,6 @@ class ExternalGatewayProvider implements PaymentProvider
         return PaymentResult::failed(
             'off_session_not_supported',
             'The external gateway cannot charge without the customer; use collection_method=send_invoice.',
-        );
-    }
-
-    public function parseWebhook(Request $request): PaymentResult
-    {
-        $expected = hash_hmac('sha256', $request->getContent(), (string) $this->config['webhook_secret']);
-
-        if (! $this->config['webhook_secret'] || ! hash_equals($expected, (string) $request->header('X-Signature'))) {
-            throw new BillingException('Invalid webhook signature.', 'authentication_error', status: 401);
-        }
-
-        $status = PaymentStatus::tryFrom((string) $request->json('status'));
-
-        if (! in_array($status, [PaymentStatus::Succeeded, PaymentStatus::Failed, PaymentStatus::Canceled], true)) {
-            throw BillingException::invalid('Unknown payment status.', 'status');
-        }
-
-        return new PaymentResult(
-            status: $status,
-            reference: $request->json('reference'),
-            failureCode: $request->json('failure_code'),
-            failureMessage: $request->json('failure_message'),
-            paymentId: $request->json('payment_id'),
         );
     }
 }

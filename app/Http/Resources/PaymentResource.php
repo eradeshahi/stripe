@@ -2,6 +2,8 @@
 
 namespace App\Http\Resources;
 
+use App\Billing\Enums\PaymentStatus;
+use App\Billing\Support\Expand;
 use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\JsonResource;
 
@@ -13,16 +15,20 @@ class PaymentResource extends JsonResource
         return [
             'id' => $this->id,
             'object' => 'payment',
-            'invoice' => $this->invoice_id,
-            'customer' => $this->customer_id,
+            'livemode' => $this->livemode,
+            'invoice' => Expand::value($request, 'invoice', $this->invoice_id, Expand::has($request, 'invoice') ? $this->invoice : null, InvoiceResource::class),
+            'customer' => Expand::value($request, 'customer', $this->customer_id, Expand::has($request, 'customer') ? $this->customer : null, CustomerResource::class),
             'provider' => $this->provider,
             'provider_reference' => $this->provider_reference,
             'amount' => $this->amount,
+            'amount_received' => $this->status === PaymentStatus::Succeeded ? $this->amount : 0,
+            'refunded_amount' => $this->refunded_amount,
             'currency' => $this->currency,
             'status' => $this->status->value,
             'redirect_url' => $this->redirect_url,
             'failure_code' => $this->failure_code,
             'failure_message' => $this->failure_message,
+            'metadata' => (object) ($this->metadata ?? []),
             'created' => $this->created_at?->getTimestamp(),
         ];
     }

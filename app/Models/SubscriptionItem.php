@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use App\Billing\Services\UsageAggregator;
 use App\Billing\Support\BelongsToAccount;
 use App\Billing\Support\HasPrefixedId;
 use Carbon\CarbonImmutable;
@@ -45,19 +46,6 @@ class SubscriptionItem extends Model
      */
     public function usageBetween(CarbonImmutable $start, CarbonImmutable $end): int
     {
-        $total = 0;
-
-        $records = $this->usageRecords()
-            ->where('timestamp', '>=', $start)
-            ->where('timestamp', '<', $end)
-            ->orderBy('timestamp')
-            ->orderBy('id')
-            ->get(['quantity', 'action']);
-
-        foreach ($records as $record) {
-            $total = $record->action === 'set' ? $record->quantity : $total + $record->quantity;
-        }
-
-        return $total;
+        return app(UsageAggregator::class)->quantityFor($this, $start, $end);
     }
 }

@@ -16,6 +16,20 @@ class PaymentManager extends Manager
         return $this->config->get('billing.payments.default');
     }
 
+    /** @return list<string> */
+    public function available(): array
+    {
+        return array_values(array_filter(
+            array_keys($this->config->get('billing.payments.providers', [])),
+            fn (string $name) => $name !== 'fake' || ! $this->container->isProduction(),
+        ));
+    }
+
+    public function guard(): CallbackGuard
+    {
+        return new CallbackGuard((int) $this->config->get('billing.payments.callback_tolerance_seconds', 300));
+    }
+
     protected function createExternalDriver(): PaymentProvider
     {
         return new ExternalGatewayProvider($this->config->get('billing.payments.providers.external'));
@@ -23,9 +37,8 @@ class PaymentManager extends Manager
 
     protected function createFakeDriver(): PaymentProvider
     {
-        // Its webhook is unsigned, so it must never be reachable in production.
         abort_if($this->container->isProduction(), 404);
 
-        return new FakeProvider;
+        return new FakeProvider($this->config->get('billing.payments.providers.fake', []));
     }
 }

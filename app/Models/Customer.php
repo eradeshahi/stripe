@@ -7,18 +7,40 @@ use App\Billing\Support\HasPrefixedId;
 use Illuminate\Database\Eloquent\Attributes\Unguarded;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\HasMany;
+use Illuminate\Database\Eloquent\SoftDeletes;
+use Illuminate\Support\Str;
 
 #[Unguarded]
 class Customer extends Model
 {
-    use BelongsToAccount, HasPrefixedId;
+    use BelongsToAccount, HasPrefixedId, SoftDeletes;
 
     public const ID_PREFIX = 'cus';
+
+    protected $attributes = [
+        'balance' => 0,
+        'delinquent' => false,
+        'tax_exempt' => 'none',
+        'next_invoice_sequence' => 1,
+    ];
+
+    protected static function booted(): void
+    {
+        static::creating(function (self $customer): void {
+            $customer->invoice_prefix ??= strtoupper(Str::random(8));
+        });
+    }
 
     protected function casts(): array
     {
         return [
             'balance' => 'integer',
+            'delinquent' => 'boolean',
+            'next_invoice_sequence' => 'integer',
+            'address' => 'array',
+            'shipping' => 'array',
+            'preferred_locales' => 'array',
+            'invoice_settings' => 'array',
             'metadata' => 'array',
         ];
     }
@@ -36,5 +58,21 @@ class Customer extends Model
     public function discounts(): HasMany
     {
         return $this->hasMany(Discount::class);
+    }
+
+    public function balanceTransactions(): HasMany
+    {
+        return $this->hasMany(CustomerBalanceTransaction::class);
+    }
+
+    /** @return array{custom_fields: list<array{name: string, value: string}>|null, default_payment_method: ?string, footer: ?string, rendering_options: ?array<string, string>} */
+    public function invoiceSettings(): array
+    {
+        return array_merge([
+            'custom_fields' => null,
+            'default_payment_method' => null,
+            'footer' => null,
+            'rendering_options' => null,
+        ], $this->invoice_settings ?? []);
     }
 }

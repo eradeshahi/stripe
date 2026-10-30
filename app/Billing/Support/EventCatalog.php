@@ -1,0 +1,58 @@
+<?php
+
+namespace App\Billing\Support;
+
+final class EventCatalog
+{
+    /** @var list<string> */
+    public const TYPES = [
+        'customer.created', 'customer.updated', 'customer.deleted',
+        'customer.discount.created', 'customer.discount.updated', 'customer.discount.deleted',
+        'product.created', 'product.updated', 'product.deleted',
+        'price.created', 'price.updated', 'price.deleted',
+        'coupon.created', 'coupon.updated', 'coupon.deleted',
+        'promotion_code.created', 'promotion_code.updated',
+        'tax_rate.created', 'tax_rate.updated',
+        'customer.subscription.created', 'customer.subscription.updated', 'customer.subscription.deleted',
+        'customer.subscription.paused', 'customer.subscription.resumed', 'customer.subscription.trial_will_end',
+        'subscription_schedule.created', 'subscription_schedule.updated', 'subscription_schedule.released',
+        'subscription_schedule.canceled', 'subscription_schedule.completed', 'subscription_schedule.aborted',
+        'subscription_schedule.expiring',
+        'invoice.created', 'invoice.updated', 'invoice.finalized', 'invoice.finalization_failed', 'invoice.paid',
+        'invoice.payment_succeeded', 'invoice.payment_failed', 'invoice.payment_action_required',
+        'invoice.payment_requested', 'invoice.overdue', 'invoice.voided', 'invoice.marked_uncollectible',
+        'invoice.sent', 'invoice.upcoming', 'invoice.deleted', 'invoice.overpaid',
+        'invoiceitem.created', 'invoiceitem.deleted',
+        'credit_note.created', 'credit_note.updated', 'credit_note.voided',
+        'billing.meter.created', 'billing.meter.updated', 'billing.meter.deactivated', 'billing.meter.reactivated',
+        'payment.succeeded', 'payment.failed', 'payment.requires_action', 'payment.requires_refund', 'payment.refunded',
+        'test_helpers.test_clock.created', 'test_helpers.test_clock.advancing', 'test_helpers.test_clock.ready',
+        'test_helpers.test_clock.advanced', 'test_helpers.test_clock.deleted',
+        'webhook_endpoint.disabled',
+    ];
+
+    /** Sent only to the endpoint it was requested for, regardless of enabled_events. */
+    public const TEST_TYPE = 'test.webhook';
+
+    /** An exact type, "*", or a family wildcard such as "invoice.*". */
+    public static function isValidSelector(string $selector): bool
+    {
+        if ($selector === '*' || in_array($selector, self::TYPES, true)) {
+            return true;
+        }
+
+        if (! str_ends_with($selector, '.*')) {
+            return false;
+        }
+
+        $prefix = substr($selector, 0, -1);
+
+        foreach (self::TYPES as $type) {
+            if (str_starts_with($type, $prefix)) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+}

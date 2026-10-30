@@ -1,0 +1,127 @@
+<?php
+
+namespace App\Billing\Services;
+
+use App\Billing\Enums\SubscriptionStatus;
+use App\Billing\Support\BillingContext;
+use App\Models\Customer;
+use Illuminate\Support\Facades\DB;
+
+class CustomerService
+{
+    private const NESTED = ['invoice_settings', 'address', 'shipping'];
+
+    public function __construct(
+        private readonly EventRecorder $events,
+        private readonly CustomerBalanceService $balances,
+        private readonly SubscriptionLifecycle $lifecycle,
+        private readonly BillingContext $context,
+    ) {}
+
+    /** @param  array<string, mixed>  $data  validated request data */
+    public function create(array $data): Customer
+    {
+        $balance = (int) ($data['balance'] ?? 0);
+        $currency = isset($data['currency']) ? strtolower($data['currency']) : null;
+        unset($data['balance'], $data['currency']);
+
+        return DB::transaction(function () use ($data, $balance, $currency): Customer {
+            $customer = Customer::create($this->attributes($data, new Customer) + ['currency' => $currency]);
+
+            if ($balance !== 0) {
+                $this->balances->apply($customer, $balance, 'initial', $currency ?? $this->defaultCurrency(), ['silent' => true]);
+            }
+
+            $this->events->record('customer.created', $customer);
+
+            return $customer;
+        });
+    }
+
+    /** @param  array<string, mixed>  $data  validated request data */
+    public function update(Customer $customer, array $data): Customer
+    {
+        if (isset($data['currency'])) {
+            $data['currency'] = strtolower($data['currency']);
+        }
+
+        return DB::transaction(function () use ($customer, $data): Customer {
+            $customer->fill($this->attributes($data, $customer));
+
+            if ($customer->isDirty()) {
+                $previous = collect($customer->getDirty())->map(fn ($_, $key) => $customer->getOriginal($key))->all();
+
+                $customer->save();
+                $this->events->record('customer.updated', $customer, $previous);
+            }
+
+            return $customer;
+        });
+    }
+
+    public function delete(Customer $customer): void
+    {
+        DB::transaction(function () use ($customer): void {
+            $customer->subscriptions()
+                ->whereNotIn('status', array_map(fn (SubscriptionStatus $s) => $s->value, [SubscriptionStatus::Canceled, SubscriptionStatus::IncompleteExpired]))
+                ->get()
+                ->each(fn ($subscription) => $this->lifecycle->end($subscription, now()->toImmutable()));
+
+            $customer->delete();
+            $this->events->record('customer.deleted', $customer);
+        });
+    }
+
+    /**
+     * Nested objects merge key by key; null unsets. Metadata keys with an empty value are removed.
+     *
+     * @param  array<string, mixed>  $data
+     * @return array<string, mixed>
+     */
+    private function attributes(array $data, Customer $customer): array
+    {
+        foreach (self::NESTED as $key) {
+            if (! array_key_exists($key, $data)) {
+                continue;
+            }
+
+            $data[$key] = $data[$key] === null ? null : $this->merge($customer->{$key} ?? [], $data[$key]);
+        }
+
+        if (array_key_exists('metadata', $data)) {
+            $data['metadata'] = $data['metadata'] === null ? [] : array_map('strval', array_filter(
+                array_merge($customer->metadata ?? [], $data['metadata']),
+                fn ($value) => $value !== null && $value !== '',
+            ));
+        }
+
+        if (array_key_exists('preferred_locales', $data)) {
+            $data['preferred_locales'] ??= [];
+        }
+
+        return $data;
+    }
+
+    /**
+     * @param  array<string, mixed>  $current
+     * @param  array<string, mixed>  $changes
+     * @return array<string, mixed>
+     */
+    private function merge(array $current, array $changes): array
+    {
+        foreach ($changes as $key => $value) {
+            if (is_array($value) && ! array_is_list($value) && is_array($current[$key] ?? null)) {
+                $value = $this->merge($current[$key], $value);
+            }
+
+            $current[$key] = $value;
+        }
+
+        return $current;
+    }
+
+    private function defaultCurrency(): string
+    {
+        return strtolower($this->context->account()->settings['default_currency'] ?? config('billing.default_currency', 'usd'));
+    }
+}

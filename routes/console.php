@@ -11,3 +11,5 @@ Artisan::command('billing:advance', function (BillingEngine $engine) {
 
 Schedule::command('billing:advance')->everyMinute()->withoutOverlapping();
 Schedule::command('billing:prune')->hourly();
+Schedule::command('billing:webhooks:dispatch-due')->everyMinute()->withoutOverlapping();
+Schedule::command('billing:webhooks:prune')->daily();

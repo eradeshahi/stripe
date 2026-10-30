@@ -393,7 +393,7 @@ class SubscriptionService
 
     private function redeemableCoupon(string $id): Coupon
     {
-        $coupon = Coupon::query()->find($id);
+        $coupon = Coupon::findPublic($id);
 
         if (! $coupon || ! $coupon->isRedeemable()) {
             throw BillingException::invalid("Coupon {$id} is not valid.", 'coupon');
@@ -404,21 +404,6 @@ class SubscriptionService
 
     private function redeem(Coupon $coupon, Subscription $subscription): void
     {
-        $coupon = Coupon::query()->lockForUpdate()->findOrFail($coupon->id);
-
-        if (! $coupon->isRedeemable()) {
-            throw BillingException::invalid("Coupon {$coupon->id} is not valid.", 'coupon');
-        }
-
-        $coupon->increment('times_redeemed');
-        $start = CarbonImmutable::now();
-
-        Discount::create([
-            'coupon_id' => $coupon->id,
-            'customer_id' => $subscription->customer_id,
-            'subscription_id' => $subscription->id,
-            'start' => $start,
-            'end' => $coupon->duration === CouponDuration::Repeating ? $start->addMonthsNoOverflow($coupon->duration_in_months) : null,
-        ]);
+        app(DiscountService::class)->redeem($coupon, $subscription->customer, $subscription, ['currency' => $subscription->currency]);
     }
 }

@@ -1,0 +1,142 @@
+<?php
+
+namespace App\Billing\Services;
+
+use App\Billing\Exceptions\BillingException;
+use App\Billing\Support\BillingContext;
+use App\Billing\Support\UnsafeWebhookDestination;
+use App\Billing\Support\WebhookUrlGuard;
+use App\Models\Event;
+use App\Models\WebhookDelivery;
+use App\Models\WebhookEndpoint;
+use Illuminate\Support\Facades\DB;
+
+/** Endpoint lifecycle. Everything here runs inside an active billing context (API request or job). */
+class WebhookEndpointService
+{
+    public function __construct(
+        private readonly WebhookUrlGuard $guard,
+        private readonly WebhookDeliveryService $deliveries,
+        private readonly EventRecorder $events,
+        private readonly BillingContext $context,
+    ) {}
+
+    /** @param  array<string, mixed>  $data  url, enabled_events, description?, metadata? */
+    public function create(array $data): WebhookEndpoint
+    {
+        if (WebhookEndpoint::query()->count() >= (int) config('billing.webhooks.max_endpoints')) {
+            throw new BillingException(
+                'You have reached the maximum number of webhook endpoints for this mode.',
+                errorCode: 'webhook_endpoint_limit',
+            );
+        }
+
+        $endpoint = WebhookEndpoint::create([
+            'url' => $this->validUrl($data['url']),
+            'enabled_events' => array_values(array_unique($data['enabled_events'])),
+            'description' => $data['description'] ?? null,
+            'metadata' => $data['metadata'] ?? [],
+            'secret' => WebhookSigner::generateSecret(),
+            'status' => 'enabled',
+        ]);
+
+        $endpoint->revealSecret = true;
+
+        return $endpoint;
+    }
+
+    /** @param  array<string, mixed>  $data */
+    public function update(WebhookEndpoint $endpoint, array $data): WebhookEndpoint
+    {
+        $changes = array_intersect_key($data, array_flip(['enabled_events', 'description', 'metadata']));
+
+        if (isset($changes['enabled_events'])) {
+            $changes['enabled_events'] = array_values(array_unique($changes['enabled_events']));
+        }
+
+        $rotated = false;
+
+        $url = isset($data['url']) ? $this->validUrl($data['url']) : null;
+
+        if ($url !== null && $url !== $endpoint->url) {
+            $changes += ['url' => $url, 'secret' => WebhookSigner::generateSecret(), 'previous_secret' => null, 'previous_secret_expires_at' => null];
+            $rotated = true;
+        }
+
+        if (array_key_exists('disabled', $data) && $data['disabled'] !== null) {
+            if ($data['disabled']) {
+                $changes += ['status' => 'disabled', 'disabled_reason' => 'manual', 'disabled_at' => now()];
+            } else {
+                $this->validUrl($changes['url'] ?? $endpoint->url);
+                $changes += ['status' => 'enabled', 'disabled_reason' => null, 'disabled_at' => null, 'first_failure_at' => null];
+            }
+        }
+
+        $endpoint->update($changes);
+        $endpoint->revealSecret = $rotated;
+
+        return $endpoint;
+    }
+
+    public function rotateSecret(WebhookEndpoint $endpoint, int $expireCurrentInHours): WebhookEndpoint
+    {
+        $keepOld = $expireCurrentInHours > 0;
+
+        $endpoint->update([
+            'previous_secret' => $keepOld ? $endpoint->secret : null,
+            'previous_secret_expires_at' => $keepOld ? now()->addHours($expireCurrentInHours) : null,
+            'secret' => WebhookSigner::generateSecret(),
+        ]);
+        $endpoint->revealSecret = true;
+
+        return $endpoint;
+    }
+
+    /** Disables for good reason (continuous failure) and tells the account's other endpoints. */
+    public function disableFailing(WebhookEndpoint $endpoint): void
+    {
+        DB::transaction(function () use ($endpoint): void {
+            $endpoint->update(['status' => 'disabled', 'disabled_reason' => 'failing', 'disabled_at' => now()]);
+            $this->deliveries->abandonPending($endpoint->id, 'endpoint_disabled');
+            $this->events->record('webhook_endpoint.disabled', $endpoint);
+        });
+    }
+
+    public function delete(WebhookEndpoint $endpoint): void
+    {
+        DB::transaction(function () use ($endpoint): void {
+            $this->deliveries->abandonPending($endpoint->id, 'endpoint_disabled');
+            $endpoint->delete();
+        });
+    }
+
+    public function resend(Event $event, WebhookEndpoint $endpoint): WebhookDelivery
+    {
+        if ($event->account_id !== $endpoint->account_id || $event->livemode !== $endpoint->livemode) {
+            throw BillingException::missing("No such webhook_endpoint: '{$endpoint->id}'", 'webhook_endpoint');
+        }
+
+        if ($event->created_at->lt(now()->subDays((int) config('billing.webhooks.event_retention_days')))) {
+            throw BillingException::invalid('Events older than 30 days can no longer be resent.', 'event');
+        }
+
+        if (! $endpoint->isEnabled()) {
+            throw BillingException::invalid('This webhook endpoint is disabled.', 'webhook_endpoint');
+        }
+
+        return DB::transaction(function () use ($event, $endpoint): WebhookDelivery {
+            Event::query()->whereKey($event->id)->increment('pending_webhooks');
+
+            return $this->events->schedule($event, $endpoint, 'manual');
+        });
+    }
+
+    private function validUrl(string $url): string
+    {
+        try {
+            return $this->guard->validate($url, $this->context->livemode());
+        } catch (UnsafeWebhookDestination $e) {
+            throw BillingException::invalid($e->getMessage(), 'url');
+        }
+    }
+}

@@ -2,6 +2,7 @@
 
 namespace App\Http\Resources;
 
+use App\Billing\Support\Expand;
 use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\JsonResource;
 
@@ -10,22 +11,37 @@ class PriceResource extends JsonResource
 {
     public function toArray(Request $request): array
     {
+        $tiered = $this->billing_scheme === 'tiered';
+
         return [
             'id' => $this->id,
             'object' => 'price',
-            'product' => $this->product_id,
-            'lookup_key' => $this->lookup_key,
+            'active' => (bool) ($this->active ?? true),
+            'billing_scheme' => $this->billing_scheme ?? 'per_unit',
+            'created' => $this->created_at?->getTimestamp(),
             'currency' => $this->currency,
-            'unit_amount' => $this->unit_amount,
-            'type' => $this->type,
+            'livemode' => (bool) $this->livemode,
+            'lookup_key' => $this->lookup_key,
+            'metadata' => (object) ($this->metadata ?? []),
+            'nickname' => $this->nickname,
+            'product' => Expand::value(
+                $request, 'product', $this->product_id,
+                Expand::has($request, 'product') ? $this->product : null, ProductResource::class,
+            ),
             'recurring' => $this->isRecurring() ? [
                 'interval' => $this->recurring_interval->value,
                 'interval_count' => $this->recurring_interval_count,
+                'meter' => $this->meter_id,
+                'trial_period_days' => null,
                 'usage_type' => $this->usage_type->value,
             ] : null,
-            'active' => $this->active,
-            'metadata' => (object) ($this->metadata ?? []),
-            'created' => $this->created_at?->getTimestamp(),
+            'tax_behavior' => $this->tax_behavior ?? 'unspecified',
+            'tiers_mode' => $this->tiers_mode,
+            'transform_quantity' => $this->transform_quantity,
+            'type' => $this->type,
+            'unit_amount' => $this->unit_amount,
+            'unit_amount_decimal' => $tiered ? null : ($this->unit_amount_decimal ?? ($this->unit_amount === null ? null : (string) $this->unit_amount)),
+            ...(Expand::has($request, 'tiers') ? ['tiers' => $this->tiers] : []),
         ];
     }
 }

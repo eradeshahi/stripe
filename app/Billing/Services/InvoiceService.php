@@ -124,8 +124,8 @@ class InvoiceService
         }
 
         DB::transaction(function () use ($invoice): void {
-            $customer = Customer::query()->lockForUpdate()->findOrFail($invoice->customer_id);
-            $starting = $customer->balance;
+            $customer = Customer::withTrashed()->lockForUpdate()->findOrFail($invoice->customer_id);
+            $starting = in_array($customer->currency, [null, $invoice->currency], true) ? $customer->balance : 0;
 
             if ($invoice->total >= 0) {
                 $creditUsed = min($invoice->total, max(0, -$starting));
@@ -137,7 +137,9 @@ class InvoiceService
                 $ending = $starting + $invoice->total;
             }
 
-            $customer->update(['balance' => $ending]);
+            if ($ending !== $starting) {
+                app(CustomerBalanceService::class)->apply($customer, $ending - $starting, 'applied_to_invoice', $invoice->currency, ['invoice_id' => $invoice->id]);
+            }
 
             $invoice->update([
                 'number' => $this->nextNumber(),
@@ -197,8 +199,12 @@ class InvoiceService
 
         DB::transaction(function () use ($invoice): void {
             // Undo whatever this invoice did to the customer's balance.
-            $customer = Customer::query()->lockForUpdate()->findOrFail($invoice->customer_id);
-            $customer->update(['balance' => $customer->balance - ($invoice->ending_balance - $invoice->starting_balance)]);
+            $customer = Customer::withTrashed()->lockForUpdate()->findOrFail($invoice->customer_id);
+            $applied = $invoice->ending_balance - $invoice->starting_balance;
+
+            if ($applied !== 0) {
+                app(CustomerBalanceService::class)->apply($customer, -$applied, 'unapplied_from_invoice', $invoice->currency, ['invoice_id' => $invoice->id]);
+            }
 
             $invoice->update([
                 'status' => InvoiceStatus::Void,

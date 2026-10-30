@@ -7,30 +7,46 @@ use App\Billing\Enums\PaymentStatus;
 use App\Billing\Exceptions\BillingException;
 use App\Billing\Payments\PaymentManager;
 use App\Billing\Payments\PaymentResult;
+use App\Billing\Support\BillingContext;
+use App\Models\Account;
 use App\Models\Invoice;
 use App\Models\Payment;
+use App\Models\ProviderCallback;
+use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
+use Throwable;
 
 class PaymentService
 {
+    /** A payment row that never got a provider answer is considered abandoned after this many minutes. */
+    private const STALE_PENDING_MINUTES = 5;
+
     public function __construct(
         private readonly PaymentManager $providers,
         private readonly InvoiceService $invoices,
         private readonly DunningService $dunning,
         private readonly EventRecorder $events,
+        private readonly BillingContext $context,
     ) {}
 
     /**
      * Customer-present payment: returns the payment with a redirect_url to send the customer to.
+     * Calling it again for the same open invoice returns the still-valid payment instead of a second gateway session.
+     * Must be called outside a database transaction: the provider HTTP call runs between two short ones.
      *
      * @param  array{return_url?: string}  $options
      */
     public function start(Invoice $invoice, ?string $provider = null, array $options = []): Payment
     {
-        $payment = $this->newPayment($invoice, $provider);
+        $provider ??= $this->providers->getDefaultDriver();
+        $payment = $this->reserve($invoice, $provider, reuse: true);
 
-        return $this->apply($payment, $this->providers->driver($payment->provider)->createPayment($payment, $invoice, $options));
+        if ($payment->status !== PaymentStatus::Pending) {
+            return $payment;
+        }
+
+        return $this->settle($payment, fn () => $this->providers->driver($provider)->createPayment($payment, $invoice, $options), countAttempt: false);
     }
 
     /**
@@ -38,40 +54,82 @@ class PaymentService
      */
     public function collectOffSession(Invoice $invoice): Payment
     {
-        $payment = $this->newPayment($invoice, null);
+        $provider = $this->providers->getDefaultDriver();
+        $payment = $this->reserve($invoice, $provider, reuse: false);
 
-        return $this->apply($payment, $this->providers->driver($payment->provider)->chargeOffSession($payment, $invoice));
-    }
-
-    public function handleWebhook(string $provider, Request $request): Payment
-    {
-        $result = $this->providers->driver($provider)->parseWebhook($request);
-
-        $payment = Payment::query()
-            ->where('provider', $provider)
-            ->where(fn ($q) => $q
-                ->where('id', $result->paymentId)
-                ->when($result->reference, fn ($q) => $q->orWhere('provider_reference', $result->reference)))
-            ->first();
-
-        if (! $payment) {
-            throw new BillingException('No such payment.', status: 404);
-        }
-
-        return $this->apply($payment, $result);
+        return $this->settle($payment, fn () => $this->providers->driver($provider)->chargeOffSession($payment, $invoice));
     }
 
     /**
-     * Idempotent: once a payment reached a final status, later results for it are ignored.
+     * Inbound provider callback. Order matters: authenticate, decode, find the payment (unscoped, the only place
+     * that is allowed to), then do everything else inside that payment's own account and mode.
      */
-    private function apply(Payment $payment, PaymentResult $result): Payment
+    public function handleWebhook(string $provider, Request $request): Payment
     {
-        return DB::transaction(function () use ($payment, $result): Payment {
+        if (! in_array($provider, $this->providers->available(), true)) {
+            throw BillingException::missing("Unknown payment provider '{$provider}'.");
+        }
+
+        $driver = $this->providers->driver($provider);
+        $this->providers->guard()->assertTrusted($request, $driver);
+        $result = $driver->parseWebhook($request);
+
+        $found = Payment::withoutGlobalScopes()
+            ->where('provider', $provider)
+            ->when(
+                $result->paymentId,
+                fn ($q, $id) => $q->where('id', $id),
+                fn ($q) => $q->where('provider_reference', $result->reference),
+            )
+            ->first();
+
+        $account = $found ? Account::query()->find($found->account_id) : null;
+
+        if (! $found || ! $account || ($result->reference && $found->provider_reference && $found->provider_reference !== $result->reference)) {
+            throw BillingException::missing('No such payment.');
+        }
+
+        $callbackId = $result->callbackId ?? hash('sha256', $request->header('X-Timestamp').'.'.$request->getContent());
+
+        return $this->context->runAs($account, (bool) $found->livemode, function () use ($provider, $result, $found, $callbackId): Payment {
+            return DB::transaction(function () use ($provider, $result, $found, $callbackId): Payment {
+                try {
+                    ProviderCallback::create([
+                        'provider' => $provider,
+                        'callback_id' => $callbackId,
+                        'account_id' => $found->account_id,
+                        'livemode' => $found->livemode,
+                        'payment_id' => $found->id,
+                    ]);
+                } catch (UniqueConstraintViolationException) {
+                    throw new BillingException('This callback was already processed.', status: 409, errorCode: 'callback_replayed');
+                }
+
+                return $this->apply(Payment::query()->findOrFail($found->id), $result);
+            });
+        });
+    }
+
+    /**
+     * Idempotent: once a payment reached a final status, later results for it are ignored
+     * (except money arriving for a payment that was canceled meanwhile).
+     */
+    private function apply(Payment $payment, PaymentResult $result, bool $countAttempt = true): Payment
+    {
+        return DB::transaction(function () use ($payment, $result, $countAttempt): Payment {
             $payment = Payment::query()->lockForUpdate()->findOrFail($payment->id);
 
-            if ($payment->status->isFinal()) {
+            $revived = $payment->status === PaymentStatus::Canceled && $result->status === PaymentStatus::Succeeded;
+
+            if ($result->status === PaymentStatus::Pending || ($payment->status->isFinal() && ! $revived)) {
                 return $payment;
             }
+
+            if ($result->status === PaymentStatus::Succeeded && $this->amountMismatch($payment, $result)) {
+                throw new BillingException('The reported amount does not match the payment.', errorCode: 'amount_mismatch');
+            }
+
+            $changed = $payment->status !== $result->status;
 
             $payment->update([
                 'status' => $result->status,
@@ -81,9 +139,11 @@ class PaymentService
                 'failure_message' => $result->failureMessage,
             ]);
 
-            $this->events->record("payment.{$result->status->value}", $payment);
+            if ($changed && $result->status !== PaymentStatus::Canceled) {
+                $this->events->record("payment.{$result->status->value}", $payment);
+            }
 
-            $invoice = $payment->invoice;
+            $invoice = Invoice::query()->lockForUpdate()->findOrFail($payment->invoice_id);
 
             if ($result->status === PaymentStatus::Succeeded) {
                 if (in_array($invoice->status, [InvoiceStatus::Open, InvoiceStatus::Uncollectible], true)) {
@@ -92,9 +152,7 @@ class PaymentService
                     // Money arrived for an invoice that is already paid or void: needs a refund by a human.
                     $this->events->record('payment.requires_refund', $payment);
                 }
-            }
-
-            if ($result->status === PaymentStatus::Failed && $invoice->isOpen()) {
+            } elseif ($result->status === PaymentStatus::Failed && $countAttempt && $invoice->isOpen()) {
                 $this->dunning->paymentFailed($invoice);
             }
 
@@ -102,19 +160,78 @@ class PaymentService
         });
     }
 
-    private function newPayment(Invoice $invoice, ?string $provider): Payment
+    private function amountMismatch(Payment $payment, PaymentResult $result): bool
     {
-        if (! $invoice->isOpen() || $invoice->amount_remaining <= 0) {
-            throw BillingException::state('Only open invoices with an amount remaining can be paid.');
+        return ($result->amount !== null && $result->amount !== $payment->amount)
+            || ($result->currency !== null && strtolower($result->currency) !== $payment->currency);
+    }
+
+    /**
+     * Run the provider call with no transaction or lock of ours open; a provider crash becomes a failed attempt.
+     *
+     * @param  callable(): PaymentResult  $call
+     */
+    private function settle(Payment $payment, callable $call, bool $countAttempt = true): Payment
+    {
+        try {
+            $result = $call();
+        } catch (Throwable $e) {
+            report($e);
+            $result = PaymentResult::failed('provider_error', 'The payment provider could not process the request.');
         }
 
-        return Payment::create([
-            'invoice_id' => $invoice->id,
-            'customer_id' => $invoice->customer_id,
-            'provider' => $provider ?? $this->providers->getDefaultDriver(),
-            'amount' => $invoice->amount_remaining,
-            'currency' => $invoice->currency,
-            'status' => PaymentStatus::Pending,
-        ]);
+        $reused = $result->reference && Payment::query()
+            ->where('provider', $payment->provider)
+            ->where('provider_reference', $result->reference)
+            ->whereKeyNot($payment->id)
+            ->exists();
+
+        return $this->apply($payment, $reused ? PaymentResult::failed('duplicate_reference', 'The provider reused a payment reference.') : $result, $countAttempt);
+    }
+
+    /**
+     * Short transaction: lock the invoice, make sure it can still be paid, and record the attempt.
+     */
+    private function reserve(Invoice $invoice, string $provider, bool $reuse): Payment
+    {
+        return DB::transaction(function () use ($invoice, $provider, $reuse): Payment {
+            $invoice = Invoice::query()->lockForUpdate()->findOrFail($invoice->id);
+
+            if (! $invoice->isOpen() || $invoice->amount_remaining <= 0) {
+                throw BillingException::state('Only open invoices with an amount remaining can be paid.');
+            }
+
+            if ($reuse) {
+                $active = Payment::query()
+                    ->where('invoice_id', $invoice->id)
+                    ->whereIn('status', [PaymentStatus::Pending, PaymentStatus::RequiresAction])
+                    ->orderByDesc('id')
+                    ->first();
+
+                if ($active) {
+                    $reusable = $active->status === PaymentStatus::RequiresAction && $active->redirect_url
+                        && $active->provider === $provider && $active->amount === $invoice->amount_remaining;
+
+                    if ($reusable) {
+                        return $active;
+                    }
+
+                    if ($active->status === PaymentStatus::Pending && $active->created_at->gt(now()->subMinutes(self::STALE_PENDING_MINUTES))) {
+                        throw BillingException::state('A payment for this invoice is already being created.');
+                    }
+
+                    $active->update(['status' => PaymentStatus::Canceled]);
+                }
+            }
+
+            return Payment::create([
+                'invoice_id' => $invoice->id,
+                'customer_id' => $invoice->customer_id,
+                'provider' => $provider,
+                'amount' => $invoice->amount_remaining,
+                'currency' => $invoice->currency,
+                'status' => PaymentStatus::Pending,
+            ]);
+        });
     }
 }

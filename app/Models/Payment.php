@@ -8,6 +8,7 @@ use App\Billing\Support\HasPrefixedId;
 use Illuminate\Database\Eloquent\Attributes\Unguarded;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Illuminate\Database\Eloquent\Relations\HasMany;
 
 #[Unguarded]
 class Payment extends Model
@@ -20,6 +21,7 @@ class Payment extends Model
     {
         return [
             'amount' => 'integer',
+            'refunded_amount' => 'integer',
             'status' => PaymentStatus::class,
             'metadata' => 'array',
         ];
@@ -28,5 +30,15 @@ class Payment extends Model
     public function invoice(): BelongsTo
     {
         return $this->belongsTo(Invoice::class);
+    }
+
+    public function customer(): BelongsTo
+    {
+        return $this->belongsTo(Customer::class)->withTrashed();
+    }
+
+    public function refunds(): HasMany
+    {
+        return $this->hasMany(Refund::class);
     }
 }

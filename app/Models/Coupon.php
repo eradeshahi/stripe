@@ -7,13 +7,25 @@ use App\Billing\Support\BelongsToAccount;
 use App\Billing\Support\HasPrefixedId;
 use Illuminate\Database\Eloquent\Attributes\Unguarded;
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\SoftDeletes;
+use Illuminate\Support\Str;
 
+/** The primary key is internal; the public coupon id is `public_id`. */
 #[Unguarded]
 class Coupon extends Model
 {
-    use BelongsToAccount, HasPrefixedId;
+    use BelongsToAccount, HasPrefixedId, SoftDeletes;
 
     public const ID_PREFIX = 'coupon';
+
+    protected $attributes = ['times_redeemed' => 0];
+
+    protected static function booted(): void
+    {
+        static::creating(function (self $coupon): void {
+            $coupon->public_id ??= Str::random(8);
+        });
+    }
 
     protected function casts(): array
     {
@@ -25,16 +37,40 @@ class Coupon extends Model
             'max_redemptions' => 'integer',
             'times_redeemed' => 'integer',
             'redeem_by' => 'immutable_datetime',
-            'valid' => 'boolean',
+            'applies_to_products' => 'array',
             'metadata' => 'array',
         ];
     }
 
+    public static function findPublic(string $publicId, bool $withTrashed = false): ?self
+    {
+        return self::query()
+            ->when($withTrashed, fn ($q) => $q->withTrashed())
+            ->where('public_id', $publicId)
+            ->first();
+    }
+
+    public function isExpired(): bool
+    {
+        return $this->redeem_by !== null && ! $this->redeem_by->isFuture();
+    }
+
+    public function isExhausted(): bool
+    {
+        return $this->max_redemptions !== null && $this->times_redeemed >= $this->max_redemptions;
+    }
+
+    /** Computed, never stored: valid -> invalid is one-way. */
     public function isRedeemable(): bool
     {
-        return $this->valid
-            && ($this->max_redemptions === null || $this->times_redeemed < $this->max_redemptions)
-            && ($this->redeem_by === null || $this->redeem_by->isFuture());
+        return ! $this->trashed() && ! $this->isExpired() && ! $this->isExhausted();
+    }
+
+    public function appliesToProduct(?string $productId): bool
+    {
+        $products = $this->applies_to_products;
+
+        return empty($products) || ($productId !== null && in_array($productId, $products, true));
     }
 
     /**
@@ -47,7 +83,7 @@ class Coupon extends Model
         }
 
         if ($this->percent_off !== null) {
-            return min($subtotal, (int) round($subtotal * $this->percent_off / 100));
+            return min($subtotal, intdiv($subtotal * (int) round($this->percent_off * 100) + 5000, 10000));
         }
 
         if ($this->amount_off !== null && strcasecmp((string) $this->currency, $currency) === 0) {
