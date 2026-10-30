@@ -6,6 +6,7 @@ use App\Billing\Services\WebhookDeliveryService;
 use App\Billing\Services\WebhookEndpointService;
 use App\Billing\Services\WebhookSigner;
 use App\Billing\Support\BillingContext;
+use App\Billing\Support\Clock;
 use App\Billing\Support\SafeWebhookTransport;
 use App\Billing\Support\TransportResult;
 use App\Models\Account;
@@ -48,6 +49,24 @@ class DeliverWebhook implements ShouldBeUnique, ShouldQueue
     }
 
     public function handle(
+        SafeWebhookTransport $transport,
+        WebhookSigner $signer,
+        WebhookDeliveryService $deliveries,
+        WebhookEndpointService $endpoints,
+        BillingContext $context,
+        Clock $clock,
+    ): void {
+        // A sync queue runs this inside a test clock advance; delivery bookkeeping must stay on real time.
+        if ($clock->pinned()) {
+            $clock->at($clock->wall(), fn () => $this->deliver($transport, $signer, $deliveries, $endpoints, $context));
+
+            return;
+        }
+
+        $this->deliver($transport, $signer, $deliveries, $endpoints, $context);
+    }
+
+    private function deliver(
         SafeWebhookTransport $transport,
         WebhookSigner $signer,
         WebhookDeliveryService $deliveries,

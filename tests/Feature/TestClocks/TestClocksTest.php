@@ -4,11 +4,15 @@ namespace Tests\Feature\TestClocks;
 
 use App\Billing\Enums\SubscriptionStatus;
 use App\Billing\Services\BillingEngine;
+use App\Billing\Services\WebhookEndpointService;
+use App\Billing\Support\DnsResolver;
 use App\Models\Customer;
 use App\Models\Event;
 use App\Models\Invoice;
 use App\Models\Subscription;
+use App\Models\WebhookDelivery;
 use Carbon\CarbonImmutable;
+use Illuminate\Support\Facades\Http;
 use Tests\TestCase;
 
 class TestClocksTest extends TestCase
@@ -116,6 +120,26 @@ class TestClocksTest extends TestCase
         $this->assertSame(SubscriptionStatus::PastDue, Subscription::find($subId)->status);
         $this->assertGreaterThan(1, Event::where('type', 'invoice.payment_requested')->where('object_id', $renewal->id)->count());
         $this->assertTrue(Event::where('type', 'invoice.overdue')->where('object_id', $renewal->id)->exists());
+    }
+
+    public function test_webhooks_emitted_during_an_advance_far_ahead_of_wall_time_are_delivered(): void
+    {
+        Http::fake(['hooks.example.com/*' => Http::response('ok')]);
+        $this->app->instance(DnsResolver::class, new class implements DnsResolver
+        {
+            public function resolve(string $host): array
+            {
+                return ['93.184.216.34'];
+            }
+        });
+        $this->travelTo(CarbonImmutable::parse(self::START)->subMonths(2));
+        app(WebhookEndpointService::class)->create(['url' => 'https://hooks.example.com/billing', 'enabled_events' => ['invoice.*']]);
+        [$clock] = $this->clockedSubscription();
+
+        $this->postJson("/v1/test_helpers/test_clocks/{$clock}/advance", ['frozen_time' => $this->frozen('+1 month +1 hour')], $this->apiHeaders())->assertOk();
+
+        $this->assertSame(0, WebhookDelivery::where('status', '!=', 'succeeded')->count());
+        $this->assertTrue(WebhookDelivery::whereRelation('event', 'type', 'invoice.payment_requested')->count() >= 2);
     }
 
     public function test_wall_time_engine_ignores_clock_customers(): void
