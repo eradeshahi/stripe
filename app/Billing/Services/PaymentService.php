@@ -46,7 +46,7 @@ class PaymentService
             return $payment;
         }
 
-        return $this->settle($payment, fn () => $this->providers->driver($provider)->createPayment($payment, $invoice, $options), countAttempt: false);
+        return $this->settle($payment, fn () => $this->providers->driver($provider, (bool) $payment->livemode)->createPayment($payment, $invoice, $options), countAttempt: false);
     }
 
     /**
@@ -57,7 +57,7 @@ class PaymentService
         $provider = $this->providers->getDefaultDriver();
         $payment = $this->reserve($invoice, $provider, reuse: false);
 
-        return $this->settle($payment, fn () => $this->providers->driver($provider)->chargeOffSession($payment, $invoice));
+        return $this->settle($payment, fn () => $this->providers->driver($provider, (bool) $payment->livemode)->chargeOffSession($payment, $invoice));
     }
 
     /**
@@ -70,8 +70,27 @@ class PaymentService
             throw BillingException::missing("Unknown payment provider '{$provider}'.");
         }
 
-        $driver = $this->providers->driver($provider);
-        $this->providers->guard()->assertTrusted($request, $driver);
+        // The callback must be signed with the secret of the mode its payment belongs to.
+        $driver = null;
+        $trustedModes = [];
+        $failure = null;
+
+        foreach ([true, false] as $mode) {
+            $candidate = $this->providers->driver($provider, $mode);
+
+            try {
+                $this->providers->guard()->assertTrusted($request, $candidate);
+                $trustedModes[] = $mode;
+                $driver ??= $candidate;
+            } catch (BillingException $e) {
+                $failure ??= $e;
+            }
+        }
+
+        if ($driver === null) {
+            throw $failure;
+        }
+
         $result = $driver->parseWebhook($request);
 
         $found = Payment::withoutGlobalScopes()
@@ -85,7 +104,7 @@ class PaymentService
 
         $account = $found ? Account::query()->find($found->account_id) : null;
 
-        if (! $found || ! $account || ($result->reference && $found->provider_reference && $found->provider_reference !== $result->reference)) {
+        if (! $found || ! $account || ! in_array((bool) $found->livemode, $trustedModes, true) || ($result->reference && $found->provider_reference && $found->provider_reference !== $result->reference)) {
             throw BillingException::missing('No such payment.');
         }
 

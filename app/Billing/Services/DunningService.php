@@ -140,7 +140,7 @@ class DunningService
 
                 $invoice = $subscription->latestInvoice;
 
-                if ($invoice?->isOpen()) {
+                if ($invoice?->isOpen() && $invoice->amount_paid <= 0) {
                     $this->invoices->void($invoice);
                 }
             }));

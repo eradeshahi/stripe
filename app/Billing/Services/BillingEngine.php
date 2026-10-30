@@ -33,6 +33,7 @@ class BillingEngine
         private readonly PaymentManager $providers,
         private readonly DunningService $dunning,
         private readonly SubscriptionLifecycle $lifecycle,
+        private readonly ProrationService $prorations,
         private readonly EventRecorder $events,
         private readonly BillingContext $context,
         private readonly Clock $clock,
@@ -129,14 +130,25 @@ class BillingEngine
         $ended = new Period($subscription->current_period_start, $subscription->current_period_end);
         $wasTrialing = $subscription->status === SubscriptionStatus::Trialing;
 
-        // Without stored payment methods "missing payment method" is always true at the end of a trial.
-        if ($wasTrialing && data_get($subscription->trial_settings, 'end_behavior.missing_payment_method') === 'cancel') {
-            $this->lifecycle->end($subscription, $ended->end);
+        if ($wasTrialing && ! $subscription->hasPaymentMethod()) {
+            $behavior = $subscription->missingPaymentMethodBehavior();
 
-            return [false, null, false];
+            if ($behavior === 'cancel') {
+                $this->lifecycle->end($subscription, $ended->end);
+
+                return [false, null, false];
+            }
+
+            if ($behavior === 'pause') {
+                $this->lifecycle->transition($subscription, SubscriptionStatus::Paused);
+                $this->events->record('customer.subscription.paused', $subscription);
+
+                return [false, null, false];
+            }
         }
 
         $next = new Period($ended->end, $subscription->nextPeriodEnd($ended->end));
+        $stub = $wasTrialing ? $this->invoices->stubOf($subscription, $next) : null;
 
         $this->lifecycle->transition(
             $subscription,
@@ -145,13 +157,28 @@ class BillingEngine
             ['current_period_start' => $ended->start->getTimestamp(), 'current_period_end' => $ended->end->getTimestamp()],
         );
 
+        $cancelAt = $subscription->cancel_at;
+
+        if (! $subscription->cancel_at_period_end && $cancelAt && $cancelAt->greaterThan($ended->end) && $cancelAt->lessThan($next->end)) {
+            // The new period is billed in advance but the subscription ends inside it.
+            $this->prorations->creditRemaining($subscription, $this->prorations->linesOf($subscription), $cancelAt, ['source' => 'cancel_at'], $stub ?? $next);
+        }
+
+        $held = $subscription->status === SubscriptionStatus::Unpaid || $subscription->pause_collection_behavior !== null;
+        $metered = ! $wasTrialing && ! $held && $subscription->items->contains(fn ($item) => $item->price->isMetered());
+
         // Usage during a trial is free, so metered items are only billed for paid periods.
-        $invoice = $this->settle($subscription, $this->invoices->draftForSubscription(
+        $draft = $this->invoices->draftForSubscription(
             $subscription,
             BillingReason::SubscriptionCycle,
             advance: $next,
             arrears: $wasTrialing ? null : $ended,
-        ));
+            fullPeriod: $stub,
+            deferUsage: $metered,
+        );
+
+        // A draft with automatically_finalizes_at waits for late meter events; finalizeDue() settles it.
+        $invoice = $draft->automatically_finalizes_at !== null ? $draft : $this->settle($subscription, $draft);
 
         $subscription->update(['latest_invoice_id' => $invoice->id]);
 
@@ -228,12 +255,11 @@ class BillingEngine
      */
     private function endsAt(Subscription $subscription): ?CarbonImmutable
     {
-        $at = array_filter([
-            $subscription->cancel_at_period_end ? $subscription->current_period_end : null,
-            $subscription->cancel_at?->lessThanOrEqualTo($subscription->current_period_end) ? $subscription->cancel_at : null,
-        ]);
+        if ($subscription->cancel_at_period_end) {
+            return $subscription->current_period_end;
+        }
 
-        return $at === [] ? null : min($at);
+        return $subscription->cancel_at?->lessThanOrEqualTo($subscription->current_period_end) ? $subscription->cancel_at : null;
     }
 
     private function resumePausedCollections(): void

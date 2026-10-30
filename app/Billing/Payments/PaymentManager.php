@@ -4,11 +4,10 @@ namespace App\Billing\Payments;
 
 use App\Billing\Payments\Providers\ExternalGatewayProvider;
 use App\Billing\Payments\Providers\FakeProvider;
+use App\Billing\Support\BillingContext;
 use Illuminate\Support\Manager;
+use InvalidArgumentException;
 
-/**
- * @method PaymentProvider driver(?string $driver = null)
- */
 class PaymentManager extends Manager
 {
     public function getDefaultDriver(): string
@@ -25,20 +24,53 @@ class PaymentManager extends Manager
         ));
     }
 
+    /**
+     * Drivers are mode-aware: live credentials sit at the provider's top level, test credentials under its
+     * `test` key. In production a test-mode request never falls back to the live credentials.
+     *
+     * @param  string|null  $driver
+     */
+    public function driver($driver = null, ?bool $livemode = null): PaymentProvider
+    {
+        $driver ??= $this->getDefaultDriver();
+        $livemode ??= $this->container->make(BillingContext::class)->livemode();
+
+        if ($driver === 'fake') {
+            abort_if($this->container->isProduction(), 404);
+
+            return new FakeProvider($this->config->get('billing.payments.providers.fake', []));
+        }
+
+        $config = $this->config->get("billing.payments.providers.{$driver}");
+
+        if ($driver !== 'external' || ! is_array($config)) {
+            throw new InvalidArgumentException("Driver [{$driver}] not supported.");
+        }
+
+        return new ExternalGatewayProvider($this->configFor($config, $livemode) + ['livemode' => $livemode]);
+    }
+
     public function guard(): CallbackGuard
     {
         return new CallbackGuard((int) $this->config->get('billing.payments.callback_tolerance_seconds', 300));
     }
 
-    protected function createExternalDriver(): PaymentProvider
+    /** @return array<string, mixed> */
+    private function configFor(array $config, bool $livemode): array
     {
-        return new ExternalGatewayProvider($this->config->get('billing.payments.providers.external'));
-    }
+        $test = array_filter((array) ($config['test'] ?? []), fn ($value) => filled($value));
+        unset($config['test']);
 
-    protected function createFakeDriver(): PaymentProvider
-    {
-        abort_if($this->container->isProduction(), 404);
+        if ($livemode) {
+            return $config;
+        }
 
-        return new FakeProvider($this->config->get('billing.payments.providers.fake', []));
+        if ($test !== []) {
+            return $test + $config;
+        }
+
+        return $this->container->isProduction()
+            ? ['endpoint' => null, 'token' => null, 'webhook_secret' => null] + $config
+            : $config;
     }
 }

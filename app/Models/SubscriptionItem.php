@@ -23,6 +23,7 @@ class SubscriptionItem extends Model
         return [
             'quantity' => 'integer',
             'tax_rates' => 'array',
+            'usage_from' => 'immutable_datetime',
             'metadata' => 'array',
         ];
     }

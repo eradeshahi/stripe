@@ -43,6 +43,12 @@ return [
                 // Optional IP/CIDR allowlist for callbacks, comma separated in the env var.
                 'allowed_ips' => array_filter(array_map('trim', explode(',', (string) env('BILLING_EXTERNAL_PAYMENT_ALLOWED_IPS', '')))),
                 'timeout' => 10,
+                // Test-mode credentials. In production, test mode never falls back to the live ones above.
+                'test' => [
+                    'endpoint' => env('BILLING_EXTERNAL_PAYMENT_TEST_ENDPOINT'),
+                    'token' => env('BILLING_EXTERNAL_PAYMENT_TEST_TOKEN'),
+                    'webhook_secret' => env('BILLING_EXTERNAL_PAYMENT_TEST_WEBHOOK_SECRET'),
+                ],
             ],
 
             // Local/test only; has no secret (callbacks rejected) unless one is configured.

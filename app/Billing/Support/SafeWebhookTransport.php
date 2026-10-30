@@ -58,19 +58,22 @@ class SafeWebhookTransport
     {
         $ip = str_contains($target['ip'], ':') ? "[{$target['ip']}]" : $target['ip'];
 
+        $max = (int) config('billing.webhooks.max_response_bytes');
+
         return [
             'allow_redirects' => false,
             'verify' => true,
+            'proxy' => '',
+            'protocols' => $livemode ? ['https'] : ['http', 'https'],
+            'crypto_method' => STREAM_CRYPTO_METHOD_TLSv1_2_CLIENT,
             'timeout' => (int) config('billing.webhooks.timeout'),
             'connect_timeout' => (int) config('billing.webhooks.connect_timeout'),
-            'curl' => [
-                CURLOPT_RESOLVE => ["{$target['host']}:{$target['port']}:{$ip}"],
-                CURLOPT_PROTOCOLS => $livemode ? CURLPROTO_HTTPS : (CURLPROTO_HTTPS | CURLPROTO_HTTP),
-                CURLOPT_SSLVERSION => CURL_SSLVERSION_TLSv1_2,
-                CURLOPT_PROXY => '',
-                CURLOPT_FOLLOWLOCATION => false,
-                CURLOPT_MAXFILESIZE => (int) config('billing.webhooks.max_response_bytes'),
-            ],
+            'progress' => function (int $total, int $downloaded) use ($max): void {
+                if ($downloaded > $max || $total > $max) {
+                    throw new \RuntimeException('Response body exceeded the size limit.');
+                }
+            },
+            'curl' => [CURLOPT_RESOLVE => ["{$target['host']}:{$target['port']}:{$ip}"]],
         ];
     }
 

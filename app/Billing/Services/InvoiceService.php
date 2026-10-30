@@ -11,6 +11,7 @@ use App\Billing\Exceptions\BillingException;
 use App\Billing\Support\BillingContext;
 use App\Billing\Support\Patch;
 use App\Billing\Support\Period;
+use App\Billing\Support\PriceCalculator;
 use App\Billing\Support\Sequences;
 use App\Models\BillingSettings;
 use App\Models\Customer;
@@ -60,11 +61,13 @@ class InvoiceService
         ?Period $advance = null,
         ?Period $arrears = null,
         bool $trial = false,
+        ?Period $fullPeriod = null,
+        bool $deferUsage = false,
     ): Invoice {
         $subscription->loadMissing('items.price.product', 'customer');
         $period = $advance ?? $arrears;
 
-        return DB::transaction(function () use ($subscription, $reason, $advance, $arrears, $trial, $period): Invoice {
+        return DB::transaction(function () use ($subscription, $reason, $advance, $arrears, $trial, $period, $fullPeriod, $deferUsage): Invoice {
             $invoice = Invoice::create([
                 'customer_id' => $subscription->customer_id,
                 'subscription_id' => $subscription->id,
@@ -79,8 +82,15 @@ class InvoiceService
                 'default_tax_rates' => $this->defaultTaxRates($subscription, $subscription->customer) ?: null,
             ]);
 
+            $lines = $this->subscriptionLines($subscription, $advance, $arrears, $trial, $fullPeriod, $deferUsage);
+
+            if ($deferUsage && $this->hasUsageLines($lines)) {
+                // Late meter events still count until the invoice is finalized (see refreshUsage()).
+                $invoice->update(['automatically_finalizes_at' => now()->addHour()]);
+            }
+
             $this->addLines($invoice, [
-                ...$this->subscriptionLines($subscription, $advance, $arrears, $trial),
+                ...$lines,
                 ...$this->pendingLines($invoice->customer_id, $invoice->subscription_id, $invoice->currency),
             ]);
             $this->recalculate($invoice);
@@ -332,6 +342,7 @@ class InvoiceService
             }
 
             $customer = Customer::withTrashed()->lockForUpdate()->findOrFail($invoice->customer_id);
+            $this->refreshUsage($invoice);
             $this->recalculate($invoice);
 
             $total = $invoice->total;
@@ -560,6 +571,10 @@ class InvoiceService
                 throw new BillingException("Invoice {$invoice->id} is {$invoice->status->value}; only open or uncollectible invoices can be voided.", errorCode: 'invoice_not_voidable');
             }
 
+            if ($invoice->amount_paid > 0) {
+                throw new BillingException("Invoice {$invoice->id} is partially paid and cannot be voided; credit or refund the payment instead.", errorCode: 'invoice_not_voidable');
+            }
+
             // Undo whatever this invoice did to the customer's balance.
             $customer = Customer::withTrashed()->lockForUpdate()->findOrFail($invoice->customer_id);
             $applied = ($invoice->ending_balance ?? 0) - ($invoice->starting_balance ?? 0);
@@ -622,7 +637,7 @@ class InvoiceService
      *
      * @return list<array<string, mixed>>
      */
-    public function subscriptionLines(Subscription $subscription, ?Period $advance, ?Period $arrears, bool $trial = false): array
+    public function subscriptionLines(Subscription $subscription, ?Period $advance, ?Period $arrears, bool $trial = false, ?Period $fullPeriod = null, bool $keepEmptyUsage = false): array
     {
         $subscription->loadMissing('items.price.product');
         $lines = [];
@@ -643,6 +658,10 @@ class InvoiceService
                 $quantity = (int) $item->quantity;
                 $amount = $trial ? 0 : $price->amountForQuantity($quantity);
 
+                if ($fullPeriod && ! $trial) {
+                    $amount = $this->prorate($amount, $fullPeriod, $advance);
+                }
+
                 $lines[] = $base + [
                     'description' => $trial ? "Trial period for {$name}" : "{$quantity} × {$name}",
                     'quantity' => $quantity,
@@ -657,7 +676,7 @@ class InvoiceService
                 $usage = $item->usageBetween($arrears->start, $arrears->end);
                 $amount = $price->amountForQuantity($usage);
 
-                if ($usage > 0 || $amount > 0) {
+                if ($usage > 0 || $amount > 0 || $keepEmptyUsage) {
                     $lines[] = $base + [
                         'description' => "{$usage} × {$name} (usage)",
                         'quantity' => $usage,
@@ -671,6 +690,67 @@ class InvoiceService
         }
 
         return $lines;
+    }
+
+    /**
+     * The full billing interval that a shorter first period (trial ending before a later anchor) is a stub of;
+     * null when the period is a whole interval.
+     */
+    public function stubOf(Subscription $subscription, Period $billed): ?Period
+    {
+        [$interval, $count] = $subscription->interval();
+        $full = new Period($interval->add($billed->end, -$count), $billed->end);
+
+        return $billed->start->greaterThan($full->start) ? $full : null;
+    }
+
+    private function prorate(int $amount, Period $full, Period $billed): int
+    {
+        $share = min($billed->seconds(), $full->seconds());
+
+        return PriceCalculator::round(bcdiv(bcmul((string) $amount, (string) $share, 12), (string) $full->seconds(), 12));
+    }
+
+    /** @param  list<array<string, mixed>>  $lines */
+    private function hasUsageLines(array $lines): bool
+    {
+        return collect($lines)->contains(fn (array $line) => str_ends_with($line['description'], '(usage)'));
+    }
+
+    /**
+     * Usage reported after a renewal invoice was drafted still belongs to its closed usage window: re-read it,
+     * and drop usage lines that stay empty.
+     */
+    private function refreshUsage(Invoice $invoice): void
+    {
+        if ($invoice->billing_reason !== BillingReason::SubscriptionCycle) {
+            return;
+        }
+
+        $invoice->lines()->whereNotNull('subscription_item_id')->whereNotNull('period_start')->whereNotNull('period_end')->get()
+            ->each(function (InvoiceLineItem $line): void {
+                $item = SubscriptionItem::query()->with('price.product', 'subscription')->find($line->subscription_item_id);
+
+                if (! $item || ! $item->price->isMetered()) {
+                    return;
+                }
+
+                $usage = $item->usageBetween($line->period_start, $line->period_end);
+                $amount = $item->price->amountForQuantity($usage);
+
+                if ($usage === 0 && $amount === 0) {
+                    $line->delete();
+
+                    return;
+                }
+
+                $line->update([
+                    'description' => "{$usage} × {$item->price->product->name} (usage)",
+                    'quantity' => $usage,
+                    'unit_amount' => $usage > 0 ? (int) round($amount / $usage) : $amount,
+                    'amount' => $amount,
+                ]);
+            });
     }
 
     /**
@@ -715,11 +795,13 @@ class InvoiceService
         }
 
         foreach ($lines as $line) {
-            $invoice->lines()->create($line);
-
-            if (! empty($line['invoice_item_id'])) {
-                InvoiceItem::query()->whereKey($line['invoice_item_id'])->firstOrFail()->update(['invoice_id' => $invoice->id]);
+            // Claim first, atomically: a concurrent invoice that got the item first keeps it.
+            if (! empty($line['invoice_item_id'])
+                && InvoiceItem::query()->whereKey($line['invoice_item_id'])->whereNull('invoice_id')->update(['invoice_id' => $invoice->id]) === 0) {
+                continue;
             }
+
+            $invoice->lines()->create($line);
         }
     }
 
@@ -757,7 +839,11 @@ class InvoiceService
             return ['amount_due' => 0, 'ending' => $starting + $total];
         }
 
-        $applied = $starting > 0 ? min($starting, $total) : -min(-$starting, $total);
+        if ($starting > 0) {
+            return ['amount_due' => $total + $starting, 'ending' => 0];
+        }
+
+        $applied = -min(-$starting, $total);
 
         return ['amount_due' => $total + $applied, 'ending' => $starting - $applied];
     }

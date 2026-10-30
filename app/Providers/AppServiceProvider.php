@@ -19,5 +19,9 @@ class AppServiceProvider extends ServiceProvider
     public function boot(): void
     {
         JsonResource::withoutWrapping();
+
+        if (config('billing.webhooks.allow_private_in_test') && $this->app->environment('production')) {
+            throw new \LogicException('BILLING_WEBHOOK_ALLOW_PRIVATE must not be enabled in production.');
+        }
     }
 }

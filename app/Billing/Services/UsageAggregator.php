@@ -31,6 +31,9 @@ class UsageAggregator
             return 0;
         }
 
+        // A replacement item must not bill what the removed item on the same meter already settled.
+        $start = $item->usage_from && $item->usage_from->greaterThan($start) ? $item->usage_from : $start;
+
         $total = $this->aggregate($meter, $item->subscription->customer_id, $start, $end);
 
         // The invoice clamps the cycle total, never individual events.

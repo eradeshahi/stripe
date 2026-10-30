@@ -6,6 +6,7 @@ use App\Billing\Exceptions\BillingException;
 use App\Billing\Support\Period;
 use App\Billing\Support\PriceCalculator;
 use App\Models\Discount;
+use App\Models\Invoice;
 use App\Models\InvoiceItem;
 use App\Models\Price;
 use App\Models\Subscription;
@@ -18,7 +19,10 @@ use Carbon\CarbonImmutable;
  */
 class ProrationService
 {
-    public function __construct(private readonly DiscountService $discounts) {}
+    public function __construct(
+        private readonly DiscountService $discounts,
+        private readonly InvoiceService $invoices,
+    ) {}
 
     /** proration_date must fall inside the current period. */
     public function date(Subscription $subscription, ?int $timestamp): CarbonImmutable
@@ -70,9 +74,17 @@ class ProrationService
      *
      * @param  array<string, array{price: Price, quantity: int}>  $lines
      */
-    public function creditRemaining(Subscription $subscription, array $lines, CarbonImmutable $at, array $metadata = []): void
+    public function creditRemaining(Subscription $subscription, array $lines, CarbonImmutable $at, array $metadata = [], ?Period $period = null): void
     {
-        $this->changes($subscription, $lines, [], $at, null, $metadata);
+        $this->changes($subscription, $lines, [], $at, $period, $metadata);
+    }
+
+    /** @return array<string, array{price: Price, quantity: int, tax_rates: ?array}> keyed by subscription item id */
+    public function linesOf(Subscription $subscription): array
+    {
+        return $subscription->items
+            ->mapWithKeys(fn (SubscriptionItem $i) => [$i->id => ['price' => $i->price, 'quantity' => (int) ($i->quantity ?? 0), 'tax_rates' => $i->tax_rates]])
+            ->all();
     }
 
     /**
@@ -107,21 +119,30 @@ class ProrationService
             $input[$key] = ['amount' => $gross[$key], 'product_id' => $line['price']->product_id];
         }
 
-        $discount = Discount::query()
-            ->with('coupon')
-            ->activeAt(now())
-            ->where('customer_id', $subscription->customer_id)
-            ->where(fn ($q) => $q->where('subscription_id', $subscription->id)->orWhereNull('subscription_id'))
-            ->orderByRaw('subscription_id is null')
-            ->first();
-
-        if (! $discount || $input === []) {
+        if ($input === []) {
             return $gross;
         }
 
-        $allocation = $this->discounts->allocateAll($input, [$discount], $subscription->currency)['lines'];
+        $itemDiscounts = Discount::query()->with('coupon')->activeAt(now())
+            ->whereIn('subscription_item_id', array_keys($lines))->oldest('start')->get()->groupBy('subscription_item_id');
 
-        foreach ($allocation as $key => $applied) {
+        foreach ($input as $key => $row) {
+            $own = $itemDiscounts->get($key);
+
+            if ($own && $gross[$key] > 0) {
+                $applied = $this->discounts->allocateAll([$key => $row], $own, $subscription->currency)['lines'][$key];
+                $gross[$key] -= array_sum(array_column($applied, 'amount'));
+                $input[$key]['amount'] = $gross[$key];
+            }
+        }
+
+        $shared = $this->invoices->discountsFor(new Invoice(['customer_id' => $subscription->customer_id, 'subscription_id' => $subscription->id]));
+
+        if ($shared->isEmpty()) {
+            return $gross;
+        }
+
+        foreach ($this->discounts->allocateAll($input, $shared, $subscription->currency)['lines'] as $key => $applied) {
             $gross[$key] -= array_sum(array_column($applied, 'amount'));
         }
 
@@ -149,6 +170,7 @@ class ProrationService
             'subscription_id' => $subscription->id,
             'subscription_item_id' => SubscriptionItem::query()->whereKey($itemId)->exists() ? $itemId : null,
             'price_id' => $line['price']->id,
+            'tax_rate_ids' => ($line['tax_rates'] ?? null) ?: null,
             'description' => ($credit ? 'Unused time on ' : 'Remaining time on ')."{$line['quantity']} × {$name} after {$at->format('j M Y')}",
             'quantity' => 1,
             'unit_amount' => $amount,

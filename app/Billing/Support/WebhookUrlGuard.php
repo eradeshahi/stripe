@@ -143,7 +143,7 @@ class WebhookUrlGuard
 
     private function relaxed(bool $livemode): bool
     {
-        return ! $livemode && (bool) config('billing.webhooks.allow_private_in_test');
+        return ! $livemode && (bool) config('billing.webhooks.allow_private_in_test') && app()->environment('local', 'testing');
     }
 
     private function normalizeHost(string $host): string

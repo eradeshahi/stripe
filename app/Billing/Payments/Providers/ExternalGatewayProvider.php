@@ -38,6 +38,7 @@ class ExternalGatewayProvider extends SignedCallbackProvider
                 ->acceptJson()
                 ->post('/payments', [
                     'payment_id' => $payment->id,
+                    'livemode' => (bool) ($this->config['livemode'] ?? $payment->livemode),
                     'invoice_id' => $invoice->id,
                     'invoice_number' => $invoice->number,
                     'customer_id' => $invoice->customer_id,

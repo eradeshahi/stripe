@@ -26,14 +26,18 @@ class ProductService
     public function create(array $input): Product
     {
         $data = Validator::make($input, $this->rules() + [
-            'id' => ['nullable', 'regex:/^[A-Za-z0-9_-]{1,40}$/', fn (string $a, mixed $id, Closure $fail) => Product::withoutGlobalScopes()->whereKey($id)->exists() && $fail('A product with this id already exists.')],
+            'id' => ['nullable', 'regex:/^[A-Za-z0-9_-]{1,40}$/', fn (string $a, mixed $id, Closure $fail) => Product::query()->whereKey($id)->exists() && $fail('A product with this id already exists.')],
             'name' => ['required', 'string', 'max:250'],
             'default_price_data' => ['nullable', 'array'],
         ])->validate();
 
-        return DB::transaction(function () use ($data): Product {
+        // The primary key is global: when another tenant already holds the requested id, fall back to a generated one
+        // instead of revealing that it is taken.
+        $id = isset($data['id']) && ! Product::withoutGlobalScopes()->whereKey($data['id'])->exists() ? $data['id'] : null;
+
+        return DB::transaction(function () use ($data, $id): Product {
             $product = Product::create([
-                'id' => $data['id'] ?? null,
+                'id' => $id,
                 'name' => $data['name'],
                 'active' => $data['active'] ?? true,
                 'description' => $data['description'] ?? null,

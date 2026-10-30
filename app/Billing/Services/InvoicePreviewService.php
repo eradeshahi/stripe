@@ -180,8 +180,10 @@ class InvoicePreviewService
         $trialing = $subscription->status === SubscriptionStatus::Trialing;
         $advance = $subscription->cancel_at_period_end ? null : new Period($current->end, $subscription->nextPeriodEnd($current->end));
 
+        $stub = $trialing && $advance ? $this->invoices->stubOf($subscription, $advance) : null;
+
         return [
-            $this->invoices->subscriptionLines($subscription, $advance, $trialing ? null : $current),
+            $this->invoices->subscriptionLines($subscription, $advance, $trialing ? null : $current, fullPeriod: $stub),
             BillingReason::Upcoming,
             $advance ?? $current,
         ];

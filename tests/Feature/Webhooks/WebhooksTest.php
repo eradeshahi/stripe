@@ -259,4 +259,41 @@ class WebhooksTest extends TestCase
         $this->postJson("/v1/webhook_deliveries/{$delivery}/resend", [], $headers)->assertOk()->assertJsonPath('trigger', 'manual');
         $this->assertSame(3, WebhookDelivery::query()->where('event_id', $paid->id)->count());
     }
+
+    public function test_real_transport_sends_a_request_without_option_errors(): void
+    {
+        config(['billing.webhooks.connect_timeout' => 1, 'billing.webhooks.timeout' => 1]);
+
+        $options = app(SafeWebhookTransport::class)
+            ->requestOptions(['ip' => '203.0.113.1', 'host' => 'hooks.example.com', 'port' => 443, 'scheme' => 'https'], true);
+        $this->assertSame([CURLOPT_RESOLVE], array_keys($options['curl']));
+        $this->assertSame('', $options['proxy']);
+
+        try {
+            Http::withOptions($options)->post('https://hooks.example.com/hook');
+            $this->fail('A TEST-NET address must not answer.');
+        } catch (\Throwable $e) {
+            $this->assertStringNotContainsString('not supported', $e->getMessage());
+            $this->assertNotInstanceOf(\InvalidArgumentException::class, $e);
+        }
+    }
+
+    public function test_private_hosts_stay_blocked_in_production_even_when_the_flag_is_set(): void
+    {
+        config(['billing.webhooks.allow_private_in_test' => true]);
+        $this->app['env'] = 'production';
+
+        $this->expectException(\App\Billing\Support\UnsafeWebhookDestination::class);
+        (new WebhookUrlGuard($this->dns))->validate('http://169.254.169.254/latest/meta-data', false);
+    }
+
+    public function test_api_key_endpoint_changes_are_audited_with_the_key_as_actor(): void
+    {
+        $this->postJson('/v1/webhook_endpoints', ['url' => 'https://hooks.example.com/a', 'enabled_events' => ['*']], $this->apiHeaders())->assertOk();
+
+        $log = \App\Models\AuditLog::withoutGlobalScopes()->where('action', 'webhook_endpoint.created')->firstOrFail();
+        $this->assertStringStartsWith('api_key:', $log->user_email);
+        $this->assertNull($log->user_id);
+        $this->assertNotNull($log->after['api_key_id']);
+    }
 }

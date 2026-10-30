@@ -2,6 +2,7 @@
 
 namespace App\Billing\Services;
 
+use App\Billing\Enums\BillingReason;
 use App\Billing\Enums\InvoiceStatus;
 use App\Billing\Enums\SubscriptionStatus;
 use App\Models\BillingSettings;
@@ -46,9 +47,25 @@ class SubscriptionLifecycle
             return;
         }
 
+        $wasUnpaid = $subscription->status === SubscriptionStatus::Unpaid;
+
         $this->transition($subscription, $subscription->trial_end?->isFuture()
             ? SubscriptionStatus::Trialing
             : SubscriptionStatus::Active);
+
+        if ($wasUnpaid && ! $subscription->isCollectionPaused()) {
+            $this->releaseHeldInvoices($subscription);
+        }
+    }
+
+    /** Renewal invoices drafted while the subscription was unpaid are collected now that it is back in good standing. */
+    private function releaseHeldInvoices(Subscription $subscription): void
+    {
+        $invoices = app(InvoiceService::class);
+
+        $subscription->invoices()->where('status', InvoiceStatus::Draft)->where('auto_advance', false)
+            ->where('billing_reason', BillingReason::SubscriptionCycle)->oldest()->get()
+            ->each(fn ($draft) => $invoices->finalize($draft, true)); // the engine's next dunning pass sends the payment request
     }
 
     /**

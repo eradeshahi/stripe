@@ -3,6 +3,7 @@
 namespace App\Billing\Support;
 
 use App\Billing\Exceptions\BillingException;
+use App\Billing\Support\BillingContext;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\JsonResource;
@@ -15,6 +16,23 @@ use Illuminate\Support\Str;
 final class Expand
 {
     private const ATTRIBUTE = 'billing.expand';
+
+    /** Expanded related objects need read access to the resource they come from (restricted keys). */
+    private const RESOURCES = [
+        'customer' => 'customers',
+        'invoice' => 'invoices',
+        'latest_invoice' => 'invoices',
+        'payments' => 'payments',
+        'subscription' => 'subscriptions',
+        'product' => 'products',
+        'default_price' => 'prices',
+        'price' => 'prices',
+        'discounts' => 'coupons',
+        'coupon' => 'coupons',
+        'promotion' => 'promotion_codes',
+        'applies_to' => 'products',
+        'test_clock' => 'test_clocks',
+    ];
 
     /**
      * @param  list<string>  $allowed
@@ -40,9 +58,24 @@ final class Expand
         }
 
         $paths = array_values(array_unique($paths));
+        self::authorize($paths);
         $request->attributes->set(self::ATTRIBUTE, $paths);
 
         return $paths;
+    }
+
+    /** @param  list<string>  $paths */
+    private static function authorize(array $paths): void
+    {
+        $context = app(BillingContext::class);
+
+        foreach ($paths as $path) {
+            foreach (explode('.', $path) as $segment) {
+                if (isset(self::RESOURCES[$segment])) {
+                    $context->authorize(self::RESOURCES[$segment], 'read');
+                }
+            }
+        }
     }
 
     public static function has(Request $request, string $name): bool

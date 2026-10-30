@@ -263,7 +263,9 @@ class SubscriptionService
                 $this->prorations->changes($subscription, $oldLines, $newLines, $at);
             }
 
-            $attributes += $this->cancellationAttributes($subscription, $params, $now, $prorating, $newLines);
+            $structural = isset($params['items']) || $reset || array_key_exists('trial_end', $params);
+            $period = new Period($attributes['current_period_start'] ?? $subscription->current_period_start, $attributes['current_period_end'] ?? $subscription->current_period_end);
+            $attributes += $this->cancellationAttributes($subscription, $params, $now, $prorating, $newLines, $period, $structural);
 
             $subscription->update($attributes);
             $previous = Patch::previous($before, $this->snapshot($subscription));
@@ -507,6 +509,7 @@ class SubscriptionService
                     'subscription_id' => $subscription->id,
                     'subscription_item_id' => $item->id,
                     'price_id' => $item->price_id,
+                    'tax_rate_ids' => $item->tax_rates ?: null,
                     'description' => "{$item->quantity} × {$item->price->product->name}",
                     'quantity' => 1,
                     'unit_amount' => $amount,
@@ -625,6 +628,8 @@ class SubscriptionService
     {
         $items = $subscription->items;
         $currency = $subscription->currency;
+        $added = [];
+        $removedMeters = [];
 
         foreach ($changes as $change) {
             $item = null;
@@ -635,6 +640,11 @@ class SubscriptionService
 
             if ($item && ($change['deleted'] ?? false)) {
                 $this->removeItem($subscription, $item, (bool) ($change['clear_usage'] ?? false));
+
+                if ($item->price->meter_id) {
+                    $removedMeters[$item->price->meter_id] = CarbonImmutable::now();
+                }
+
                 $items = $items->reject(fn ($i) => $i->id === $item->id);
 
                 continue;
@@ -682,10 +692,18 @@ class SubscriptionService
 
                 $item = $subscription->items()->create($attributes)->setRelation('price', $price);
                 $items = $items->push($item);
+                $added[] = $item;
             }
 
             if (array_key_exists('discounts', $change)) {
                 $this->replaceItemDiscounts($subscription, $item, (array) $change['discounts']);
+            }
+        }
+
+        // Usage up to the switch was settled with the removed item; the replacement starts counting afterwards.
+        foreach ($added as $item) {
+            if ($item->price->meter_id && isset($removedMeters[$item->price->meter_id])) {
+                $item->update(['usage_from' => $removedMeters[$item->price->meter_id]]);
             }
         }
 
@@ -713,6 +731,7 @@ class SubscriptionService
                     'customer_id' => $subscription->customer_id,
                     'subscription_id' => $subscription->id,
                     'price_id' => $item->price_id,
+                    'tax_rate_ids' => $item->tax_rates ?: null,
                     'description' => "{$usage} × {$item->price->product->name} (usage)",
                     'quantity' => 1,
                     'unit_amount' => $amount,
@@ -789,15 +808,17 @@ class SubscriptionService
     /**
      * @param  array<string, mixed>  $params
      * @param  array<string, array{price: Price, quantity: int}>  $lines
+     * @param  Period  $period  the current period as it will be once this update is applied
+     * @param  bool  $structural  items, period or trial changed, which invalidates what a scheduled cancellation was computed from
      * @return array<string, mixed>
      */
-    private function cancellationAttributes(Subscription $subscription, array $params, CarbonImmutable $now, bool $prorating, array $lines): array
+    private function cancellationAttributes(Subscription $subscription, array $params, CarbonImmutable $now, bool $prorating, array $lines, Period $period, bool $structural): array
     {
         $hasEnd = array_key_exists('cancel_at_period_end', $params);
         $hasAt = array_key_exists('cancel_at', $params);
 
         if (! $hasEnd && ! $hasAt) {
-            return [];
+            return $structural ? $this->rescheduleCancellation($subscription, $prorating, $lines, $period) : [];
         }
 
         if ($hasEnd && $params['cancel_at_period_end'] && $hasAt && $params['cancel_at'] !== null) {
@@ -810,23 +831,49 @@ class SubscriptionService
 
         if ($hasEnd && $params['cancel_at_period_end']) {
             return [
-                'cancel_at' => $subscription->current_period_end,
+                'cancel_at' => $period->end,
                 'cancel_at_period_end' => true,
                 'canceled_at' => $subscription->canceled_at ?? $now,
             ] + $details;
         }
 
         if ($hasAt && $params['cancel_at'] !== null) {
-            $cancelAt = $this->resolveCancelAt($params['cancel_at'], $subscription, $now);
+            $cancelAt = $this->resolveCancelAt($params['cancel_at'], $period, $now);
 
-            if ($prorating && $cancelAt->lessThan($subscription->current_period_end)) {
-                $this->prorations->creditRemaining($subscription, $lines, $cancelAt, ['source' => 'cancel_at']);
+            if ($prorating && $cancelAt->lessThan($period->end)) {
+                $this->prorations->creditRemaining($subscription, $lines, $cancelAt, ['source' => 'cancel_at'], $period);
             }
 
             return ['cancel_at' => $cancelAt, 'cancel_at_period_end' => false, 'canceled_at' => $now] + $details;
         }
 
         return $clear;
+    }
+
+    /**
+     * A scheduled cancellation survives an item, period or trial change: period-end cancellations follow the new
+     * period end and a cancel_at credit is recomputed from the new lines.
+     *
+     * @param  array<string, array{price: Price, quantity: int}>  $lines
+     * @return array<string, mixed>
+     */
+    private function rescheduleCancellation(Subscription $subscription, bool $prorating, array $lines, Period $period): array
+    {
+        if ($subscription->cancel_at_period_end) {
+            return ['cancel_at' => $period->end];
+        }
+
+        if (! $subscription->cancel_at) {
+            return [];
+        }
+
+        $this->purgeCancelCredits($subscription);
+
+        if ($prorating && $subscription->cancel_at->greaterThan($period->start) && $subscription->cancel_at->lessThan($period->end)) {
+            $this->prorations->creditRemaining($subscription, $lines, $subscription->cancel_at, ['source' => 'cancel_at'], $period);
+        }
+
+        return [];
     }
 
     /** @param  array<string, mixed>  $params */
@@ -839,15 +886,42 @@ class SubscriptionService
         ];
     }
 
+    /** Pending cancel_at credits are dropped; ones already invoiced are reversed by an opposite pending item. */
     private function purgeCancelCredits(Subscription $subscription): void
     {
-        InvoiceItem::query()->where('subscription_id', $subscription->id)->whereNull('invoice_id')->where('metadata->source', 'cancel_at')->delete();
+        $credits = InvoiceItem::query()->where('subscription_id', $subscription->id)->where('metadata->source', 'cancel_at');
+
+        (clone $credits)->whereNull('invoice_id')->delete();
+
+        (clone $credits)->whereNotNull('invoice_id')->with('invoice')->get()
+            ->reject(fn (InvoiceItem $item) => ($item->metadata['reversed'] ?? false) || $item->invoice?->status === InvoiceStatus::Void)
+            ->each(function (InvoiceItem $item): void {
+                InvoiceItem::create([
+                    'customer_id' => $item->customer_id,
+                    'subscription_id' => $item->subscription_id,
+                    'subscription_item_id' => $item->subscription_item_id,
+                    'price_id' => $item->price_id,
+                    'tax_rate_ids' => $item->tax_rate_ids,
+                    'description' => "Reversal of: {$item->description}",
+                    'quantity' => 1,
+                    'unit_amount' => -$item->amount,
+                    'amount' => -$item->amount,
+                    'currency' => $item->currency,
+                    'proration' => true,
+                    'discountable' => false,
+                    'period_start' => $item->period_start,
+                    'period_end' => $item->period_end,
+                    'metadata' => ['source' => 'cancel_at_reversal'],
+                ]);
+
+                $item->update(['metadata' => ['reversed' => true] + $item->metadata]);
+            });
     }
 
-    private function resolveCancelAt(mixed $value, Subscription $subscription, CarbonImmutable $now): CarbonImmutable
+    private function resolveCancelAt(mixed $value, Period $period, CarbonImmutable $now): CarbonImmutable
     {
         if (in_array($value, ['min_period_end', 'max_period_end', 'max_billed_until'], true)) {
-            return $subscription->current_period_end;
+            return $period->end;
         }
 
         $at = CarbonImmutable::createFromTimestampUTC((int) $value);
@@ -1179,9 +1253,7 @@ class SubscriptionService
     /** @return array<string, array{price: Price, quantity: int}> */
     private function lines(Subscription $subscription): array
     {
-        return $subscription->items
-            ->mapWithKeys(fn (SubscriptionItem $i) => [$i->id => ['price' => $i->price, 'quantity' => (int) ($i->quantity ?? 0)]])
-            ->all();
+        return $this->prorations->linesOf($subscription);
     }
 
     /** @return array<string, mixed> */

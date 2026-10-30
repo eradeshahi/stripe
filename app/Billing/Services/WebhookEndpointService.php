@@ -19,6 +19,7 @@ class WebhookEndpointService
         private readonly WebhookDeliveryService $deliveries,
         private readonly EventRecorder $events,
         private readonly BillingContext $context,
+        private readonly AuditLogger $audit,
     ) {}
 
     /** @param  array<string, mixed>  $data  url, enabled_events, description?, metadata? */
@@ -41,6 +42,7 @@ class WebhookEndpointService
         ]);
 
         $endpoint->revealSecret = true;
+        $this->audit->recordApi('webhook_endpoint.created', $endpoint, null, ['url' => $endpoint->url, 'enabled_events' => $endpoint->enabled_events]);
 
         return $endpoint;
     }
@@ -72,8 +74,10 @@ class WebhookEndpointService
             }
         }
 
+        $before = $endpoint->only(['url', 'status']);
         $endpoint->update($changes);
         $endpoint->revealSecret = $rotated;
+        $this->audit->recordApi('webhook_endpoint.updated', $endpoint, $before, $endpoint->only(['url', 'status']) + ['secret_rotated' => $rotated]);
 
         return $endpoint;
     }
@@ -88,6 +92,7 @@ class WebhookEndpointService
             'secret' => WebhookSigner::generateSecret(),
         ]);
         $endpoint->revealSecret = true;
+        $this->audit->recordApi('webhook_endpoint.secret_rotated', $endpoint);
 
         return $endpoint;
     }
@@ -107,6 +112,7 @@ class WebhookEndpointService
         DB::transaction(function () use ($endpoint): void {
             $this->deliveries->abandonPending($endpoint->id, 'endpoint_disabled');
             $endpoint->delete();
+            $this->audit->recordApi('webhook_endpoint.deleted', $endpoint, ['url' => $endpoint->url]);
         });
     }
 

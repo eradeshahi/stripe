@@ -82,6 +82,34 @@ final class AuditLogger
         }
     }
 
+    /** Records an action made with an API key (no dashboard user). The key prefix stands in for the actor. */
+    public function recordApi(string $action, Model $object, ?array $before = null, ?array $after = null): ?AuditLog
+    {
+        $context = app(BillingContext::class);
+        $key = $context->apiKey();
+
+        if ($this->user !== null || Auth::user() instanceof User || $key === null || ! $context->active()) {
+            return null;
+        }
+
+        $request = app()->bound('request') ? app('request') : null;
+        $this->paused = true;
+
+        try {
+            return AuditLog::create([
+                'user_email' => 'api_key:'.$key->prefix,
+                'action' => $action,
+                'object_type' => Str::snake(class_basename($object)),
+                'object_id' => (string) $object->getKey(),
+                'before' => $before,
+                'after' => ($after ?? []) + ['api_key_id' => $key->getKey(), 'request_id' => $request?->attributes->get('billing.request_id')],
+                'ip' => $request?->ip(),
+            ]);
+        } finally {
+            $this->paused = false;
+        }
+    }
+
     public function capture(string $operation, Model $model): void
     {
         if ($this->user === null || $this->paused || in_array($model::class, self::IGNORED, true)
