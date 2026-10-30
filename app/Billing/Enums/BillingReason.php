@@ -8,4 +8,5 @@ enum BillingReason: string
     case SubscriptionCycle = 'subscription_cycle';
     case SubscriptionUpdate = 'subscription_update';
     case Manual = 'manual';
+    case Upcoming = 'upcoming';
 }

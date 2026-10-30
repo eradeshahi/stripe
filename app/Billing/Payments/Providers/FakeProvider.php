@@ -19,6 +19,11 @@ class FakeProvider extends SignedCallbackProvider
         return 'fake';
     }
 
+    public function supportsOffSession(): bool
+    {
+        return true;
+    }
+
     public function createPayment(Payment $payment, Invoice $invoice, array $options = []): PaymentResult
     {
         return new PaymentResult(

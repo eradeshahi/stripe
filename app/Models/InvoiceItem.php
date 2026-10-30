@@ -6,9 +6,10 @@ use App\Billing\Support\BelongsToAccount;
 use App\Billing\Support\HasPrefixedId;
 use Illuminate\Database\Eloquent\Attributes\Unguarded;
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\Relations\BelongsTo;
 
 /**
- * A pending charge or credit (e.g. a proration) waiting to be swept into the next invoice.
+ * A one-off charge or credit. Pending (invoice_id null) until it is swept into an invoice.
  */
 #[Unguarded]
 class InvoiceItem extends Model
@@ -24,9 +25,22 @@ class InvoiceItem extends Model
             'unit_amount' => 'integer',
             'amount' => 'integer',
             'proration' => 'boolean',
+            'discountable' => 'boolean',
+            'discount_ids' => 'array',
+            'tax_rate_ids' => 'array',
             'period_start' => 'immutable_datetime',
             'period_end' => 'immutable_datetime',
             'metadata' => 'array',
         ];
+    }
+
+    public function customer(): BelongsTo
+    {
+        return $this->belongsTo(Customer::class)->withTrashed();
+    }
+
+    public function invoice(): BelongsTo
+    {
+        return $this->belongsTo(Invoice::class);
     }
 }

@@ -3,26 +3,33 @@
 namespace App\Billing\Services;
 
 use App\Billing\Enums\BillingReason;
-use App\Billing\Enums\CollectionMethod;
 use App\Billing\Enums\InvoiceStatus;
 use App\Billing\Enums\SubscriptionStatus;
+use App\Billing\Payments\PaymentManager;
 use App\Billing\Support\BillingContext;
 use App\Billing\Support\Period;
 use App\Models\Account;
 use App\Models\Invoice;
 use App\Models\Subscription;
+use Carbon\CarbonImmutable;
 use Illuminate\Support\Facades\DB;
 use Throwable;
 
 /**
- * The clock of the system. Run it often (billing:advance every minute); every step is idempotent,
- * and a subscription that missed several periods catches up one period at a time.
+ * The clock of the system. Run it often (billing:advance every minute); every step is idempotent and
+ * row-locked, and a subscription that missed several periods catches up one period at a time.
  */
 class BillingEngine
 {
+    /** Periods one subscription may roll in a single run; the rest waits for the next run. */
+    private const MAX_PERIODS_PER_RUN = 12;
+
+    private const TRIAL_WILL_END_DAYS = 3;
+
     public function __construct(
         private readonly InvoiceService $invoices,
         private readonly PaymentService $payments,
+        private readonly PaymentManager $providers,
         private readonly DunningService $dunning,
         private readonly SubscriptionLifecycle $lifecycle,
         private readonly EventRecorder $events,
@@ -45,105 +52,249 @@ class BillingEngine
 
     private function runForContext(): void
     {
+        $this->dunning->expireIncompleteSubscriptions();
+        $this->resumePausedCollections();
+        $this->notifyTrialsEnding();
+
         Subscription::query()
             ->whereIn('status', SubscriptionStatus::billable())
-            ->where('current_period_end', '<=', now())
+            ->where(fn ($q) => $q->where('current_period_end', '<=', now())->orWhere('cancel_at', '<=', now()))
             ->pluck('id')
-            ->each(fn (string $id) => $this->advance($id));
+            ->each(fn (string $id) => $this->guarded(fn () => $this->advance($id)));
 
-        $this->retryDuePayments();
-        $this->dunning->sweepOverdueInvoices();
-        $this->dunning->expireIncompleteSubscriptions();
+        $this->guarded(fn () => $this->invoices->finalizeDue());
+
+        $this->dunning->dueInvoiceIds()->each(fn (string $id) => $this->guarded(function () use ($id): void {
+            if ($this->dunning->process($id)) {
+                $this->attemptOffSession($id);
+            }
+        }));
     }
 
     public function advance(string $subscriptionId): void
     {
-        while ($this->advanceOnePeriod($subscriptionId)) {
+        for ($i = 0; $i < self::MAX_PERIODS_PER_RUN && $this->advanceOnePeriod($subscriptionId); $i++) {
             // keep rolling until the subscription is caught up with the clock
         }
     }
 
     private function advanceOnePeriod(string $subscriptionId): bool
     {
-        $invoice = DB::transaction(function () use ($subscriptionId): Invoice|bool {
+        [$continue, $invoice, $requested] = DB::transaction(function () use ($subscriptionId): array {
             $subscription = Subscription::query()->lockForUpdate()->find($subscriptionId);
 
-            if (! $subscription
-                || ! in_array($subscription->status, SubscriptionStatus::billable(), true)
-                || $subscription->current_period_end->isFuture()) {
-                return false;
+            if (! $subscription || ! in_array($subscription->status, SubscriptionStatus::billable(), true)) {
+                return [false, null, false];
             }
 
-            $subscription->load('items.price.product');
-            $ended = new Period($subscription->current_period_start, $subscription->current_period_end);
-            $wasTrialing = $subscription->status === SubscriptionStatus::Trialing;
+            $now = CarbonImmutable::now();
+            $endAt = $this->endsAt($subscription);
 
-            if ($subscription->cancel_at_period_end) {
-                $this->closeOut($subscription, $ended, $wasTrialing);
-                $this->lifecycle->end($subscription, $ended->end);
-
-                return false;
+            if ($endAt !== null && $endAt->lessThanOrEqualTo($now)) {
+                return $this->finish($subscription, $endAt);
             }
 
-            $next = new Period($ended->end, $subscription->nextPeriodEnd($ended->end));
-            $subscription->update(['current_period_start' => $next->start, 'current_period_end' => $next->end]);
-
-            if ($wasTrialing) {
-                $this->lifecycle->transition($subscription, SubscriptionStatus::Active);
-                $this->events->record('customer.subscription.trial_ended', $subscription);
-            } else {
-                $this->events->record('customer.subscription.renewed', $subscription);
+            if ($subscription->current_period_end->greaterThan($now)) {
+                return [false, null, false];
             }
 
-            // Usage during a trial is free, so metered items are only billed for paid periods.
-            $invoice = $this->invoices->finalize($this->invoices->draftForSubscription(
-                $subscription,
-                BillingReason::SubscriptionCycle,
-                advance: $next,
-                arrears: $wasTrialing ? null : $ended,
-            ));
-
-            $subscription->update(['latest_invoice_id' => $invoice->id]);
-
-            return $invoice;
+            return $this->roll($subscription);
         });
 
-        if ($invoice instanceof Invoice && $invoice->isOpen() && $invoice->collection_method === CollectionMethod::ChargeAutomatically) {
+        if ($requested) {
             // Outside the period transaction: a provider call must not hold row locks.
-            $this->payments->collectOffSession($invoice);
+            $this->attemptOffSession($invoice->id);
         }
 
-        return $invoice !== false;
+        return $continue;
     }
 
     /**
-     * Final invoice for a subscription ending at period end: arrears usage and leftover prorations only.
+     * Renewal: new period, invoice (licensed in advance, metered in arrears), and the first payment request.
+     *
+     * @return array{bool, ?Invoice, bool}
      */
-    private function closeOut(Subscription $subscription, Period $ended, bool $wasTrialing): void
+    private function roll(Subscription $subscription): array
     {
+        $subscription->load('items.price.product');
+        $ended = new Period($subscription->current_period_start, $subscription->current_period_end);
+        $wasTrialing = $subscription->status === SubscriptionStatus::Trialing;
+
+        // Without stored payment methods "missing payment method" is always true at the end of a trial.
+        if ($wasTrialing && data_get($subscription->trial_settings, 'end_behavior.missing_payment_method') === 'cancel') {
+            $this->lifecycle->end($subscription, $ended->end);
+
+            return [false, null, false];
+        }
+
+        $next = new Period($ended->end, $subscription->nextPeriodEnd($ended->end));
+
+        $this->lifecycle->transition(
+            $subscription,
+            $wasTrialing ? SubscriptionStatus::Active : $subscription->status,
+            ['current_period_start' => $next->start, 'current_period_end' => $next->end],
+            ['current_period_start' => $ended->start->getTimestamp(), 'current_period_end' => $ended->end->getTimestamp()],
+        );
+
+        // Usage during a trial is free, so metered items are only billed for paid periods.
+        $invoice = $this->settle($subscription, $this->invoices->draftForSubscription(
+            $subscription,
+            BillingReason::SubscriptionCycle,
+            advance: $next,
+            arrears: $wasTrialing ? null : $ended,
+        ));
+
+        $subscription->update(['latest_invoice_id' => $invoice->id]);
+
+        return [true, $invoice, $this->requestPayment($invoice)];
+    }
+
+    /**
+     * The subscription ends: cancel_at / cancel_at_period_end. Only arrears usage and pending items are billed.
+     *
+     * @return array{bool, ?Invoice, bool}
+     */
+    private function finish(Subscription $subscription, CarbonImmutable $endAt): array
+    {
+        $subscription->load('items.price.product');
+        $ended = new Period($subscription->current_period_start, $endAt->max($subscription->current_period_start));
+        $wasTrialing = $subscription->status === SubscriptionStatus::Trialing;
+
+        $this->lifecycle->end($subscription, $endAt);
+
         $hasUsage = ! $wasTrialing && $subscription->items->contains(
             fn ($item) => $item->price->isMetered() && $item->usageBetween($ended->start, $ended->end) > 0
         );
 
         if (! $hasUsage && ! $this->invoices->hasPendingItems($subscription)) {
-            return;
+            return [false, null, false];
         }
 
-        $invoice = $this->invoices->finalize($this->invoices->draftForSubscription(
+        $invoice = $this->settle($subscription, $this->invoices->draftForSubscription(
             $subscription,
             BillingReason::SubscriptionCycle,
             arrears: $wasTrialing ? null : $ended,
         ));
 
         $subscription->update(['latest_invoice_id' => $invoice->id]);
+
+        return [false, $invoice, $this->requestPayment($invoice)];
     }
 
-    private function retryDuePayments(): void
+    /**
+     * Apply what the subscription's state says about a freshly built invoice: unpaid subscriptions and
+     * pause_collection=keep_as_draft leave it a draft, the other pause behaviors finalize and close it.
+     */
+    private function settle(Subscription $subscription, Invoice $invoice): Invoice
     {
-        Invoice::query()
-            ->where('status', InvoiceStatus::Open)
-            ->where('collection_method', CollectionMethod::ChargeAutomatically)
-            ->where('next_payment_attempt', '<=', now())
-            ->each(fn (Invoice $invoice) => $this->payments->collectOffSession($invoice));
+        $behavior = $subscription->pause_collection_behavior;
+
+        if ($subscription->status === SubscriptionStatus::Unpaid || $behavior === 'keep_as_draft') {
+            $invoice->update(['auto_advance' => false]);
+
+            return $invoice;
+        }
+
+        $invoice = $this->invoices->finalize($invoice);
+
+        if ($invoice->isOpen() && $behavior === 'mark_uncollectible') {
+            return $this->invoices->markUncollectible($invoice);
+        }
+
+        if ($invoice->isOpen() && $behavior === 'void') {
+            return $this->invoices->void($invoice);
+        }
+
+        return $invoice;
+    }
+
+    /** Starts collection for the new invoice; true when the provider should now try to charge it. */
+    private function requestPayment(Invoice $invoice): bool
+    {
+        return $invoice->status === InvoiceStatus::Open && $this->dunning->process($invoice->id);
+    }
+
+    /**
+     * When a subscription ends: cancel_at, or the period end for cancel_at_period_end.
+     */
+    private function endsAt(Subscription $subscription): ?CarbonImmutable
+    {
+        $at = array_filter([
+            $subscription->cancel_at_period_end ? $subscription->current_period_end : null,
+            $subscription->cancel_at?->lessThanOrEqualTo($subscription->current_period_end) ? $subscription->cancel_at : null,
+        ]);
+
+        return $at === [] ? null : min($at);
+    }
+
+    private function resumePausedCollections(): void
+    {
+        Subscription::query()
+            ->whereNotNull('pause_collection_behavior')
+            ->where('pause_collection_resumes_at', '<=', now())
+            ->pluck('id')
+            ->each(fn (string $id) => $this->guarded(fn () => DB::transaction(function () use ($id): void {
+                $subscription = Subscription::query()->lockForUpdate()->find($id);
+
+                if (! $subscription?->pause_collection_behavior || $subscription->status->isTerminal()) {
+                    return;
+                }
+
+                $this->lifecycle->transition(
+                    $subscription,
+                    $subscription->status,
+                    ['pause_collection_behavior' => null, 'pause_collection_resumes_at' => null],
+                    ['pause_collection' => [
+                        'behavior' => $subscription->pause_collection_behavior,
+                        'resumes_at' => $subscription->pause_collection_resumes_at?->getTimestamp(),
+                    ]],
+                );
+            })));
+    }
+
+    private function notifyTrialsEnding(): void
+    {
+        Subscription::query()
+            ->where('status', SubscriptionStatus::Trialing)
+            ->whereNull('trial_will_end_sent_at')
+            ->where('trial_end', '<=', now()->addDays(self::TRIAL_WILL_END_DAYS))
+            ->pluck('id')
+            ->each(fn (string $id) => $this->guarded(fn () => DB::transaction(function () use ($id): void {
+                $subscription = Subscription::query()->lockForUpdate()->find($id);
+
+                if ($subscription?->status !== SubscriptionStatus::Trialing || $subscription->trial_will_end_sent_at) {
+                    return;
+                }
+
+                $subscription->update(['trial_will_end_sent_at' => now()]);
+                $this->events->record('customer.subscription.trial_will_end', $subscription);
+            })));
+    }
+
+    /**
+     * Only providers that can charge without the customer take part; everyone else pays through the merchant's report.
+     */
+    private function attemptOffSession(string $invoiceId): void
+    {
+        $this->guarded(function () use ($invoiceId): void {
+            if (! $this->providers->driver()->supportsOffSession()) {
+                return;
+            }
+
+            $invoice = Invoice::query()->find($invoiceId);
+
+            if ($invoice?->isOpen() && $invoice->amount_remaining > 0) {
+                $this->payments->collectOffSession($invoice);
+            }
+        });
+    }
+
+    private function guarded(callable $step): void
+    {
+        try {
+            $step();
+        } catch (Throwable $e) {
+            report($e);
+        }
     }
 }

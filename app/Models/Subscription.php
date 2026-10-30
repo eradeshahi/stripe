@@ -32,8 +32,16 @@ class Subscription extends Model
             'trial_start' => 'immutable_datetime',
             'trial_end' => 'immutable_datetime',
             'cancel_at_period_end' => 'boolean',
+            'cancel_at' => 'immutable_datetime',
             'canceled_at' => 'immutable_datetime',
             'ended_at' => 'immutable_datetime',
+            'start_date' => 'immutable_datetime',
+            'default_tax_rates' => 'array',
+            'cancellation_details' => 'array',
+            'pause_collection_resumes_at' => 'immutable_datetime',
+            'trial_settings' => 'array',
+            'incomplete_expires_at' => 'immutable_datetime',
+            'trial_will_end_sent_at' => 'immutable_datetime',
             'metadata' => 'array',
         ];
     }
@@ -76,10 +84,15 @@ class Subscription extends Model
     }
 
     /**
-     * The first anchor-aligned period boundary strictly after $after.
+     * The first anchor-aligned period boundary strictly after $after. A future anchor (stub period) is itself
+     * the first boundary.
      */
     public function nextPeriodEnd(CarbonImmutable $after): CarbonImmutable
     {
+        if ($this->billing_cycle_anchor->greaterThan($after)) {
+            return $this->billing_cycle_anchor;
+        }
+
         [$interval, $count] = $this->interval();
 
         for ($n = 1; ; $n++) {
@@ -89,5 +102,36 @@ class Subscription extends Model
                 return $end;
             }
         }
+    }
+
+    public function isCollectionPaused(): bool
+    {
+        return $this->pause_collection_behavior !== null;
+    }
+
+    /** @return array{behavior: string, resumes_at: ?int}|null */
+    public function pauseCollection(): ?array
+    {
+        return $this->isCollectionPaused()
+            ? ['behavior' => $this->pause_collection_behavior, 'resumes_at' => $this->pause_collection_resumes_at?->getTimestamp()]
+            : null;
+    }
+
+    /** What the engine does at trial end when no payment method is on file: create_invoice | cancel | pause. */
+    public function missingPaymentMethodBehavior(): string
+    {
+        return $this->trial_settings['end_behavior']['missing_payment_method'] ?? 'create_invoice';
+    }
+
+    public function hasPaymentMethod(): bool
+    {
+        return $this->default_payment_method !== null
+            || ($this->customer?->invoiceSettings()['default_payment_method'] ?? null) !== null;
+    }
+
+    /** The moment the engine must end this subscription: cancel_at (also set by cancel_at_period_end) or period end. */
+    public function scheduledCancelAt(): ?CarbonImmutable
+    {
+        return $this->cancel_at ?? ($this->cancel_at_period_end ? $this->current_period_end : null);
     }
 }

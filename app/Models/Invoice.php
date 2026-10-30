@@ -28,21 +28,46 @@ class Invoice extends Model
             'period_start' => 'immutable_datetime',
             'period_end' => 'immutable_datetime',
             'subtotal' => 'integer',
+            'subtotal_excluding_tax' => 'integer',
             'total_discount_amount' => 'integer',
+            'total_discount_amounts' => 'array',
+            'total_taxes' => 'array',
+            'tax' => 'integer',
             'total' => 'integer',
+            'total_excluding_tax' => 'integer',
             'starting_balance' => 'integer',
             'ending_balance' => 'integer',
             'amount_due' => 'integer',
             'amount_paid' => 'integer',
             'amount_remaining' => 'integer',
+            'amount_overpaid' => 'integer',
+            'amount_paid_out_of_band' => 'integer',
+            'pre_payment_credit_notes_amount' => 'integer',
+            'post_payment_credit_notes_amount' => 'integer',
             'due_date' => 'immutable_datetime',
+            'days_until_due' => 'integer',
             'attempt_count' => 'integer',
+            'attempted' => 'boolean',
+            'auto_advance' => 'boolean',
             'next_payment_attempt' => 'immutable_datetime',
+            'payment_request_count' => 'integer',
+            'next_payment_request_at' => 'immutable_datetime',
+            'grace_ends_at' => 'immutable_datetime',
+            'dunning_started_at' => 'immutable_datetime',
+            'dunning_ended_at' => 'immutable_datetime',
+            'automatically_finalizes_at' => 'immutable_datetime',
+            'effective_at' => 'immutable_datetime',
             'paid_out_of_band' => 'boolean',
             'finalized_at' => 'immutable_datetime',
             'paid_at' => 'immutable_datetime',
             'voided_at' => 'immutable_datetime',
             'marked_uncollectible_at' => 'immutable_datetime',
+            'sent_at' => 'immutable_datetime',
+            'default_tax_rates' => 'array',
+            'discount_ids' => 'array',
+            'custom_fields' => 'array',
+            'customer_address' => 'array',
+            'last_payment_error' => 'array',
             'metadata' => 'array',
         ];
     }
@@ -62,13 +87,43 @@ class Invoice extends Model
         return $this->hasMany(InvoiceLineItem::class);
     }
 
+    public function items(): HasMany
+    {
+        return $this->hasMany(InvoiceItem::class);
+    }
+
     public function payments(): HasMany
     {
         return $this->hasMany(Payment::class);
     }
 
+    public function invoicePayments(): HasMany
+    {
+        return $this->hasMany(InvoicePayment::class);
+    }
+
+    public function creditNotes(): HasMany
+    {
+        return $this->hasMany(CreditNote::class);
+    }
+
     public function isOpen(): bool
     {
         return $this->status === InvoiceStatus::Open;
+    }
+
+    public function isPreview(): bool
+    {
+        return str_starts_with((string) $this->id, 'upcoming_in_');
+    }
+
+    public function hostedUrl(): ?string
+    {
+        return $this->hosted_token ? url('/i/'.$this->hosted_token) : null;
+    }
+
+    public function pdfUrl(): ?string
+    {
+        return $this->hosted_token ? url('/i/'.$this->hosted_token.'/pdf') : null;
     }
 }

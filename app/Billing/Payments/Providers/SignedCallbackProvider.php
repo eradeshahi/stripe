@@ -18,6 +18,11 @@ abstract class SignedCallbackProvider implements PaymentProvider
     /** @param  array{webhook_secret?: string|array|null, allowed_ips?: array}  $config */
     public function __construct(protected readonly array $config) {}
 
+    public function supportsOffSession(): bool
+    {
+        return false;
+    }
+
     public function callbackSecrets(): array
     {
         $raw = implode(',', (array) ($this->config['webhook_secret'] ?? []));

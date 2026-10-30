@@ -6,29 +6,53 @@ use App\Billing\Enums\BillingReason;
 use App\Billing\Enums\CollectionMethod;
 use App\Billing\Enums\CouponDuration;
 use App\Billing\Enums\InvoiceStatus;
+use App\Billing\Enums\PaymentStatus;
 use App\Billing\Exceptions\BillingException;
+use App\Billing\Support\BillingContext;
+use App\Billing\Support\Patch;
 use App\Billing\Support\Period;
 use App\Billing\Support\Sequences;
+use App\Models\BillingSettings;
 use App\Models\Customer;
 use App\Models\Discount;
 use App\Models\Invoice;
 use App\Models\InvoiceItem;
+use App\Models\InvoiceLineItem;
+use App\Models\InvoicePayment;
 use App\Models\Payment;
+use App\Models\Price;
 use App\Models\Subscription;
+use App\Models\SubscriptionItem;
+use App\Models\TaxRate;
+use Carbon\CarbonImmutable;
+use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
 
 class InvoiceService
 {
+    public const MAX_LINES = 250;
+
+    private const DRAFT_FIELDS = [
+        'collection_method', 'auto_advance', 'days_until_due', 'due_date', 'description', 'footer', 'statement_descriptor',
+        'custom_fields', 'default_tax_rates', 'discounts', 'effective_at', 'automatically_finalizes_at', 'number', 'metadata',
+    ];
+
+    private const OPEN_FIELDS = ['metadata', 'description', 'footer', 'custom_fields', 'due_date', 'auto_advance'];
+
     public function __construct(
         private readonly EventRecorder $events,
         private readonly SubscriptionLifecycle $lifecycle,
+        private readonly InvoiceCalculator $calculator,
+        private readonly DiscountService $discounts,
     ) {}
 
     /**
      * Build a draft invoice for a subscription.
      *
      * Licensed items are billed in advance for $advance; metered items in arrears for $arrears.
-     * Pending invoice items (prorations) for the subscription are always swept in.
+     * Pending invoice items (prorations, one-off charges) are always swept in.
      */
     public function draftForSubscription(
         Subscription $subscription,
@@ -37,61 +61,212 @@ class InvoiceService
         ?Period $arrears = null,
         bool $trial = false,
     ): Invoice {
-        $subscription->loadMissing('items.price.product');
+        $subscription->loadMissing('items.price.product', 'customer');
         $period = $advance ?? $arrears;
 
-        $invoice = Invoice::create([
-            'customer_id' => $subscription->customer_id,
-            'subscription_id' => $subscription->id,
-            'status' => InvoiceStatus::Draft,
-            'billing_reason' => $reason,
-            'collection_method' => $subscription->collection_method,
-            'currency' => $subscription->currency,
-            'period_start' => $period?->start,
-            'period_end' => $period?->end,
-        ]);
+        return DB::transaction(function () use ($subscription, $reason, $advance, $arrears, $trial, $period): Invoice {
+            $invoice = Invoice::create([
+                'customer_id' => $subscription->customer_id,
+                'subscription_id' => $subscription->id,
+                'status' => InvoiceStatus::Draft,
+                'billing_reason' => $reason,
+                'collection_method' => $subscription->collection_method,
+                'currency' => $subscription->currency,
+                'period_start' => $period?->start,
+                'period_end' => $period?->end,
+                'auto_advance' => true,
+                'days_until_due' => $subscription->days_until_due,
+                'default_tax_rates' => $this->defaultTaxRates($subscription, $subscription->customer) ?: null,
+            ]);
 
-        foreach ($subscription->items as $item) {
-            $price = $item->price;
-            $name = $price->product->name;
+            $this->addLines($invoice, [
+                ...$this->subscriptionLines($subscription, $advance, $arrears, $trial),
+                ...$this->pendingLines($invoice->customer_id, $invoice->subscription_id, $invoice->currency),
+            ]);
+            $this->recalculate($invoice);
+            $this->events->record('invoice.created', $invoice);
 
-            if ($advance && ! $price->isMetered()) {
-                $unit = $trial ? 0 : $price->unit_amount;
+            return $invoice;
+        });
+    }
 
-                $invoice->lines()->create([
-                    'subscription_item_id' => $item->id,
-                    'price_id' => $price->id,
-                    'description' => $trial ? "Trial period for {$name}" : "{$item->quantity} × {$name}",
-                    'quantity' => $item->quantity,
-                    'unit_amount' => $unit,
-                    'amount' => $unit * $item->quantity,
-                    'period_start' => $advance->start,
-                    'period_end' => $advance->end,
-                ]);
-            }
+    /**
+     * One-off invoice for a customer. Nothing is swept in unless asked for.
+     *
+     * @param  array<string, mixed>  $data  see InvoicesController for the accepted keys
+     */
+    public function createDraft(Customer $customer, array $data): Invoice
+    {
+        $method = CollectionMethod::from($data['collection_method'] ?? CollectionMethod::ChargeAutomatically->value);
 
-            if ($arrears && $price->isMetered()) {
-                $usage = $item->usageBetween($arrears->start, $arrears->end);
-
-                if ($usage > 0) {
-                    $invoice->lines()->create([
-                        'subscription_item_id' => $item->id,
-                        'price_id' => $price->id,
-                        'description' => "{$usage} × {$name} (usage)",
-                        'quantity' => $usage,
-                        'unit_amount' => $price->unit_amount,
-                        'amount' => $usage * $price->unit_amount,
-                        'period_start' => $arrears->start,
-                        'period_end' => $arrears->end,
-                    ]);
-                }
-            }
+        if ($method !== CollectionMethod::SendInvoice && (isset($data['days_until_due']) || isset($data['due_date']))) {
+            throw BillingException::invalid('days_until_due and due_date can only be set when collection_method is send_invoice.', isset($data['days_until_due']) ? 'days_until_due' : 'due_date');
         }
 
-        $this->sweepPendingItems($invoice, $subscription);
-        $this->recalculate($invoice);
+        $subscription = isset($data['subscription'])
+            ? Subscription::query()->find($data['subscription']) ?? throw BillingException::missing("No such subscription: '{$data['subscription']}'", 'subscription')
+            : null;
 
-        return $invoice;
+        if ($subscription && $subscription->customer_id !== $customer->id) {
+            throw BillingException::invalid('The subscription does not belong to this customer.', 'subscription');
+        }
+
+        $include = ($data['pending_invoice_items_behavior'] ?? 'exclude') === 'include';
+        $currency = isset($data['currency']) ? strtolower($data['currency']) : null;
+        $currency ??= $subscription?->currency ?? $customer->currency
+            ?? ($include ? $this->sweepable($customer->id, $subscription?->id, null)->value('currency') : null)
+            ?? config('billing.default_currency', 'usd');
+
+        $this->assertCurrency($customer, $currency);
+
+        if (isset($data['number'])) {
+            $this->assertNumberFree($data['number']);
+        }
+
+        $autoAdvance = (bool) ($data['auto_advance'] ?? false);
+
+        return DB::transaction(function () use ($customer, $data, $method, $subscription, $include, $currency, $autoAdvance): Invoice {
+            $invoice = Invoice::create([
+                'customer_id' => $customer->id,
+                'subscription_id' => $subscription?->id,
+                'status' => InvoiceStatus::Draft,
+                'billing_reason' => BillingReason::Manual,
+                'collection_method' => $method,
+                'currency' => $currency,
+                'number' => $data['number'] ?? null,
+                'description' => $data['description'] ?? null,
+                'footer' => $data['footer'] ?? $customer->invoiceSettings()['footer'],
+                'statement_descriptor' => $data['statement_descriptor'] ?? null,
+                'custom_fields' => $data['custom_fields'] ?? $customer->invoiceSettings()['custom_fields'],
+                'auto_advance' => $autoAdvance,
+                'automatically_finalizes_at' => $data['automatically_finalizes_at'] ?? ($autoAdvance ? now()->addHour() : null),
+                'effective_at' => $data['effective_at'] ?? null,
+                'days_until_due' => $method === CollectionMethod::SendInvoice ? ($data['days_until_due'] ?? null) : null,
+                'due_date' => $method === CollectionMethod::SendInvoice ? ($data['due_date'] ?? null) : null,
+                'default_tax_rates' => (isset($data['default_tax_rates'])
+                    ? $this->resolveTaxRates($data['default_tax_rates'])
+                    : $this->defaultTaxRates($subscription, $customer)) ?: null,
+                'metadata' => $data['metadata'] ?? null,
+            ]);
+
+            if (array_key_exists('discounts', $data)) {
+                $this->setDiscounts($invoice, $data['discounts']);
+            }
+
+            if ($include) {
+                $this->addLines($invoice, $this->pendingLines($customer->id, $subscription?->id, $currency));
+            }
+
+            $this->recalculate($invoice);
+            $this->events->record('invoice.created', $invoice);
+
+            return $invoice;
+        });
+    }
+
+    /**
+     * @param  array<string, mixed>  $data
+     */
+    public function update(Invoice $invoice, array $data): Invoice
+    {
+        return DB::transaction(function () use ($invoice, $data): Invoice {
+            $invoice = $this->lock($invoice);
+
+            $allowed = match ($invoice->status) {
+                InvoiceStatus::Draft => self::DRAFT_FIELDS,
+                InvoiceStatus::Open, InvoiceStatus::Uncollectible => self::OPEN_FIELDS,
+                default => ['metadata'],
+            };
+
+            foreach (array_keys($data) as $key) {
+                if (! in_array($key, $allowed, true)) {
+                    throw new BillingException("This invoice is {$invoice->status->value} and '{$key}' can no longer be changed.", param: $key, errorCode: 'invoice_not_editable');
+                }
+            }
+
+            $before = $invoice->toResource()->resolve();
+            $changes = array_intersect_key($data, array_flip(['description', 'footer', 'statement_descriptor', 'custom_fields', 'effective_at', 'due_date']));
+
+            if (array_key_exists('metadata', $data)) {
+                $changes['metadata'] = Patch::metadata($invoice->metadata, $data['metadata']);
+            }
+
+            if (isset($data['collection_method'])) {
+                $changes['collection_method'] = CollectionMethod::from($data['collection_method']);
+
+                if ($changes['collection_method'] === CollectionMethod::ChargeAutomatically) {
+                    $changes += ['due_date' => null, 'days_until_due' => null];
+                }
+            }
+
+            $method = $changes['collection_method'] ?? $invoice->collection_method;
+
+            if ($method !== CollectionMethod::SendInvoice && (($data['due_date'] ?? null) || isset($data['days_until_due']))) {
+                throw BillingException::invalid('days_until_due and due_date can only be set when collection_method is send_invoice.', 'due_date');
+            }
+
+            if (isset($data['days_until_due'])) {
+                $changes['days_until_due'] = $data['days_until_due'];
+                $changes['due_date'] = null;
+            }
+
+            if (isset($data['number']) && $data['number'] !== $invoice->number) {
+                $this->assertNumberFree($data['number']);
+                $changes['number'] = $data['number'];
+            }
+
+            if (isset($data['default_tax_rates'])) {
+                $changes['default_tax_rates'] = $this->resolveTaxRates($data['default_tax_rates']) ?: null;
+            }
+
+            if (array_key_exists('auto_advance', $data)) {
+                $changes['auto_advance'] = (bool) $data['auto_advance'];
+                $changes['automatically_finalizes_at'] = $changes['auto_advance'] ? ($invoice->automatically_finalizes_at ?? now()->addHour()) : null;
+            }
+
+            if (isset($data['automatically_finalizes_at'])) {
+                $changes['automatically_finalizes_at'] = $data['automatically_finalizes_at'];
+            }
+
+            $invoice->update($changes);
+
+            if (array_key_exists('discounts', $data)) {
+                $this->setDiscounts($invoice, $data['discounts']);
+            }
+
+            if ($invoice->status === InvoiceStatus::Draft) {
+                $this->recalculate($invoice);
+            }
+
+            $previous = Patch::previous($before, $invoice->refresh()->toResource()->resolve());
+
+            if ($previous !== []) {
+                $this->events->record('invoice.updated', $invoice, $previous);
+            }
+
+            return $invoice;
+        });
+    }
+
+    /** One-off drafts only; the items on it go back to pending. */
+    public function delete(Invoice $invoice): Invoice
+    {
+        return DB::transaction(function () use ($invoice): Invoice {
+            $invoice = $this->lock($invoice);
+
+            if ($invoice->status !== InvoiceStatus::Draft || $invoice->billing_reason !== BillingReason::Manual) {
+                throw new BillingException('Only draft invoices created through the API can be deleted; void finalized invoices instead.', errorCode: 'invoice_not_deletable');
+            }
+
+            $this->events->record('invoice.deleted', $invoice);
+
+            InvoiceItem::query()->where('invoice_id', $invoice->id)->get()->each(fn (InvoiceItem $item) => $item->update(['invoice_id' => null]));
+            Discount::query()->where('invoice_id', $invoice->id)->get()->each(fn (Discount $d) => $this->discounts->end($d));
+            $invoice->lines()->delete();
+            $invoice->delete();
+
+            return $invoice;
+        });
     }
 
     public function hasPendingItems(Subscription $subscription): bool
@@ -99,116 +274,309 @@ class InvoiceService
         return InvoiceItem::query()->where('subscription_id', $subscription->id)->whereNull('invoice_id')->exists();
     }
 
+    /**
+     * Recompute every amount of a draft from its lines.
+     */
     public function recalculate(Invoice $invoice): void
     {
-        $subtotal = (int) $invoice->lines()->sum('amount');
-        $discount = $this->applicableDiscount($invoice);
-        $discountAmount = $discount?->coupon->discountFor($subtotal, $invoice->currency) ?? 0;
+        $lines = $invoice->lines()->orderBy('id')->get();
+        $invoice->loadMissing('customer');
 
-        $invoice->update([
-            'subtotal' => $subtotal,
-            'discount_id' => $discountAmount > 0 ? $discount->id : null,
-            'total_discount_amount' => $discountAmount,
-            'total' => $subtotal - $discountAmount,
-        ]);
+        $result = $this->calculator->compute(
+            $lines->map(fn (InvoiceLineItem $line) => $this->calculatorLine($line))->all(),
+            $this->discountsFor($invoice),
+            $invoice->currency,
+            $this->ids($invoice->default_tax_rates),
+            $this->isTaxExempt($invoice->customer),
+        );
+
+        foreach ($lines->values() as $i => $line) {
+            $line->update([
+                'discount_amount' => $result['lines'][$i]['discount_amount'],
+                'discount_amounts' => $result['lines'][$i]['discount_amounts'] ?: null,
+                'tax_amount' => $result['lines'][$i]['tax_amount'],
+                'taxes' => $result['lines'][$i]['taxes'] ?: null,
+            ]);
+        }
+
+        $attributes = [
+            'subtotal' => $result['subtotal'],
+            'subtotal_excluding_tax' => $result['subtotal_excluding_tax'],
+            'total_discount_amount' => $result['discount_total'],
+            'total_discount_amounts' => $result['discount_amounts'] ?: null,
+            'total_taxes' => $result['taxes'] ?: null,
+            'tax' => $result['tax'],
+            'total' => $result['total'],
+            'total_excluding_tax' => $result['total_excluding_tax'],
+        ];
+
+        if ($invoice->status === InvoiceStatus::Draft) {
+            $attributes += ['amount_due' => max(0, $result['total']), 'amount_remaining' => max(0, $result['total'])];
+        }
+
+        $invoice->update($attributes);
+        $invoice->setRelation('lines', $lines);
     }
 
     /**
-     * Lock the invoice: number it, apply customer credit balance and open it for payment.
+     * Lock the invoice: number it, apply the customer balance and open it for payment.
      * A zero amount due is marked paid straight away.
      */
-    public function finalize(Invoice $invoice): Invoice
+    public function finalize(Invoice $invoice, ?bool $autoAdvance = null): Invoice
     {
-        if ($invoice->status !== InvoiceStatus::Draft) {
-            throw BillingException::state('Only draft invoices can be finalized.');
-        }
+        return DB::transaction(function () use ($invoice, $autoAdvance): Invoice {
+            $invoice = $this->lock($invoice);
 
-        DB::transaction(function () use ($invoice): void {
+            if ($invoice->status !== InvoiceStatus::Draft) {
+                throw new BillingException("Invoice {$invoice->id} is {$invoice->status->value}; only drafts can be finalized.", errorCode: 'invoice_not_draft');
+            }
+
             $customer = Customer::withTrashed()->lockForUpdate()->findOrFail($invoice->customer_id);
+            $this->recalculate($invoice);
+
+            $total = $invoice->total;
             $starting = in_array($customer->currency, [null, $invoice->currency], true) ? $customer->balance : 0;
 
-            if ($invoice->total >= 0) {
-                $creditUsed = min($invoice->total, max(0, -$starting));
-                $amountDue = $invoice->total - $creditUsed;
-                $ending = $starting + $creditUsed;
-            } else {
-                // Net credit (e.g. a downgrade proration) goes to the customer's balance.
-                $amountDue = 0;
-                $ending = $starting + $invoice->total;
-            }
+            ['amount_due' => $amountDue, 'ending' => $ending] = $this->balanceEffect($total, $starting);
 
             if ($ending !== $starting) {
                 app(CustomerBalanceService::class)->apply($customer, $ending - $starting, 'applied_to_invoice', $invoice->currency, ['invoice_id' => $invoice->id]);
             }
 
+            $sendInvoice = $invoice->collection_method === CollectionMethod::SendInvoice;
+
             $invoice->update([
-                'number' => $this->nextNumber(),
+                'number' => $invoice->number ?? $this->nextNumber(),
                 'status' => InvoiceStatus::Open,
+                'auto_advance' => $autoAdvance ?? $invoice->auto_advance,
+                'automatically_finalizes_at' => null,
+                'customer_email' => $customer->email,
+                'customer_name' => $customer->name ?? $customer->business_name,
+                'customer_phone' => $customer->phone,
+                'customer_address' => $customer->address,
+                'customer_tax_exempt' => $customer->tax_exempt,
                 'starting_balance' => $starting,
                 'ending_balance' => $ending,
                 'amount_due' => $amountDue,
                 'amount_remaining' => $amountDue,
-                'due_date' => $invoice->collection_method === CollectionMethod::SendInvoice
-                    ? now()->addDays($invoice->subscription?->days_until_due ?? config('billing.default_days_until_due'))
+                'due_date' => $sendInvoice
+                    ? ($invoice->due_date ?? now()->addDays($invoice->days_until_due ?? $invoice->subscription?->days_until_due ?? config('billing.default_days_until_due')))
                     : null,
+                'effective_at' => $invoice->effective_at ?? now(),
                 'finalized_at' => now(),
+                'hosted_token' => rtrim(strtr(base64_encode(random_bytes(48)), '+/', '-_'), '='),
             ]);
 
-            $this->consumeOnceDiscount($invoice);
+            $this->consumeOnceDiscounts($invoice);
             $this->events->record('invoice.finalized', $invoice);
 
             if ($amountDue === 0) {
-                $this->markPaid($invoice);
+                $this->settle($invoice);
             }
-        });
 
-        return $invoice->refresh();
+            return $invoice->refresh();
+        });
     }
 
-    public function markPaid(Invoice $invoice, ?Payment $payment = null, bool $outOfBand = false): Invoice
+    /** Finalizes drafts whose automatic finalization time has come. Run inside a billing context. */
+    public function finalizeDue(): int
     {
-        if (! in_array($invoice->status, [InvoiceStatus::Open, InvoiceStatus::Uncollectible], true)) {
-            throw BillingException::state("Invoice {$invoice->id} is {$invoice->status->value} and cannot be paid.");
-        }
+        $due = Invoice::query()
+            ->where('status', InvoiceStatus::Draft)
+            ->where('auto_advance', true)
+            ->where('automatically_finalizes_at', '<=', now())
+            ->pluck('id');
 
-        DB::transaction(function () use ($invoice, $outOfBand): void {
-            $invoice->update([
-                'status' => InvoiceStatus::Paid,
-                'amount_paid' => $invoice->amount_due,
-                'amount_remaining' => 0,
-                'paid_at' => now(),
-                'next_payment_attempt' => null,
-                'paid_out_of_band' => $outOfBand,
+        $due->each(fn (string $id) => $this->finalize(Invoice::query()->findOrFail($id)));
+
+        return $due->count();
+    }
+
+    /**
+     * The one code path for money arriving: the merchant's pay report, a provider callback or a payment object.
+     *
+     * @param  array{amount?: ?int, reference?: ?string, out_of_band?: bool, paid_at?: ?\DateTimeInterface, payment?: ?Payment}  $report
+     */
+    public function recordPayment(Invoice $invoice, array $report = []): Invoice
+    {
+        return DB::transaction(function () use ($invoice, $report): Invoice {
+            $invoice = $this->lock($invoice);
+            $payment = $report['payment'] ?? null;
+            $outOfBand = (bool) ($report['out_of_band'] ?? false);
+            $reference = $report['reference'] ?? ($payment ? ($payment->provider_reference ?? $payment->id) : null);
+
+            if ($reference !== null && $invoice->invoicePayments()->where('reference', $reference)->exists()) {
+                return $invoice;
+            }
+
+            match ($invoice->status) {
+                InvoiceStatus::Paid => throw new BillingException("Invoice {$invoice->id} is already paid.", errorCode: 'invoice_already_paid'),
+                InvoiceStatus::Void => throw new BillingException("Invoice {$invoice->id} is void and cannot be paid.", errorCode: 'invoice_not_payable'),
+                InvoiceStatus::Draft => throw new BillingException('Finalize the invoice before reporting a payment.', errorCode: 'invoice_not_open'),
+                default => null,
+            };
+
+            if ($reference === null && ! $outOfBand) {
+                throw BillingException::invalid('payment_reference is required unless paid_out_of_band is true.', 'payment_reference');
+            }
+
+            $amount = $report['amount'] ?? $invoice->amount_remaining;
+
+            if ($amount < 1) {
+                throw BillingException::invalid('The payment amount must be at least 1.', 'amount');
+            }
+
+            $paidAt = isset($report['paid_at']) ? CarbonImmutable::instance($report['paid_at']) : CarbonImmutable::now();
+
+            if ($paidAt->isAfter(now()->addMinutes(5)) || $paidAt->isBefore($invoice->finalized_at->subDay())) {
+                throw BillingException::invalid('paid_at must be between the invoice finalization and now.', 'paid_at');
+            }
+
+            $applied = min($amount, $invoice->amount_remaining);
+            $excess = $amount - $applied;
+
+            InvoicePayment::create([
+                'invoice_id' => $invoice->id,
+                'payment_id' => $payment?->id,
+                'amount' => $applied,
+                'currency' => $invoice->currency,
+                'reference' => $reference,
+                'out_of_band' => $outOfBand,
+                'paid_at' => $paidAt,
             ]);
 
-            $this->events->record('invoice.paid', $invoice);
+            $remaining = $invoice->amount_remaining - $applied;
+            $before = ['amount_paid' => $invoice->amount_paid, 'amount_remaining' => $invoice->amount_remaining];
 
-            if ($invoice->subscription) {
-                $this->lifecycle->recover($invoice->subscription);
+            $invoice->update([
+                'amount_paid' => $invoice->amount_paid + $applied,
+                'amount_paid_out_of_band' => $invoice->amount_paid_out_of_band + ($outOfBand ? $applied : 0),
+                'amount_remaining' => $remaining,
+                'attempted' => true,
+                'last_payment_reference' => $reference ?? $invoice->last_payment_reference,
+                'last_payment_error' => null,
+            ]);
+
+            if (! $outOfBand) {
+                $this->events->record('invoice.payment_succeeded', $invoice);
             }
-        });
 
-        return $invoice;
+            if ($remaining > 0) {
+                $this->events->record('invoice.updated', $invoice, $before);
+
+                return $invoice;
+            }
+
+            if ($excess > 0) {
+                app(CustomerBalanceService::class)->apply($invoice->customer, -$excess, 'invoice_overpaid', $invoice->currency, ['invoice_id' => $invoice->id]);
+            }
+
+            $this->settle($invoice, $paidAt, $outOfBand, $excess);
+
+            return $invoice;
+        });
+    }
+
+    /** A credit note brought the amount remaining to zero: the invoice counts as paid, without a payment. */
+    public function settleCredited(Invoice $invoice): void
+    {
+        $this->settle($invoice);
+    }
+
+    /** Payment-object entry point used by PaymentService. */
+    public function markPaid(Invoice $invoice, ?Payment $payment = null, bool $outOfBand = false): Invoice
+    {
+        return $this->recordPayment($invoice, [
+            'payment' => $payment,
+            'amount' => $payment?->amount,
+            'out_of_band' => $outOfBand,
+        ]);
+    }
+
+    /**
+     * Starts merchant collection (first invoice.payment_requested) for an open charge_automatically invoice.
+     * Later requests and escalation are owned by DunningService via the billing engine.
+     */
+    public function requestPayment(Invoice $invoice): bool
+    {
+        if ($invoice->status !== InvoiceStatus::Open || $invoice->collection_method !== CollectionMethod::ChargeAutomatically) {
+            return false;
+        }
+
+        return app(DunningService::class)->process($invoice->id);
+    }
+
+    public function paymentFailed(Invoice $invoice, ?string $code = null, ?string $message = null): Invoice
+    {
+        return DB::transaction(function () use ($invoice, $code, $message): Invoice {
+            // Same lock order as DunningService (subscription, then invoice) to avoid deadlocks.
+            if ($invoice->subscription_id) {
+                Subscription::query()->lockForUpdate()->find($invoice->subscription_id);
+            }
+
+            $invoice = $this->lock($invoice);
+
+            if ($invoice->status !== InvoiceStatus::Open) {
+                throw new BillingException("Invoice {$invoice->id} is {$invoice->status->value}; only open invoices can have a failed payment.", errorCode: 'invoice_not_open');
+            }
+
+            $invoice->update([
+                'attempted' => true,
+                'last_payment_error' => array_filter(['code' => $code ?? 'payment_failed', 'message' => $message], fn ($v) => $v !== null),
+            ]);
+
+            app(DunningService::class)->paymentFailed($invoice);
+
+            return $invoice->refresh();
+        });
+    }
+
+    public function send(Invoice $invoice): Invoice
+    {
+        return DB::transaction(function () use ($invoice): Invoice {
+            $invoice = $this->lock($invoice);
+
+            if ($invoice->status !== InvoiceStatus::Open) {
+                throw new BillingException("Invoice {$invoice->id} is {$invoice->status->value}; only open invoices can be sent.", errorCode: 'invoice_not_open');
+            }
+
+            $invoice->update(['sent_at' => now()]);
+            $this->events->record('invoice.sent', $invoice);
+
+            return $invoice;
+        });
     }
 
     public function void(Invoice $invoice): Invoice
     {
-        if (! in_array($invoice->status, [InvoiceStatus::Open, InvoiceStatus::Uncollectible], true)) {
-            throw BillingException::state('Only open or uncollectible invoices can be voided.');
-        }
+        return DB::transaction(function () use ($invoice): Invoice {
+            $invoice = $this->lock($invoice);
 
-        DB::transaction(function () use ($invoice): void {
+            if ($invoice->status === InvoiceStatus::Void) {
+                return $invoice;
+            }
+
+            if (! in_array($invoice->status, [InvoiceStatus::Open, InvoiceStatus::Uncollectible], true)) {
+                throw new BillingException("Invoice {$invoice->id} is {$invoice->status->value}; only open or uncollectible invoices can be voided.", errorCode: 'invoice_not_voidable');
+            }
+
             // Undo whatever this invoice did to the customer's balance.
             $customer = Customer::withTrashed()->lockForUpdate()->findOrFail($invoice->customer_id);
-            $applied = $invoice->ending_balance - $invoice->starting_balance;
+            $applied = ($invoice->ending_balance ?? 0) - ($invoice->starting_balance ?? 0);
 
             if ($applied !== 0) {
                 app(CustomerBalanceService::class)->apply($customer, -$applied, 'unapplied_from_invoice', $invoice->currency, ['invoice_id' => $invoice->id]);
             }
 
+            Payment::query()->where('invoice_id', $invoice->id)
+                ->whereIn('status', [PaymentStatus::Pending, PaymentStatus::RequiresAction])
+                ->get()
+                ->each(fn (Payment $payment) => $payment->update(['status' => PaymentStatus::Canceled]));
+
             $invoice->update([
                 'status' => InvoiceStatus::Void,
                 'amount_remaining' => 0,
+                'auto_advance' => false,
                 'next_payment_attempt' => null,
                 'voided_at' => now(),
             ]);
@@ -218,82 +586,348 @@ class InvoiceService
             if ($invoice->subscription) {
                 $this->lifecycle->recover($invoice->subscription);
             }
-        });
 
-        return $invoice;
+            return $invoice;
+        });
     }
 
     public function markUncollectible(Invoice $invoice): Invoice
     {
-        if ($invoice->status !== InvoiceStatus::Open) {
-            throw BillingException::state('Only open invoices can be marked uncollectible.');
-        }
+        return DB::transaction(function () use ($invoice): Invoice {
+            $invoice = $this->lock($invoice);
 
-        $invoice->update([
-            'status' => InvoiceStatus::Uncollectible,
-            'next_payment_attempt' => null,
-            'marked_uncollectible_at' => now(),
-        ]);
+            if ($invoice->status === InvoiceStatus::Uncollectible) {
+                return $invoice;
+            }
 
-        $this->events->record('invoice.marked_uncollectible', $invoice);
+            if ($invoice->status !== InvoiceStatus::Open) {
+                throw new BillingException("Invoice {$invoice->id} is {$invoice->status->value}; only open invoices can be marked uncollectible.", errorCode: 'invoice_not_open');
+            }
 
-        return $invoice;
-    }
-
-    private function sweepPendingItems(Invoice $invoice, Subscription $subscription): void
-    {
-        $pending = InvoiceItem::query()
-            ->where('subscription_id', $subscription->id)
-            ->whereNull('invoice_id')
-            ->orderBy('created_at')
-            ->get();
-
-        foreach ($pending as $item) {
-            $invoice->lines()->create([
-                'price_id' => $item->price_id,
-                'description' => $item->description,
-                'quantity' => $item->quantity,
-                'unit_amount' => $item->unit_amount,
-                'amount' => $item->amount,
-                'proration' => $item->proration,
-                'period_start' => $item->period_start,
-                'period_end' => $item->period_end,
-                'metadata' => ['invoice_item' => $item->id],
+            $invoice->update([
+                'status' => InvoiceStatus::Uncollectible,
+                'auto_advance' => false,
+                'next_payment_attempt' => null,
+                'marked_uncollectible_at' => now(),
             ]);
 
-            $item->update(['invoice_id' => $invoice->id]);
+            $this->events->record('invoice.marked_uncollectible', $invoice);
+
+            return $invoice;
+        });
+    }
+
+    /**
+     * Lines of the invoice a subscription is about to bill: licensed items in advance, metered usage in arrears.
+     *
+     * @return list<array<string, mixed>>
+     */
+    public function subscriptionLines(Subscription $subscription, ?Period $advance, ?Period $arrears, bool $trial = false): array
+    {
+        $subscription->loadMissing('items.price.product');
+        $lines = [];
+
+        foreach ($subscription->items as $item) {
+            $price = $item->price;
+            $name = $price->product->name;
+            $base = [
+                'subscription_item_id' => $item->id,
+                'price_id' => $price->id,
+                'product_id' => $price->product_id,
+                'discountable' => true,
+                'discount_ids' => $this->itemDiscountIds($item),
+                'tax_rate_ids' => $item->tax_rates ?: null,
+            ];
+
+            if ($advance && ! $price->isMetered()) {
+                $quantity = (int) $item->quantity;
+                $amount = $trial ? 0 : $price->amountForQuantity($quantity);
+
+                $lines[] = $base + [
+                    'description' => $trial ? "Trial period for {$name}" : "{$quantity} × {$name}",
+                    'quantity' => $quantity,
+                    'unit_amount' => $quantity > 0 ? (int) round($amount / $quantity) : $amount,
+                    'amount' => $amount,
+                    'period_start' => $advance->start,
+                    'period_end' => $advance->end,
+                ];
+            }
+
+            if ($arrears && $price->isMetered()) {
+                $usage = $item->usageBetween($arrears->start, $arrears->end);
+                $amount = $price->amountForQuantity($usage);
+
+                if ($usage > 0 || $amount > 0) {
+                    $lines[] = $base + [
+                        'description' => "{$usage} × {$name} (usage)",
+                        'quantity' => $usage,
+                        'unit_amount' => $usage > 0 ? (int) round($amount / $usage) : $amount,
+                        'amount' => $amount,
+                        'period_start' => $arrears->start,
+                        'period_end' => $arrears->end,
+                    ];
+                }
+            }
+        }
+
+        return $lines;
+    }
+
+    /**
+     * Pending invoice items as invoice line definitions (they carry `invoice_item_id` so adding the line claims the item).
+     *
+     * @return list<array<string, mixed>>
+     */
+    public function pendingLines(string $customerId, ?string $subscriptionId, string $currency): array
+    {
+        return $this->sweepable($customerId, $subscriptionId, $currency)->get()->map(fn (InvoiceItem $item) => $this->lineFromItem($item))->all();
+    }
+
+    /** @return array<string, mixed> */
+    public function lineFromItem(InvoiceItem $item): array
+    {
+        return [
+            'invoice_item_id' => $item->id,
+            'price_id' => $item->price_id,
+            'product_id' => $item->price_id ? Price::query()->whereKey($item->price_id)->value('product_id') : null,
+            'description' => $item->description,
+            'quantity' => $item->quantity,
+            'unit_amount' => $item->unit_amount,
+            'amount' => $item->amount,
+            'proration' => $item->proration,
+            'discountable' => $item->discountable && ! $item->proration,
+            'discount_ids' => $item->discount_ids,
+            'tax_rate_ids' => $item->tax_rate_ids,
+            'period_start' => $item->period_start,
+            'period_end' => $item->period_end,
+        ];
+    }
+
+    /**
+     * Adds lines to a draft; lines made from invoice items claim those items.
+     *
+     * @param  list<array<string, mixed>>  $lines
+     */
+    public function addLines(Invoice $invoice, array $lines): void
+    {
+        if ($invoice->lines()->count() + count($lines) > self::MAX_LINES) {
+            throw BillingException::invalid('An invoice can have at most '.self::MAX_LINES.' line items.', 'invoice');
+        }
+
+        foreach ($lines as $line) {
+            $invoice->lines()->create($line);
+
+            if (! empty($line['invoice_item_id'])) {
+                InvoiceItem::query()->whereKey($line['invoice_item_id'])->firstOrFail()->update(['invoice_id' => $invoice->id]);
+            }
         }
     }
 
     /**
-     * A subscription-level discount wins over a customer-level one.
+     * Discounts that apply to the invoice itself (line-level ones are on the lines).
+     *
+     * @return Collection<int, Discount>
      */
-    private function applicableDiscount(Invoice $invoice): ?Discount
+    public function discountsFor(Invoice $invoice): Collection
     {
-        return Discount::query()
-            ->with('coupon')
-            ->activeAt(now())
-            ->where('customer_id', $invoice->customer_id)
-            ->where(fn ($q) => $q->where('subscription_id', $invoice->subscription_id)->orWhereNull('subscription_id'))
-            ->orderByRaw('subscription_id is null')
-            ->first();
-    }
+        if ($invoice->discount_ids !== null) {
+            $found = Discount::query()->with('coupon')->whereIn('id', $invoice->discount_ids)->get()->keyBy('id');
 
-    private function consumeOnceDiscount(Invoice $invoice): void
-    {
-        if (! $invoice->discount_id) {
-            return;
+            return collect($invoice->discount_ids)->map(fn (string $id) => $found[$id] ?? null)->filter()->values();
         }
 
-        $discount = Discount::query()->with('coupon')->find($invoice->discount_id);
+        $active = Discount::query()->with('coupon')->activeAt(now())->where('customer_id', $invoice->customer_id)
+            ->whereNull('subscription_item_id')->whereNull('invoice_id')->whereNull('invoice_item_id')->oldest('start')->get();
 
-        if ($discount?->coupon->duration === CouponDuration::Once && $discount->end === null) {
-            $discount->update(['end' => now()]);
+        // A subscription's own discount wins over the customer's.
+        $own = $active->where('subscription_id', $invoice->subscription_id)->whereNotNull('subscription_id');
+
+        return $own->isNotEmpty() ? $own->values() : $active->whereNull('subscription_id')->values();
+    }
+
+    /**
+     * How the customer balance changes an invoice total. Positive balance = customer owes us, negative = credit.
+     *
+     * @return array{amount_due: int, ending: int}
+     */
+    public function balanceEffect(int $total, int $starting): array
+    {
+        if ($total < 0) {
+            // A net credit (e.g. a downgrade proration) goes to the customer's balance.
+            return ['amount_due' => 0, 'ending' => $starting + $total];
+        }
+
+        $applied = $starting > 0 ? min($starting, $total) : -min(-$starting, $total);
+
+        return ['amount_due' => $total + $applied, 'ending' => $starting - $applied];
+    }
+
+    /** @return list<string> */
+    public function defaultTaxRates(?Subscription $subscription, ?Customer $customer): array
+    {
+        $own = $this->ids($subscription?->getAttribute('default_tax_rates'));
+
+        return $own ?: $this->ids($customer?->getAttribute('default_tax_rates'));
+    }
+
+    /** @return list<string> */
+    public function ids(mixed $value): array
+    {
+        if (is_string($value)) {
+            $value = json_decode($value, true);
+        }
+
+        return is_array($value) ? array_values(array_filter($value, 'is_string')) : [];
+    }
+
+    public function isTaxExempt(?Customer $customer): bool
+    {
+        return ! in_array($customer?->tax_exempt, [null, 'none'], true);
+    }
+
+    /** @return array<string, mixed> */
+    public function calculatorLine(InvoiceLineItem $line): array
+    {
+        return [
+            'amount' => $line->amount,
+            'product_id' => $line->product_id,
+            'discountable' => $line->discountable,
+            'discount_ids' => $line->discount_ids,
+            'tax_rate_ids' => $line->tax_rate_ids,
+        ];
+    }
+
+    /**
+     * @param  list<string>  $ids
+     * @return list<string>
+     */
+    public function resolveTaxRates(array $ids): array
+    {
+        $ids = array_values(array_unique($ids));
+        $found = TaxRate::query()->whereIn('id', $ids)->get();
+
+        foreach ($ids as $id) {
+            $rate = $found->firstWhere('id', $id) ?? throw BillingException::missing("No such tax rate: '{$id}'", 'tax_rates');
+            $rate->assertUsable();
+        }
+
+        return $ids;
+    }
+
+    public function assertCurrency(Customer $customer, string $currency): void
+    {
+        if ($customer->currency !== null && $customer->currency !== strtolower($currency)) {
+            throw new BillingException("The customer's currency is {$customer->currency}; an invoice in {$currency} cannot be created for them.", param: 'currency', errorCode: 'currency_mismatch');
         }
     }
 
+    /**
+     * @param  list<array{coupon?: string, promotion_code?: string, discount?: string}>  $specs
+     */
+    private function setDiscounts(Invoice $invoice, array $specs): void
+    {
+        $previous = Discount::query()->where('invoice_id', $invoice->id)->pluck('id')->all();
+        $ids = [];
+
+        foreach ($specs as $spec) {
+            if (! empty($spec['discount'])) {
+                $ids[] = Discount::query()->find($spec['discount'])?->id ?? throw BillingException::missing("No such discount: '{$spec['discount']}'", 'discounts');
+
+                continue;
+            }
+
+            $source = $this->discounts->resolve($spec['coupon'] ?? null, $spec['promotion_code'] ?? null);
+            $ids[] = $this->discounts->redeem($source, $invoice->customer, null, ['invoice_id' => $invoice->id, 'currency' => $invoice->currency])->id;
+        }
+
+        foreach (array_diff($previous, $ids) as $old) {
+            $this->discounts->end(Discount::query()->findOrFail($old));
+        }
+
+        $invoice->update(['discount_ids' => $ids]);
+    }
+
+    /** @return list<string> */
+    private function itemDiscountIds(SubscriptionItem $item): array
+    {
+        return Discount::query()->activeAt(now())->where('subscription_item_id', $item->id)->pluck('id')->all();
+    }
+
+    private function sweepable(string $customerId, ?string $subscriptionId, ?string $currency): Builder
+    {
+        return InvoiceItem::query()
+            ->where('customer_id', $customerId)
+            ->whereNull('invoice_id')
+            ->when($currency, fn (Builder $q) => $q->where('currency', $currency))
+            ->when(
+                $subscriptionId,
+                fn (Builder $q) => $q->where(fn (Builder $q) => $q->where('subscription_id', $subscriptionId)->orWhereNull('subscription_id')),
+                fn (Builder $q) => $q->whereNull('subscription_id'),
+            )
+            ->orderBy('created_at')
+            ->orderBy('id');
+    }
+
+    /** Paid at finalize (nothing due) or by the last payment. */
+    private function settle(Invoice $invoice, ?CarbonImmutable $paidAt = null, bool $outOfBand = false, int $overpaid = 0): void
+    {
+        $invoice->update([
+            'status' => InvoiceStatus::Paid,
+            'amount_remaining' => 0,
+            'amount_overpaid' => $overpaid,
+            'attempted' => true,
+            'auto_advance' => false,
+            'next_payment_attempt' => null,
+            'paid_out_of_band' => $outOfBand,
+            'paid_at' => $paidAt ?? now(),
+        ]);
+
+        $this->events->record('invoice.paid', $invoice);
+
+        if ($invoice->subscription) {
+            $this->lifecycle->recover($invoice->subscription);
+        }
+    }
+
+    private function consumeOnceDiscounts(Invoice $invoice): void
+    {
+        foreach ($invoice->total_discount_amounts ?? [] as $entry) {
+            $discount = Discount::query()->with('coupon')->find($entry['discount']);
+
+            if ($discount && $entry['amount'] > 0 && $discount->coupon->duration === CouponDuration::Once) {
+                $this->discounts->end($discount);
+            }
+        }
+    }
+
+    private function lock(Invoice $invoice): Invoice
+    {
+        return Invoice::query()->lockForUpdate()->findOrFail($invoice->id);
+    }
+
+    private function assertNumberFree(string $number): void
+    {
+        if (Invoice::query()->where('number', $number)->exists()) {
+            throw new BillingException("The invoice number '{$number}' is already in use.", param: 'number', errorCode: 'invoice_number_conflict');
+        }
+    }
+
+    /** Gap-free because the counter is bumped inside the finalize transaction. */
     private function nextNumber(): string
     {
-        return sprintf('%s-%06d', config('billing.invoice_number_prefix'), Sequences::next('invoice'));
+        $prefix = BillingSettings::current()->invoice_prefix
+            ?? app(BillingContext::class)->account()->settings['invoice_prefix']
+            ?? config('billing.invoice_number_prefix');
+
+        do {
+            $number = sprintf('%s-%06d', $prefix, Sequences::next('invoice'));
+        } while (Invoice::query()->where('number', $number)->exists());
+
+        return $number;
+    }
+
+    public static function newPreviewId(): string
+    {
+        return 'upcoming_in_'.strtolower((string) Str::ulid());
     }
 }

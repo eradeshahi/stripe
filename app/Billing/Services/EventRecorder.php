@@ -21,12 +21,12 @@ class EventRecorder
     /**
      * @param  array<string, mixed>  $previousAttributes
      */
-    public function record(string $type, Model $object, array $previousAttributes = []): Event
+    public function record(string $type, Model $object, array $previousAttributes = [], array $extra = []): Event
     {
         return $this->store(
             $type,
             (string) $object->getKey(),
-            $object->toResource()->resolve(),
+            $object->toResource()->resolve() + $extra,
             $previousAttributes,
             (string) $object->getAttribute('account_id'),
             (bool) $object->getAttribute('livemode'),

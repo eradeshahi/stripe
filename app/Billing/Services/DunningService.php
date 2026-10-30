@@ -4,107 +4,328 @@ namespace App\Billing\Services;
 
 use App\Billing\Enums\CollectionMethod;
 use App\Billing\Enums\InvoiceStatus;
+use App\Billing\Enums\PaymentStatus;
 use App\Billing\Enums\SubscriptionStatus;
+use App\Models\BillingSettings;
 use App\Models\Invoice;
+use App\Models\Payment;
 use App\Models\Subscription;
+use Carbon\CarbonImmutable;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 
 /**
- * What happens when money does not arrive: retries, past_due, and the final action.
+ * Collection for open invoices when the merchant (not us) moves the money.
+ *
+ * Timeline of a charge_automatically invoice, all driven by columns on the invoice:
+ *   start      grace_ends_at = now + grace; first invoice.payment_requested
+ *   grace      re-request every payment_request_interval_hours
+ *   escalate   grace over and still unpaid: subscription past_due, invoice.overdue, dunning_started_at set
+ *   dunning    re-request on dunning_retry_days after dunning_started_at
+ *   final      dunning_max_days after dunning_started_at: final action, optional uncollectible
+ * send_invoice invoices skip the requests and use their due date as the end of "grace".
  */
 class DunningService
 {
+    private const HARD_DECLINES = [
+        'incorrect_number', 'lost_card', 'pickup_card', 'stolen_card', 'revocation_of_authorization',
+        'revocation_of_all_authorizations', 'authentication_required', 'highest_risk_level', 'transaction_not_allowed',
+    ];
+
     public function __construct(
         private readonly InvoiceService $invoices,
         private readonly SubscriptionLifecycle $lifecycle,
         private readonly EventRecorder $events,
     ) {}
 
+    /**
+     * A failed attempt reported by the merchant (or a provider). The first one starts dunning right away;
+     * later ones are only recorded, they never move the schedule.
+     */
     public function paymentFailed(Invoice $invoice): void
     {
-        $attempts = $invoice->attempt_count + 1;
-        $automatic = $invoice->collection_method === CollectionMethod::ChargeAutomatically;
-        $waitDays = $automatic ? (config('billing.dunning.retry_schedule_days')[$attempts - 1] ?? null) : null;
+        DB::transaction(function () use ($invoice): void {
+            $subscription = $this->lockPair($invoice->id, $invoice->subscription_id);
+            $invoice->refresh();
 
-        $invoice->update([
-            'attempt_count' => $attempts,
-            'next_payment_attempt' => $waitDays !== null ? now()->addDays($waitDays) : null,
-        ]);
+            $invoice->update(['attempt_count' => $invoice->attempt_count + 1]);
+            $this->events->record('invoice.payment_failed', $invoice);
 
-        $this->events->record('invoice.payment_failed', $invoice);
+            $automatic = $invoice->collection_method === CollectionMethod::ChargeAutomatically;
 
-        // A failed redirect payment on a send_invoice invoice is not overdue yet; the due date decides.
-        $subscription = $invoice->subscription;
+            // A failed customer-present payment on a send_invoice invoice is not overdue yet; the due date decides.
+            if (! $invoice->isOpen() || ! $automatic || ! $subscription || $subscription->status->isTerminal()
+                || $subscription->status === SubscriptionStatus::Incomplete
+                || $invoice->dunning_started_at || $invoice->dunning_ended_at) {
+                return;
+            }
 
-        if (! $automatic || ! $subscription) {
-            return;
-        }
-
-        if ($subscription->status === SubscriptionStatus::Active) {
-            $this->lifecycle->transition($subscription, SubscriptionStatus::PastDue);
-        }
-
-        if ($waitDays === null && $subscription->status !== SubscriptionStatus::Incomplete) {
-            $this->giveUp($invoice, $subscription);
-        }
+            $now = CarbonImmutable::now();
+            $invoice->forceFill(['grace_ends_at' => $invoice->grace_ends_at ?? $now, 'dunning_started_at' => $now]);
+            $this->schedule($invoice, $this->nextRequestAfter($invoice, $now, BillingSettings::current()));
+            $this->markPastDue($subscription);
+        });
     }
 
     /**
-     * send_invoice: overdue invoices push the subscription to past_due, and past the grace period to the final action.
+     * Ids of open invoices that need a collection step now.
+     *
+     * @return Collection<int, string>
      */
-    public function sweepOverdueInvoices(): void
+    public function dueInvoiceIds(): Collection
     {
-        $graceDays = (int) config('billing.dunning.send_invoice_grace_days');
+        $now = CarbonImmutable::now();
+        $finalCutoff = $now->subDays(BillingSettings::current()->dunning_max_days);
 
-        Invoice::query()
-            ->with('subscription')
+        return Invoice::query()
             ->where('status', InvoiceStatus::Open)
-            ->where('collection_method', CollectionMethod::SendInvoice)
-            ->whereNotNull('subscription_id')
-            ->where('due_date', '<', now())
-            ->each(function (Invoice $invoice) use ($graceDays): void {
-                DB::transaction(function () use ($invoice, $graceDays): void {
-                    $subscription = $invoice->subscription;
-
-                    if ($subscription->status === SubscriptionStatus::Active) {
-                        $this->lifecycle->transition($subscription, SubscriptionStatus::PastDue);
-                    }
-
-                    if ($invoice->due_date->addDays($graceDays)->isPast() && $subscription->status !== SubscriptionStatus::Incomplete) {
-                        $this->giveUp($invoice, $subscription);
-                    }
-                });
-            });
+            ->whereNull('dunning_ended_at')
+            ->where(fn ($q) => $q->whereNull('grace_ends_at')
+                ->orWhere('next_payment_request_at', '<=', $now)
+                ->orWhere(fn ($q) => $q->whereNull('dunning_started_at')->where('grace_ends_at', '<=', $now))
+                ->orWhere('dunning_started_at', '<=', $finalCutoff))
+            ->pluck('id');
     }
 
     /**
-     * Subscriptions whose first invoice was never paid expire, and that invoice is voided.
+     * Run every step of one invoice that is due, in order. Safe to call repeatedly and concurrently.
+     * Returns true when a payment request went out, i.e. a provider that can charge off-session should try now.
+     */
+    public function process(string $invoiceId): bool
+    {
+        return DB::transaction(function () use ($invoiceId): bool {
+            $subscriptionId = Invoice::query()->whereKey($invoiceId)->value('subscription_id');
+            $subscription = $this->lockPair($invoiceId, $subscriptionId);
+            $invoice = Invoice::query()->find($invoiceId);
+
+            if (! $invoice?->isOpen() || $invoice->dunning_ended_at) {
+                return false;
+            }
+
+            $settings = BillingSettings::current();
+            $requested = false;
+
+            for ($i = 0; $i < 25 && ($step = $this->nextStep($invoice, $subscription, $settings)) !== null; $i++) {
+                match ($step) {
+                    'start' => $requested = $this->start($invoice, $subscription, $settings) || $requested,
+                    'request' => $requested = $this->request($invoice, $subscription, $settings) || $requested,
+                    'escalate' => $this->escalate($invoice, $subscription, $settings),
+                    'final' => $this->giveUp($invoice, $subscription, $settings),
+                };
+            }
+
+            return $requested;
+        });
+    }
+
+    /**
+     * Subscriptions whose first invoice stayed unpaid expire, and that invoice is voided.
      */
     public function expireIncompleteSubscriptions(): void
     {
-        $cutoff = now()->subHours((int) config('billing.incomplete_expires_after_hours'));
+        $cutoff = CarbonImmutable::now()->subHours(BillingSettings::current()->incomplete_expiry_hours);
 
         Subscription::query()
-            ->with('latestInvoice')
             ->where('status', SubscriptionStatus::Incomplete)
-            ->where('created_at', '<', $cutoff)
-            ->each(function (Subscription $subscription): void {
-                DB::transaction(function () use ($subscription): void {
-                    $this->lifecycle->transition($subscription, SubscriptionStatus::IncompleteExpired, ['ended_at' => now()]);
+            ->where('created_at', '<=', $cutoff)
+            ->pluck('id')
+            ->each(fn (string $id) => DB::transaction(function () use ($id): void {
+                $subscription = Subscription::query()->lockForUpdate()->find($id);
 
-                    if ($subscription->latestInvoice?->isOpen()) {
-                        $this->invoices->void($subscription->latestInvoice);
-                    }
-                });
-            });
+                if ($subscription?->status !== SubscriptionStatus::Incomplete) {
+                    return;
+                }
+
+                $this->lifecycle->transition($subscription, SubscriptionStatus::IncompleteExpired, ['ended_at' => now()]);
+
+                $invoice = $subscription->latestInvoice;
+
+                if ($invoice?->isOpen()) {
+                    $this->invoices->void($invoice);
+                }
+            }));
     }
 
-    private function giveUp(Invoice $invoice, Subscription $subscription): void
+    private function nextStep(Invoice $invoice, ?Subscription $subscription, BillingSettings $settings): ?string
     {
-        if (config('billing.dunning.mark_invoice_uncollectible') && $invoice->isOpen()) {
-            $this->invoices->markUncollectible($invoice);
+        if ($invoice->grace_ends_at === null) {
+            return 'start';
         }
 
-        $this->lifecycle->applyFinalAction($subscription);
+        $now = CarbonImmutable::now();
+        $due = [];
+
+        if ($invoice->dunning_started_at !== null) {
+            $due['final'] = $invoice->dunning_started_at->addDays($settings->dunning_max_days);
+
+            // Past the deadline there is no point in asking once more.
+            if ($due['final']->lessThanOrEqualTo($now)) {
+                return 'final';
+            }
+        } elseif ($subscription?->status !== SubscriptionStatus::Incomplete) {
+            $due['escalate'] = $invoice->grace_ends_at;
+        }
+
+        if ($invoice->next_payment_request_at !== null) {
+            $due['request'] = $invoice->next_payment_request_at;
+        }
+
+        $due = array_filter($due, fn (CarbonImmutable $at) => $at->lessThanOrEqualTo($now));
+        asort($due);
+
+        return array_key_first($due);
+    }
+
+    private function start(Invoice $invoice, ?Subscription $subscription, BillingSettings $settings): bool
+    {
+        $now = CarbonImmutable::now();
+
+        if ($invoice->collection_method === CollectionMethod::SendInvoice) {
+            $invoice->update(['grace_ends_at' => $invoice->due_date ?? $now]);
+
+            return false;
+        }
+
+        $graceEnd = $subscription?->status === SubscriptionStatus::Incomplete
+            ? $subscription->created_at->toImmutable()->addHours($settings->incomplete_expiry_hours)
+            : $now->addHours($settings->renewal_grace_hours);
+
+        $invoice->update(['grace_ends_at' => $graceEnd]);
+        $this->emitRequest($invoice, 1, $this->nextRequestAfter($invoice, $now, $settings), $subscription);
+
+        return true;
+    }
+
+    /**
+     * A due request. When several were missed (downtime, a jumped clock) one request goes out
+     * and its attempt number covers the skipped ones.
+     */
+    private function request(Invoice $invoice, ?Subscription $subscription, BillingSettings $settings): bool
+    {
+        $now = CarbonImmutable::now();
+        $scheduled = $invoice->next_payment_request_at;
+        $skipped = 0;
+
+        while (($next = $this->nextRequestAfter($invoice, $scheduled, $settings)) !== null && $next->lessThanOrEqualTo($now)) {
+            $scheduled = $next;
+            $skipped++;
+        }
+
+        $this->emitRequest($invoice, $invoice->payment_request_count + 1 + $skipped, $next, $subscription);
+
+        return true;
+    }
+
+    private function escalate(Invoice $invoice, ?Subscription $subscription, BillingSettings $settings): void
+    {
+        $since = $invoice->grace_ends_at;
+        $invoice->forceFill(['dunning_started_at' => $since]);
+        $this->schedule($invoice, $this->nextRequestAfter($invoice, $since, $settings));
+
+        if ($subscription) {
+            $this->markPastDue($subscription);
+        }
+
+        $this->events->record('invoice.overdue', $invoice);
+    }
+
+    private function giveUp(Invoice $invoice, ?Subscription $subscription, BillingSettings $settings): void
+    {
+        $invoice->update(['dunning_ended_at' => now(), 'next_payment_request_at' => null, 'next_payment_attempt' => null]);
+
+        if ($subscription) {
+            $this->lifecycle->applyFinalAction($subscription, $settings);
+        }
+
+        if ($settings->mark_uncollectible && $invoice->refresh()->isOpen()) {
+            $before = $subscription?->status;
+            $this->invoices->markUncollectible($invoice);
+
+            // Marking an invoice uncollectible may re-activate the subscription; keep_past_due means it must not.
+            if ($subscription && $settings->final_action === 'keep_past_due' && $before === SubscriptionStatus::PastDue) {
+                $this->lifecycle->transition($subscription->refresh(), SubscriptionStatus::PastDue);
+            }
+        }
+    }
+
+    private function markPastDue(Subscription $subscription): void
+    {
+        if ($subscription->status === SubscriptionStatus::Active) {
+            $this->lifecycle->transition($subscription, SubscriptionStatus::PastDue);
+        }
+    }
+
+    /**
+     * The request after the one scheduled at $from: every interval during grace, the retry days during dunning.
+     */
+    private function nextRequestAfter(Invoice $invoice, CarbonImmutable $from, BillingSettings $settings): ?CarbonImmutable
+    {
+        if ($invoice->dunning_started_at === null) {
+            $next = $from->addHours($settings->payment_request_interval_hours);
+
+            return $next->lessThan($invoice->grace_ends_at) ? $next : null;
+        }
+
+        foreach ($settings->dunning_retry_days as $days) {
+            $at = $invoice->dunning_started_at->addDays($days);
+
+            if ($at->greaterThan($from)) {
+                return $at;
+            }
+        }
+
+        return null;
+    }
+
+    private function schedule(Invoice $invoice, ?CarbonImmutable $next): void
+    {
+        $invoice->update(['next_payment_request_at' => $next, 'next_payment_attempt' => $next]);
+    }
+
+    private function emitRequest(Invoice $invoice, int $attempt, ?CarbonImmutable $next, ?Subscription $subscription): void
+    {
+        $now = CarbonImmutable::now();
+        $this->schedule($invoice, $next);
+        $invoice->update(['payment_request_count' => $attempt]);
+
+        $incomplete = $subscription?->status === SubscriptionStatus::Incomplete;
+        $dunning = $invoice->dunning_started_at !== null;
+        $deadline = $dunning
+            ? $invoice->dunning_started_at->addDays(BillingSettings::current()->dunning_max_days)
+            : $invoice->grace_ends_at;
+
+        $lastError = Payment::query()
+            ->where('invoice_id', $invoice->id)
+            ->where('status', PaymentStatus::Failed)
+            ->latest('created_at')
+            ->first(['failure_code', 'failure_message']);
+
+        $this->events->record('invoice.payment_requested', $invoice, [], [
+            'hosted_invoice_url' => $invoice->getAttribute('hosted_invoice_url'),
+            'payment_request' => [
+                'attempt' => $attempt,
+                'phase' => $incomplete ? 'incomplete' : ($dunning ? 'dunning' : 'grace'),
+                'requested_at' => $now->getTimestamp(),
+                'next_request_at' => $next?->getTimestamp(),
+                'deadline_at' => $deadline->getTimestamp(),
+                'retryable' => ! in_array($lastError?->failure_code, self::HARD_DECLINES, true),
+                'last_payment_error' => $lastError ? ['code' => $lastError->failure_code, 'message' => $lastError->failure_message] : null,
+                'amount_due' => $invoice->amount_due,
+                'amount_remaining' => $invoice->amount_remaining,
+                'currency' => $invoice->currency,
+                'dedupe_key' => "{$invoice->id}:{$attempt}",
+            ],
+        ]);
+    }
+
+    /**
+     * Lock the subscription before its invoice everywhere (the engine does too) so two workers never deadlock.
+     */
+    private function lockPair(string $invoiceId, ?string $subscriptionId): ?Subscription
+    {
+        $subscription = $subscriptionId ? Subscription::query()->lockForUpdate()->find($subscriptionId) : null;
+        Invoice::query()->lockForUpdate()->find($invoiceId);
+
+        return $subscription;
     }
 }

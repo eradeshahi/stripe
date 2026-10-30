@@ -31,6 +31,9 @@ interface PaymentProvider
      */
     public function chargeOffSession(Payment $payment, Invoice $invoice): PaymentResult;
 
+    /** False when chargeOffSession() can never succeed, so renewals rely on merchant payment reports instead. */
+    public function supportsOffSession(): bool;
+
     /**
      * Shared secrets accepted for callback signatures (several while rotating). Empty = callbacks refused.
      *

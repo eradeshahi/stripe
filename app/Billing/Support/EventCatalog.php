@@ -22,7 +22,7 @@ final class EventCatalog
         'invoice.payment_succeeded', 'invoice.payment_failed', 'invoice.payment_action_required',
         'invoice.payment_requested', 'invoice.overdue', 'invoice.voided', 'invoice.marked_uncollectible',
         'invoice.sent', 'invoice.upcoming', 'invoice.deleted', 'invoice.overpaid',
-        'invoiceitem.created', 'invoiceitem.deleted',
+        'invoiceitem.created', 'invoiceitem.updated', 'invoiceitem.deleted',
         'credit_note.created', 'credit_note.updated', 'credit_note.voided',
         'billing.meter.created', 'billing.meter.updated', 'billing.meter.deactivated', 'billing.meter.reactivated',
         'payment.succeeded', 'payment.failed', 'payment.requires_action', 'payment.requires_refund', 'payment.refunded',

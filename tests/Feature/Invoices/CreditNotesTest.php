@@ -1,0 +1,124 @@
+<?php
+
+namespace Tests\Feature\Invoices;
+
+use App\Models\Event;
+use App\Models\TaxRate;
+use Tests\TestCase;
+
+class CreditNotesTest extends TestCase
+{
+    /** @return array<string, string> */
+    private function h(): array
+    {
+        return $this->apiHeaders();
+    }
+
+    /** @return array<string, mixed> an open invoice with two lines (6000 + 4000) */
+    private function openInvoice(array $itemExtra = [], array $invoiceExtra = []): array
+    {
+        $customer = $this->makeCustomer();
+
+        foreach ([['Seats', 6000, 3], ['Support', 4000, 1]] as [$name, $amount, $quantity]) {
+            $this->postJson('/v1/invoiceitems', ['customer' => $customer->id, 'currency' => 'usd', 'description' => $name, 'unit_amount' => intdiv($amount, $quantity), 'quantity' => $quantity] + $itemExtra, $this->h())->assertOk();
+        }
+
+        $draft = $this->postJson('/v1/invoices', ['customer' => $customer->id, 'pending_invoice_items_behavior' => 'include'] + $invoiceExtra, $this->h())->assertOk()->json();
+
+        return $this->postJson("/v1/invoices/{$draft['id']}/finalize", [], $this->h())->assertOk()->json();
+    }
+
+    public function test_pre_payment_credit_note_reduces_amount_due_and_pays_the_invoice_at_zero(): void
+    {
+        $invoice = $this->openInvoice();
+        $seats = $invoice['lines']['data'][0];
+
+        $note = $this->postJson('/v1/credit_notes', [
+            'invoice' => $invoice['id'],
+            'lines' => [['type' => 'invoice_line_item', 'invoice_line_item' => $seats['id'], 'quantity' => 1]],
+            'reason' => 'order_change',
+        ], $this->h())->assertOk()->json();
+
+        $this->assertSame(2000, $note['total']);
+        $this->assertSame('pre_payment', $note['type']);
+        $this->assertSame('INV-000001-CN-01', $note['number']);
+        $this->assertStringContainsString('/cn/', $note['pdf']);
+
+        $after = $this->getJson("/v1/invoices/{$invoice['id']}", $this->h())->json();
+        $this->assertSame(8000, $after['amount_remaining']);
+        $this->assertSame(2000, $after['pre_payment_credit_notes_amount']);
+
+        $this->postJson('/v1/credit_notes', ['invoice' => $invoice['id'], 'amount' => 9000], $this->h())->assertStatus(400)->assertJsonPath('error.code', 'credit_note_amount_exceeds_invoice');
+        $this->postJson('/v1/credit_notes', ['invoice' => $invoice['id'], 'lines' => [['invoice_line_item' => $seats['id'], 'quantity' => 3]]], $this->h())->assertStatus(400);
+
+        $rest = $this->postJson('/v1/credit_notes', ['invoice' => $invoice['id'], 'amount' => 8000], $this->h())->assertOk()->json();
+        $this->assertSame('INV-000001-CN-02', $rest['number']);
+        $this->getJson("/v1/invoices/{$invoice['id']}", $this->h())->assertJsonPath('status', 'paid')->assertJsonPath('amount_paid', 0);
+
+        $this->postJson("/v1/credit_notes/{$rest['id']}/void", [], $this->h())->assertStatus(400)->assertJsonPath('error.code', 'credit_note_not_voidable');
+        $this->assertContains('credit_note.created', Event::query()->pluck('type')->all());
+    }
+
+    public function test_void_restores_the_amount_due_on_an_open_invoice(): void
+    {
+        $invoice = $this->openInvoice();
+        $note = $this->postJson('/v1/credit_notes', ['invoice' => $invoice['id'], 'amount' => 3000], $this->h())->assertOk()->json();
+
+        $voided = $this->postJson("/v1/credit_notes/{$note['id']}/void", [], $this->h())->assertOk()->json();
+        $this->assertSame('void', $voided['status']);
+        $this->postJson("/v1/credit_notes/{$note['id']}/void", [], $this->h())->assertOk();
+
+        $this->getJson("/v1/invoices/{$invoice['id']}", $this->h())->assertJsonPath('amount_remaining', 10000)->assertJsonPath('pre_payment_credit_notes_amount', 0);
+        $this->assertSame(1, Event::query()->where('type', 'credit_note.voided')->count());
+    }
+
+    public function test_post_payment_credit_note_needs_an_exact_allocation_and_credits_the_balance(): void
+    {
+        $invoice = $this->openInvoice();
+        $this->postJson("/v1/invoices/{$invoice['id']}/pay", ['payment_reference' => 'ref-1'], $this->h())->assertOk();
+
+        $this->postJson('/v1/credit_notes', ['invoice' => $invoice['id'], 'amount' => 3000], $this->h())
+            ->assertStatus(400)->assertJsonPath('error.code', 'credit_note_allocation_mismatch');
+
+        $note = $this->postJson('/v1/credit_notes', [
+            'invoice' => $invoice['id'], 'amount' => 3000, 'credit_amount' => 1000, 'refund_amount' => 1500,
+            'refund_reference' => 'psp-re-9', 'out_of_band_amount' => 500,
+        ], $this->h())->assertOk()->json();
+
+        $this->assertSame('post_payment', $note['type']);
+        $this->assertSame('psp-re-9', $note['refunds'][0]['reference']);
+        $this->assertNotNull($note['customer_balance_transaction']);
+
+        $customer = $this->getJson("/v1/customers/{$this->getJson("/v1/invoices/{$invoice['id']}", $this->h())->json('customer')}", $this->h())->json();
+        $this->assertSame(-1000, $customer['balance']);
+
+        $this->getJson("/v1/invoices/{$invoice['id']}", $this->h())
+            ->assertJsonPath('status', 'paid')->assertJsonPath('post_payment_credit_notes_amount', 3000);
+    }
+
+    public function test_credit_by_line_follows_discounts_and_tax_and_closes_without_rounding_drift(): void
+    {
+        $tax = TaxRate::create(['display_name' => 'VAT', 'percentage' => '10', 'inclusive' => false]);
+        $coupon = $this->postJson('/v1/coupons', ['percent_off' => 10, 'duration' => 'once'], $this->h())->assertOk()->json();
+        $invoice = $this->openInvoice(['tax_rates' => [$tax->id]], ['discounts' => [['coupon' => $coupon['id']]]]);
+
+        $this->assertSame(10000 - 1000 + 900, $invoice['total']);
+        $seats = $invoice['lines']['data'][0];
+
+        $preview = $this->getJson('/v1/credit_notes/preview?'.http_build_query([
+            'invoice' => $invoice['id'],
+            'lines' => [['type' => 'invoice_line_item', 'invoice_line_item' => $seats['id'], 'quantity' => 1]],
+        ]), $this->h())->assertOk()->json();
+        $this->assertNull($preview['id']);
+        $this->assertSame(2000, $preview['subtotal']);
+        $this->assertSame(200, $preview['discount_amount']);
+        $this->assertSame(180, $preview['total_taxes'][0]['amount']);
+        $this->assertSame(1980, $preview['total']);
+
+        foreach ([1, 1, 1] as $ignored) {
+            $this->postJson('/v1/credit_notes', ['invoice' => $invoice['id'], 'lines' => [['invoice_line_item' => $seats['id'], 'quantity' => 1]]], $this->h())->assertOk();
+        }
+
+        $this->assertSame(5940, $this->getJson('/v1/credit_notes?invoice='.$invoice['id'], $this->h())->collect('data')->sum('total'));
+    }
+}

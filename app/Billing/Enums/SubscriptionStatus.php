@@ -11,6 +11,7 @@ enum SubscriptionStatus: string
     case PastDue = 'past_due';
     case Unpaid = 'unpaid';
     case Canceled = 'canceled';
+    case Paused = 'paused';
 
     /**
      * Statuses for which the billing engine keeps rolling periods forward.

@@ -22,6 +22,7 @@ class SubscriptionItem extends Model
     {
         return [
             'quantity' => 'integer',
+            'tax_rates' => 'array',
             'metadata' => 'array',
         ];
     }

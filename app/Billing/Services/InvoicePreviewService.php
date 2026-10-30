@@ -1,0 +1,245 @@
+<?php
+
+namespace App\Billing\Services;
+
+use App\Billing\Enums\BillingReason;
+use App\Billing\Enums\CollectionMethod;
+use App\Billing\Enums\InvoiceStatus;
+use App\Billing\Enums\SubscriptionStatus;
+use App\Billing\Exceptions\BillingException;
+use App\Billing\Support\BillingContext;
+use App\Billing\Support\Period;
+use App\Models\Customer;
+use App\Models\Discount;
+use App\Models\Invoice;
+use App\Models\InvoiceLineItem;
+use App\Models\Price;
+use App\Models\PromotionCode;
+use App\Models\Subscription;
+use Carbon\CarbonImmutable;
+
+/**
+ * Builds the invoice a customer or subscription would get next, entirely in memory: no rows, no events,
+ * no redemptions and no balance movement.
+ */
+class InvoicePreviewService
+{
+    public function __construct(
+        private readonly InvoiceService $invoices,
+        private readonly InvoiceCalculator $calculator,
+        private readonly DiscountService $discounts,
+        private readonly BillingContext $context,
+    ) {}
+
+    /**
+     * @param  array<string, mixed>  $params  customer | subscription, currency, invoice_items[], discounts, subscription_details.items[]
+     */
+    public function preview(array $params): Invoice
+    {
+        $subscription = isset($params['subscription'])
+            ? Subscription::query()->with('customer')->find($params['subscription']) ?? throw BillingException::missing("No such subscription: '{$params['subscription']}'", 'subscription')
+            : null;
+
+        $customer = isset($params['customer'])
+            ? Customer::query()->find($params['customer']) ?? throw BillingException::missing("No such customer: '{$params['customer']}'", 'customer')
+            : $subscription?->customer;
+
+        if (! $customer) {
+            throw BillingException::invalid('Specify a customer or a subscription.', 'customer');
+        }
+
+        if ($subscription && $subscription->customer_id !== $customer->id) {
+            throw BillingException::invalid('The subscription does not belong to this customer.', 'subscription');
+        }
+
+        $newItems = $params['subscription_details']['items'] ?? null;
+        $currency = strtolower($params['currency'] ?? $subscription?->currency ?? $customer->currency ?? ($newItems ? (Price::query()->find($newItems[0]['price'] ?? '')?->currency) : null) ?? config('billing.default_currency', 'usd'));
+        $this->invoices->assertCurrency($customer, $currency);
+
+        [$lines, $reason, $period] = $this->baseLines($subscription, $newItems);
+
+        $lines = [
+            ...$lines,
+            ...$this->invoices->pendingLines($customer->id, $subscription?->id, $currency),
+            ...array_map(fn (array $item) => $this->adHocLine($item, $currency), $params['invoice_items'] ?? []),
+        ];
+
+        $defaultRates = $this->invoices->defaultTaxRates($subscription, $customer);
+        $result = $this->calculator->compute(
+            array_map(fn (array $line) => $this->invoices->calculatorLine(new InvoiceLineItem($line)), $lines),
+            $this->discountList($params, $customer, $subscription),
+            $currency,
+            $defaultRates,
+            $this->invoices->isTaxExempt($customer),
+        );
+
+        $starting = in_array($customer->currency, [null, $currency], true) ? $customer->balance : 0;
+        $balance = $this->invoices->balanceEffect($result['total'], $starting);
+
+        $invoice = new Invoice([
+            'id' => InvoiceService::newPreviewId(),
+            'account_id' => $this->context->accountId(),
+            'livemode' => $this->context->livemode(),
+            'customer_id' => $customer->id,
+            'subscription_id' => $subscription?->id,
+            'status' => InvoiceStatus::Draft,
+            'billing_reason' => $reason,
+            'collection_method' => $subscription?->collection_method ?? CollectionMethod::ChargeAutomatically,
+            'currency' => $currency,
+            'period_start' => $period?->start,
+            'period_end' => $period?->end,
+            'subtotal' => $result['subtotal'],
+            'subtotal_excluding_tax' => $result['subtotal_excluding_tax'],
+            'total_discount_amount' => $result['discount_total'],
+            'total_discount_amounts' => $result['discount_amounts'] ?: null,
+            'total_taxes' => $result['taxes'] ?: null,
+            'tax' => $result['tax'],
+            'total' => $result['total'],
+            'total_excluding_tax' => $result['total_excluding_tax'],
+            'starting_balance' => $starting,
+            'ending_balance' => $balance['ending'],
+            'amount_due' => $balance['amount_due'],
+            'amount_paid' => 0,
+            'amount_remaining' => $balance['amount_due'],
+            'default_tax_rates' => $defaultRates ?: null,
+            'auto_advance' => false,
+            'attempted' => false,
+            'attempt_count' => 0,
+            'customer_email' => $customer->email,
+            'customer_name' => $customer->name ?? $customer->business_name,
+            'created_at' => now(),
+        ]);
+
+        $models = [];
+
+        foreach ($lines as $i => $line) {
+            $models[] = new InvoiceLineItem($line + [
+                'id' => 'il_tmp_'.($i + 1),
+                'invoice_id' => $invoice->id,
+                'discount_amount' => $result['lines'][$i]['discount_amount'],
+                'discount_amounts' => $result['lines'][$i]['discount_amounts'] ?: null,
+                'tax_amount' => $result['lines'][$i]['tax_amount'],
+                'taxes' => $result['lines'][$i]['taxes'] ?: null,
+            ]);
+        }
+
+        return $invoice->setRelation('lines', collect($models))->setRelation('customer', $customer);
+    }
+
+    /**
+     * @param  list<array{price: string, quantity?: int}>|null  $newItems
+     * @return array{list<array<string, mixed>>, BillingReason, ?Period}
+     */
+    private function baseLines(?Subscription $subscription, ?array $newItems): array
+    {
+        if ($newItems) {
+            $now = CarbonImmutable::now();
+            $lines = [];
+            $end = $now;
+
+            foreach ($newItems as $item) {
+                $price = Price::query()->with('product')->find($item['price'] ?? '') ?? throw BillingException::missing("No such price: '".($item['price'] ?? '')."'", 'subscription_details.items');
+                $price->assertUsable();
+
+                if (! $price->isRecurring()) {
+                    throw BillingException::invalid('Subscription items need recurring prices.', 'subscription_details.items');
+                }
+
+                $end = $price->recurring_interval->add($now, $price->recurring_interval_count);
+
+                if ($price->isMetered()) {
+                    continue;
+                }
+
+                $quantity = (int) ($item['quantity'] ?? 1);
+                $amount = $price->amountForQuantity($quantity);
+                $lines[] = [
+                    'price_id' => $price->id,
+                    'product_id' => $price->product_id,
+                    'description' => "{$quantity} × {$price->product->name}",
+                    'quantity' => $quantity,
+                    'unit_amount' => $quantity > 0 ? (int) round($amount / $quantity) : $amount,
+                    'amount' => $amount,
+                    'period_start' => $now,
+                    'period_end' => $end,
+                ];
+            }
+
+            return [$lines, BillingReason::SubscriptionCreate, new Period($now, $end)];
+        }
+
+        if (! $subscription) {
+            return [[], BillingReason::Upcoming, null];
+        }
+
+        if (! in_array($subscription->status, SubscriptionStatus::billable(), true)) {
+            throw BillingException::state('Only live subscriptions have an upcoming invoice.');
+        }
+
+        $current = new Period($subscription->current_period_start, $subscription->current_period_end);
+        $trialing = $subscription->status === SubscriptionStatus::Trialing;
+        $advance = $subscription->cancel_at_period_end ? null : new Period($current->end, $subscription->nextPeriodEnd($current->end));
+
+        return [
+            $this->invoices->subscriptionLines($subscription, $advance, $trialing ? null : $current),
+            BillingReason::Upcoming,
+            $advance ?? $current,
+        ];
+    }
+
+    /**
+     * @param  array<string, mixed>  $item
+     * @return array<string, mixed>
+     */
+    private function adHocLine(array $item, string $currency): array
+    {
+        $price = isset($item['price']) ? Price::query()->with('product')->find($item['price']) ?? throw BillingException::missing("No such price: '{$item['price']}'", 'invoice_items') : null;
+        $quantity = (int) ($item['quantity'] ?? 1);
+
+        $amount = match (true) {
+            isset($item['amount']) => (int) $item['amount'],
+            $price !== null => $price->amountForQuantity($quantity),
+            isset($item['unit_amount']) => (int) $item['unit_amount'] * $quantity,
+            default => throw BillingException::invalid('Each invoice item needs an amount, unit_amount or price.', 'invoice_items'),
+        };
+
+        $quantity = isset($item['amount']) ? 1 : $quantity;
+
+        return [
+            'price_id' => $price?->id,
+            'product_id' => $price?->product_id,
+            'description' => $item['description'] ?? $price?->product?->name ?? '',
+            'quantity' => $quantity,
+            'unit_amount' => $quantity > 0 ? (int) round($amount / $quantity) : $amount,
+            'amount' => $amount,
+            'discountable' => (bool) ($item['discountable'] ?? $amount > 0),
+            'tax_rate_ids' => isset($item['tax_rates']) ? $this->invoices->resolveTaxRates($item['tax_rates']) : null,
+            'period_start' => $item['period']['start'] ?? null,
+            'period_end' => $item['period']['end'] ?? null,
+        ];
+    }
+
+    /** @return iterable<Discount> */
+    private function discountList(array $params, Customer $customer, ?Subscription $subscription): iterable
+    {
+        if (! array_key_exists('discounts', $params)) {
+            return $this->invoices->discountsFor(new Invoice(['customer_id' => $customer->id, 'subscription_id' => $subscription?->id]));
+        }
+
+        $list = [];
+
+        foreach ($params['discounts'] ?? [] as $i => $spec) {
+            if (! empty($spec['discount'])) {
+                $list[] = Discount::query()->with('coupon')->find($spec['discount']) ?? throw BillingException::missing("No such discount: '{$spec['discount']}'", 'discounts');
+
+                continue;
+            }
+
+            $source = $this->discounts->resolve($spec['coupon'] ?? null, $spec['promotion_code'] ?? null);
+            $discount = new Discount(['id' => 'di_preview_'.($i + 1), 'start' => now()]);
+            $list[] = $discount->setRelation('coupon', $source instanceof PromotionCode ? $source->coupon : $source);
+        }
+
+        return $list;
+    }
+}
