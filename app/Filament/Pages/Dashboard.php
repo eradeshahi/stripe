@@ -1,0 +1,43 @@
+<?php
+
+namespace App\Filament\Pages;
+
+use App\Billing\Services\MetricsService;
+use App\Filament\Support\NavGroups;
+use App\Filament\Widgets\Overview\MrrTrendChart;
+use App\Filament\Widgets\Overview\OverdueInvoices;
+use App\Filament\Widgets\Overview\OverviewStats;
+use App\Filament\Widgets\Overview\UpcomingRenewals;
+use Filament\Forms\Components\Select;
+use Filament\Pages\Dashboard as BaseDashboard;
+use Filament\Pages\Dashboard\Concerns\HasFiltersForm;
+use Filament\Schemas\Schema;
+use UnitEnum;
+
+class Dashboard extends BaseDashboard
+{
+    use HasFiltersForm;
+
+    protected static string|UnitEnum|null $navigationGroup = NavGroups::OVERVIEW;
+
+    protected static ?string $title = 'Overview';
+
+    protected static ?int $navigationSort = -10;
+
+    public function getWidgets(): array
+    {
+        return [OverviewStats::class, MrrTrendChart::class, UpcomingRenewals::class, OverdueInvoices::class];
+    }
+
+    public function filtersForm(Schema $schema): Schema
+    {
+        $currencies = app(MetricsService::class)->currencies();
+
+        return $schema->components([
+            Select::make('currency')
+                ->options(array_combine($currencies, array_map('strtoupper', $currencies)))
+                ->placeholder(strtoupper($currencies[0] ?? 'usd'))
+                ->visible(count($currencies) > 1),
+        ]);
+    }
+}

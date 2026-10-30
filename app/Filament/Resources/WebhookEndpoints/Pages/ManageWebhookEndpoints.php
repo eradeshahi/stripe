@@ -1,0 +1,48 @@
+<?php
+
+namespace App\Filament\Resources\WebhookEndpoints\Pages;
+
+use App\Filament\Resources\WebhookEndpoints\WebhookEndpointManager;
+use App\Filament\Resources\WebhookEndpoints\WebhookEndpointResource;
+use App\Filament\Support\ServiceCall;
+use Filament\Actions\Action;
+use Filament\Resources\Pages\ManageRecords;
+use Illuminate\Contracts\Support\Htmlable;
+use Illuminate\Support\Facades\Gate;
+
+class ManageWebhookEndpoints extends ManageRecords
+{
+    protected static string $resource = WebhookEndpointResource::class;
+
+    public function getTitle(): string|Htmlable
+    {
+        return 'Webhooks';
+    }
+
+    protected function getHeaderActions(): array
+    {
+        return [$this->createEndpointAction()];
+    }
+
+    public function createEndpointAction(): Action
+    {
+        return Action::make('createEndpoint')->label('Add endpoint')
+            ->visible(fn () => Gate::allows('developers.write'))
+            ->modalHeading('Add webhook endpoint')
+            ->schema(WebhookEndpointResource::formFields(false))
+            ->action(function (array $data, Action $action): void {
+                $endpoint = ServiceCall::run($action, fn () => app(WebhookEndpointManager::class)->create($data));
+
+                $this->replaceMountedAction('reveal', ['secret' => $endpoint->secret]);
+            });
+    }
+
+    public function revealAction(): Action
+    {
+        return Action::make('reveal')
+            ->modalHeading('Signing secret')
+            ->modalContent(fn (array $arguments) => view('filament.webhooks.reveal-secret', ['secret' => $arguments['secret'] ?? '']))
+            ->modalSubmitAction(false)
+            ->modalCancelActionLabel('Done');
+    }
+}

@@ -7,4 +7,5 @@ return [
     AppServiceProvider::class,
     App\Providers\CheckoutServiceProvider::class,
     ClockServiceProvider::class,
+    App\Providers\DashboardPanelProvider::class,
 ];

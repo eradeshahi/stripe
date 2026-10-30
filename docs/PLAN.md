@@ -156,3 +156,22 @@ billing.meter.created · test_helpers.test_clock.advanced · webhook_endpoint.di
 7. **Hardening (M16)** + M15 if time allows: security review with independent reviewers, fix, docs.
 
 Each wave ends with an integration agent that runs the full suite, fixes breakage, and commits a local checkpoint.
+
+## 6. Dashboard foundation (M14) - implementation notes
+
+- **Stack choice**: Filament `^5.11` (Livewire 4) is compatible with Laravel 13, so the Livewire/Blade fallback is not used. Panel id `dashboard`, path `/dashboard`
+  (`app/Providers/DashboardPanelProvider.php`). Resources/pages/widgets are auto-discovered from `app/Filament/{Resources,Pages,Widgets}`; each
+  builder owns `app/Filament/Resources/<Name>/`. Use `App\Filament\Support\NavGroups` constants for `$navigationGroup`
+  (Overview, Customers, Product catalog, Billing, Developers, Settings).
+- **Context**: `DashboardContext` (panel auth middleware, Livewire-persistent) activates `BillingContext` from the user's `current_account_id`
+  (fallback: home account) and `dashboard_livemode`. The topbar switcher posts to `dashboard/context/{mode,account}`. Never call
+  `withoutGlobalScopes()` in resources: every tenant model is already scoped by the context. `ApiKey` and `RequestLog` are not scoped; filter them manually.
+- **Accounts/roles**: `users.account_id` + `users.role` is the home membership; extra memberships live in `account_user(role)`. `User::roleIn($accountId)`.
+  Gates: `billing.write` (owner, admin), `developers.write` (+developer), `settings.write` (owner, admin), `account.manage` (owner). Add
+  `App\Filament\Concerns\AuthorizesByRole` to a Resource (override `writeAbility()` for non-billing resources) and guard custom actions with
+  `->visible(fn () => Gate::allows('billing.write'))`.
+- **Audit**: `AuditLogger` records every created/updated/deleted tenant model during a dashboard request automatically (user, ip, before/after, secrets
+  stripped; derived rows such as events and webhook deliveries are skipped). Call `AuditLogger::record('thing.action', $model, $before, $after)` for
+  semantic actions. Viewer: Settings > Audit log.
+- **API keys** (Developers): create shows the full key once in a modal, roll (old key expires immediately/1h/24h/7d), revoke.
+- Setup: `php artisan filament:upgrade` publishes Filament assets (ignored by git; also runs on `composer install`).

@@ -23,4 +23,14 @@ enum UserRole: string
     {
         return in_array($this, [self::Owner, self::Admin], true);
     }
+
+    public function canManageBilling(): bool
+    {
+        return $this->canManageTeam();
+    }
+
+    public function canManageAccount(): bool
+    {
+        return $this === self::Owner;
+    }
 }

@@ -1,0 +1,382 @@
+<?php
+
+namespace App\Billing\Services;
+
+use App\Billing\Enums\CouponDuration;
+use App\Billing\Enums\InvoiceStatus;
+use App\Billing\Enums\RecurringInterval;
+use App\Billing\Enums\SubscriptionStatus;
+use App\Billing\Support\PriceCalculator;
+use App\Models\Coupon;
+use App\Models\Discount;
+use App\Models\Event;
+use App\Models\Invoice;
+use App\Models\Price;
+use App\Models\Subscription;
+use Carbon\CarbonImmutable;
+use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Support\Collection;
+
+/**
+ * Read-only billing analytics for the active BillingContext (account + mode); every query goes through the
+ * tenant scope. One currency per call, no FX. Amounts are integer minor units.
+ *
+ * MRR counts active and past_due subscriptions only, normalizes licensed items to a month, excludes metered
+ * items and tax, and subtracts discounts that recur (forever, or repeating while still running). Current
+ * figures read live subscription rows; history (trend, new/churned) is replayed from subscription events.
+ * Replayed history only knows the subscription-level discount in each event snapshot.
+ */
+class MetricsService
+{
+    private const SCALE = 8;
+
+    private const MONTHS = 12;
+
+    private const COUNTED = [SubscriptionStatus::Active, SubscriptionStatus::PastDue];
+
+    private const SUBSCRIPTION_EVENTS = [
+        'customer.subscription.created', 'customer.subscription.updated', 'customer.subscription.deleted',
+        'customer.subscription.paused', 'customer.subscription.resumed',
+    ];
+
+    /** @var array<string, ?Price> */
+    private array $prices = [];
+
+    /** @return list<string> currencies of subscriptions, busiest first */
+    public function currencies(): array
+    {
+        return Subscription::query()
+            ->selectRaw('currency, count(*) as total')
+            ->groupBy('currency')
+            ->orderByDesc('total')
+            ->pluck('currency')
+            ->map(fn ($currency) => strtolower((string) $currency))
+            ->all();
+    }
+
+    public function resolveCurrency(?string $requested = null): string
+    {
+        $currencies = $this->currencies();
+        $requested = $requested ? strtolower($requested) : null;
+
+        return $requested !== null && in_array($requested, $currencies, true) ? $requested : ($currencies[0] ?? 'usd');
+    }
+
+    /** @return array<string, mixed> */
+    public function overview(?string $currency = null, ?CarbonImmutable $now = null): array
+    {
+        $now ??= CarbonImmutable::now();
+        $currency = $this->resolveCurrency($currency);
+        $monthStart = $now->startOfMonth();
+
+        [$mrr, $subscribers] = $this->liveMrr($currency, $now);
+        $history = $this->replay($currency, $monthStart->getTimestamp());
+
+        $denominator = $history['start_active'] + $history['new'];
+        $renewals = $this->upcomingRenewals(7, $now)->where('currency', $currency)->get();
+
+        return [
+            'currency' => $currency,
+            'mrr' => $mrr,
+            'arr' => $mrr * 12,
+            'active_subscribers' => $subscribers,
+            'arpu' => $subscribers > 0 ? intdiv($mrr + intdiv($subscribers, 2), $subscribers) : 0,
+            'new_subscribers' => $history['new'],
+            'reactivated_subscribers' => $history['reactivated'],
+            'churned_subscribers' => $history['churned'],
+            'churn_rate' => $denominator > 0 ? round($history['churned'] / $denominator * 100, 1) : 0.0,
+            'mrr_trend' => $this->trend($history['entries'], $mrr, $now),
+            'past_due' => [
+                'subscriptions' => Subscription::query()->where('status', SubscriptionStatus::PastDue)->where('currency', $currency)->count(),
+                'invoices' => $this->overdueInvoices($now)->where('currency', $currency)->count(),
+                'amount' => (int) $this->overdueInvoices($now)->where('currency', $currency)->sum('amount_remaining'),
+            ],
+            'revenue_30d' => (int) Invoice::query()
+                ->where('status', InvoiceStatus::Paid)->where('currency', $currency)
+                ->where('paid_at', '>=', $now->subDays(30))->where('paid_at', '<=', $now)
+                ->sum('amount_paid'),
+            'upcoming_renewals' => [
+                'count' => $renewals->count(),
+                'amount' => $renewals->sum(fn (Subscription $subscription) => $this->renewalAmount($subscription)),
+            ],
+        ];
+    }
+
+    /** Open invoices that are in dunning, past their due date, or have a reported failed payment. */
+    public function overdueInvoices(?CarbonImmutable $now = null): Builder
+    {
+        $now ??= CarbonImmutable::now();
+
+        return Invoice::query()
+            ->where('status', InvoiceStatus::Open)
+            ->where(fn (Builder $query) => $query
+                ->whereNotNull('dunning_started_at')
+                ->orWhere('due_date', '<', $now)
+                ->orWhereNotNull('last_payment_error'));
+    }
+
+    /** Subscriptions whose period ends within the window and that will actually renew. */
+    public function upcomingRenewals(int $days = 7, ?CarbonImmutable $now = null): Builder
+    {
+        $now ??= CarbonImmutable::now();
+
+        return Subscription::query()
+            ->whereIn('status', [...self::COUNTED, SubscriptionStatus::Trialing])
+            ->whereBetween('current_period_end', [$now, $now->addDays($days)])
+            ->where('cancel_at_period_end', false)
+            ->where(fn (Builder $query) => $query->whereNull('cancel_at')->orWhereColumn('cancel_at', '>', 'current_period_end'));
+    }
+
+    /** What the next period's licensed items cost before discounts and tax. */
+    public function renewalAmount(Subscription $subscription): int
+    {
+        $subscription->loadMissing('items.price');
+
+        return $subscription->items->sum(fn ($item) => $item->price->isMetered() || $item->quantity === null
+            ? 0
+            : $item->price->amountForQuantity($item->quantity));
+    }
+
+    /** @param  Collection<int, Discount>|null  $customerDiscounts  active customer-level discounts */
+    public function subscriptionMrr(Subscription $subscription, ?Collection $customerDiscounts = null, ?CarbonImmutable $now = null): int
+    {
+        $now ??= CarbonImmutable::now();
+        $subscription->loadMissing('items.price', 'discounts.coupon');
+        $customerDiscounts ??= Discount::query()->customerLevel()->activeAt($now)
+            ->where('customer_id', $subscription->customer_id)->with('coupon')->get();
+
+        $lines = $subscription->items
+            ->map(fn ($item) => $this->line($item->price, $item->quantity))
+            ->filter()->values()->all();
+
+        $discounts = $subscription->discounts
+            ->filter(fn (Discount $discount) => $discount->subscription_item_id === null && $discount->invoice_id === null
+                && $discount->invoice_item_id === null && $discount->start <= $now && ($discount->end === null || $discount->end > $now))
+            ->merge($customerDiscounts)
+            ->sortBy('start')
+            ->map(fn (Discount $discount) => $this->spec($discount->coupon))
+            ->filter()->values()->all();
+
+        return $this->mrrFrom($lines, $discounts, $subscription->currency);
+    }
+
+    /** @return array{0: int, 1: int} [mrr, active subscribers] */
+    private function liveMrr(string $currency, CarbonImmutable $now): array
+    {
+        $subscriptions = Subscription::query()
+            ->whereIn('status', self::COUNTED)->where('currency', $currency)
+            ->with('items.price', 'discounts.coupon')->get();
+
+        $customerDiscounts = Discount::query()->customerLevel()->activeAt($now)
+            ->whereIn('customer_id', $subscriptions->pluck('customer_id')->unique())
+            ->with('coupon')->get()->groupBy('customer_id');
+
+        $perCustomer = $subscriptions
+            ->groupBy('customer_id')
+            ->map(fn (Collection $group, string $customerId) => $group->sum(
+                fn (Subscription $subscription) => $this->subscriptionMrr($subscription, $customerDiscounts->get($customerId, collect()), $now)
+            ));
+
+        return [(int) $perCustomer->sum(), $perCustomer->filter(fn (int $mrr) => $mrr > 0)->count()];
+    }
+
+    /**
+     * @return array{entries: array<string, list<array{0: int, 1: int}>>, new: int, reactivated: int, churned: int, start_active: int}
+     */
+    private function replay(string $currency, int $windowStart): array
+    {
+        $entries = [];
+        $subscriptionMrr = [];
+        $customerMrr = [];
+        $everPositive = [];
+        $positive = 0;
+        $startActive = null;
+        $counts = ['new' => 0, 'reactivated' => 0, 'churned' => 0];
+
+        $events = Event::query()
+            ->whereIn('type', self::SUBSCRIPTION_EVENTS)
+            ->orderBy('created_at')->orderBy('id')
+            ->select(['id', 'type', 'data', 'created_at'])
+            ->cursor();
+
+        foreach ($events as $event) {
+            $snapshot = $event->data;
+
+            if (strtolower((string) ($snapshot['currency'] ?? '')) !== $currency || ! is_string($snapshot['customer'] ?? null)) {
+                continue;
+            }
+
+            $at = $event->created_at->getTimestamp();
+            $startActive ??= $at >= $windowStart ? $positive : null;
+
+            $subscriptionId = (string) $snapshot['id'];
+            $customerId = $snapshot['customer'];
+            $mrr = $this->snapshotMrr($snapshot, $at);
+            $before = $customerMrr[$customerId] ?? 0;
+            $after = $before - ($subscriptionMrr[$subscriptionId] ?? 0) + $mrr;
+
+            $subscriptionMrr[$subscriptionId] = $mrr;
+            $customerMrr[$customerId] = $after;
+            $entries[$subscriptionId][] = [$at, $mrr];
+
+            if ($before <= 0 && $after > 0) {
+                $positive++;
+                $at >= $windowStart && $counts[isset($everPositive[$customerId]) ? 'reactivated' : 'new']++;
+                $everPositive[$customerId] = true;
+            } elseif ($before > 0 && $after <= 0) {
+                $positive--;
+                $at >= $windowStart && $counts['churned']++;
+            }
+        }
+
+        return ['entries' => $entries, 'start_active' => $startActive ?? $positive] + $counts;
+    }
+
+    /**
+     * @param  array<string, list<array{0: int, 1: int}>>  $entries
+     * @return list<array{month: string, label: string, mrr: int}>
+     */
+    private function trend(array $entries, int $currentMrr, CarbonImmutable $now): array
+    {
+        $points = [];
+
+        for ($i = self::MONTHS - 1; $i >= 0; $i--) {
+            $month = $now->startOfMonth()->subMonthsNoOverflow($i);
+            $mrr = $currentMrr;
+
+            if ($i > 0) {
+                $end = $month->endOfMonth()->getTimestamp();
+                $mrr = 0;
+
+                foreach ($entries as $history) {
+                    $value = 0;
+
+                    foreach ($history as [$at, $mrrAt]) {
+                        if ($at > $end) {
+                            break;
+                        }
+
+                        $value = $mrrAt;
+                    }
+
+                    $mrr += $value;
+                }
+            }
+
+            $points[] = ['month' => $month->format('Y-m'), 'label' => $month->format('M Y'), 'mrr' => $mrr];
+        }
+
+        return $points;
+    }
+
+    /** @param  array<string, mixed>  $snapshot  a subscription as stored in an event */
+    private function snapshotMrr(array $snapshot, int $at): int
+    {
+        if (! in_array(SubscriptionStatus::tryFrom((string) ($snapshot['status'] ?? '')), self::COUNTED, true)) {
+            return 0;
+        }
+
+        $lines = [];
+
+        foreach ($snapshot['items']['data'] ?? [] as $item) {
+            $price = $this->price((string) ($item['price']['id'] ?? ''));
+            $price && ($line = $this->line($price, $item['quantity'] ?? null)) && $lines[] = $line;
+        }
+
+        $discount = $snapshot['discount'] ?? null;
+        $coupon = $discount['coupon'] ?? null;
+        $running = $discount && (($discount['end'] ?? null) === null || $discount['end'] > $at);
+
+        $specs = $coupon && $running ? array_filter([$this->specFromArray($coupon)]) : [];
+
+        return $this->mrrFrom($lines, $specs, strtolower((string) $snapshot['currency']));
+    }
+
+    private function price(string $id): ?Price
+    {
+        return $this->prices[$id] ??= Price::query()->find($id);
+    }
+
+    /** @return array{amount: string, product: ?string, interval: RecurringInterval, count: int}|null */
+    private function line(Price $price, ?int $quantity): ?array
+    {
+        if (! $price->isRecurring() || $price->isMetered() || $quantity === null) {
+            return null;
+        }
+
+        $amount = $price->amountForQuantity($quantity);
+
+        return $amount > 0
+            ? ['amount' => $this->monthly((string) $amount, $price->recurring_interval, $price->recurring_interval_count), 'product' => $price->product_id, 'interval' => $price->recurring_interval, 'count' => $price->recurring_interval_count]
+            : null;
+    }
+
+    private function monthly(string $amount, RecurringInterval $interval, int $count): string
+    {
+        $count = max(1, $count);
+        $factor = match ($interval) {
+            RecurringInterval::Day => '365',
+            RecurringInterval::Week => '52',
+            RecurringInterval::Month => '12',
+            RecurringInterval::Year => '1',
+        };
+
+        return bcdiv(bcmul($amount, $factor, self::SCALE), bcmul('12', (string) $count, self::SCALE), self::SCALE);
+    }
+
+    /** @return array{percent: ?float, amount: ?int, currency: ?string, products: list<string>}|null */
+    private function spec(?Coupon $coupon): ?array
+    {
+        return $coupon === null || $coupon->duration === CouponDuration::Once
+            ? null
+            : ['percent' => $coupon->percent_off, 'amount' => $coupon->amount_off, 'currency' => $coupon->currency, 'products' => $coupon->applies_to_products ?? []];
+    }
+
+    /** @param  array<string, mixed>  $coupon */
+    private function specFromArray(array $coupon): ?array
+    {
+        return ($coupon['duration'] ?? 'once') === 'once'
+            ? null
+            : ['percent' => $coupon['percent_off'] ?? null, 'amount' => $coupon['amount_off'] ?? null, 'currency' => $coupon['currency'] ?? null, 'products' => []];
+    }
+
+    /**
+     * @param  list<array{amount: string, product: ?string, interval: RecurringInterval, count: int}>  $lines
+     * @param  list<array{percent: ?float, amount: ?int, currency: ?string, products: list<string>}>  $discounts
+     */
+    private function mrrFrom(array $lines, array $discounts, string $currency): int
+    {
+        if ($lines === []) {
+            return 0;
+        }
+
+        foreach ($discounts as $discount) {
+            $eligible = array_keys(array_filter($lines, fn (array $line) => $discount['products'] === []
+                || in_array($line['product'], $discount['products'], true)));
+
+            if ($discount['percent'] !== null) {
+                $keep = bcdiv(bcsub('100', number_format((float) $discount['percent'], 4, '.', ''), 4), '100', self::SCALE);
+
+                foreach ($eligible as $key) {
+                    $lines[$key]['amount'] = bcmul($lines[$key]['amount'], $keep, self::SCALE);
+                }
+            } elseif ($discount['amount'] !== null && strtolower((string) $discount['currency']) === strtolower($currency)) {
+                $off = $this->monthly((string) $discount['amount'], $lines[0]['interval'], $lines[0]['count']);
+
+                foreach ($eligible as $key) {
+                    $take = bccomp($lines[$key]['amount'], $off, self::SCALE) < 0 ? $lines[$key]['amount'] : $off;
+                    $lines[$key]['amount'] = bcsub($lines[$key]['amount'], $take, self::SCALE);
+                    $off = bcsub($off, $take, self::SCALE);
+                }
+            }
+        }
+
+        $total = '0';
+
+        foreach ($lines as $line) {
+            $total = bcadd($total, $line['amount'], self::SCALE);
+        }
+
+        return PriceCalculator::round($total);
+    }
+}

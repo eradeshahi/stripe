@@ -1,0 +1,217 @@
+<?php
+
+namespace App\Filament\Resources\Subscriptions;
+
+use App\Billing\Exceptions\BillingException;
+use App\Billing\Services\AuditLogger;
+use App\Billing\Services\InvoicePreviewService;
+use App\Billing\Services\SubscriptionService;
+use App\Models\Event;
+use App\Models\Invoice;
+use App\Models\Subscription;
+use Carbon\CarbonInterface;
+use Closure;
+use Filament\Notifications\Notification;
+use Illuminate\Database\Eloquent\Collection;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Gate;
+
+/** The only door from the subscription screens into the billing services: authorizes, audits and reports errors. */
+final class SubscriptionOperator
+{
+    public function __construct(
+        private readonly SubscriptionService $subscriptions,
+        private readonly InvoicePreviewService $previews,
+        private readonly AuditLogger $audit,
+    ) {}
+
+    public function cancelNow(Subscription $subscription, bool $invoiceNow, bool $prorate, ?string $feedback, ?string $comment): bool
+    {
+        $details = array_filter(['feedback' => $feedback, 'comment' => $comment]);
+
+        return $this->mutate('canceled', $subscription, 'Subscription canceled', fn (Subscription $s) => $this->subscriptions->cancel(
+            $s,
+            invoiceNow: $invoiceNow,
+            prorate: $prorate && $invoiceNow,
+            details: $details ?: null,
+        ));
+    }
+
+    public function cancelAtPeriodEnd(Subscription $subscription, ?string $feedback, ?string $comment): bool
+    {
+        $details = array_filter(['feedback' => $feedback, 'comment' => $comment]);
+
+        return $this->mutate('cancel_scheduled', $subscription, 'Cancellation scheduled for the end of the period', function (Subscription $s) use ($details) {
+            $this->assertNotManagedBySchedule($s);
+
+            return $this->subscriptions->cancel($s, atPeriodEnd: true, details: $details ?: null);
+        });
+    }
+
+    public function keepSubscription(Subscription $subscription): bool
+    {
+        return $this->mutate('cancel_unscheduled', $subscription, 'Scheduled cancellation removed', function (Subscription $s) {
+            $this->assertNotManagedBySchedule($s);
+
+            return $this->subscriptions->reactivate($s);
+        });
+    }
+
+    public function pauseCollection(Subscription $subscription, string $behavior, ?CarbonInterface $resumesAt): bool
+    {
+        return $this->mutate('collection_paused', $subscription, 'Payment collection paused', function (Subscription $s) use ($behavior, $resumesAt) {
+            $this->assertNotManagedBySchedule($s);
+
+            return $this->subscriptions->update($s, ['pause_collection' => array_filter([
+                'behavior' => $behavior,
+                'resumes_at' => $resumesAt?->getTimestamp(),
+            ])]);
+        });
+    }
+
+    public function resumeCollection(Subscription $subscription): bool
+    {
+        return $this->mutate('collection_resumed', $subscription, 'Payment collection resumed', function (Subscription $s) {
+            $this->assertNotManagedBySchedule($s);
+
+            return $this->subscriptions->update($s, ['pause_collection' => null]);
+        });
+    }
+
+    public function resumePaused(Subscription $subscription): bool
+    {
+        return $this->mutate('resumed', $subscription, 'Subscription resumed', fn (Subscription $s) => $this->subscriptions->resume($s));
+    }
+
+    public function changeItem(Subscription $subscription, string $itemId, string $priceId, ?int $quantity, string $proration): bool
+    {
+        return $this->mutate('item_changed', $subscription, 'Subscription updated', function (Subscription $s) use ($itemId, $priceId, $quantity, $proration) {
+            $this->assertNotManagedBySchedule($s);
+
+            return $this->subscriptions->update($s, $this->changeParams($s, $itemId, $priceId, $quantity, $proration));
+        });
+    }
+
+    /**
+     * Applies the change inside a transaction that is always rolled back (no rows, no events, no webhooks)
+     * and reads the resulting upcoming invoice, proration lines included.
+     *
+     * @return array<string, mixed>
+     */
+    public function previewChange(Subscription $subscription, string $itemId, string $priceId, ?int $quantity, string $proration): array
+    {
+        DB::beginTransaction();
+
+        try {
+            $copy = Subscription::query()->findOrFail($subscription->getKey());
+            $this->assertNotManagedBySchedule($copy);
+            $this->subscriptions->update($copy, $this->changeParams($copy, $itemId, $priceId, $quantity, $proration === 'none' ? 'none' : 'create_prorations'));
+
+            return $this->summarize($this->previews->preview(['subscription' => $subscription->getKey()]));
+        } catch (BillingException $e) {
+            return ['error' => $e->getMessage()];
+        } finally {
+            DB::rollBack();
+        }
+    }
+
+    /** @return array<string, mixed> */
+    public function upcoming(Subscription $subscription): array
+    {
+        try {
+            return $this->summarize($this->previews->preview(['subscription' => $subscription->getKey()]));
+        } catch (BillingException $e) {
+            return ['error' => $e->getMessage()];
+        }
+    }
+
+    /**
+     * Events about the subscription itself and about its invoices, newest first.
+     *
+     * @return Collection<int, Event>
+     */
+    public function timeline(Subscription $subscription, int $limit = 50): Collection
+    {
+        $ids = Invoice::query()->where('subscription_id', $subscription->getKey())->pluck('id')->push($subscription->getKey());
+
+        return Event::query()->whereIn('object_id', $ids)->latest('created_at')->latest('id')->limit($limit)->get();
+    }
+
+    /** @return array<string, mixed> */
+    private function changeParams(Subscription $subscription, string $itemId, string $priceId, ?int $quantity, string $proration): array
+    {
+        $item = $subscription->items()->with('price')->findOrFail($itemId);
+        $change = ['id' => $item->id, 'price' => $priceId];
+
+        if ($quantity !== null && ! $item->price->isMetered()) {
+            $change['quantity'] = $quantity;
+        }
+
+        return ['items' => [$change], 'proration_behavior' => $proration];
+    }
+
+    private function assertNotManagedBySchedule(Subscription $subscription): void
+    {
+        if ($subscription->schedule_id) {
+            throw new BillingException("This subscription is managed by schedule {$subscription->schedule_id}; change the schedule instead.", errorCode: 'subscription_managed_by_schedule');
+        }
+    }
+
+    /** @param  Closure(Subscription): Subscription  $change */
+    private function mutate(string $action, Subscription $subscription, string $success, Closure $change): bool
+    {
+        abort_unless(Gate::allows('billing.write'), 403);
+
+        $subscription = Subscription::query()->findOrFail($subscription->getKey());
+        $before = $this->snapshot($subscription);
+
+        try {
+            $updated = $change($subscription);
+        } catch (BillingException $e) {
+            Notification::make()->danger()->title($e->getMessage())->send();
+
+            return false;
+        }
+
+        $this->audit->record("subscription.{$action}", $updated, $before, $this->snapshot($updated));
+        Notification::make()->success()->title($success)->send();
+
+        return true;
+    }
+
+    /** @return array<string, mixed> */
+    private function snapshot(Subscription $subscription): array
+    {
+        $subscription->load('items');
+
+        return [
+            'status' => $subscription->status->value,
+            'cancel_at_period_end' => $subscription->cancel_at_period_end,
+            'cancel_at' => $subscription->cancel_at?->toIso8601String(),
+            'pause_collection' => $subscription->pauseCollection(),
+            'items' => $subscription->items->map(fn ($i) => ['id' => $i->id, 'price' => $i->price_id, 'quantity' => $i->quantity])->all(),
+        ];
+    }
+
+    /** @return array<string, mixed> */
+    private function summarize(Invoice $invoice): array
+    {
+        $lines = $invoice->lines->map(fn ($l) => [
+            'description' => $l->description,
+            'amount' => (int) $l->amount,
+            'proration' => (bool) $l->proration,
+        ])->values()->all();
+
+        return [
+            'currency' => $invoice->currency,
+            'lines' => $lines,
+            'prorations' => array_sum(array_column(array_filter($lines, fn ($l) => $l['proration']), 'amount')),
+            'subtotal' => (int) $invoice->subtotal,
+            'discount' => (int) $invoice->total_discount_amount,
+            'tax' => (int) $invoice->tax,
+            'total' => (int) $invoice->total,
+            'amount_due' => (int) $invoice->amount_due,
+            'period_end' => $invoice->period_end,
+        ];
+    }
+}
