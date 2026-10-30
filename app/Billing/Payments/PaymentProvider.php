@@ -1,0 +1,35 @@
+<?php
+
+namespace App\Billing\Payments;
+
+use App\Models\Invoice;
+use App\Models\Payment;
+use Illuminate\Http\Request;
+
+/**
+ * The only seam between billing and money movement. Billing never charges anyone itself:
+ * it asks a provider, then reacts to the PaymentResult. Swap in an in-house driver later
+ * by registering it in PaymentManager; nothing else changes.
+ */
+interface PaymentProvider
+{
+    public function name(): string;
+
+    /**
+     * Customer-present flow: usually returns RequiresAction with a redirect URL to a payment page.
+     *
+     * @param  array{return_url?: string}  $options
+     */
+    public function createPayment(Payment $payment, Invoice $invoice, array $options = []): PaymentResult;
+
+    /**
+     * Customer-absent flow used by charge_automatically subscriptions (renewals, dunning retries).
+     * Providers that cannot charge a saved method should return a Failed result.
+     */
+    public function chargeOffSession(Payment $payment, Invoice $invoice): PaymentResult;
+
+    /**
+     * Verify and decode a provider callback. Must throw on an invalid signature.
+     */
+    public function parseWebhook(Request $request): PaymentResult;
+}
