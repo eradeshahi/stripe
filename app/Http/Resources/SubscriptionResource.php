@@ -38,6 +38,7 @@ class SubscriptionResource extends JsonResource
             ],
             'start_date' => ($this->start_date ?? $this->created_at)?->getTimestamp(),
             'billing_cycle_anchor' => $this->billing_cycle_anchor->getTimestamp(),
+            'billing_cycle_anchor_config' => $this->billing_cycle_anchor_config,
             'current_period_start' => $this->current_period_start->getTimestamp(),
             'current_period_end' => $this->current_period_end->getTimestamp(),
             'trial_start' => $this->trial_start?->getTimestamp(),

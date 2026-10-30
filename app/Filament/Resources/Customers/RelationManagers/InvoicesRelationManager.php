@@ -3,6 +3,7 @@
 namespace App\Filament\Resources\Customers\RelationManagers;
 
 use App\Billing\Enums\InvoiceStatus;
+use App\Filament\Resources\Invoices\InvoiceDraftActions;
 use App\Filament\Support\Currencies;
 use App\Models\Invoice;
 use Filament\Resources\RelationManagers\RelationManager;
@@ -37,6 +38,7 @@ class InvoicesRelationManager extends RelationManager
                 TextColumn::make('due_date')->dateTime()->placeholder('-'),
                 TextColumn::make('created_at')->dateTime(),
             ])
+            ->headerActions([InvoiceDraftActions::create($this->getOwnerRecord()->getKey())])
             ->emptyStateHeading('No invoices');
     }
 }

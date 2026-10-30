@@ -105,6 +105,8 @@ class BillingSettingsPage extends Page
                     CheckboxList::make('customer_emails_enabled')->label('Send an email when')->options([
                         'invoice.finalized' => 'An invoice is finalized (with hosted invoice and PDF links)',
                         'invoice.payment_failed' => 'A payment fails',
+                        'invoice.paid' => 'An invoice is paid (receipt)',
+                        'credit_note.created' => 'A credit note is issued',
                         'customer.subscription.trial_will_end' => 'A trial ends in 3 days',
                         'customer.subscription.deleted' => 'A subscription is canceled',
                     ]),

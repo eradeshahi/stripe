@@ -31,6 +31,7 @@ final class InvoiceActions
     public static function all(): array
     {
         return [
+            ...InvoiceDraftActions::lineActions(),
             self::finalize(), self::markPaid(), self::paymentFailed(), self::requestPayment(), self::send(), self::void(), self::markUncollectible(),
             CreditNoteActions::create(),
             self::hostedPage(), self::pdf(),

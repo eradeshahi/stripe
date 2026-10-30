@@ -137,7 +137,7 @@ class CustomerEmailsTest extends TestCase
             ->assertHasNoFormErrors();
 
         $this->assertSame(
-            ['invoice.finalized' => true, 'invoice.payment_requested' => true, 'invoice.payment_failed' => false, 'customer.subscription.trial_will_end' => false, 'customer.subscription.deleted' => false],
+            ['invoice.finalized' => true, 'invoice.payment_requested' => true, 'invoice.payment_failed' => false, 'invoice.paid' => false, 'credit_note.created' => false, 'customer.subscription.trial_will_end' => false, 'customer.subscription.deleted' => false],
             BillingSettings::current()->customerEmails(),
         );
     }
@@ -148,7 +148,7 @@ class CustomerEmailsTest extends TestCase
 
         $this->getJson('/v1/billing_settings', $h)->assertOk()
             ->assertJson(['customer_emails' => ['invoice.finalized' => true, 'invoice.payment_requested' => null]]);
-        $this->postJson('/v1/billing_settings', ['customer_emails' => ['invoice.paid' => true]], $h)->assertStatus(400);
+        $this->postJson('/v1/billing_settings', ['customer_emails' => ['invoice.voided' => true]], $h)->assertStatus(400);
         $this->postJson('/v1/billing_settings', ['customer_emails' => ['invoice.finalized' => 'maybe']], $h)->assertStatus(400);
     }
 }

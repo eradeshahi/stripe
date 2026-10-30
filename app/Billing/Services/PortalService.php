@@ -9,12 +9,16 @@ use App\Billing\Exceptions\BillingException;
 use App\Models\BillingPortalConfiguration;
 use App\Models\BillingPortalSession;
 use App\Models\Customer;
+use App\Models\CustomerTaxId;
 use App\Models\Invoice;
 use App\Models\Payment;
 use App\Models\Price;
+use App\Models\PromotionCode;
 use App\Models\Subscription;
+use App\Models\SubscriptionItem;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Validator;
 
 /**
  * What a customer may do inside the portal. Every method is scoped to the session's customer and to the features
@@ -22,12 +26,17 @@ use Illuminate\Support\Facades\DB;
  */
 class PortalService
 {
+    public const CUSTOMER_FIELDS = ['address', 'email', 'name', 'phone', 'shipping', 'tax_id'];
+
     private const LIVE = [SubscriptionStatus::Trialing, SubscriptionStatus::Active, SubscriptionStatus::PastDue, SubscriptionStatus::Unpaid];
 
     public function __construct(
         private readonly SubscriptionService $subscriptions,
         private readonly PaymentService $payments,
         private readonly CheckoutService $checkout,
+        private readonly CustomerService $customers,
+        private readonly EventRecorder $events,
+        private readonly AuditLogger $audit,
     ) {}
 
     public function customer(BillingPortalSession $session): Customer
@@ -166,7 +175,12 @@ class PortalService
         return $options;
     }
 
-    public function switchPrice(BillingPortalConfiguration $config, Subscription $subscription, string $priceId, ?int $quantity): Subscription
+    /**
+     * Resolves a requested price/quantity against the configuration without applying it.
+     *
+     * @return array{choice: array<string, mixed>, item: SubscriptionItem, quantity: ?int}
+     */
+    public function planChange(BillingPortalConfiguration $config, Subscription $subscription, string $priceId, ?int $quantity): array
     {
         $choice = collect($this->switchOptions($config, $subscription))->first(fn (array $o) => $o['price']->id === $priceId)
             ?? throw BillingException::invalid('That plan is not available for this subscription.', 'price');
@@ -177,6 +191,13 @@ class PortalService
         if ($newQuantity !== null && $choice['adjustable'] && ($newQuantity < $choice['minimum'] || $newQuantity > $choice['maximum'])) {
             throw BillingException::invalid('That quantity is not allowed.', 'quantity');
         }
+
+        return ['choice' => $choice, 'item' => $item, 'quantity' => $newQuantity];
+    }
+
+    public function switchPrice(BillingPortalConfiguration $config, Subscription $subscription, string $priceId, ?int $quantity): Subscription
+    {
+        ['choice' => $choice, 'item' => $item, 'quantity' => $newQuantity] = $this->planChange($config, $subscription, $priceId, $quantity);
 
         if ($choice['price']->id === $item->price_id && $newQuantity === $item->quantity) {
             throw BillingException::invalid('Nothing to change.', 'price');
@@ -199,6 +220,178 @@ class PortalService
             'proration_behavior' => $settings['proration_behavior'] ?? 'create_prorations',
             'billing_cycle_anchor' => $settings['billing_cycle_anchor'] ?? 'unchanged',
         ]);
+    }
+
+    public function canApplyPromotion(BillingPortalConfiguration $config, Subscription $subscription): bool
+    {
+        $update = $config->feature('subscription_update');
+
+        return ($update['enabled'] ?? false) && in_array('promotion_code', $update['default_allowed_updates'] ?? [], true)
+            && in_array($subscription->status, self::LIVE, true) && ! $subscription->schedule_id;
+    }
+
+    /** Every miss gets the same message so codes cannot be probed. */
+    public function applyPromotionCode(BillingPortalConfiguration $config, Subscription $subscription, string $input): Subscription
+    {
+        if (! $this->canApplyPromotion($config, $subscription)) {
+            throw new BillingException('Promotion codes cannot be applied to this subscription.', status: 403, errorCode: 'portal_feature_disabled');
+        }
+
+        $code = trim($input);
+        $invalid = new BillingException('This promotion code is not valid.', param: 'promotion_code', errorCode: 'promotion_code_invalid');
+
+        if (! preg_match('/^[A-Za-z0-9-]{1,500}$/', $code)) {
+            throw $invalid;
+        }
+
+        $promotion = PromotionCode::query()->with('coupon')
+            ->where('code_normalized', strtolower($code))
+            ->where('active_flag', true)
+            ->where(fn ($q) => $q->whereNull('customer_id')->orWhere('customer_id', $subscription->customer_id))
+            ->get()
+            ->sortBy(fn (PromotionCode $p) => $p->customer_id === null ? 1 : 0)
+            ->first(fn (PromotionCode $p) => $p->isUsable())
+            ?? throw $invalid;
+
+        if ($subscription->discounts()->subscriptionLevel()->where('promotion_code_id', $promotion->id)->exists()) {
+            throw BillingException::state('This promotion code is already applied.');
+        }
+
+        return $this->subscriptions->update($subscription, ['promotion_code' => $promotion->id, 'proration_behavior' => 'none']);
+    }
+
+    /** Applies the change stored on a subscription_update_confirm session, once. */
+    public function confirmUpdate(BillingPortalSession $session, BillingPortalConfiguration $config): Subscription
+    {
+        return DB::transaction(function () use ($session, $config): Subscription {
+            $locked = BillingPortalSession::query()->lockForUpdate()->findOrFail($session->id);
+            $flow = $locked->flow ?? [];
+
+            if (($flow['type'] ?? null) !== 'subscription_update_confirm') {
+                throw BillingException::invalid('This session has no update to confirm.');
+            }
+
+            if (! empty($flow['completed_at'])) {
+                throw BillingException::state('This change was already applied.');
+            }
+
+            $payload = $flow['subscription_update_confirm'];
+            $entry = $payload['items'][0];
+
+            if ($payload['discounts'] ?? []) {
+                $this->subscriptions->update($this->subscription($locked, $payload['subscription']), ['discounts' => $payload['discounts'], 'proration_behavior' => 'none']);
+            }
+
+            $subscription = $this->subscription($locked, $payload['subscription']);
+            $item = $subscription->items->firstWhere('id', $entry['id']) ?? throw BillingException::state('The subscription changed; please start again from the merchant.');
+            $price = $entry['price'] ?? $item->price_id;
+            $quantity = $entry['quantity'] ?? null;
+
+            if ($price !== $item->price_id || ($quantity !== null && $quantity !== $item->quantity)) {
+                $subscription = $this->switchPrice($config, $subscription, $price, $quantity);
+            }
+
+            $locked->flow = $flow + ['completed_at' => now()->getTimestamp()];
+            $locked->save();
+
+            return $subscription;
+        });
+    }
+
+    /** @return list<string> fields the customer may edit; empty when the feature is off */
+    public function customerFields(BillingPortalConfiguration $config): array
+    {
+        if (! $config->featureEnabled('customer_update')) {
+            return [];
+        }
+
+        return array_values(array_intersect(self::CUSTOMER_FIELDS, $config->feature('customer_update')['allowed_updates'] ?? []));
+    }
+
+    /**
+     * Only fields listed in the configuration are validated and written; everything else in the request is dropped.
+     *
+     * @param  array<string, mixed>  $input
+     */
+    public function updateCustomer(BillingPortalSession $session, BillingPortalConfiguration $config, array $input, ?string $ip = null): Customer
+    {
+        $fields = $this->customerFields($config);
+
+        if ($fields === []) {
+            throw new BillingException('Profile changes are not enabled.', status: 403, errorCode: 'portal_feature_disabled');
+        }
+
+        $address = fn (string $prefix) => [
+            "{$prefix}.line1" => ['nullable', 'string', 'max:200'],
+            "{$prefix}.line2" => ['nullable', 'string', 'max:200'],
+            "{$prefix}.city" => ['nullable', 'string', 'max:100'],
+            "{$prefix}.state" => ['nullable', 'string', 'max:100'],
+            "{$prefix}.postal_code" => ['nullable', 'string', 'max:30'],
+            "{$prefix}.country" => ['nullable', 'string', 'alpha', 'size:2'],
+        ];
+
+        $rules = [
+            'name' => ['nullable', 'string', 'max:256'],
+            'email' => ['sometimes', 'required', 'string', 'max:512', 'regex:/^[^@\s]+@[^@\s]+$/'],
+            'phone' => ['nullable', 'string', 'max:20'],
+            'address' => ['nullable', 'array'],
+            ...$address('address'),
+            'shipping' => ['nullable', 'array'],
+            'shipping.name' => ['nullable', 'string', 'max:256'],
+            'shipping.phone' => ['nullable', 'string', 'max:20'],
+            ...$address('shipping.address'),
+            'tax_id' => ['nullable', 'array'],
+            'tax_id.type' => ['required_with:tax_id.value', 'nullable', 'string', 'regex:/^[a-z_]{2,40}$/'],
+            'tax_id.value' => ['required_with:tax_id.type', 'nullable', 'string', 'max:255'],
+            'remove_tax_ids' => ['nullable', 'array', 'max:5'],
+            'remove_tax_ids.*' => ['string', 'max:64'],
+        ];
+
+        $rules = array_filter($rules, function (string $key) use ($fields): bool {
+            $root = explode('.', $key)[0];
+
+            return in_array($root === 'remove_tax_ids' ? 'tax_id' : $root, $fields, true);
+        }, ARRAY_FILTER_USE_KEY);
+
+        $data = Validator::validate($input, $rules);
+        $customer = $this->customer($session);
+        $changes = array_intersect_key($data, array_flip(['name', 'email', 'phone', 'address', 'shipping']));
+        $before = $customer->only(array_keys($changes));
+
+        return DB::transaction(function () use ($customer, $changes, $data, $before, $session, $ip): Customer {
+            $this->customers->update($customer, $changes);
+            $this->syncTaxIds($customer, $data);
+
+            $after = $customer->only(array_keys($changes));
+
+            if ($before !== $after) {
+                $this->audit->recordPortal($session->customer_id, 'customer.updated', $customer, $before, $after, $ip);
+            }
+
+            return $customer;
+        });
+    }
+
+    /** @param  array<string, mixed>  $data */
+    private function syncTaxIds(Customer $customer, array $data): void
+    {
+        foreach ($customer->taxIds()->whereIn('id', $data['remove_tax_ids'] ?? [])->get() as $taxId) {
+            $taxId->delete();
+            $this->events->record('customer.tax_id.deleted', $taxId);
+        }
+
+        $new = $data['tax_id'] ?? null;
+
+        if (! $new || empty($new['type']) || empty($new['value'])) {
+            return;
+        }
+
+        if ($customer->taxIds()->count() >= CustomerTaxId::MAX_PER_CUSTOMER) {
+            throw BillingException::invalid('A customer can have at most '.CustomerTaxId::MAX_PER_CUSTOMER.' tax IDs.', 'tax_id');
+        }
+
+        $taxId = $customer->taxIds()->create($new + ['country' => CustomerTaxId::countryFor($new['type'])]);
+        $this->events->record('customer.tax_id.created', $taxId);
     }
 
     /** Wraps the subscription in a two-phase schedule: unchanged until the period ends, then the new price. */

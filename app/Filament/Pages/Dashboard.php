@@ -4,6 +4,7 @@ namespace App\Filament\Pages;
 
 use App\Billing\Services\MetricsService;
 use App\Filament\Support\NavGroups;
+use App\Filament\Widgets\Overview\ArAging;
 use App\Filament\Widgets\Overview\MrrTrendChart;
 use App\Filament\Widgets\Overview\OverdueInvoices;
 use App\Filament\Widgets\Overview\OverviewStats;
@@ -26,7 +27,7 @@ class Dashboard extends BaseDashboard
 
     public function getWidgets(): array
     {
-        return [OverviewStats::class, MrrTrendChart::class, UpcomingRenewals::class, OverdueInvoices::class];
+        return [OverviewStats::class, MrrTrendChart::class, UpcomingRenewals::class, OverdueInvoices::class, ArAging::class];
     }
 
     public function filtersForm(Schema $schema): Schema

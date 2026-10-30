@@ -19,4 +19,9 @@ Route::middleware('throttle:60,1')->group(function (): void {
     Route::post('/portal/subscriptions/{subscription}/reactivate', [PortalController::class, 'reactivate']);
     Route::get('/portal/subscriptions/{subscription}/update', [PortalController::class, 'updateForm']);
     Route::post('/portal/subscriptions/{subscription}/update', [PortalController::class, 'update']);
+    Route::get('/portal/subscriptions/{subscription}/update/confirm', [PortalController::class, 'confirmForm']);
+    Route::post('/portal/subscriptions/{subscription}/update/confirm', [PortalController::class, 'confirm']);
+    Route::get('/portal/customer', [PortalController::class, 'customerForm']);
+    Route::post('/portal/customer', [PortalController::class, 'customerUpdate']);
+    Route::post('/portal/subscriptions/{subscription}/promotion_code', [PortalController::class, 'promotionCode'])->middleware('throttle:10,1,portal-promo');
 });

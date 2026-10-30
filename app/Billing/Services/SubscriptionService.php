@@ -86,6 +86,8 @@ class SubscriptionService
         $backdate = isset($options['backdate_start_date']) ? CarbonImmutable::createFromTimestampUTC((int) $options['backdate_start_date']) : null;
         $anchorOption = isset($options['billing_cycle_anchor']) ? CarbonImmutable::createFromTimestampUTC((int) $options['billing_cycle_anchor']) : null;
 
+        $anchorConfig = $this->anchorConfig($options['billing_cycle_anchor_config'] ?? null, $interval, (bool) $anchorOption, (bool) $backdate);
+
         if ($backdate && ($backdate->greaterThanOrEqualTo($now) || $trialEnd || $anchorOption)) {
             throw BillingException::invalid('backdate_start_date must be in the past and cannot be combined with a trial or billing_cycle_anchor.', 'backdate_start_date');
         }
@@ -96,6 +98,10 @@ class SubscriptionService
 
         if ($anchorOption && $trialEnd && $anchorOption->lessThan($trialEnd)) {
             throw BillingException::invalid('billing_cycle_anchor cannot be before the end of the trial.', 'billing_cycle_anchor');
+        }
+
+        if ($anchorConfig) {
+            $anchorOption = $this->nextConfiguredAnchor($anchorConfig, $trialEnd ?? $now, $interval);
         }
 
         $start = $backdate ?? $now;
@@ -118,7 +124,7 @@ class SubscriptionService
         $invoice = null;
 
         $subscription = DB::transaction(function () use (
-            $customer, $lines, $currency, $method, $daysUntilDue, $now, $start, $anchor, $anchorOption, $backdate, $trialEnd, $period,
+            $customer, $lines, $currency, $method, $daysUntilDue, $now, $start, $anchor, $anchorOption, $anchorConfig, $backdate, $trialEnd, $period,
             $cancelAt, $cancelAtPeriodEnd, $pause, $taxRates, $status, $proration, $options, $interval, $count, &$invoice,
         ): Subscription {
             if (! $customer->currency) {
@@ -133,6 +139,7 @@ class SubscriptionService
                 'currency' => $currency,
                 'start_date' => $start,
                 'billing_cycle_anchor' => $anchor,
+                'billing_cycle_anchor_config' => $anchorConfig,
                 'current_period_start' => $period->start,
                 'current_period_end' => $period->end,
                 'trial_start' => $trialEnd ? $now : null,
@@ -257,7 +264,7 @@ class SubscriptionService
                 }
 
                 $next = new Period($now, $newInterval[0]->add($now, $newInterval[1]));
-                $attributes += ['billing_cycle_anchor' => $now, 'current_period_start' => $next->start, 'current_period_end' => $next->end];
+                $attributes += ['billing_cycle_anchor' => $now, 'billing_cycle_anchor_config' => null, 'current_period_start' => $next->start, 'current_period_end' => $next->end];
                 $draft = ['advance' => $next, 'arrears' => $oldPeriod];
             } elseif ($prorating && ! isset($trialAttributes)) {
                 $this->prorations->changes($subscription, $oldLines, $newLines, $at);
@@ -389,12 +396,13 @@ class SubscriptionService
                 $period = new Period($now, $subscription->trial_end);
             } elseif ($anchorNow) {
                 $subscription->billing_cycle_anchor = $now;
+                $subscription->billing_cycle_anchor_config = null;
                 $period = new Period($now, $interval->add($now, $count));
             } else {
                 $period = new Period($now, $subscription->nextPeriodEnd($now));
             }
 
-            $subscription->update(['current_period_start' => $period->start, 'current_period_end' => $period->end, 'billing_cycle_anchor' => $subscription->billing_cycle_anchor]);
+            $subscription->update(['current_period_start' => $period->start, 'current_period_end' => $period->end, 'billing_cycle_anchor' => $subscription->billing_cycle_anchor, 'billing_cycle_anchor_config' => $subscription->billing_cycle_anchor_config]);
 
             if (! $trialing && ! $anchorNow && $prorate) {
                 $this->prorations->stub($subscription, $this->lines($subscription), $now, new Period($interval->add($period->end, -$count), $period->end), $period);
@@ -419,6 +427,81 @@ class SubscriptionService
         $this->requestPayment($invoice);
 
         return $subscription->refresh();
+    }
+
+    public function pause(Subscription $subscription): Subscription
+    {
+        DB::transaction(function () use ($subscription): void {
+            $subscription = Subscription::query()->lockForUpdate()->findOrFail($subscription->id);
+
+            if (! in_array($subscription->status, [SubscriptionStatus::Active, SubscriptionStatus::Trialing], true)) {
+                throw new BillingException("Only active or trialing subscriptions can be paused; this one is {$subscription->status->value}.", status: 409, errorCode: 'subscription_not_pausable');
+            }
+
+            $this->lifecycle->transition($subscription, SubscriptionStatus::Paused);
+            $this->events->record('customer.subscription.paused', $subscription);
+        });
+
+        return $subscription->refresh();
+    }
+
+    /**
+     * @param  array<string, mixed>|null  $config
+     * @return array{day_of_month: int, month: ?int, hour: int, minute: int, second: int}|null
+     */
+    private function anchorConfig(?array $config, RecurringInterval $interval, bool $hasAnchor, bool $hasBackdate): ?array
+    {
+        if ($config === null) {
+            return null;
+        }
+
+        if ($hasAnchor) {
+            throw BillingException::invalid('billing_cycle_anchor_config cannot be combined with billing_cycle_anchor.', 'billing_cycle_anchor_config');
+        }
+
+        if ($hasBackdate) {
+            throw BillingException::invalid('billing_cycle_anchor_config cannot be combined with backdate_start_date.', 'billing_cycle_anchor_config');
+        }
+
+        if (! in_array($interval, [RecurringInterval::Month, RecurringInterval::Year], true)) {
+            throw BillingException::invalid('billing_cycle_anchor_config requires a monthly or yearly price.', 'billing_cycle_anchor_config');
+        }
+
+        if (isset($config['month']) && $interval !== RecurringInterval::Year) {
+            throw BillingException::invalid('billing_cycle_anchor_config[month] is only valid for yearly prices.', 'billing_cycle_anchor_config[month]');
+        }
+
+        return [
+            'day_of_month' => (int) $config['day_of_month'],
+            'month' => isset($config['month']) ? (int) $config['month'] : null,
+            'hour' => (int) ($config['hour'] ?? 0),
+            'minute' => (int) ($config['minute'] ?? 0),
+            'second' => (int) ($config['second'] ?? 0),
+        ];
+    }
+
+    /** The first configured day/time strictly after $after (UTC); days past the end of a month use its last day. */
+    private function nextConfiguredAnchor(array $config, CarbonImmutable $after, RecurringInterval $interval): CarbonImmutable
+    {
+        $monthly = $interval === RecurringInterval::Month;
+        $candidate = $after->utc()->startOfMonth();
+
+        if (! $monthly) {
+            $candidate = $candidate->setMonth($config['month'] ?? $after->utc()->month);
+        }
+
+        for ($i = 0; $i < 2; $i++) {
+            $at = $candidate->setDate($candidate->year, $candidate->month, min($config['day_of_month'], $candidate->daysInMonth))
+                ->setTime($config['hour'], $config['minute'], $config['second']);
+
+            if ($at->greaterThan($after)) {
+                return $at;
+            }
+
+            $candidate = $monthly ? $candidate->addMonthNoOverflow() : $candidate->addYearNoOverflow();
+        }
+
+        throw BillingException::invalid('Could not compute billing_cycle_anchor_config.', 'billing_cycle_anchor_config');
     }
 
     public function recordUsage(SubscriptionItem $item, int $quantity, ?CarbonImmutable $timestamp, string $action, ?string $idempotencyKey): UsageRecord

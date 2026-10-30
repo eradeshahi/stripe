@@ -110,6 +110,35 @@ final class AuditLogger
         }
     }
 
+    /**
+     * Records an action made by a customer inside the portal; the actor is "portal:<customer_id>".
+     *
+     * @param  array<string, mixed>|null  $before
+     * @param  array<string, mixed>|null  $after
+     */
+    public function recordPortal(string $customerId, string $action, Model $object, ?array $before = null, ?array $after = null, ?string $ip = null): ?AuditLog
+    {
+        if (! app(BillingContext::class)->active()) {
+            return null;
+        }
+
+        $this->paused = true;
+
+        try {
+            return AuditLog::create([
+                'user_email' => 'portal:'.$customerId,
+                'action' => $action,
+                'object_type' => Str::snake(class_basename($object)),
+                'object_id' => (string) $object->getKey(),
+                'before' => $before,
+                'after' => $after,
+                'ip' => $ip,
+            ]);
+        } finally {
+            $this->paused = false;
+        }
+    }
+
     public function capture(string $operation, Model $model): void
     {
         if ($this->user === null || $this->paused || in_array($model::class, self::IGNORED, true)

@@ -115,6 +115,73 @@ class MetricsService
                 ->orWhereNotNull('last_payment_error'));
     }
 
+    /**
+     * Open invoice balances by whole days past due_date. A due date in the past counts as at least 1 day late.
+     *
+     * @return array{currency: string, total: int, invoices: int, buckets: list<array{key: string, label: string, invoices: int, amount: int}>}
+     */
+    public function arAging(?string $currency = null, ?CarbonImmutable $now = null): array
+    {
+        $now ??= CarbonImmutable::now();
+        $currency = $this->resolveCurrency($currency);
+
+        $buckets = [];
+        foreach (['current' => 'Current', '1_30' => '1-30 days', '31_60' => '31-60 days', '61_90' => '61-90 days', '90_plus' => 'Over 90 days'] as $key => $label) {
+            $buckets[$key] = ['key' => $key, 'label' => $label, 'invoices' => 0, 'amount' => 0];
+        }
+
+        $invoices = Invoice::query()
+            ->where('status', InvoiceStatus::Open)->where('currency', $currency)->where('amount_remaining', '>', 0)
+            ->select(['id', 'due_date', 'amount_remaining'])
+            ->cursor();
+
+        foreach ($invoices as $invoice) {
+            $late = $invoice->due_date !== null && $invoice->due_date < $now
+                ? max(1, intdiv($now->getTimestamp() - $invoice->due_date->getTimestamp(), 86400))
+                : 0;
+
+            $key = match (true) {
+                $late === 0 => 'current',
+                $late <= 30 => '1_30',
+                $late <= 60 => '31_60',
+                $late <= 90 => '61_90',
+                default => '90_plus',
+            };
+
+            $buckets[$key]['invoices']++;
+            $buckets[$key]['amount'] += (int) $invoice->amount_remaining;
+        }
+
+        return [
+            'currency' => $currency,
+            'total' => array_sum(array_column($buckets, 'amount')),
+            'invoices' => array_sum(array_column($buckets, 'invoices')),
+            'buckets' => array_values($buckets),
+        ];
+    }
+
+    /**
+     * Trials that ended in the last 30 days and how many of them went on to pay an invoice.
+     *
+     * @return array{ended: int, converted: int, rate: ?float}
+     */
+    public function trialConversion(?CarbonImmutable $now = null): array
+    {
+        $now ??= CarbonImmutable::now();
+
+        $ended = Subscription::query()->whereNotNull('trial_end')->whereBetween('trial_end', [$now->subDays(30), $now]);
+        $converted = (clone $ended)->whereExists(fn ($query) => $query
+            ->selectRaw('1')->from('invoices')
+            ->whereColumn('invoices.subscription_id', 'subscriptions.id')
+            ->where('invoices.status', InvoiceStatus::Paid->value)->where('invoices.amount_paid', '>', 0)
+            ->whereColumn('invoices.paid_at', '>=', 'subscriptions.trial_end'));
+
+        $total = $ended->count();
+        $won = $converted->count();
+
+        return ['ended' => $total, 'converted' => $won, 'rate' => $total > 0 ? round($won / $total * 100, 1) : null];
+    }
+
     /** Subscriptions whose period ends within the window and that will actually renew. */
     public function upcomingRenewals(int $days = 7, ?CarbonImmutable $now = null): Builder
     {

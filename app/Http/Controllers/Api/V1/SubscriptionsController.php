@@ -7,6 +7,7 @@ use App\Billing\Exceptions\BillingException;
 use App\Billing\Services\SubscriptionService;
 use App\Billing\Support\Expand;
 use App\Billing\Support\Page;
+use App\Billing\Support\SubscriptionSearch;
 use App\Http\Controllers\Api\V1\Concerns\HandlesCatalogRequests;
 use App\Http\Controllers\Api\V1\Concerns\ParsesSubscriptionInput;
 use App\Http\Controllers\Api\V1\Concerns\RejectsUnknownParameters;
@@ -30,7 +31,7 @@ class SubscriptionsController extends Controller
     private const FEEDBACK = ['customer_service', 'low_quality', 'missing_features', 'other', 'switched_service', 'too_complex', 'too_expensive', 'unused'];
 
     private const CREATE_FIELDS = [
-        'customer', 'items', 'collection_method', 'days_until_due', 'payment_behavior', 'proration_behavior', 'billing_cycle_anchor',
+        'customer', 'items', 'collection_method', 'days_until_due', 'payment_behavior', 'proration_behavior', 'billing_cycle_anchor', 'billing_cycle_anchor_config',
         'backdate_start_date', 'cancel_at', 'cancel_at_period_end', 'trial_end', 'trial_period_days', 'trial_settings',
         'default_payment_method', 'default_tax_rates', 'description', 'coupon', 'promotion_code', 'discounts', 'add_invoice_items',
         'pause_collection', 'metadata',
@@ -146,6 +147,24 @@ class SubscriptionsController extends Controller
         return $this->respond($request, fn () => $this->subscriptions->resume($subscription, array_filter($data)));
     }
 
+    public function pause(Request $request, Subscription $subscription): JsonResponse
+    {
+        $this->rejectUnknown($request, [], ['expand']);
+
+        if ($subscription->schedule_id) {
+            throw new BillingException("The subscription is managed by the subscription schedule {$subscription->schedule_id}; update the schedule instead.", errorCode: 'subscription_managed_by_schedule');
+        }
+
+        return $this->respond($request, fn () => $this->subscriptions->pause($subscription));
+    }
+
+    public function search(Request $request): JsonResponse
+    {
+        Expand::parse($request, self::EXPANDABLE, list: true);
+
+        return response()->json(SubscriptionSearch::result(Subscription::query()->with(['items.price', 'discounts.coupon']), $request, SubscriptionResource::class));
+    }
+
     /** @param  callable(): Subscription  $mutation */
     private function respond(Request $request, callable $mutation): JsonResponse
     {
@@ -170,6 +189,12 @@ class SubscriptionsController extends Controller
             'proration_behavior' => ['nullable', Rule::in(['create_prorations', 'none', 'always_invoice'])],
             'billing_cycle_anchor' => ['nullable', 'integer', 'min:1'],
             'backdate_start_date' => ['nullable', 'integer', 'min:1'],
+            'billing_cycle_anchor_config' => ['nullable', 'array'],
+            'billing_cycle_anchor_config.day_of_month' => ['required_with:billing_cycle_anchor_config', 'integer', 'between:1,31'],
+            'billing_cycle_anchor_config.month' => ['nullable', 'integer', 'between:1,12'],
+            'billing_cycle_anchor_config.hour' => ['nullable', 'integer', 'between:0,23'],
+            'billing_cycle_anchor_config.minute' => ['nullable', 'integer', 'between:0,59'],
+            'billing_cycle_anchor_config.second' => ['nullable', 'integer', 'between:0,59'],
             'cancel_at' => ['nullable', 'regex:/^(\d+|min_period_end|max_period_end|max_billed_until)$/'],
             'cancel_at_period_end' => ['nullable', 'boolean'],
             'trial_end' => ['nullable', 'regex:/^(now|\d+)$/'],

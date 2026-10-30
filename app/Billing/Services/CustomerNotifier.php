@@ -3,12 +3,14 @@
 namespace App\Billing\Services;
 
 use App\Billing\Enums\CollectionMethod;
+use App\Billing\Enums\InvoiceStatus;
 use App\Billing\Enums\SubscriptionStatus;
 use App\Billing\Support\BillingContext;
 use App\Billing\Support\Money;
 use App\Mail\CustomerNotificationMail;
 use App\Models\Account;
 use App\Models\BillingSettings;
+use App\Models\CreditNote;
 use App\Models\Customer;
 use App\Models\Event;
 use App\Models\Invoice;
@@ -25,7 +27,8 @@ class CustomerNotifier
 {
     /** @var list<string> */
     public const TYPES = [
-        'invoice.finalized', 'invoice.payment_requested', 'invoice.payment_failed',
+        'invoice.finalized', 'invoice.sent', 'invoice.paid', 'invoice.payment_requested', 'invoice.payment_failed',
+        'credit_note.created',
         'customer.subscription.trial_will_end', 'customer.subscription.deleted',
     ];
 
@@ -47,13 +50,16 @@ class CustomerNotifier
     {
         $settings = BillingSettings::current();
 
-        if ($settings->customerEmails()[$event->type] === false) {
+        if (($settings->customerEmails()[$event->type] ?? true) === false) {
             return;
         }
 
-        $mail = str_starts_with($event->type, 'invoice.')
-            ? $this->invoiceMail($event, $account, $settings)
-            : $this->subscriptionMail($event, $account);
+        $mail = match (true) {
+            $event->type === 'invoice.paid' => $this->receiptMail($event, $account),
+            $event->type === 'credit_note.created' => $this->creditNoteMail($event, $account),
+            str_starts_with($event->type, 'invoice.') => $this->invoiceMail($event, $account, $settings),
+            default => $this->subscriptionMail($event, $account),
+        };
 
         if (! $mail) {
             return;
@@ -107,6 +113,7 @@ class CustomerNotifier
         $slug = str_replace(['.', '_'], '-', $event->type);
         $subjects = [
             'invoice-finalized' => "Invoice {$invoice->number} from {$account->name}",
+            'invoice-sent' => "Invoice {$invoice->number} from {$account->name}",
             'invoice-payment-requested' => "Payment due for invoice {$invoice->number}",
             'invoice-payment-failed' => "Payment failed for invoice {$invoice->number}",
         ];
@@ -119,6 +126,50 @@ class CustomerNotifier
             'hostedUrl' => $invoice->hostedUrl(),
             'pdfUrl' => $invoice->pdfUrl(),
             'reason' => $failure,
+        ])];
+    }
+
+    /** @return array{0: Customer, 1: CustomerNotificationMail}|null */
+    private function receiptMail(Event $event, Account $account): ?array
+    {
+        $invoice = Invoice::query()->find($event->object_id);
+        $customer = $invoice && $invoice->status === InvoiceStatus::Paid && $invoice->amount_paid > 0 && $invoice->hosted_token
+            ? $this->recipient($invoice->customer_id)
+            : null;
+
+        if (! $customer) {
+            return null;
+        }
+
+        return [$customer, new CustomerNotificationMail('invoice-paid', "Receipt for invoice {$invoice->number}", $account->name, $account->email, [
+            'name' => $customer->name ?: $customer->email,
+            'number' => $invoice->number,
+            'amount' => Money::format($invoice->amount_paid, $invoice->currency),
+            'paidAt' => ($invoice->paid_at ?? now())->toFormattedDateString(),
+            'hostedUrl' => $invoice->hostedUrl(),
+            'pdfUrl' => $invoice->pdfUrl(),
+        ])];
+    }
+
+    /** @return array{0: Customer, 1: CustomerNotificationMail}|null */
+    private function creditNoteMail(Event $event, Account $account): ?array
+    {
+        $note = CreditNote::query()->find($event->object_id);
+        $customer = $note && $note->email_type !== 'none' && $note->status === 'issued' && $note->hosted_token
+            ? $this->recipient($note->customer_id)
+            : null;
+
+        if (! $customer) {
+            return null;
+        }
+
+        return [$customer, new CustomerNotificationMail('credit-note-created', "Credit note {$note->number} from {$account->name}", $account->name, $account->email, [
+            'name' => $customer->name ?: $customer->email,
+            'number' => $note->number,
+            'invoiceNumber' => $note->invoice?->number,
+            'amount' => Money::format($note->total, $note->currency),
+            'memo' => $note->memo,
+            'pdfUrl' => $note->pdfUrl(),
         ])];
     }
 

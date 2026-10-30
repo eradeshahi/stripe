@@ -4,11 +4,15 @@ namespace App\Filament\Resources\Subscriptions;
 
 use App\Billing\Exceptions\BillingException;
 use App\Billing\Services\AuditLogger;
+use App\Billing\Services\DiscountService;
 use App\Billing\Services\InvoicePreviewService;
+use App\Billing\Services\ScheduleManager;
 use App\Billing\Services\SubscriptionService;
+use App\Models\Customer;
 use App\Models\Event;
 use App\Models\Invoice;
 use App\Models\Subscription;
+use App\Models\SubscriptionSchedule;
 use Carbon\CarbonInterface;
 use Closure;
 use Filament\Notifications\Notification;
@@ -23,7 +27,122 @@ final class SubscriptionOperator
         private readonly SubscriptionService $subscriptions,
         private readonly InvoicePreviewService $previews,
         private readonly AuditLogger $audit,
+        private readonly DiscountService $discounts,
+        private readonly ScheduleManager $schedules,
     ) {}
+
+    /**
+     * @param  list<array<string, mixed>>  $items
+     * @param  array<string, mixed>  $options  see SubscriptionService::create()
+     */
+    public function create(Customer $customer, array $items, array $options): ?Subscription
+    {
+        abort_unless(Gate::allows('billing.write'), 403);
+
+        try {
+            $subscription = $this->subscriptions->create($customer, $items, $options);
+        } catch (BillingException $e) {
+            Notification::make()->danger()->title($e->getMessage())->send();
+
+            return null;
+        }
+
+        $this->audit->record('subscription.created', $subscription, null, $this->snapshot($subscription));
+        Notification::make()->success()->title('Subscription created')->send();
+
+        return $subscription;
+    }
+
+    public function endTrialNow(Subscription $subscription): bool
+    {
+        return $this->mutate('trial_ended', $subscription, 'Trial ended', function (Subscription $s) {
+            $this->assertNotManagedBySchedule($s);
+
+            return $this->subscriptions->update($s, ['trial_end' => 'now']);
+        });
+    }
+
+    public function cancelAt(Subscription $subscription, CarbonInterface $at, ?string $feedback = null, ?string $comment = null): bool
+    {
+        $details = array_filter(['feedback' => $feedback, 'comment' => $comment]);
+
+        return $this->mutate('cancel_scheduled', $subscription, 'Cancellation scheduled for '.$at->format('j M Y H:i'), function (Subscription $s) use ($at, $details) {
+            $this->assertNotManagedBySchedule($s);
+
+            return $this->subscriptions->update($s, array_filter([
+                'cancel_at' => $at->getTimestamp(),
+                'cancel_at_period_end' => false,
+                'cancellation_details' => $details ?: null,
+            ], fn ($v) => $v !== null));
+        });
+    }
+
+    public function applyDiscount(Subscription $subscription, ?string $coupon, ?string $promotionCode): bool
+    {
+        return $this->mutate('discount_applied', $subscription, 'Discount applied', function (Subscription $s) use ($coupon, $promotionCode) {
+            $this->assertNotManagedBySchedule($s);
+
+            return $this->subscriptions->update($s, array_filter(['coupon' => $coupon, 'promotion_code' => $promotionCode]));
+        });
+    }
+
+    public function removeDiscount(Subscription $subscription): bool
+    {
+        return $this->mutate('discount_removed', $subscription, 'Discount removed', function (Subscription $s) {
+            $this->assertNotManagedBySchedule($s);
+            $this->discounts->removeSubscriptionDiscounts($s);
+
+            return $s->refresh();
+        });
+    }
+
+    public function addItem(Subscription $subscription, string $priceId, ?int $quantity, string $proration): bool
+    {
+        return $this->mutate('item_added', $subscription, 'Item added', function (Subscription $s) use ($priceId, $quantity, $proration) {
+            $this->assertNotManagedBySchedule($s);
+
+            return $this->subscriptions->update($s, [
+                'items' => [array_filter(['price' => $priceId, 'quantity' => $quantity], fn ($v) => $v !== null)],
+                'proration_behavior' => $proration,
+            ]);
+        });
+    }
+
+    public function removeItem(Subscription $subscription, string $itemId, string $proration): bool
+    {
+        return $this->mutate('item_removed', $subscription, 'Item removed', function (Subscription $s) use ($itemId, $proration) {
+            $this->assertNotManagedBySchedule($s);
+
+            if ($s->items()->count() < 2) {
+                throw new BillingException('A subscription needs at least one item; cancel it instead.', param: 'items', errorCode: 'parameter_invalid');
+            }
+
+            return $this->subscriptions->update($s, ['items' => [['id' => $itemId, 'deleted' => true]], 'proration_behavior' => $proration]);
+        });
+    }
+
+    /** @param  array<string, string>  $metadata  the complete new set; keys missing from it are removed */
+    public function updateMetadata(Subscription $subscription, array $metadata): bool
+    {
+        return $this->mutate('metadata_updated', $subscription, 'Metadata saved', function (Subscription $s) use ($metadata) {
+            $removed = array_fill_keys(array_diff(array_keys((array) $s->metadata), array_keys($metadata)), null);
+
+            return $this->subscriptions->update($s, ['metadata' => $metadata + $removed]);
+        });
+    }
+
+    public function createSchedule(Subscription $subscription): ?SubscriptionSchedule
+    {
+        $schedule = null;
+
+        $this->mutate('schedule_created', $subscription, 'Schedule created', function (Subscription $s) use (&$schedule) {
+            $schedule = $this->schedules->fromSubscription($s);
+
+            return $s->refresh();
+        });
+
+        return $schedule;
+    }
 
     public function cancelNow(Subscription $subscription, bool $invoiceNow, bool $prorate, ?string $feedback, ?string $comment): bool
     {
@@ -75,6 +194,15 @@ final class SubscriptionOperator
             $this->assertNotManagedBySchedule($s);
 
             return $this->subscriptions->update($s, ['pause_collection' => null]);
+        });
+    }
+
+    public function pause(Subscription $subscription): bool
+    {
+        return $this->mutate('paused', $subscription, 'Subscription paused', function (Subscription $s) {
+            $this->assertNotManagedBySchedule($s);
+
+            return $this->subscriptions->pause($s);
         });
     }
 
@@ -188,6 +316,8 @@ final class SubscriptionOperator
             'status' => $subscription->status->value,
             'cancel_at_period_end' => $subscription->cancel_at_period_end,
             'cancel_at' => $subscription->cancel_at?->toIso8601String(),
+            'trial_end' => $subscription->trial_end?->toIso8601String(),
+            'metadata' => $subscription->metadata,
             'pause_collection' => $subscription->pauseCollection(),
             'items' => $subscription->items->map(fn ($i) => ['id' => $i->id, 'price' => $i->price_id, 'quantity' => $i->quantity])->all(),
         ];

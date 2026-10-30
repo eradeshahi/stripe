@@ -118,13 +118,162 @@ app.post('/billing/webhooks', express.raw({ type: 'application/json' }), (req, r
 - Keep your server clock in sync (NTP); skew beyond 5 minutes fails verification.
 - Optionally allowlist the egress IPs shown in the dashboard (`billing.webhooks.egress_ips`) in addition to verifying signatures.
 
+## Event types
+
+`data.object` is the resource the event is about, serialized exactly as the API returns it (so `customer.*` carries a
+customer, `invoice.*` an invoice). `data.previous_attributes` holds the old values of changed fields on `*.updated` events.
+Events extend the object with extra keys only where noted. Subscribe with an exact type, a family wildcard or `*`:
+
+- `*` matches every type below. `test.webhook` is the one exception: it is sent only to the endpoint you call `/test` on
+  and is never matched by any selector.
+- `family.*` matches every type starting with `family.`, so `invoice.*` does not include `invoiceitem.*`, while `customer.*`
+  includes `customer.subscription.*`, `customer.discount.*` and `customer.tax_id.*`. Narrower selectors such as
+  `customer.subscription.*` and `billing.meter.*` work too. A selector that matches no type is rejected.
+
+### Customers
+
+| Type | Fires when | `data.object` |
+|---|---|---|
+| `customer.created` / `updated` / `deleted` | A customer is created, changed or deleted. | customer |
+| `customer.discount.created` / `updated` / `deleted` | A discount is attached to, changed on or removed from a customer. | discount |
+| `customer.tax_id.created` / `deleted` | A tax ID is added to or removed from a customer. | tax_id |
+
+### Catalog
+
+| Type | Fires when | `data.object` |
+|---|---|---|
+| `product.created` / `updated` / `deleted` | A product is created, changed (including archiving) or deleted. | product |
+| `price.created` / `updated` / `deleted` | A price is created, changed (including archiving) or deleted. | price |
+| `coupon.created` / `updated` / `deleted` | A coupon is created, changed or deleted. | coupon |
+| `promotion_code.created` / `updated` | A promotion code is created or changed (for example deactivated). | promotion_code |
+| `tax_rate.created` / `updated` | A tax rate is created or changed. | tax_rate |
+
+### Subscriptions
+
+| Type | Fires when | `data.object` |
+|---|---|---|
+| `customer.subscription.created` | A subscription is created, including `incomplete` ones awaiting their first payment. | subscription |
+| `customer.subscription.updated` | Any change: status (`active`, `past_due`, `unpaid`, ...), items, period roll on renewal, cancellation scheduled. Check `previous_attributes`. | subscription |
+| `customer.subscription.deleted` | The subscription ended: canceled now, canceled at period end, canceled by dunning, or `incomplete_expired`. | subscription |
+| `customer.subscription.paused` / `resumed` | Payment collection was paused or resumed. | subscription |
+| `customer.subscription.trial_will_end` | Once, three days before `trial_end` (immediately if the trial is shorter). Use it to ask for a payment method. | subscription |
+| `subscription_schedule.created` / `updated` | A schedule is created or changed. | subscription_schedule |
+| `subscription_schedule.released` / `canceled` / `completed` | A schedule was released (subscription continues on its own), canceled, or ran through its last phase. | subscription_schedule |
+| `subscription_schedule.aborted` | The managed subscription was canceled by dunning (`payment_failed`), which ends the schedule. | subscription_schedule |
+| `subscription_schedule.expiring` | Reserved: selectable, not emitted yet. | subscription_schedule |
+
+### Invoices
+
+| Type | Fires when | `data.object` |
+|---|---|---|
+| `invoice.created` | A draft invoice is created (including renewal invoices). | invoice |
+| `invoice.updated` | An invoice changes. | invoice |
+| `invoice.finalized` | The invoice becomes `open`, is numbered and immutable. | invoice |
+| `invoice.finalization_failed` | Reserved: selectable, not emitted yet. | invoice |
+| `invoice.paid` | The invoice reached `paid` (a payment report, a provider callback or a zero amount). | invoice |
+| `invoice.payment_succeeded` | A payment against the invoice succeeded. | invoice |
+| `invoice.payment_failed` | A payment attempt failed (reported via `/payment_failed` or by the provider). | invoice |
+| `invoice.payment_action_required` | Reserved: selectable, not emitted yet. The provider-level signal is `payment.requires_action`. | invoice |
+| `invoice.payment_requested` | Please charge this invoice now: see below. | invoice + `payment_request`, `hosted_invoice_url` |
+| `invoice.overdue` | The grace window ended unpaid and the subscription moved to `past_due`. Dunning starts. | invoice |
+| `invoice.voided` / `marked_uncollectible` | The invoice was voided, or written off (manually or by the dunning final action). | invoice |
+| `invoice.sent` | A `send_invoice` invoice was sent to the customer. | invoice |
+| `invoice.upcoming` | Once per period, `billing.collection.upcoming_invoice_days` (default 7) before renewal of a `charge_automatically` subscription. The object is a preview with no `id`. | invoice preview |
+| `invoice.deleted` | A draft invoice was deleted. | invoice |
+| `invoice.overpaid` | Reserved: selectable, not emitted yet. An overpayment is credited to the customer balance and shown in `amount_overpaid`. | invoice |
+| `invoiceitem.created` / `updated` / `deleted` | A pending invoice item changed. | invoiceitem |
+| `credit_note.created` / `updated` / `voided` | A credit note was issued, changed or voided. | credit_note |
+
+### Payments
+
+Sent when a payment provider reports back (hosted invoice, Checkout); not sent for plain `/pay` and `/payment_failed` reports.
+
+| Type | Fires when | `data.object` |
+|---|---|---|
+| `payment.succeeded` / `failed` | The provider reported success or failure (a `canceled` outcome sends no event). | payment |
+| `payment.requires_action` | The provider needs the customer to act. | payment |
+| `payment.requires_refund` | A payment succeeded for an invoice that no longer needs it (voided, already paid). Refund it at your provider. | payment |
+| `payment.refunded` | A refund was recorded. | payment |
+
+### Usage and checkout
+
+| Type | Fires when | `data.object` |
+|---|---|---|
+| `billing.meter.created` / `updated` / `deactivated` / `reactivated` | A usage meter changed. | billing.meter |
+| `checkout.session.completed` | A Checkout Session was completed. | checkout.session |
+| `checkout.session.expired` | An open Checkout Session expired. | checkout.session |
+| `checkout.session.async_payment_succeeded` / `async_payment_failed` | A delayed payment of a completed session settled or failed. | checkout.session |
+| `billing_portal.configuration.created` / `updated` | A customer portal configuration changed. | billing_portal.configuration |
+| `billing_portal.session.created` | A portal session was created. | billing_portal.session |
+
+### Test clocks (test mode only)
+
+| Type | Fires when | `data.object` |
+|---|---|---|
+| `test_helpers.test_clock.created` / `advancing` / `ready` / `advanced` / `deleted` | A test clock was created, started advancing, is ready again, finished advancing or was deleted. `advanced` is the final step of an advance; use `ready` to resume work. | test_clock |
+
+### Webhook endpoints
+
+| Type | Fires when | `data.object` |
+|---|---|---|
+| `webhook_endpoint.disabled` | An endpoint failed continuously for 3 days and was disabled (`disabled_reason=failing`). Delivered to your other enabled endpoints that listen to it, never to the disabled one. | webhook_endpoint |
+| `test.webhook` | You called `POST /v1/webhook_endpoints/{id}/test`. Only that endpoint receives it. | `{id, object: "test", message}` |
+
 ## Charging customers: `invoice.payment_requested`
 
 For `collection_method=charge_automatically` this event is the "please charge now" signal. It is sent when a renewal invoice
-is finalized and again every `payment_request_interval_hours` while the invoice is open (new `evt_` each time,
-`attempt` and `next_request_at` in `data.payment_request`). Deduplicate on `(invoice.id, attempt)`. Report the outcome
-with `POST /v1/invoices/{id}/pay` or `/payment_failed`; if nothing is reported the subscription goes `past_due` after the
-grace window and requests continue on the dunning schedule.
+is finalized and again every `payment_request_interval_hours` while the invoice is open (new `evt_` each time). Report the
+outcome with `POST /v1/invoices/{id}/pay` or `/payment_failed`; if nothing is reported the subscription goes `past_due`
+after the grace window and requests continue on the dunning schedule. Reporting a payment stops the requests.
+
+`data.object` is the invoice plus a `payment_request` object and `hosted_invoice_url`:
+
+| `payment_request` field | Meaning |
+|---|---|
+| `attempt` | 1, 2, 3, ... per invoice. Deduplicate on `(invoice.id, attempt)`, or use `dedupe_key`. |
+| `phase` | `grace` (subscription still `active`), `dunning` (after `past_due`) or `incomplete` (first invoice of an `incomplete` subscription). |
+| `requested_at` / `next_request_at` | Unix times of this request and of the next scheduled one (`null` when none follows). |
+| `deadline_at` | End of the current phase: grace end, or dunning end after `dunning_max_days`. |
+| `retryable` | `false` after a hard decline (for example a stolen or closed card), so you can stop retrying the same instrument. |
+| `last_payment_error` | `{code, message}` of the last reported failure, or `null`. |
+| `amount_due`, `amount_remaining`, `currency` | Amounts in minor units. |
+| `dedupe_key` | `"<invoice id>:<attempt>"`. |
+
+```json
+{
+  "id": "evt_01hx...",
+  "type": "invoice.payment_requested",
+  "created": 1767312000,
+  "livemode": false,
+  "data": {
+    "object": {
+      "id": "in_01hx...",
+      "object": "invoice",
+      "customer": "cus_01hx...",
+      "subscription": "sub_01hx...",
+      "status": "open",
+      "collection_method": "charge_automatically",
+      "amount_due": 2900,
+      "currency": "usd",
+      "hosted_invoice_url": null,
+      "payment_request": {
+        "attempt": 2,
+        "phase": "grace",
+        "requested_at": 1767312000,
+        "next_request_at": 1767333600,
+        "deadline_at": 1767398400,
+        "retryable": true,
+        "last_payment_error": null,
+        "amount_due": 2900,
+        "amount_remaining": 2900,
+        "currency": "usd",
+        "dedupe_key": "in_01hx...:2"
+      }
+    }
+  },
+  "request": {"id": null, "idempotency_key": null}
+}
+```
 
 ## Retries and automatic disabling
 

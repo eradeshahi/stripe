@@ -27,5 +27,15 @@
             <a class="muted" href="{{ url('/portal') }}">Back</a>
         </div>
     </form>
+    @if ($canPromote)
+        <form method="post" action="{{ url("/portal/subscriptions/{$subscription->id}/promotion_code") }}">
+            @csrf
+            <label for="promotion_code">Promotion code</label>
+            <div class="row" style="margin-top:0">
+                <input id="promotion_code" name="promotion_code" maxlength="500" autocomplete="off" style="flex:1">
+                <button class="btn secondary" type="submit">Apply</button>
+            </div>
+        </form>
+    @endif
 </div>
 @endsection

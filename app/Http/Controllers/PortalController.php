@@ -3,12 +3,17 @@
 namespace App\Http\Controllers;
 
 use App\Billing\Exceptions\BillingException;
+use App\Billing\Services\AuditLogger;
 use App\Billing\Services\PortalService;
 use App\Billing\Services\PortalSessionService;
 use App\Billing\Support\BillingContext;
 use App\Models\Account;
 use App\Models\BillingPortalConfiguration;
 use App\Models\BillingPortalSession;
+use App\Models\Coupon;
+use App\Models\Price;
+use App\Models\PromotionCode;
+use Illuminate\Database\Eloquent\Model;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response;
@@ -26,6 +31,7 @@ class PortalController extends Controller
         private readonly BillingContext $context,
         private readonly PortalSessionService $sessions,
         private readonly PortalService $portal,
+        private readonly AuditLogger $audit,
     ) {}
 
     public function open(Request $request, string $token): RedirectResponse|Response
@@ -41,6 +47,8 @@ class PortalController extends Controller
         $target = match ($flow['type'] ?? null) {
             'subscription_cancel' => '/portal/subscriptions/'.$flow['subscription_cancel']['subscription'].'/cancel',
             'subscription_update' => '/portal/subscriptions/'.$flow['subscription_update']['subscription'].'/update',
+            'subscription_update_confirm' => '/portal/subscriptions/'.$flow['subscription_update_confirm']['subscription'].'/update/confirm',
+            'customer_update' => '/portal/customer',
             default => '/portal',
         };
 
@@ -61,6 +69,8 @@ class PortalController extends Controller
                 'invoices' => $config->featureEnabled('invoice_history') ? $this->portal->invoices($session) : collect(),
                 'portal' => $this->portal,
                 'canSwitch' => $subscriptions->mapWithKeys(fn ($s) => [$s->id => $this->portal->switchOptions($config, $s) !== []]),
+                'canPromote' => $subscriptions->mapWithKeys(fn ($s) => [$s->id => $this->portal->canApplyPromotion($config, $s)]),
+                'canEditCustomer' => $this->portal->customerFields($config) !== [],
                 'testMode' => ! $session->livemode,
             ])));
         });
@@ -110,7 +120,7 @@ class PortalController extends Controller
                 $this->portal->subscription($session, $subscription),
                 $data['feedback'] ?? null,
                 $data['comment'] ?? null,
-            ));
+            ), 'portal.subscription_cancel');
         });
     }
 
@@ -122,6 +132,7 @@ class PortalController extends Controller
             null,
             'Your subscription will renew as usual.',
             fn () => $this->portal->reactivate($config, $this->portal->subscription($session, $subscription)),
+            'portal.subscription_reactivate',
         ));
     }
 
@@ -139,6 +150,7 @@ class PortalController extends Controller
                 'account' => $account,
                 'subscription' => $sub,
                 'options' => $options,
+                'canPromote' => $this->portal->canApplyPromotion($config, $sub),
                 'testMode' => ! $session->livemode,
             ])));
         });
@@ -154,17 +166,108 @@ class PortalController extends Controller
                 $this->portal->subscription($session, $subscription),
                 $data['price'],
                 isset($data['quantity']) ? (int) $data['quantity'] : null,
-            ));
+            ), 'portal.subscription_update');
+        });
+    }
+
+    public function confirmForm(Request $request, string $subscription): RedirectResponse|Response
+    {
+        return $this->withPortal($request, function (BillingPortalSession $session, Account $account, BillingPortalConfiguration $config) use ($subscription) {
+            $flow = $session->flow ?? [];
+            $payload = $flow['subscription_update_confirm'] ?? null;
+
+            if (! $payload || $payload['subscription'] !== $subscription || ! empty($flow['completed_at'])) {
+                return redirect('/portal')->with('error', 'There is no pending change to confirm.');
+            }
+
+            $sub = $this->portal->subscription($session, $subscription);
+            $entry = $payload['items'][0];
+            $item = $sub->items->firstWhere('id', $entry['id']);
+            $price = isset($entry['price']) ? Price::query()->with('product')->find($entry['price']) : null;
+
+            $discounts = collect($payload['discounts'] ?? [])->map(function (array $d): string {
+                $code = isset($d['promotion_code']) ? PromotionCode::query()->with('coupon')->find($d['promotion_code']) : null;
+                $coupon = $code?->coupon ?? (isset($d['coupon']) ? Coupon::findPublic($d['coupon']) : null);
+
+                return trim(($coupon?->name ?? 'Discount').($code ? " ({$code->code})" : ''));
+            });
+
+            return $this->secure(response(View::make('portal.confirm', [
+                'account' => $account,
+                'subscription' => $sub,
+                'current' => $item,
+                'price' => $price,
+                'quantity' => $entry['quantity'] ?? null,
+                'discounts' => $discounts,
+                'testMode' => ! $session->livemode,
+            ])));
+        });
+    }
+
+    public function confirm(Request $request, string $subscription): RedirectResponse|Response
+    {
+        return $this->withPortal($request, function (BillingPortalSession $session, Account $account, BillingPortalConfiguration $config) use ($subscription) {
+            if (($session->flow['subscription_update_confirm']['subscription'] ?? null) !== $subscription) {
+                return redirect('/portal')->with('error', 'There is no pending change to confirm.');
+            }
+
+            return $this->act($session, $account, 'subscription_update_confirm', 'Your plan was updated.', fn () => $this->portal->confirmUpdate($session, $config), 'portal.subscription_update_confirm');
+        });
+    }
+
+    public function promotionCode(Request $request, string $subscription): RedirectResponse|Response
+    {
+        return $this->withPortal($request, function (BillingPortalSession $session, Account $account, BillingPortalConfiguration $config) use ($request, $subscription) {
+            $data = $request->validate(['promotion_code' => ['required', 'string', 'max:500']]);
+
+            return $this->act($session, $account, null, 'Your promotion code was applied.', fn () => $this->portal->applyPromotionCode(
+                $config,
+                $this->portal->subscription($session, $subscription),
+                $data['promotion_code'],
+            ), 'portal.promotion_code_apply');
+        });
+    }
+
+    public function customerForm(Request $request): RedirectResponse|Response
+    {
+        return $this->withPortal($request, function (BillingPortalSession $session, Account $account, BillingPortalConfiguration $config) {
+            $fields = $this->portal->customerFields($config);
+
+            if ($fields === []) {
+                return $this->disabled();
+            }
+
+            return $this->secure(response(View::make('portal.customer', [
+                'account' => $account,
+                'customer' => $this->portal->customer($session)->load('taxIds'),
+                'fields' => $fields,
+                'testMode' => ! $session->livemode,
+            ])));
+        });
+    }
+
+    public function customerUpdate(Request $request): RedirectResponse|Response
+    {
+        return $this->withPortal($request, function (BillingPortalSession $session, Account $account, BillingPortalConfiguration $config) use ($request) {
+            if ($this->portal->customerFields($config) === []) {
+                return $this->disabled();
+            }
+
+            return $this->act($session, $account, 'customer_update', 'Your details were updated.', fn () => $this->portal->updateCustomer($session, $config, $request->all(), $request->ip()));
         });
     }
 
     /** Runs a portal action and routes the customer to what the deep-link flow asked for afterwards. */
-    private function act(BillingPortalSession $session, Account $account, ?string $flowType, string $message, callable $action): RedirectResponse|Response
+    private function act(BillingPortalSession $session, Account $account, ?string $flowType, string $message, callable $action, ?string $audit = null): RedirectResponse|Response
     {
         try {
-            $action();
+            $result = $action();
         } catch (BillingException $e) {
             return back()->with('error', $e->getMessage());
+        }
+
+        if ($audit !== null && $result instanceof Model) {
+            $this->audit->recordPortal($session->customer_id, $audit, $result, null, ['portal_session' => $session->id], request()->ip());
         }
 
         $after = $flowType !== null && ($session->flow['type'] ?? null) === $flowType ? ($session->flow['after_completion'] ?? []) : [];
@@ -194,6 +297,11 @@ class PortalController extends Controller
 
             return $callback($session, $auth['account'], $session->configuration);
         });
+    }
+
+    private function disabled(): Response
+    {
+        return $this->secure(response(View::make('portal.gone', ['title' => 'Not available', 'message' => 'This option is not available.']), 403));
     }
 
     private function gone(string $message): Response

@@ -3,6 +3,7 @@
 namespace App\Filament\Resources\Subscriptions\Pages;
 
 use App\Billing\Enums\SubscriptionStatus;
+use App\Filament\Resources\Subscriptions\SubscriptionForm;
 use App\Filament\Resources\Subscriptions\SubscriptionResource;
 use App\Models\Subscription;
 use Filament\Resources\Pages\ListRecords;
@@ -12,6 +13,11 @@ use Illuminate\Database\Eloquent\Builder;
 class ListSubscriptions extends ListRecords
 {
     protected static string $resource = SubscriptionResource::class;
+
+    protected function getHeaderActions(): array
+    {
+        return [SubscriptionForm::action()];
+    }
 
     public function getTabs(): array
     {

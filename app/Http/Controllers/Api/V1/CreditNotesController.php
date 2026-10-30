@@ -128,6 +128,7 @@ class CreditNotesController extends Controller
             'refunds.*.amount_refunded' => ['required', 'integer', 'min:1'],
             'refunds.*.refund' => ['required', 'string', 'max:255'],
             'out_of_band_amount' => ['nullable', 'integer', 'min:0'],
+            'email_type' => ['nullable', Rule::in(['credit_note', 'none'])],
         ])->validate();
 
         $data = $this->timestamps($data, ['effective_at']);

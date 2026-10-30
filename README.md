@@ -117,13 +117,59 @@ Because the platform cannot see money, the merchant reports payments and the pla
 
 `invoice.upcoming` (preview payload) goes out once per period, `billing.collection.upcoming_invoice_days` (default 7)
 before the renewal of `charge_automatically` subscriptions. `POST /v1/invoices/{id}/request_payment` re-emits a
-payment request on demand without changing the schedule. Customer emails (invoice finalized, payment failed, trial
-ending, subscription canceled, optional payment reminders) are toggled per account under `customer_emails` and need
-the queue worker plus a configured mailer.
+payment request on demand without changing the schedule. Customers can also be emailed about these steps, see
+[Customer emails](#customer-emails).
 
 First invoice: with `payment_behavior=default_incomplete` (default) a subscription stays `incomplete` until its first
 invoice is paid, and expires (`incomplete_expired`, invoice voided) after 23 hours. With `allow_incomplete` it is
 `active` immediately and follows the renewal rules above.
+
+### Customer emails
+
+The platform emails your customers (only those with an email address) when an invoice is finalized or sent, paid
+(receipt), a payment fails, a credit note is issued, a trial is about to end (3 days) and a subscription is canceled,
+plus optional payment reminders for `invoice.payment_requested`. Nothing is sent until a mailer is configured.
+
+Set the mailer in `.env` (Laravel's standard `MAIL_*` variables; the default `MAIL_MAILER=log` only writes mails to the log):
+
+```dotenv
+MAIL_MAILER=smtp
+MAIL_SCHEME=null            # or smtps for implicit TLS
+MAIL_HOST=smtp.example.com
+MAIL_PORT=587
+MAIL_USERNAME=...
+MAIL_PASSWORD=...
+MAIL_FROM_ADDRESS="billing@example.com"
+MAIL_FROM_NAME="${APP_NAME}"
+```
+
+Each email is a `SendCustomerNotification` job, queued on the **default** queue (3 tries, 1 and 5 minute backoff),
+so the worker must listen to it: `php artisan queue:work --queue=webhooks,default`. One email is sent per event
+(duplicates are suppressed), and replies go to the account's email address.
+
+Toggles are stored per account and per mode (test and live are separate):
+
+- **Dashboard:** Settings > Customer emails (checkboxes per email, plus Payment reminders: only for invoices sent to
+  the customer, for every invoice, or never).
+- **API:** `GET/POST /v1/billing_settings`, field `customer_emails`: a map of `invoice.finalized`,
+  `invoice.payment_requested`, `invoice.payment_failed`, `invoice.paid` (receipt), `credit_note.created`,
+  `customer.subscription.trial_will_end` and `customer.subscription.deleted` to a boolean. `invoice.sent` (an
+  explicit send or resend) always emails and has no toggle; a credit note created with `email_type=none` is never
+  emailed. For `invoice.payment_requested`, `null` (default) emails only
+  `send_invoice` invoices, `true` all invoices, `false` none. Only the keys you send change.
+
+### Dashboard roles
+
+| Role | Gate | Can do |
+|---|---|---|
+| owner | `billing.write`, `developers.write`, `settings.write`, `account.manage` | everything, including team members and account settings |
+| admin | `billing.write`, `developers.write`, `settings.write` | create and change customers, subscriptions, invoices, catalog and discounts; API keys, webhook endpoints, test clocks; billing settings, customer emails, portal configuration |
+| developer | `developers.write` | API keys, webhook endpoints and deliveries, test clocks; read-only elsewhere |
+| viewer | none | read-only access to everything visible in the dashboard |
+
+`billing.write` guards billing actions (subscriptions, invoices, coupons, prices, meters, ...), `developers.write` the
+Developers section, `settings.write` the Settings page and portal configuration, `account.manage` the Team (members and roles) and Account
+pages, reserved for the owner.
 
 ## Webhook security in short
 

@@ -219,6 +219,7 @@ class CreditNoteService
             'refunds' => $refunds ?: null,
             'effective_at' => $data['effective_at'] ?? now(),
             'metadata' => $data['metadata'] ?? null,
+            'email_type' => $data['email_type'] ?? 'credit_note',
         ]);
 
         return ['note' => $note, 'lines' => $lines];

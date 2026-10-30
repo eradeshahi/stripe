@@ -9,6 +9,7 @@
     @if ($config->business_profile['headline'] ?? null)<p class="muted">{{ $config->business_profile['headline'] }}</p>@endif
     <h1>{{ $account->name }}</h1>
     <p class="muted">{{ $customer->name }} {{ $customer->email }}</p>
+    @if ($canEditCustomer)<a class="btn secondary" href="{{ url('/portal/customer') }}">Update details</a>@endif
     @if ($session->return_url)<a class="muted" href="{{ url('/portal/return') }}">Return to {{ $account->name }}</a>@endif
 </div>
 
@@ -34,6 +35,13 @@
                     <form method="post" action="{{ url("/portal/subscriptions/{$subscription->id}/reactivate") }}">@csrf<button class="btn" type="submit">Don't cancel</button></form>
                 @endif
             </div>
+            @if ($canPromote[$subscription->id] ?? false)
+                <form method="post" action="{{ url("/portal/subscriptions/{$subscription->id}/promotion_code") }}" class="row">
+                    @csrf
+                    <input name="promotion_code" placeholder="Promotion code" maxlength="500" autocomplete="off" style="flex:1">
+                    <button class="btn secondary" type="submit">Apply</button>
+                </form>
+            @endif
         </div>
     @empty
         <p class="muted">No active subscriptions.</p>

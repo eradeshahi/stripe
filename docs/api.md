@@ -221,6 +221,8 @@ A discount is a coupon applied to a customer or subscription. Apply it with `cou
 | Method and path | Description |
 |---|---|
 | `DELETE /v1/customers/{id}/discount` | Remove the customer discount (emits `customer.discount.deleted`). |
+| `GET /v1/subscriptions/search` | Search with `query` (required), `limit`, `page`. Fields: `status`, `customer`, `collection_method`, `currency`, `price`, `description` (`~` substring), `metadata['k']`, `created` (`>`, `>=`, `<`, `<=`); `-` negates, `null` matches empty, clauses joined by `AND` or `OR` (not both, max 10). Example: `status:'past_due' AND metadata['plan']:'gold'`. |
+| `POST /v1/subscriptions/{id}/pause` | Pause an `active` or `trialing` subscription (`409 subscription_not_pausable` otherwise): status becomes `paused`, `customer.subscription.paused` is emitted and the engine stops rolling periods or invoicing until `resume`. |
 | `DELETE /v1/subscriptions/{id}/discount` | Remove the subscription discount (scope `subscriptions` write). |
 
 ## Invoices
@@ -316,6 +318,7 @@ Scopes: `subscriptions`. Object `subscription` (`sub_`). Status: `incomplete`, `
 Create: `customer` and `items[{price, quantity, metadata, tax_rates[]}]` (1-20) required, `collection_method`,
 `days_until_due` (required for `send_invoice`), `payment_behavior` (`default_incomplete` default, `allow_incomplete`),
 `proration_behavior` (`create_prorations|none|always_invoice`), `billing_cycle_anchor` (timestamp),
+`billing_cycle_anchor_config{day_of_month (1-31, required), month (1-12, yearly prices only), hour, minute, second}` (UTC; monthly or yearly prices; exclusive with `billing_cycle_anchor` and `backdate_start_date`; the first full period starts at the next matching moment, a prorated stub covers the time before it, and days past the end of a month use its last day),
 `backdate_start_date`, `cancel_at` (timestamp or `min_period_end|max_period_end`), `cancel_at_period_end`,
 `trial_end` (timestamp or `now`), `trial_period_days`, `trial_settings{end_behavior{missing_payment_method}}`,
 `default_tax_rates[]`, `description`, `coupon`, `promotion_code`, `discounts[]`, `add_invoice_items[{price, quantity}]`,
@@ -441,7 +444,7 @@ Scope: `billing_settings`. One settings object per account and mode.
 | `mark_uncollectible` | false | also mark the invoice `uncollectible` at the final action |
 | `incomplete_expiry_hours` | 23 | 1-72 |
 | `invoice_prefix` | `INV` | up to 12 characters, letters, digits, dashes |
-| `customer_emails` | all on, `invoice.payment_requested` null | map of `invoice.finalized`, `invoice.payment_requested`, `invoice.payment_failed`, `customer.subscription.trial_will_end`, `customer.subscription.deleted` to a boolean; for payment requests null = only `send_invoice` invoices, true = all, false = never |
+| `customer_emails` | all on, `invoice.payment_requested` null | map of `invoice.finalized`, `invoice.payment_requested`, `invoice.payment_failed`, `invoice.paid`, `credit_note.created`, `customer.subscription.trial_will_end`, `customer.subscription.deleted` to a boolean; for payment requests null = only `send_invoice` invoices, true = all, false = never |
 
 ## Events
 
@@ -517,7 +520,7 @@ invoice, cancel, switch price, according to a configuration.
 | `POST /v1/billing_portal/configurations` | Create: `name`, `active`, `default_return_url`, `business_profile{headline, privacy_policy_url, terms_of_service_url}`, `features{customer_update, invoice_history, payment_method_update, subscription_cancel{mode, proration_behavior, cancellation_reason}, subscription_update{default_allowed_updates, products[{product, prices[], adjustable_quantity}], proration_behavior, billing_cycle_anchor, schedule_at_period_end, trial_update_behavior}, subscription_pause}`, `metadata`. |
 | `GET /v1/billing_portal/configurations/{id}` | Retrieve. |
 | `POST /v1/billing_portal/configurations/{id}` | Update (same fields). |
-| `POST /v1/billing_portal/sessions` | Create a session: `customer` (required), `configuration`, `return_url`, `locale`, `flow_data{type, after_completion, subscription_cancel{subscription}, subscription_update{subscription}}`. Returns the one-time portal `url`. Expand `configuration`. |
+| `POST /v1/billing_portal/sessions` | Create a session: `customer` (required), `configuration`, `return_url`, `locale`, `flow_data{type, after_completion, subscription_cancel{subscription}, subscription_update{subscription}, subscription_update_confirm{subscription, items[1]{id, price?, quantity?}, discounts[]{coupon|promotion_code}}, customer_update}`. Returns the one-time portal `url`. Expand `configuration`. |
 
 ## Inbound payment callbacks
 

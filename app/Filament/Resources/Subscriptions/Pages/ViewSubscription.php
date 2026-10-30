@@ -4,12 +4,17 @@ namespace App\Filament\Resources\Subscriptions\Pages;
 
 use App\Billing\Enums\SubscriptionStatus;
 use App\Billing\Support\Money;
+use App\Filament\Resources\Subscriptions\SubscriptionForm;
 use App\Filament\Resources\Subscriptions\SubscriptionOperator;
 use App\Filament\Resources\Subscriptions\SubscriptionResource;
+use App\Filament\Resources\SubscriptionSchedules\SubscriptionScheduleResource;
 use App\Models\Price;
 use App\Models\Subscription;
+use Carbon\CarbonImmutable;
 use Filament\Actions\Action;
+use Filament\Actions\ActionGroup;
 use Filament\Forms\Components\DateTimePicker;
+use Filament\Forms\Components\KeyValue;
 use Filament\Forms\Components\Radio;
 use Filament\Forms\Components\Select;
 use Filament\Forms\Components\Textarea;
@@ -29,6 +34,8 @@ class ViewSubscription extends ViewRecord
 
     private const LIVE = [SubscriptionStatus::Active, SubscriptionStatus::Trialing, SubscriptionStatus::PastDue, SubscriptionStatus::Unpaid];
 
+    private const PRORATION = ['create_prorations' => 'Prorate and add to the next invoice', 'always_invoice' => 'Prorate and invoice now', 'none' => 'Do not prorate'];
+
     private const FEEDBACK = [
         'customer_service' => 'Customer service', 'low_quality' => 'Low quality', 'missing_features' => 'Missing features',
         'switched_service' => 'Switched service', 'too_complex' => 'Too complex', 'too_expensive' => 'Too expensive',
@@ -39,11 +46,22 @@ class ViewSubscription extends ViewRecord
     {
         return [
             $this->changePlanAction(),
+            $this->endTrialAction(),
             $this->pauseCollectionAction(),
             $this->resumeCollectionAction(),
+            $this->pauseAction(),
             $this->resumeAction(),
             $this->keepAction(),
             $this->cancelAction(),
+            ActionGroup::make([
+                $this->addItemAction(),
+                $this->removeItemAction(),
+                $this->applyDiscountAction(),
+                $this->removeDiscountAction(),
+                $this->editMetadataAction(),
+                $this->createScheduleAction(),
+                $this->cancelOnDateAction(),
+            ])->label('More')->icon(Heroicon::OutlinedEllipsisVertical)->button()->color('gray'),
         ];
     }
 
@@ -62,6 +80,126 @@ class ViewSubscription extends ViewRecord
         if ($ok) {
             $this->record->refresh();
         }
+    }
+
+    private function endTrialAction(): Action
+    {
+        return Action::make('endTrial')->label('End trial now')->icon(Heroicon::OutlinedForward)->requiresConfirmation()
+            ->modalDescription('Ends the trial immediately and bills the first period.')
+            ->visible(fn () => $this->can(fn (Subscription $s) => $s->status === SubscriptionStatus::Trialing && ! $s->schedule_id))
+            ->action(fn () => $this->done($this->operator()->endTrialNow($this->record)));
+    }
+
+    private function cancelOnDateAction(): Action
+    {
+        return Action::make('cancelAt')->label('Cancel on a date')->icon(Heroicon::OutlinedCalendarDays)->color('danger')
+            ->visible(fn () => $this->can(fn (Subscription $s) => ! $s->status->isTerminal() && ! $s->schedule_id))
+            ->schema([
+                DateTimePicker::make('cancel_at')->label('Cancel at')->required()->minDate(now()->addMinute()),
+                Select::make('feedback')->options(self::FEEDBACK),
+                Textarea::make('comment')->maxLength(5000),
+            ])
+            ->action(fn (array $data) => $this->done($this->operator()->cancelAt(
+                $this->record,
+                CarbonImmutable::parse($data['cancel_at']),
+                $data['feedback'] ?? null,
+                $data['comment'] ?? null,
+            )));
+    }
+
+    private function applyDiscountAction(): Action
+    {
+        return Action::make('applyDiscount')->label('Apply coupon or promotion code')->icon(Heroicon::OutlinedTicket)
+            ->visible(fn () => $this->can(fn (Subscription $s) => ! $s->status->isTerminal() && ! $s->schedule_id))
+            ->modalDescription('Replaces any discount currently applied to the whole subscription.')
+            ->schema([
+                Select::make('discount')->label('Coupon or promotion code')->required()->searchable()
+                    ->options(fn () => SubscriptionForm::discountOptions()),
+            ])
+            ->action(function (array $data): void {
+                [$kind, $id] = explode(':', $data['discount'], 2);
+                $this->done($this->operator()->applyDiscount($this->record, $kind === 'coupon' ? $id : null, $kind === 'promotion_code' ? $id : null));
+            });
+    }
+
+    private function removeDiscountAction(): Action
+    {
+        return Action::make('removeDiscount')->label('Remove discount')->icon(Heroicon::OutlinedXMark)->color('gray')->requiresConfirmation()
+            ->visible(fn () => $this->can(fn (Subscription $s) => ! $s->status->isTerminal() && ! $s->schedule_id && $s->discounts()->subscriptionLevel()->exists()))
+            ->action(fn () => $this->done($this->operator()->removeDiscount($this->record)));
+    }
+
+    private function addItemAction(): Action
+    {
+        return Action::make('addItem')->label('Add item')->icon(Heroicon::OutlinedPlus)
+            ->visible(fn () => $this->can(fn (Subscription $s) => in_array($s->status, self::LIVE, true) && $s->items->isNotEmpty() && ! $s->schedule_id))
+            ->schema([
+                Select::make('price')->label('Price')->required()->searchable()->live()->options(fn () => $this->addablePrices()),
+                TextInput::make('quantity')->integer()->minValue(1)->default(1)->required()
+                    ->visible(fn (Get $get) => ! ($get('price') && Price::query()->find($get('price'))?->isMetered())),
+                Select::make('proration')->label('Proration')->required()->default('create_prorations')->options(self::PRORATION),
+            ])
+            ->action(fn (array $data) => $this->done($this->operator()->addItem(
+                $this->record,
+                $data['price'],
+                isset($data['quantity']) ? (int) $data['quantity'] : null,
+                $data['proration'],
+            )));
+    }
+
+    private function removeItemAction(): Action
+    {
+        return Action::make('removeItem')->label('Remove item')->icon(Heroicon::OutlinedMinus)->color('gray')
+            ->visible(fn () => $this->can(fn (Subscription $s) => in_array($s->status, self::LIVE, true) && $s->items->count() > 1 && ! $s->schedule_id))
+            ->schema([
+                Select::make('item')->label('Item')->required()
+                    ->options(fn () => $this->record->items->mapWithKeys(fn ($i) => [$i->id => $i->price->product->name.($i->quantity !== null ? " × {$i->quantity}" : ' (metered)')])->all()),
+                Select::make('proration')->label('Proration')->required()->default('create_prorations')->options(self::PRORATION),
+            ])
+            ->action(fn (array $data) => $this->done($this->operator()->removeItem($this->record, $data['item'], $data['proration'])));
+    }
+
+    private function editMetadataAction(): Action
+    {
+        return Action::make('editMetadata')->label('Edit metadata')->icon(Heroicon::OutlinedTag)->color('gray')
+            ->visible(fn () => $this->can(fn (Subscription $s) => ! $s->status->isTerminal()))
+            ->fillForm(fn () => ['metadata' => $this->record->metadata ?? []])
+            ->schema([KeyValue::make('metadata')->keyLabel('Key')->valueLabel('Value')])
+            ->action(fn (array $data) => $this->done($this->operator()->updateMetadata(
+                $this->record,
+                array_map('strval', array_filter((array) ($data['metadata'] ?? []), fn ($v) => filled($v))),
+            )));
+    }
+
+    private function createScheduleAction(): Action
+    {
+        return Action::make('createSchedule')->label('Create schedule')->icon(Heroicon::OutlinedQueueList)->color('gray')->requiresConfirmation()
+            ->modalDescription('Wraps this subscription in a schedule so future phases can be planned. It is then managed by the schedule.')
+            ->visible(fn () => $this->can(fn (Subscription $s) => in_array($s->status, [SubscriptionStatus::Active, SubscriptionStatus::Trialing], true) && ! $s->schedule_id))
+            ->action(function (): void {
+                $schedule = $this->operator()->createSchedule($this->record);
+                $this->done($schedule !== null);
+
+                if ($schedule) {
+                    $this->redirect(SubscriptionScheduleResource::getUrl('view', ['record' => $schedule]));
+                }
+            });
+    }
+
+    /** @return array<string, string> */
+    private function addablePrices(): array
+    {
+        $reference = $this->record->items->first()?->price;
+        $taken = $this->record->items->pluck('price_id')->all();
+
+        if (! $reference) {
+            return [];
+        }
+
+        return Price::query()->with('product')->where('active', true)->where('type', 'recurring')
+            ->where('currency', $reference->currency)->whereNotIn('id', $taken)->limit(200)->get()
+            ->filter(fn (Price $p) => $p->sameIntervalAs($reference))
+            ->mapWithKeys(fn (Price $p) => [$p->id => SubscriptionForm::priceLabel($p)])->all();
     }
 
     private function cancelAction(): Action
@@ -106,7 +244,7 @@ class ViewSubscription extends ViewRecord
             ->action(fn (array $data) => $this->done($this->operator()->pauseCollection(
                 $this->record,
                 $data['behavior'],
-                filled($data['resumes_at'] ?? null) ? \Carbon\CarbonImmutable::parse($data['resumes_at']) : null,
+                filled($data['resumes_at'] ?? null) ? CarbonImmutable::parse($data['resumes_at']) : null,
             )));
     }
 
@@ -115,6 +253,14 @@ class ViewSubscription extends ViewRecord
         return Action::make('resumeCollection')->label('Resume payment collection')->icon(Heroicon::OutlinedPlay)->requiresConfirmation()
             ->visible(fn () => $this->can(fn (Subscription $s) => $s->isCollectionPaused() && ! $s->status->isTerminal()))
             ->action(fn () => $this->done($this->operator()->resumeCollection($this->record)));
+    }
+
+    private function pauseAction(): Action
+    {
+        return Action::make('pause')->label('Pause subscription')->icon(Heroicon::OutlinedPause)->requiresConfirmation()
+            ->modalDescription('Stops renewals and invoicing until the subscription is resumed.')
+            ->visible(fn () => $this->can(fn (Subscription $s) => in_array($s->status, [SubscriptionStatus::Active, SubscriptionStatus::Trialing], true) && ! $s->schedule_id))
+            ->action(fn () => $this->done($this->operator()->pause($this->record)));
     }
 
     private function resumeAction(): Action

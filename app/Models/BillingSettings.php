@@ -24,6 +24,8 @@ class BillingSettings extends Model
         'invoice.finalized' => true,
         'invoice.payment_requested' => null,
         'invoice.payment_failed' => true,
+        'invoice.paid' => true,
+        'credit_note.created' => true,
         'customer.subscription.trial_will_end' => true,
         'customer.subscription.deleted' => true,
     ];

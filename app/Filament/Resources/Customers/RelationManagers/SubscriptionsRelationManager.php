@@ -3,6 +3,7 @@
 namespace App\Filament\Resources\Customers\RelationManagers;
 
 use App\Billing\Enums\SubscriptionStatus;
+use App\Filament\Resources\Subscriptions\SubscriptionForm;
 use Filament\Resources\RelationManagers\RelationManager;
 use Filament\Tables\Columns\IconColumn;
 use Filament\Tables\Columns\TextColumn;
@@ -37,6 +38,7 @@ class SubscriptionsRelationManager extends RelationManager
                 IconColumn::make('cancel_at_period_end')->label('Cancels at period end')->boolean(),
                 TextColumn::make('created_at')->dateTime(),
             ])
+            ->headerActions([SubscriptionForm::action($this->getOwnerRecord())])
             ->emptyStateHeading('No subscriptions');
     }
 }

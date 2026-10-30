@@ -3,12 +3,12 @@
 namespace App\Billing\Services;
 
 use App\Billing\Exceptions\BillingException;
-use App\Billing\Support\BillingContext;
 use App\Billing\Support\RedirectUrlGuard;
 use App\Models\Account;
 use App\Models\BillingPortalConfiguration;
 use App\Models\BillingPortalSession;
 use App\Models\Customer;
+use App\Models\PromotionCode;
 use App\Models\Subscription;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Validator;
@@ -27,12 +27,20 @@ class PortalSessionService
 
     private const FIELDS = ['customer', 'configuration', 'return_url', 'locale', 'flow_data'];
 
-    private const FLOWS = ['subscription_cancel' => 'subscription_cancel', 'subscription_update' => 'subscription_update'];
+    /** Flow type => the configuration feature that must be enabled for it. */
+    private const FLOWS = [
+        'subscription_cancel' => 'subscription_cancel',
+        'subscription_update' => 'subscription_update',
+        'subscription_update_confirm' => 'subscription_update',
+        'customer_update' => 'customer_update',
+    ];
 
     public function __construct(
         private readonly PortalConfigurationService $configurations,
         private readonly EventRecorder $events,
         private readonly RedirectUrlGuard $redirects,
+        private readonly PortalService $portal,
+        private readonly DiscountService $discounts,
     ) {}
 
     /** @param  array<string, mixed>  $input */
@@ -52,6 +60,14 @@ class PortalSessionService
             'flow_data.after_completion.redirect.return_url' => ['nullable', 'string'],
             'flow_data.subscription_cancel.subscription' => ['nullable', 'string'],
             'flow_data.subscription_update.subscription' => ['nullable', 'string'],
+            'flow_data.subscription_update_confirm.subscription' => ['nullable', 'string'],
+            'flow_data.subscription_update_confirm.items' => ['nullable', 'array', 'size:1'],
+            'flow_data.subscription_update_confirm.items.*.id' => ['required', 'string'],
+            'flow_data.subscription_update_confirm.items.*.price' => ['nullable', 'string'],
+            'flow_data.subscription_update_confirm.items.*.quantity' => ['nullable', 'integer', 'min:1', 'max:999999'],
+            'flow_data.subscription_update_confirm.discounts' => ['nullable', 'array', 'max:1'],
+            'flow_data.subscription_update_confirm.discounts.*.coupon' => ['nullable', 'string'],
+            'flow_data.subscription_update_confirm.discounts.*.promotion_code' => ['nullable', 'string'],
         ]);
 
         $customer = Customer::query()->find($data['customer']) ?? throw BillingException::missing("No such customer: '{$data['customer']}'", 'customer');
@@ -154,13 +170,9 @@ class PortalSessionService
             throw new BillingException("flow_data type '{$type}' is not supported.", param: 'flow_data[type]', errorCode: 'parameter_unsupported');
         }
 
-        if (! $config->featureEnabled($type)) {
+        if (! $config->featureEnabled(self::FLOWS[$type])) {
             throw new BillingException("The {$type} feature is not enabled in this configuration.", param: 'flow_data[type]', errorCode: 'portal_feature_disabled');
         }
-
-        $subscriptionId = $flow[$type]['subscription'] ?? throw new BillingException("Missing required param: flow_data[{$type}][subscription].", param: "flow_data[{$type}][subscription]", errorCode: 'parameter_missing');
-        $subscription = Subscription::query()->where('customer_id', $customer->id)->find($subscriptionId)
-            ?? throw BillingException::missing("No such subscription: '{$subscriptionId}'", "flow_data[{$type}][subscription]");
 
         $after = $flow['after_completion'] ?? ['type' => 'portal_homepage'];
 
@@ -169,6 +181,60 @@ class PortalSessionService
                 ?? throw new BillingException('Missing required param: flow_data[after_completion][redirect][return_url].', param: 'flow_data[after_completion][redirect][return_url]', errorCode: 'parameter_missing');
         }
 
-        return ['type' => $type, 'after_completion' => $after, $type => ['subscription' => $subscription->id]];
+        if ($type === 'customer_update') {
+            return ['type' => $type, 'after_completion' => $after];
+        }
+
+        $subscriptionId = $flow[$type]['subscription'] ?? throw new BillingException("Missing required param: flow_data[{$type}][subscription].", param: "flow_data[{$type}][subscription]", errorCode: 'parameter_missing');
+        $subscription = Subscription::query()->where('customer_id', $customer->id)->with('items.price.product')->find($subscriptionId)
+            ?? throw BillingException::missing("No such subscription: '{$subscriptionId}'", "flow_data[{$type}][subscription]");
+
+        $payload = $type === 'subscription_update_confirm'
+            ? $this->confirmPayload($flow[$type], $subscription, $config)
+            : ['subscription' => $subscription->id];
+
+        return ['type' => $type, 'after_completion' => $after, $type => $payload];
+    }
+
+    /**
+     * The merchant-proposed change for subscription_update_confirm; the price must be one the configuration offers.
+     *
+     * @param  array<string, mixed>  $data
+     * @return array<string, mixed>
+     */
+    private function confirmPayload(array $data, Subscription $subscription, BillingPortalConfiguration $config): array
+    {
+        $param = 'flow_data[subscription_update_confirm]';
+        $entry = $data['items'][0] ?? throw new BillingException("Missing required param: {$param}[items].", param: "{$param}[items]", errorCode: 'parameter_missing');
+        $item = $subscription->items->firstWhere('id', $entry['id']) ?? throw BillingException::missing("No such subscription item: '{$entry['id']}'", "{$param}[items][0][id]");
+
+        $discounts = [];
+
+        foreach ($data['discounts'] ?? [] as $discount) {
+            $source = $this->discounts->resolve($discount['coupon'] ?? null, $discount['promotion_code'] ?? null);
+            $discounts[] = array_filter(['coupon' => $discount['coupon'] ?? null, 'promotion_code' => $source instanceof PromotionCode ? $source->id : null]);
+        }
+
+        $price = $entry['price'] ?? $item->price_id;
+        $quantity = isset($entry['quantity']) ? (int) $entry['quantity'] : null;
+        $unchanged = $price === $item->price_id && ($quantity === null || $quantity === $item->quantity);
+
+        if ($unchanged && $discounts === []) {
+            throw BillingException::invalid('Nothing to change.', "{$param}[items]");
+        }
+
+        if (! $unchanged) {
+            try {
+                $this->portal->planChange($config, $subscription, $price, $quantity);
+            } catch (BillingException $e) {
+                throw new BillingException($e->getMessage(), param: "{$param}[items][0][".($e->param ?? 'price').']', errorCode: $e->errorCode);
+            }
+        }
+
+        return [
+            'subscription' => $subscription->id,
+            'items' => [array_filter(['id' => $item->id, 'price' => $entry['price'] ?? null, 'quantity' => $quantity], fn ($v) => $v !== null)],
+            'discounts' => $discounts,
+        ];
     }
 }

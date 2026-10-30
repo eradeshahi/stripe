@@ -40,6 +40,7 @@ class Subscription extends Model
             'cancellation_details' => 'array',
             'pause_collection_resumes_at' => 'immutable_datetime',
             'trial_settings' => 'array',
+            'billing_cycle_anchor_config' => 'array',
             'incomplete_expires_at' => 'immutable_datetime',
             'trial_will_end_sent_at' => 'immutable_datetime',
             'upcoming_invoice_sent_at' => 'immutable_datetime',
@@ -95,14 +96,24 @@ class Subscription extends Model
         }
 
         [$interval, $count] = $this->interval();
+        $dayOfMonth = $this->billing_cycle_anchor_config['day_of_month'] ?? null;
 
         for ($n = 1; ; $n++) {
-            $end = $interval->add($this->billing_cycle_anchor, $count * $n);
+            $end = $dayOfMonth !== null && in_array($interval, [RecurringInterval::Month, RecurringInterval::Year], true)
+                ? $this->configuredBoundary($interval->add($this->billing_cycle_anchor->startOfMonth(), $count * $n), (int) $dayOfMonth)
+                : $interval->add($this->billing_cycle_anchor, $count * $n);
 
             if ($end->greaterThan($after)) {
                 return $end;
             }
         }
+    }
+
+    /** Keeps the configured day of month (clamped to the month length) so Feb 28 does not drag later periods to the 28th. */
+    private function configuredBoundary(CarbonImmutable $monthStart, int $dayOfMonth): CarbonImmutable
+    {
+        return $monthStart->setDate($monthStart->year, $monthStart->month, min($dayOfMonth, $monthStart->daysInMonth))
+            ->setTime($this->billing_cycle_anchor->hour, $this->billing_cycle_anchor->minute, $this->billing_cycle_anchor->second);
     }
 
     public function isCollectionPaused(): bool
