@@ -284,6 +284,28 @@ class BillingCorrectnessTest extends TestCase
         $this->assertSame(InvoiceStatus::Open, $held->refresh()->status);
     }
 
+    public function test_an_invoice_held_in_grace_while_unpaid_does_not_block_recovery(): void
+    {
+        $this->postJson('/v1/billing_settings', ['final_action' => 'unpaid'], $this->apiHeaders())->assertOk();
+        $subscription = $this->subscribe([['price' => $this->makePrice()->id]], ['collection_method' => 'charge_automatically']);
+        $invoices = app(InvoiceService::class);
+        $open = fn (int $months) => $invoices->finalize($invoices->draftForSubscription($subscription, BillingReason::SubscriptionCycle,
+            advance: new Period($this->start->addMonths($months), $this->start->addMonths($months + 1))));
+        $overdue = $open(1);
+        $overdue->update(['grace_ends_at' => now()->subDays(15), 'dunning_started_at' => now()->subDays(15), 'dunning_ended_at' => now()]);
+        $inGrace = $open(2);
+        $inGrace->update(['grace_ends_at' => now()->addHours(12)]);
+        app(SubscriptionLifecycle::class)->applyFinalAction($subscription->refresh());
+        $this->assertSame(SubscriptionStatus::Unpaid, $subscription->refresh()->status);
+
+        $this->travel(2)->days();
+        $invoices->recordPayment($overdue->refresh(), ['out_of_band' => true]);
+
+        $this->assertNotSame(SubscriptionStatus::Unpaid, $subscription->refresh()->status);
+        $this->assertNotNull($inGrace->refresh()->next_payment_request_at);
+        $this->assertNull($inGrace->held_at);
+    }
+
     public function test_bulk_invoice_item_changes_emit_events(): void
     {
         $subscription = $this->subscribe([['price' => $this->makePrice(['unit_amount' => 10000])->id]]);

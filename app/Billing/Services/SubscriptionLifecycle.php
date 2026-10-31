@@ -84,7 +84,12 @@ class SubscriptionLifecycle
      */
     public function holdCollection(Subscription $subscription): void
     {
-        $subscription->invoices()->where('status', InvoiceStatus::Open)->whereNull('dunning_ended_at')->update([
+        $open = $subscription->invoices()->where('status', InvoiceStatus::Open)->whereNull('dunning_ended_at');
+
+        // Still current (not escalated): held_at keeps them from counting as overdue once their grace lapses meanwhile.
+        (clone $open)->whereNull('dunning_started_at')->update(['held_at' => now()]);
+
+        $open->update([
             'auto_advance' => false, 'next_payment_request_at' => null, 'next_payment_attempt' => null, 'dunning_ended_at' => now(),
         ]);
     }
@@ -99,8 +104,8 @@ class SubscriptionLifecycle
         $now = now();
 
         (clone $stopped)->where('collection_method', CollectionMethod::ChargeAutomatically)
-            ->update(['auto_advance' => true, 'dunning_ended_at' => null, 'next_payment_request_at' => $now, 'next_payment_attempt' => $now]);
-        $stopped->update(['auto_advance' => true, 'dunning_ended_at' => null]);
+            ->update(['auto_advance' => true, 'dunning_ended_at' => null, 'held_at' => null, 'next_payment_request_at' => $now, 'next_payment_attempt' => $now]);
+        $stopped->update(['auto_advance' => true, 'dunning_ended_at' => null, 'held_at' => null]);
     }
 
     /**
@@ -175,6 +180,7 @@ class SubscriptionLifecycle
     {
         return $subscription->invoices()
             ->where('status', InvoiceStatus::Open)
+            ->where(fn ($q) => $q->whereNull('held_at')->orWhereNotNull('dunning_started_at'))
             ->where(fn ($q) => $q->whereNotNull('dunning_started_at')
                 ->orWhere(fn ($q) => $q->where('attempt_count', '>', 0)->where('collection_method', CollectionMethod::ChargeAutomatically))
                 ->orWhere('grace_ends_at', '<=', now())

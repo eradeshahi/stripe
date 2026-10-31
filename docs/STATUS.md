@@ -124,8 +124,9 @@ Verified scenarios (round 7, real deliveries to a local receiver):
   or deleted after 15 minutes; until then they stay locked.
 - **Keeping discounts by id** (`discounts[][discount]=di_...`) works for subscription-level discounts only, not for
   `items[].discounts[]`. MRR history replays subscription and item discounts but not customer-level ones.
-- **`unpaid` subscriptions** get no automatic requests on any open invoice; one whose grace runs out meanwhile keeps
-  the subscription `unpaid` until it is paid, voided or written off (manual `request_payment` still works). With
+- **`unpaid` subscriptions** get no automatic requests on any open invoice (manual `request_payment` still works).
+  An invoice that was still in grace is held and does not block recovery: once the overdue invoices are paid the
+  subscription recovers and that invoice's collection resumes (escalating to `past_due` if its grace has passed). With
   `pause_collection=void` or `mark_uncollectible` set while `unpaid`, renewals are held as drafts (released when the
   pause ends) rather than voided or written off.
 - **A `/payment_failed` report during grace** makes the subscription `past_due` at once (documented, by design).
