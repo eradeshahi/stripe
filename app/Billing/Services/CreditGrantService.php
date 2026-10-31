@@ -267,7 +267,7 @@ class CreditGrantService
      * @param  list<string>  $ids
      * @return array<string, int>
      */
-    private function remainingFor(array $ids): array
+    public function remainingFor(array $ids): array
     {
         if ($ids === []) {
             return [];

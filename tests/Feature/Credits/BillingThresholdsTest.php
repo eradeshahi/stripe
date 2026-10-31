@@ -36,10 +36,16 @@ class BillingThresholdsTest extends TestCase
         $subscription = Subscription::findOrFail($id);
         $periodEnd = $subscription->current_period_end;
 
+        // Event timestamps have second resolution, so a check counts usage up to the previous second.
         $this->sendUsage($customer, 300); // 3000, below the threshold
         $this->assertSame([], $this->thresholdInvoices($subscription));
 
-        $this->sendUsage($customer, 250); // 5500 accrued
+        $this->travel(2)->seconds();
+        $this->sendUsage($customer, 250); // 5500 accrued, but the newest second is not counted yet
+        $this->assertSame([], $this->thresholdInvoices($subscription));
+
+        $this->travel(2)->seconds();
+        $this->sendUsage($customer, 1); // this event's ingestion sees 5500
         [$invoice] = $this->thresholdInvoices($subscription);
         $this->assertSame([5500, 5500, 'open'], [$invoice->total, $invoice->amount_due, $invoice->status->value]);
         $this->assertSame(550, $invoice->lines()->sole()->quantity);
@@ -49,12 +55,12 @@ class BillingThresholdsTest extends TestCase
         $this->assertContains('invoice.finalized', Event::query()->pluck('type')->all());
         $this->assertSame($invoice->id, Event::query()->where('type', 'customer.subscription.updated')->latest('id')->first()->data['latest_invoice']);
 
-        $this->sendUsage($customer, 100); // 1000 since the invoice: below the threshold again
+        $this->sendUsage($customer, 100); // same second as the unit above: kept for the next invoice, not swallowed
         $this->assertCount(1, $this->thresholdInvoices($subscription));
 
         $this->pay($invoice); // unpaid invoices would put the renewal into dunning
         $renewal = $this->renew($subscription);
-        $this->assertSame([1000, 100], [$renewal->total, $renewal->lines()->sole()->quantity]);
+        $this->assertSame([1010, 101], [$renewal->total, $renewal->lines()->sole()->quantity]);
     }
 
     public function test_reset_billing_cycle_anchor_restarts_the_period_and_bills_the_new_one_in_advance(): void
@@ -66,13 +72,15 @@ class BillingThresholdsTest extends TestCase
 
         $this->travel(3)->days();
         $this->sendUsage($customer, 120); // 1200
+        $this->travel(2)->seconds();
+        app(BillingEngine::class)->run();
 
         [$invoice] = $this->thresholdInvoices($subscription);
         $subscription->refresh();
 
         // 1200 of usage plus the licensed item for the new period
         $this->assertSame([3200, $invoices + 1], [$invoice->total, Invoice::query()->count()]);
-        $this->assertEquals(now()->startOfSecond(), $subscription->current_period_start->startOfSecond());
+        $this->assertEquals(now()->startOfSecond(), $subscription->current_period_start);
         $this->assertEquals($subscription->current_period_start, $subscription->billing_cycle_anchor);
         $this->assertEquals($invoice->period_end, $subscription->current_period_end);
         $this->assertTrue($subscription->current_period_end->greaterThan($oldEnd));
@@ -85,6 +93,8 @@ class BillingThresholdsTest extends TestCase
         $this->assertSame($invoices + 1, Invoice::query()->count());
 
         $this->sendUsage($customer, 60); // 1100 in the new period
+        $this->travel(2)->seconds();
+        app(BillingEngine::class)->run();
         $this->assertCount(2, $this->thresholdInvoices($subscription));
     }
 
@@ -102,6 +112,7 @@ class BillingThresholdsTest extends TestCase
             ->assertOk()->assertJsonPath('billing_thresholds.amount_gte', 5000);
         $this->assertSame([], $this->thresholdInvoices($subscription));
 
+        $this->travel(2)->seconds();
         app(BillingEngine::class)->run();
         [$invoice] = $this->thresholdInvoices($subscription);
         $this->assertSame(6000, $invoice->total);
@@ -112,5 +123,24 @@ class BillingThresholdsTest extends TestCase
         $this->postJson("/v1/subscriptions/{$subscription->id}", ['billing_thresholds' => ''], $headers)->assertOk()->assertJsonPath('billing_thresholds', null);
         $this->sendUsage($customer, 900);
         $this->assertCount(1, $this->thresholdInvoices($subscription));
+    }
+
+    public function test_legacy_usage_records_count_and_are_not_billed_twice(): void
+    {
+        $customer = $this->makeCustomer();
+        $price = $this->makePrice(['usage_type' => 'metered', 'unit_amount' => 10]);
+        $subscription = $this->makeSubscription($customer, [['price' => $price->id]], ['billing_thresholds' => ['amount_gte' => 1000]]);
+        $item = $subscription->items()->sole();
+        $record = fn (int $quantity) => $this->postJson("/v1/subscription_items/{$item->id}/usage_records", ['quantity' => $quantity], $this->apiHeaders())->assertOk();
+
+        $record(150);
+        $this->travel(2)->seconds();
+        app(BillingEngine::class)->run();
+        [$invoice] = $this->thresholdInvoices($subscription);
+        $this->assertSame(1500, $invoice->total);
+
+        $record(20);
+        $this->pay($invoice);
+        $this->assertSame(200, $this->renew($subscription)->total);
     }
 }

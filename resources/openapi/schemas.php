@@ -477,6 +477,85 @@ return [
         ],
         'required' => ['type', 'value'],
     ],
+    'CreditGrant' => [
+        'type' => 'object',
+        'properties' => [
+            'id' => ['type' => 'string', 'example' => 'credgr_01hx...'],
+            'object' => ['type' => 'string', 'enum' => ['billing.credit_grant']],
+            'livemode' => ['type' => 'boolean'],
+            'amount' => ['$ref' => '#/components/schemas/CreditMonetaryAmount'],
+            'applicability_config' => [
+                'type' => 'object',
+                'properties' => [
+                    'scope' => [
+                        'type' => 'object',
+                        'properties' => ['price_type' => ['type' => 'string', 'enum' => ['metered', 'all'], 'description' => '`all` is an extension: Stripe only has `metered`.']],
+                    ],
+                ],
+            ],
+            'category' => ['type' => 'string', 'enum' => ['paid', 'promotional']],
+            'customer' => [
+                'oneOf' => [['type' => 'string'], ['$ref' => '#/components/schemas/Customer']],
+                'description' => 'Id, or the full Customer object when expanded.',
+            ],
+            'effective_at' => ['type' => 'integer', 'format' => 'unix-time'],
+            'expires_at' => ['type' => ['integer', 'null'], 'format' => 'unix-time'],
+            'metadata' => ['$ref' => '#/components/schemas/Metadata'],
+            'name' => ['type' => ['string', 'null']],
+            'priority' => ['type' => 'integer', 'description' => '0-100, lower is used first.'],
+            'test_clock' => ['type' => ['string', 'null']],
+            'voided_at' => ['type' => ['integer', 'null'], 'format' => 'unix-time'],
+            'created' => ['type' => 'integer', 'format' => 'unix-time'],
+            'updated' => ['type' => 'integer', 'format' => 'unix-time'],
+        ],
+    ],
+    'CreditMonetaryAmount' => [
+        'type' => 'object',
+        'properties' => [
+            'type' => ['type' => 'string', 'enum' => ['monetary']],
+            'monetary' => [
+                'type' => 'object',
+                'properties' => [
+                    'currency' => ['type' => 'string', 'description' => 'Lowercase ISO 4217 code.', 'example' => 'usd'],
+                    'value' => ['type' => 'integer', 'description' => 'Smallest currency unit.'],
+                ],
+            ],
+        ],
+    ],
+    'CreditBalanceTransaction' => [
+        'type' => 'object',
+        'properties' => [
+            'id' => ['type' => 'string', 'example' => 'credtxn_01hx...'],
+            'object' => ['type' => 'string', 'enum' => ['billing.credit_balance_transaction']],
+            'livemode' => ['type' => 'boolean'],
+            'type' => ['type' => 'string', 'enum' => ['credit', 'debit']],
+            'credit' => ['type' => ['object', 'null'], 'description' => '`type` is `credits_granted` or `credits_application_invoice_voided`.'],
+            'debit' => ['type' => ['object', 'null'], 'description' => '`type` is `credits_applied`, `credits_expired` or `credits_voided`.'],
+            'credit_grant' => ['type' => 'string'],
+            'customer' => ['type' => 'string'],
+            'effective_at' => ['type' => 'integer', 'format' => 'unix-time'],
+            'test_clock' => ['type' => ['string', 'null']],
+            'created' => ['type' => 'integer', 'format' => 'unix-time'],
+        ],
+    ],
+    'CreditBalanceSummary' => [
+        'type' => 'object',
+        'properties' => [
+            'object' => ['type' => 'string', 'enum' => ['billing.credit_balance_summary']],
+            'balances' => [
+                'type' => 'array',
+                'items' => [
+                    'type' => 'object',
+                    'properties' => [
+                        'available_balance' => ['$ref' => '#/components/schemas/CreditMonetaryAmount'],
+                        'ledger_balance' => ['$ref' => '#/components/schemas/CreditMonetaryAmount'],
+                    ],
+                ],
+            ],
+            'customer' => ['type' => 'string'],
+            'livemode' => ['type' => 'boolean'],
+        ],
+    ],
     'CustomerBalanceTransaction' => [
         'type' => 'object',
         'properties' => [
@@ -1406,6 +1485,7 @@ return [
                     'subscription_create',
                     'subscription_cycle',
                     'subscription_update',
+                    'subscription_threshold',
                     'manual',
                     'upcoming',
                 ],

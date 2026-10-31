@@ -89,8 +89,9 @@ class BillingThresholdService
             $subscription->load('items.price.product');
             $subscription->items->each(fn ($item) => $item->setRelation('subscription', $subscription));
 
-            // One second ahead, so usage reported in the current second is counted (the window end is exclusive).
-            $cut = CarbonImmutable::now()->addSecond();
+            // Event timestamps have second resolution: usage of the current second stays for the next check, so an
+            // event arriving right after the invoice (same second) is never swallowed by it.
+            $cut = CarbonImmutable::now()->startOfSecond();
             $accrued = $this->accrued($subscription, $cut);
 
             return $accrued >= 1 && $accrued >= $subscription->billing_thresholds['amount_gte'] ? $this->invoice($subscription, $cut) : null;
@@ -139,14 +140,13 @@ class BillingThresholdService
 
         if ($reset) {
             [$interval, $count] = $subscription->interval();
-            $now = CarbonImmutable::now();
-            $next = new Period($now, $interval->add($now, $count));
+            $next = new Period($cut, $interval->add($cut, $count));
 
             $event = $this->lifecycle->transition(
                 $subscription,
                 $subscription->status,
                 [
-                    'billing_cycle_anchor' => $now, 'billing_cycle_anchor_config' => null, 'upcoming_invoice_sent_at' => null,
+                    'billing_cycle_anchor' => $cut, 'billing_cycle_anchor_config' => null, 'upcoming_invoice_sent_at' => null,
                     'current_period_start' => $next->start, 'current_period_end' => $next->end,
                 ],
                 [

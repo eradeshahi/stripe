@@ -4,6 +4,7 @@ namespace App\Filament\Resources\Subscriptions\Pages;
 
 use App\Billing\Enums\SubscriptionStatus;
 use App\Billing\Support\Money;
+use App\Filament\Support\Currencies;
 use App\Filament\Resources\Subscriptions\SubscriptionForm;
 use App\Filament\Resources\Subscriptions\SubscriptionOperator;
 use App\Filament\Resources\Subscriptions\SubscriptionResource;
@@ -58,6 +59,7 @@ class ViewSubscription extends ViewRecord
                 $this->removeItemAction(),
                 $this->applyDiscountAction(),
                 $this->removeDiscountAction(),
+                $this->billingThresholdAction(),
                 $this->editMetadataAction(),
                 $this->createScheduleAction(),
                 $this->cancelOnDateAction(),
@@ -157,6 +159,26 @@ class ViewSubscription extends ViewRecord
                 Select::make('proration')->label('Proration')->required()->default('create_prorations')->options(self::PRORATION),
             ])
             ->action(fn (array $data) => $this->done($this->operator()->removeItem($this->record, $data['item'], $data['proration'])));
+    }
+
+    private function billingThresholdAction(): Action
+    {
+        return Action::make('billingThreshold')->label('Billing threshold')->icon(Heroicon::OutlinedBanknotes)->color('gray')
+            ->visible(fn () => $this->can(fn (Subscription $s) => ! $s->status->isTerminal() && ! $s->schedule_id))
+            ->modalDescription('Invoices metered usage mid-period once it reaches the amount. Clear the amount to remove the threshold.')
+            ->fillForm(fn () => [
+                'billing_threshold_amount' => (($t = $this->record->billing_thresholds) ? Currencies::fromMinor($t['amount_gte'], $this->record->currency) : null),
+                'billing_threshold_reset' => (bool) ($this->record->billing_thresholds['reset_billing_cycle_anchor'] ?? false),
+            ])
+            ->schema(SubscriptionForm::thresholdFields())
+            ->action(function (array $data): void {
+                $minor = filled($data['billing_threshold_amount'] ?? null) ? Currencies::toMinor($data['billing_threshold_amount'], $this->record->currency) : null;
+
+                $this->done($this->operator()->setBillingThresholds(
+                    $this->record,
+                    $minor > 0 ? ['amount_gte' => $minor, 'reset_billing_cycle_anchor' => (bool) ($data['billing_threshold_reset'] ?? false)] : null,
+                ));
+            });
     }
 
     private function editMetadataAction(): Action

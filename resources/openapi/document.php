@@ -52,6 +52,8 @@ Prose reference: docs/api.md; webhooks: docs/webhooks.md; merchant walkthrough: 
         ['name' => 'Subscription items'],
         ['name' => 'Subscription schedules'],
         ['name' => 'Billing meters'],
+        ['name' => 'Credit grants'],
+        ['name' => 'Credit balance'],
         ['name' => 'Meter events'],
         ['name' => 'Payments'],
         ['name' => 'Refunds'],
