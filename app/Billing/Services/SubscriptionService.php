@@ -292,6 +292,10 @@ class SubscriptionService
                 $this->events->record('customer.subscription.updated', $subscription, $previous);
             }
 
+            if (array_key_exists('pause_collection_behavior', $attributes)) {
+                $this->lifecycle->releaseHeldInvoices($subscription);
+            }
+
             $wantsInvoice = $draft !== null || ($behavior === ProrationBehavior::AlwaysInvoice && $this->invoices->hasPendingItems($subscription));
 
             if ($wantsInvoice && ! $paused) {
@@ -453,22 +457,28 @@ class SubscriptionService
 
             $previous = Patch::previous($before, $this->snapshot($subscription));
             unset($previous['status']);
-            // An invoice that went overdue while paused still counts: the subscription resumes past_due.
+            // An invoice that went overdue while paused still counts: the subscription resumes past_due (or unpaid).
             $status = match (true) {
                 $trialing => SubscriptionStatus::Trialing,
-                $this->lifecycle->hasOverdueInvoices($subscription) => SubscriptionStatus::PastDue,
+                $this->lifecycle->hasOverdueInvoices($subscription) => $this->lifecycle->overdueStatus($subscription),
                 default => SubscriptionStatus::Active,
             };
             $this->lifecycle->transition($subscription, $status, [], $previous);
             $this->events->record('customer.subscription.resumed', $subscription);
+            $unpaid = $status === SubscriptionStatus::Unpaid;
+
+            if ($unpaid) {
+                $this->lifecycle->holdCollection($subscription);
+            }
 
             if (! $trialing && ($anchorNow || $this->invoices->hasPendingItems($subscription))) {
-                $invoice = $this->invoices->finalizeForSubscription($subscription, $this->invoices->draftForSubscription(
+                $draft = $this->invoices->draftForSubscription(
                     $subscription,
                     BillingReason::SubscriptionUpdate,
                     advance: $anchorNow ? $period : null,
                     arrears: $anchorNow || $billed ? null : $period,
-                ));
+                );
+                $invoice = $unpaid ? $this->invoices->hold($draft) : $this->invoices->finalizeForSubscription($subscription, $draft);
                 $subscription->update(['latest_invoice_id' => $invoice->id]);
             }
         });

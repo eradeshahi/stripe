@@ -52,6 +52,10 @@ class DunningService
 
             $automatic = $invoice->collection_method === CollectionMethod::ChargeAutomatically;
 
+            if ($automatic && $invoice->isOpen()) {
+                $this->invoices->setDelinquent($invoice, true);
+            }
+
             // A failed customer-present payment on a send_invoice invoice is not overdue yet; the due date decides.
             if (! $invoice->isOpen() || ! $automatic || ! $subscription || $subscription->status->isTerminal()
                 || $subscription->status === SubscriptionStatus::Incomplete
@@ -315,6 +319,7 @@ class DunningService
             $this->markPastDue($subscription);
         }
 
+        $this->invoices->setDelinquent($invoice, true);
         $this->events->record('invoice.overdue', $invoice);
     }
 
@@ -327,13 +332,7 @@ class DunningService
         }
 
         if ($settings->mark_uncollectible && $invoice->refresh()->isOpen()) {
-            $before = $subscription?->status;
-            $this->invoices->markUncollectible($invoice);
-
-            // Marking an invoice uncollectible may re-activate the subscription; keep_past_due means it must not.
-            if ($subscription && $settings->final_action === 'keep_past_due' && $before === SubscriptionStatus::PastDue) {
-                $this->lifecycle->transition($subscription->refresh(), SubscriptionStatus::PastDue);
-            }
+            $this->invoices->markUncollectible($invoice, manual: false);
         }
     }
 

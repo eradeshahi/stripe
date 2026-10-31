@@ -136,6 +136,7 @@ owner, admin, developer, viewer.
   separate, and a test event can never reach a live webhook endpoint.
 - `rk_` keys are restricted per resource (`read` / `write`); a route without a declared scope is closed to them.
 - Test mode has test clocks (`/v1/test_helpers/test_clocks`) to simulate time; they are not available in live mode.
+  Meter events for a clock customer are stamped and checked (35 days back, 5 minutes ahead) in the clock's time.
 - Send the key as `Authorization: Bearer sk_test_...`.
 
 ```bash
@@ -185,9 +186,16 @@ Because the platform cannot see money, the merchant reports payments and the pla
    makes it `past_due` and starts dunning at once (without `invoice.overdue`).
 5. Requests continue on the dunning schedule (`dunning_retry_days`, default `[1, 3, 5, 7]` days after grace).
 6. `dunning_max_days` (default 14) after grace the account's `final_action` applies: `cancel`, `unpaid` or `keep_past_due`,
-   optionally marking the invoice `uncollectible`.
-7. A payment report at any point marks the invoice `paid` and returns the subscription to `active` when nothing else
-   is overdue.
+   optionally marking the invoice `uncollectible`. `unpaid` stops the requests for all of the subscription's open
+   invoices and holds new renewals as drafts. A subscription paused with `POST /pause` stays `paused` and comes back
+   `unpaid` on resume.
+7. A payment report, or voiding or marking the overdue invoice `uncollectible` through the API, returns the
+   subscription to `active` when nothing else is overdue. Coming back from `unpaid`, the held drafts are finalized and
+   requested again (after `pause_collection` ends, if it is set), and the stopped invoices that were not yet overdue get
+   requests again. Drafts kept by `pause_collection=keep_as_draft` are not released.
+
+The customer's `delinquent` flag is set when an invoice goes overdue or an automatic charge failure is reported, and
+cleared when an invoice is paid or marked `uncollectible` through the API (not by the dunning final action).
 
 `invoice.upcoming` (preview payload) goes out once per period, `billing.collection.upcoming_invoice_days` (default 7)
 before the renewal of `charge_automatically` subscriptions. `POST /v1/invoices/{id}/request_payment` re-emits a

@@ -3,6 +3,7 @@
 namespace App\Billing\Services;
 
 use App\Billing\Exceptions\BillingException;
+use App\Billing\Support\Clock;
 use App\Models\BillingMeter;
 use App\Models\Customer;
 use App\Models\MeterEvent;
@@ -21,6 +22,8 @@ class MeterEventIngestor
     private const MAX_VALUE = '1000000000000000';
 
     private const CANCEL_WINDOW_HOURS = 24;
+
+    public function __construct(private readonly Clock $clock) {}
 
     /**
      * @param  array{event_name: string, payload: array<string, string|null>, identifier?: string|null, timestamp?: int|null}  $input
@@ -46,6 +49,18 @@ class MeterEventIngestor
             $this->reject($meter, $input, 'archived_meter', 'This billing meter is inactive and no longer accepts events.', 'event_name');
         }
 
+        // A test clock customer's events are stamped and bounded in the clock's time, like its usage records.
+        $customerId = $input['payload'][$meter->customer_key] ?? null;
+
+        return $this->clock->forCustomer(is_string($customerId) ? $customerId : null, fn () => $this->record($meter, $identifier, $input));
+    }
+
+    /**
+     * @param  array{event_name: string, payload: array<string, string|null>, identifier?: string|null, timestamp?: int|null}  $input
+     */
+    private function record(BillingMeter $meter, string $identifier, array $input): MeterEvent
+    {
+        $name = $input['event_name'];
         $timestamp = isset($input['timestamp']) ? CarbonImmutable::createFromTimestampUTC($input['timestamp']) : CarbonImmutable::now();
 
         if ($timestamp->lessThan(now()->subDays(self::MAX_AGE_DAYS))) {
@@ -106,13 +121,15 @@ class MeterEventIngestor
         $event = $this->find($meter, $identifier)
             ?? throw BillingException::missing("No such meter event: '{$identifier}'.", 'cancel[identifier]');
 
-        if ($event->created_at->lessThan(now()->subHours(self::CANCEL_WINDOW_HOURS))) {
-            throw new BillingException('Only events received within the last 24 hours can be cancelled.', param: 'cancel[identifier]', errorCode: 'meter_event_adjustment_expired');
-        }
+        $this->clock->forCustomer($event->customer_id, function () use ($event): void {
+            if ($event->created_at->lessThan(now()->subHours(self::CANCEL_WINDOW_HOURS))) {
+                throw new BillingException('Only events received within the last 24 hours can be cancelled.', param: 'cancel[identifier]', errorCode: 'meter_event_adjustment_expired');
+            }
 
-        if ($event->cancelled_at === null) {
-            $event->update(['cancelled_at' => now()]);
-        }
+            if ($event->cancelled_at === null) {
+                $event->update(['cancelled_at' => now()]);
+            }
+        });
     }
 
     private function find(BillingMeter $meter, string $identifier): ?MeterEvent

@@ -65,6 +65,7 @@ class Invoice extends Model
             'marked_uncollectible_at' => 'immutable_datetime',
             'sent_at' => 'immutable_datetime',
             'hosted_link_renewed_at' => 'immutable_datetime',
+            'held_at' => 'immutable_datetime',
             'default_tax_rates' => 'array',
             'discount_ids' => 'array',
             'custom_fields' => 'array',

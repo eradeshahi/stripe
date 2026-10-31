@@ -238,9 +238,7 @@ class BillingEngine
     private function settle(Subscription $subscription, Invoice $invoice): Invoice
     {
         if ($subscription->status === SubscriptionStatus::Unpaid) {
-            $invoice->update(['auto_advance' => false]);
-
-            return $invoice;
+            return $this->invoices->hold($invoice);
         }
 
         return $this->invoices->finalizeForSubscription($subscription, $invoice);
@@ -286,6 +284,7 @@ class BillingEngine
                         'resumes_at' => $subscription->pause_collection_resumes_at?->getTimestamp(),
                     ]],
                 );
+                $this->lifecycle->releaseHeldInvoices($subscription);
             })));
     }
 

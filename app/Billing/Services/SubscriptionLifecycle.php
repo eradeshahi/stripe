@@ -2,7 +2,6 @@
 
 namespace App\Billing\Services;
 
-use App\Billing\Enums\BillingReason;
 use App\Billing\Enums\CollectionMethod;
 use App\Billing\Enums\InvoiceStatus;
 use App\Billing\Enums\SubscriptionStatus;
@@ -56,19 +55,52 @@ class SubscriptionLifecycle
             ? SubscriptionStatus::Trialing
             : SubscriptionStatus::Active);
 
-        if ($wasUnpaid && ! $subscription->isCollectionPaused()) {
+        if ($wasUnpaid) {
+            $this->resumeCollection($subscription);
             $this->releaseHeldInvoices($subscription);
         }
     }
 
-    /** Renewal invoices drafted while the subscription was unpaid are collected now that it is back in good standing. */
-    private function releaseHeldInvoices(Subscription $subscription): void
+    /**
+     * Renewal invoices drafted while the subscription was unpaid are collected once it is back in good standing and
+     * collection is not paused (otherwise when pause_collection ends). Drafts kept by keep_as_draft are not held.
+     */
+    public function releaseHeldInvoices(Subscription $subscription): void
     {
+        $standing = [SubscriptionStatus::Active, SubscriptionStatus::Trialing, SubscriptionStatus::PastDue];
+
+        if (! in_array($subscription->status, $standing, true) || $subscription->isCollectionPaused()) {
+            return;
+        }
+
         $invoices = app(InvoiceService::class);
 
-        $subscription->invoices()->where('status', InvoiceStatus::Draft)->where('auto_advance', false)
-            ->where('billing_reason', BillingReason::SubscriptionCycle)->oldest()->get()
+        $subscription->invoices()->where('status', InvoiceStatus::Draft)->whereNotNull('held_at')->oldest()->get()
             ->each(fn ($draft) => $invoices->finalize($draft, true)); // the engine's next dunning pass sends the payment request
+    }
+
+    /**
+     * Unpaid: no collection attempts on the subscription's open invoices (renewals are held as drafts meanwhile).
+     */
+    public function holdCollection(Subscription $subscription): void
+    {
+        $subscription->invoices()->where('status', InvoiceStatus::Open)->whereNull('dunning_ended_at')->update([
+            'auto_advance' => false, 'next_payment_request_at' => null, 'next_payment_attempt' => null, 'dunning_ended_at' => now(),
+        ]);
+    }
+
+    /**
+     * Back from unpaid nothing is overdue, so an open invoice whose collection holdCollection() stopped was still
+     * current: its requests continue now.
+     */
+    private function resumeCollection(Subscription $subscription): void
+    {
+        $stopped = $subscription->invoices()->where('status', InvoiceStatus::Open)->whereNotNull('dunning_ended_at');
+        $now = now();
+
+        (clone $stopped)->where('collection_method', CollectionMethod::ChargeAutomatically)
+            ->update(['auto_advance' => true, 'dunning_ended_at' => null, 'next_payment_request_at' => $now, 'next_payment_attempt' => $now]);
+        $stopped->update(['auto_advance' => true, 'dunning_ended_at' => null]);
     }
 
     /**
@@ -116,11 +148,23 @@ class SubscriptionLifecycle
             return;
         }
 
-        match (($settings ?? BillingSettings::current())->final_action) {
-            'cancel' => $this->end($subscription, CarbonImmutable::now(), ['cancellation_details' => ['reason' => 'payment_failed']]),
-            'unpaid' => $this->transition($subscription, SubscriptionStatus::Unpaid),
-            default => null,
-        };
+        $action = ($settings ?? BillingSettings::current())->final_action;
+
+        // A paused subscription bills nothing, so it stays paused; resume() brings it back unpaid (overdueStatus()).
+        if ($action === 'unpaid' && $subscription->status !== SubscriptionStatus::Paused) {
+            $this->transition($subscription, SubscriptionStatus::Unpaid);
+            $this->holdCollection($subscription);
+        } elseif ($action === 'cancel') {
+            $this->end($subscription, CarbonImmutable::now(), ['cancellation_details' => ['reason' => 'payment_failed']]);
+        }
+    }
+
+    /** The status of a subscription with overdue invoices: unpaid once dunning gave up on one under final_action=unpaid. */
+    public function overdueStatus(Subscription $subscription): SubscriptionStatus
+    {
+        $gaveUp = $subscription->invoices()->where('status', InvoiceStatus::Open)->whereNotNull('dunning_ended_at')->exists();
+
+        return $gaveUp && BillingSettings::current()->final_action === 'unpaid' ? SubscriptionStatus::Unpaid : SubscriptionStatus::PastDue;
     }
 
     /**

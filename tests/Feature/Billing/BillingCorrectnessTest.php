@@ -275,7 +275,7 @@ class BillingCorrectnessTest extends TestCase
     {
         $subscription = $this->subscribe([['price' => $this->makePrice()->id]]);
         $held = app(InvoiceService::class)->draftForSubscription($subscription, BillingReason::SubscriptionCycle, advance: new Period($this->start->addMonth(), $this->start->addMonths(2)));
-        $held->update(['auto_advance' => false]);
+        app(InvoiceService::class)->hold($held);
         $subscription->update(['status' => SubscriptionStatus::Unpaid]);
 
         app(SubscriptionLifecycle::class)->recover($subscription->refresh());

@@ -110,6 +110,7 @@ class PaymentsTest extends TestCase
 
     public function test_callbacks_must_be_signed_fresh_and_from_allowed_sources(): void
     {
+        $this->freezeTime(); // the +-301s bounds must not drift across a second boundary
         $payment = $this->startPayment();
         $body = ['callback_id' => 'cb_s', 'payment_id' => $payment['id'], 'status' => 'succeeded'];
 

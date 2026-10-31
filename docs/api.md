@@ -253,7 +253,7 @@ reports back) or `send_invoice` (the customer pays a hosted page at `/i/{token}`
 | `POST /v1/invoices/{id}/request_payment` | Re-emit `invoice.payment_requested` now (open `charge_automatically` invoices only); the grace and dunning schedule is unchanged. |
 | `POST /v1/invoices/{id}/send` | Mark an open invoice as sent to the customer (`invoice.sent` event) so they can pay at the hosted link. |
 | `POST /v1/invoices/{id}/void` | Void an open invoice. |
-| `POST /v1/invoices/{id}/mark_uncollectible` | Give up collecting an open invoice. |
+| `POST /v1/invoices/{id}/mark_uncollectible` | Give up collecting an open invoice; a `past_due` or `unpaid` subscription returns to `active` when nothing else is overdue, and the customer's `delinquent` flag is cleared. |
 | `GET /v1/invoices/upcoming` | Preview the next invoice (query parameters). |
 | `POST /v1/invoices/create_preview` | Same preview with a request body. |
 

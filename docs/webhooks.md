@@ -177,7 +177,7 @@ Events extend the object with extra keys only where noted. Subscribe with an exa
 | `invoice.payment_action_required` | Reserved: selectable, not emitted yet. The provider-level signal is `payment.requires_action`. | invoice |
 | `invoice.payment_requested` | Please charge this invoice now: see below. | invoice + `payment_request`, `hosted_invoice_url` |
 | `invoice.overdue` | The grace window ended unpaid and the subscription moved to `past_due`. Dunning starts. | invoice |
-| `invoice.voided` / `marked_uncollectible` | The invoice was voided, or written off (manually or by the dunning final action). | invoice |
+| `invoice.voided` / `marked_uncollectible` | The invoice was voided, or written off (manually or by the dunning final action). Done manually on the overdue invoice, the subscription returns to `active` when nothing else is overdue. | invoice |
 | `invoice.sent` | A `send_invoice` invoice was sent to the customer. | invoice |
 | `invoice.upcoming` | Once per period, `billing.collection.upcoming_invoice_days` (default 7) before renewal of a `charge_automatically` subscription. The object is a preview: its `id` (`upcoming_in_...`) is new on every preview, so do not store or deduplicate on it. | invoice preview |
 | `invoice.deleted` | A draft invoice was deleted. | invoice |
@@ -278,7 +278,7 @@ after the grace window and requests continue on the dunning schedule. Reporting 
 
 ## Retries and automatic disabling
 
-- A delivery succeeds on any `2xx`. Anything else (3xx, 4xx, 5xx, timeout, TLS/connect error) is retried with exponential
+- A delivery succeeds on any `2xx`; only the status line counts, and a response body over 1 MiB is cut off, not treated as a failure. Anything else (3xx, 4xx, 5xx, timeout, TLS/connect error) is retried with exponential
   backoff (1 min, 5 min, 15 min, 30 min, 1 h, 2 h, 4 h, 8 h, then every 12 h, +/-10% jitter) for up to **3 days** in live mode.
   Test mode makes 3 attempts within a few hours.
 - An endpoint that keeps failing until a delivery's last retry (60 to 72 hours after the first failure) is **disabled** (`disabled_reason=failing`) and a

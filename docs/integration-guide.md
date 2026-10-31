@@ -246,11 +246,14 @@ Renewal timeline for a `charge_automatically` subscription (all values are per-a
    Requests continue with phase `dunning` on `dunning_retry_days` (default 1, 3, 5, 7 days after the grace window).
 4. After `dunning_max_days` (default 14) the `final_action` applies:
    - `cancel` (default): status `canceled`, `customer.subscription.deleted`.
-   - `unpaid`: status `unpaid`; the subscription keeps its periods but new renewal invoices stay drafts until the overdue
-     invoice is paid, then they are finalized and requested again.
+   - `unpaid`: status `unpaid`; requests stop for all of its open invoices, the subscription keeps its periods but new
+     renewal invoices stay drafts until the overdue invoice is paid, voided or marked uncollectible. Then they are
+     finalized and requested again (once `pause_collection` ends, if it is set). A subscription paused with
+     `POST /pause` stays `paused` and resumes as `unpaid`.
    - `keep_past_due`: stays `past_due`.
    With `mark_uncollectible=true` the invoice is also marked `uncollectible` (`invoice.marked_uncollectible`); it can still be paid.
-5. A `/pay` report at any point before cancellation returns the subscription to `active`.
+5. A `/pay` report (or `/void` or `/mark_uncollectible` on the overdue invoice) at any point before cancellation returns
+   the subscription to `active` when nothing else is overdue.
 
 Suggested access policy, driven by `customer.subscription.updated` (compare `data.object.status` with
 `data.previous_attributes.status`) and `customer.subscription.deleted`:

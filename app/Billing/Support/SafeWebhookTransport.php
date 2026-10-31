@@ -4,6 +4,7 @@ namespace App\Billing\Support;
 
 use GuzzleHttp\Handler\CurlHandler;
 use Illuminate\Support\Facades\Http;
+use Psr\Http\Message\ResponseInterface;
 use Throwable;
 
 /**
@@ -12,6 +13,8 @@ use Throwable;
  */
 class SafeWebhookTransport
 {
+    private const TOO_LARGE = 'Response body exceeded the size limit.';
+
     public function __construct(private readonly WebhookUrlGuard $guard) {}
 
     /** @param  array<string, string>  $headers */
@@ -25,22 +28,37 @@ class SafeWebhookTransport
             return new TransportResult(null, '', $e->reason, null, $this->elapsed($started), $url, $e->getMessage());
         }
 
+        $headerStatus = null;
+
         try {
             // Always cURL: the stream handler would ignore CURLOPT_RESOLVE and resolve the host again (DNS rebinding).
             $response = Http::setHandler(new CurlHandler)
                 ->withHeaders($headers)
-                ->withOptions($this->requestOptions($target, $livemode))
+                ->withOptions($this->requestOptions($target, $livemode) + [
+                    'on_headers' => function (ResponseInterface $response) use (&$headerStatus): void {
+                        $headerStatus = $response->getStatusCode();
+                    },
+                ])
                 ->withBody($body, 'application/json')
                 ->post($target['url']);
         } catch (Throwable $e) {
+            // An oversized body only stops the download: the receiver's status line still decides the outcome.
+            if ($headerStatus !== null && $this->tooLarge($e)) {
+                return $this->result($headerStatus, '', $target, $started, $e->getMessage());
+            }
+
             return new TransportResult(null, '', $this->classify($e), $target['ip'], $this->elapsed($started), $target['url'], $e->getMessage());
         }
 
-        $status = $response->status();
+        return $this->result($response->status(), $this->excerpt($response->body()), $target, $started);
+    }
 
+    /** @param  array{ip: string, host: string, port: int, scheme: string, url: string}  $target */
+    private function result(int $status, string $excerpt, array $target, int $started, ?string $message = null): TransportResult
+    {
         return new TransportResult(
             $status,
-            $this->excerpt($response->body()),
+            $excerpt,
             match (true) {
                 $status >= 200 && $status < 300 => null,
                 $status >= 300 && $status < 400 => 'redirect',
@@ -50,7 +68,19 @@ class SafeWebhookTransport
             $target['ip'],
             $this->elapsed($started),
             $target['url'],
+            $message,
         );
+    }
+
+    private function tooLarge(Throwable $e): bool
+    {
+        for (; $e !== null; $e = $e->getPrevious()) {
+            if ($e->getMessage() === self::TOO_LARGE) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /**
@@ -73,7 +103,7 @@ class SafeWebhookTransport
             'connect_timeout' => (int) config('billing.webhooks.connect_timeout'),
             'progress' => function (int $total, int $downloaded) use ($max): void {
                 if ($downloaded > $max || $total > $max) {
-                    throw new \RuntimeException('Response body exceeded the size limit.');
+                    throw new \RuntimeException(self::TOO_LARGE);
                 }
             },
             'curl' => [CURLOPT_RESOLVE => ["{$target['host']}:{$target['port']}:{$ip}"]],

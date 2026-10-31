@@ -48,7 +48,7 @@ return Application::configure(basePath: dirname(__DIR__))
     })
     ->withExceptions(function (Exceptions $exceptions): void {
         $exceptions->shouldRenderJsonWhen(
-            fn (Request $request) => $request->is('v1/*', 'webhooks/*') || $request->expectsJson(),
+            fn (Request $request) => $request->is('v1', 'v1/*', 'webhooks/*') || $request->expectsJson(),
         );
         $exceptions->dontReport(BillingException::class);
         $exceptions->render((new ApiExceptionRenderer)(...));

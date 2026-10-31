@@ -365,6 +365,7 @@ class InvoiceService
                 'status' => InvoiceStatus::Open,
                 'auto_advance' => $autoAdvance ?? $invoice->auto_advance,
                 'automatically_finalizes_at' => null,
+                'held_at' => null,
                 'customer_email' => $customer->email,
                 'customer_name' => $customer->name ?? $customer->business_name,
                 'customer_phone' => $customer->phone,
@@ -410,10 +411,24 @@ class InvoiceService
         $invoice = $this->finalize($invoice);
 
         return match (true) {
-            $invoice->isOpen() && $behavior === 'mark_uncollectible' => $this->markUncollectible($invoice),
+            $invoice->isOpen() && $behavior === 'mark_uncollectible' => $this->markUncollectible($invoice, manual: false),
             $invoice->isOpen() && $behavior === 'void' => $this->void($invoice),
             default => $invoice,
         };
+    }
+
+    /** An unpaid subscription's renewal stays a draft until SubscriptionLifecycle::releaseHeldInvoices(). */
+    public function hold(Invoice $invoice): Invoice
+    {
+        $invoice->update(['auto_advance' => false, 'automatically_finalizes_at' => null, 'held_at' => now()]);
+
+        return $invoice;
+    }
+
+    /** Merchant-visible standing (docs/specs/customers-catalog.md 1.5): set by overdue/failed invoices, cleared by API payments. */
+    public function setDelinquent(Invoice $invoice, bool $delinquent): void
+    {
+        Customer::withTrashed()->whereKey($invoice->customer_id)->where('delinquent', ! $delinquent)->update(['delinquent' => $delinquent]);
     }
 
     /** @return Collection<int, string> drafts whose automatic finalization time has come */
@@ -442,7 +457,7 @@ class InvoiceService
 
             // Like the engine's settle(): an unpaid subscription's renewal is held until recover() releases it.
             if ($subscription?->status === SubscriptionStatus::Unpaid && $invoice->billing_reason === BillingReason::SubscriptionCycle) {
-                $invoice->update(['auto_advance' => false]);
+                $this->hold($invoice);
 
                 return;
             }
@@ -531,6 +546,7 @@ class InvoiceService
                 app(CustomerBalanceService::class)->apply($invoice->customer, -$excess, 'invoice_overpaid', $invoice->currency, ['invoice_id' => $invoice->id]);
             }
 
+            $this->setDelinquent($invoice, false);
             $this->settle($invoice, $paidAt, $outOfBand, $excess, announcePayment: ! $outOfBand);
 
             return $invoice;
@@ -653,9 +669,15 @@ class InvoiceService
         });
     }
 
-    public function markUncollectible(Invoice $invoice): Invoice
+    /**
+     * @param  bool  $manual  a merchant action (API, dashboard); dunning and pause_collection pass false, so the
+     *                        subscription keeps its final-action status and the customer stays delinquent
+     */
+    public function markUncollectible(Invoice $invoice, bool $manual = true): Invoice
     {
-        return DB::transaction(function () use ($invoice): Invoice {
+        return DB::transaction(function () use ($invoice, $manual): Invoice {
+            // Same lock order as recordPayment(): a manual write-off may recover the subscription.
+            $subscription = $manual && $invoice->subscription_id ? Subscription::query()->lockForUpdate()->find($invoice->subscription_id) : null;
             $invoice = $this->lock($invoice);
 
             if ($invoice->status === InvoiceStatus::Uncollectible) {
@@ -674,6 +696,15 @@ class InvoiceService
             ]);
 
             $this->events->record('invoice.marked_uncollectible', $invoice);
+
+            if ($manual) {
+                $this->setDelinquent($invoice, false);
+
+                // Like void(): forgiving the overdue invoice returns the subscription to good standing.
+                if ($subscription && $subscription->status !== SubscriptionStatus::Incomplete) {
+                    $this->lifecycle->recover($subscription);
+                }
+            }
 
             return $invoice;
         });
@@ -1040,8 +1071,11 @@ class InvoiceService
         $this->cancelOpenPayments($invoice);
         $this->events->record('invoice.paid', $invoice);
 
-        if ($invoice->subscription) {
-            $this->lifecycle->recover($invoice->subscription);
+        // Only its first invoice activates an incomplete subscription, not a manual invoice attached to it.
+        $subscription = $invoice->subscription;
+
+        if ($subscription && ($subscription->status !== SubscriptionStatus::Incomplete || $subscription->latest_invoice_id === $invoice->id)) {
+            $this->lifecycle->recover($subscription);
         }
     }
 
