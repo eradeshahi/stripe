@@ -126,8 +126,10 @@ product) re-sync those customers inside the request, one event per affected cust
   the commit of every change that can affect it (model observers on subscriptions and subscription items, plus the
   feature and product feature services), so it always reflects committed data.
 - A failure while updating the set never fails the request that triggered it (it is reported and the next change, or
-  `php artisan billing:sync-entitlements`, repairs it). Run the command once after deploying the feature to backfill
-  existing customers; add `--silent-events` to skip the webhooks, `--account=acct_...` to limit it.
+  `php artisan billing:sync-entitlements`, repairs it). The scheduler runs the command daily as a safety net (only
+  customers holding entitlements or an access-granting subscription are checked; repaired customers get the usual
+  event). Run it once after deploying the feature to backfill existing customers; add `--silent-events` to skip the
+  webhooks, `--account=acct_...` to limit it.
 - No feature events (`entitlements.feature.*`) and no fast check endpoint: Stripe has no feature events, and the
   summary webhook plus the list endpoint cover access checks.
 - Archiving a feature leaves it attached to products but it grants nothing; archived features cannot be attached to

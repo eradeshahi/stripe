@@ -8,6 +8,7 @@ use App\Models\Account;
 use App\Models\Customer;
 use Illuminate\Console\Command;
 
+/** Backfill after deploy and daily safety net: a sync that failed after a commit is repaired here. */
 class SyncEntitlements extends Command
 {
     protected $signature = 'billing:sync-entitlements {--account= : Only this account id} {--silent-events : Update entitlements without emitting webhook events}';
@@ -16,12 +17,21 @@ class SyncEntitlements extends Command
 
     public function handle(EntitlementService $entitlements, BillingContext $context): int
     {
+        $accounts = Account::query()->when($this->option('account'), fn ($q, $id) => $q->whereKey($id));
+
+        if ($this->option('account') && ! $accounts->exists()) {
+            $this->error("No such account: '{$this->option('account')}'");
+
+            return self::FAILURE;
+        }
+
         $changed = 0;
 
-        Account::query()->when($this->option('account'), fn ($q, $id) => $q->whereKey($id))->each(function (Account $account) use ($entitlements, $context, &$changed): void {
+        $accounts->each(function (Account $account) use ($entitlements, $context, &$changed): void {
             foreach ([false, true] as $livemode) {
                 $context->runAs($account, $livemode, function () use ($entitlements, &$changed): void {
-                    Customer::withTrashed()->each(function (Customer $customer) use ($entitlements, &$changed): void {
+                    // Keyset pagination: syncing removes customers from the candidate set, which would make offsets skip rows.
+                    $entitlements->syncCandidates()->lazyById(200)->each(function (Customer $customer) use ($entitlements, &$changed): void {
                         $changed += (int) $entitlements->sync($customer, ! $this->option('silent-events'));
                     });
                 });

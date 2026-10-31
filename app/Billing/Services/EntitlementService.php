@@ -96,6 +96,19 @@ class EntitlementService
     }
 
     /**
+     * Customers whose stored set may differ from the computed one: those holding entitlements or with a subscription
+     * that grants access. Everyone else has, and should have, nothing.
+     *
+     * @return Builder<Customer>
+     */
+    public function syncCandidates(): Builder
+    {
+        return Customer::withTrashed()->where(fn (Builder $q) => $q
+            ->whereIn('id', ActiveEntitlement::query()->select('customer_id'))
+            ->orWhereIn('id', Subscription::query()->whereIn('status', $this->accessStatuses())->select('customer_id')));
+    }
+
+    /**
      * Sync after the surrounding transaction commits, so the computation sees the final state of a multi-step change.
      * A failure here must not fail the operation that triggered it: `billing:sync-entitlements` repairs the set.
      */

@@ -54,8 +54,12 @@ class ProductFeatureService
     public function detach(ProductFeature $link): void
     {
         DB::transaction(function () use ($link): void {
-            $feature = Feature::query()->findOrFail($link->feature_id);
-            $link->delete();
+            // A concurrent detach of the same link must see it gone (404), not delete it a second time.
+            $locked = ProductFeature::query()->whereKey($link->id)->lockForUpdate()->first()
+                ?? throw new BillingException("No such product feature: '{$link->id}'", status: 404, errorCode: 'resource_missing');
+
+            $feature = Feature::query()->findOrFail($locked->feature_id);
+            $locked->delete();
             $this->entitlements->syncFeature($feature);
         });
     }

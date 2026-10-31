@@ -196,6 +196,19 @@ class ActiveEntitlementTest extends TestCase
         $this->getJson('/v1/events?type='.self::SUMMARY, $this->apiHeaders())->assertOk()->assertJsonCount(2, 'data');
     }
 
+    public function test_a_subscription_with_several_items_emits_one_summary(): void
+    {
+        $customer = $this->makeCustomer();
+        $basic = $this->plan([$this->feature('sso')]);
+        $addon = $this->plan([$this->feature('audit')]);
+
+        $this->makeSubscription($customer, [['price' => $basic->id, 'quantity' => 1], ['price' => $addon->id, 'quantity' => 1]]);
+
+        $this->assertSame(['audit', 'sso'], $this->keys($customer));
+        $this->assertCount(1, $this->summaries());
+        $this->assertSame(['audit', 'sso'], array_column($this->summaries()->first()->payload()['data']['object']->entitlements->data, 'lookup_key'));
+    }
+
     public function test_summary_events_reach_subscribed_webhook_endpoints(): void
     {
         $this->postJson('/v1/webhook_endpoints', ['url' => 'https://hooks.example.com/e', 'enabled_events' => ['entitlements.*']], $this->apiHeaders())->assertOk();
@@ -260,5 +273,15 @@ class ActiveEntitlementTest extends TestCase
         $this->assertSame(['sso'], $this->keys($customer));
         $this->assertCount(0, $this->summaries());
         $this->assertFalse(app(EntitlementService::class)->sync($customer));
+
+        // A stale row of a customer without subscriptions is repaired too, with its event.
+        $stale = $this->makeCustomer(['email' => 'stale@example.com']);
+        ActiveEntitlement::create(['customer_id' => $stale->id, 'feature_id' => Feature::query()->value('id')]);
+
+        $this->artisan('billing:sync-entitlements')->expectsOutputToContain('1 customer(s)')->assertExitCode(0);
+        $this->assertSame([], $this->keys($stale));
+        $this->assertCount(1, $this->summaries());
+
+        $this->artisan('billing:sync-entitlements', ['--account' => 'acct_nope'])->assertExitCode(1);
     }
 }

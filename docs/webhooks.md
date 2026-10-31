@@ -207,6 +207,12 @@ Sent when a payment provider reports back (hosted invoice, Checkout); not sent f
 | `billing_portal.configuration.created` / `updated` | A customer portal configuration changed. | billing_portal.configuration |
 | `billing_portal.session.created` | A portal session was created. | billing_portal.session |
 
+### Entitlements
+
+| Type | Fires when | `data.object` |
+|---|---|---|
+| `entitlements.active_entitlement_summary.updated` | The set of features a customer has changed (subscription status or items, product features, feature archived). `previous_attributes.entitlements` holds the old set. See `docs/features/entitlements.md`. | entitlements.active_entitlement_summary |
+
 ### Test clocks (test mode only)
 
 | Type | Fires when | `data.object` |

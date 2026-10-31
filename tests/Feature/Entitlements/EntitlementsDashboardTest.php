@@ -53,8 +53,12 @@ class EntitlementsDashboardTest extends TestCase
         $this->assertSame(1, ActiveEntitlement::query()->where('customer_id', $customer->id)->count());
 
         Livewire::test(EntitlementsRelationManager::class, ['ownerRecord' => $customer, 'pageClass' => ViewCustomer::class])
-            ->assertCanSeeTableRecords(ActiveEntitlement::query()->get())
+            ->assertCanSeeTableRecords(ActiveEntitlement::query()->get());
+
+        ActiveEntitlement::query()->delete();
+        Livewire::test(EntitlementsRelationManager::class, ['ownerRecord' => $customer, 'pageClass' => ViewCustomer::class])
             ->callTableAction('recompute');
+        $this->assertSame(1, ActiveEntitlement::query()->where('customer_id', $customer->id)->count());
 
         Livewire::test(ManageFeatures::class)->callTableAction('archive', $feature);
         $this->assertFalse($feature->fresh()->active);
@@ -75,6 +79,8 @@ class EntitlementsDashboardTest extends TestCase
         Livewire::test(ManageFeatures::class)->assertActionHidden('create')
             ->assertTableActionHidden('edit', $feature)->assertTableActionHidden('archive', $feature);
         Livewire::test(FeaturesRelationManager::class, ['ownerRecord' => $product, 'pageClass' => ViewProduct::class])
-            ->assertTableActionHidden('detach', $link);
+            ->assertTableActionHidden('attach')->assertTableActionHidden('detach', $link);
+        Livewire::test(EntitlementsRelationManager::class, ['ownerRecord' => $this->makeCustomer(), 'pageClass' => ViewCustomer::class])
+            ->assertTableActionHidden('recompute');
     }
 }

@@ -2,6 +2,9 @@
 
 namespace Tests\Feature\Entitlements;
 
+use App\Billing\Exceptions\BillingException;
+use App\Billing\Services\ProductFeatureService;
+use App\Models\ProductFeature;
 use Tests\TestCase;
 
 class FeatureApiTest extends TestCase
@@ -93,6 +96,18 @@ class FeatureApiTest extends TestCase
         $this->deleteJson("/v1/products/{$product->id}/features/{$linkId}", [], $h)
             ->assertOk()->assertJson(['id' => $linkId, 'object' => 'product_feature', 'deleted' => true]);
         $this->getJson("/v1/products/{$product->id}/features", $h)->assertOk()->assertJsonCount(1, 'data');
+        $this->deleteJson("/v1/products/{$product->id}/features/{$linkId}", [], $h)->assertStatus(404);
+
+        // A detach racing another one finds the link gone instead of deleting it twice.
+        $stale = ProductFeature::query()->firstOrFail();
+        app(ProductFeatureService::class)->detach($stale);
+        try {
+            app(ProductFeatureService::class)->detach($stale);
+            $this->fail('The second detach must be refused.');
+        } catch (BillingException $e) {
+            $this->assertSame(404, $e->status);
+        }
+        $this->postJson("/v1/products/{$product->id}/features", ['entitlement_feature' => $audit], $h)->assertOk();
 
         $this->postJson("/v1/entitlements/features/{$audit}", ['active' => false], $h)->assertOk();
         $this->postJson("/v1/products/{$this->makeProduct()->id}/features", ['entitlement_feature' => $audit], $h)
