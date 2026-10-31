@@ -23,10 +23,15 @@ class ListObject extends BillingObject
     /** @var array<string, mixed> */
     private array $opts = [];
 
-    /** @internal Lists nested in an object page through the `url` the API gave them. */
-    public function bind(?BillingClient $client): void
+    /**
+     * @internal Lists nested in an object page through the `url` the API gave them.
+     *
+     * @param  array<string, mixed>  $opts
+     */
+    public function bind(?BillingClient $client, array $opts = []): void
     {
         $this->client = $client;
+        $this->opts = $opts;
         $url = (string) ($this->values['url'] ?? '');
 
         if ($url !== '') {

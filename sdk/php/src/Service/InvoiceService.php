@@ -129,6 +129,24 @@ class InvoiceService extends AbstractService
         return $this->sendPost($this->path('/v1/invoices/%s/void', $invoice), $params, $opts);
     }
 
+    /** stripe-php name of finalize(). */
+    public function finalizeInvoice(string $invoice, array $params = [], array $opts = []): BillingObject
+    {
+        return $this->finalize($invoice, $params, $opts);
+    }
+
+    /** stripe-php name of send(). */
+    public function sendInvoice(string $invoice, array $params = [], array $opts = []): BillingObject
+    {
+        return $this->send($invoice, $params, $opts);
+    }
+
+    /** stripe-php name of void(). */
+    public function voidInvoice(string $invoice, array $params = [], array $opts = []): BillingObject
+    {
+        return $this->void($invoice, $params, $opts);
+    }
+
     /**
      * POST /v1/invoices/{invoice}/mark_uncollectible
      *

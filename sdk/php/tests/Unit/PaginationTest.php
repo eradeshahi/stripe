@@ -88,6 +88,23 @@ class PaginationTest extends TestCase
         $this->assertSame(['subscription' => 'sub_1', 'starting_after' => 'si_1'], self::query($http->requests[1]));
     }
 
+    public function test_a_nested_list_reuses_the_api_key_of_the_call_but_not_its_idempotency_key(): void
+    {
+        $http = new FakeTransport(
+            FakeTransport::json(['id' => 'sub_1', 'object' => 'subscription', 'items' => [
+                'object' => 'list', 'url' => '/v1/subscription_items?subscription=sub_1', 'has_more' => true,
+                'data' => [['id' => 'si_1', 'object' => 'subscription_item']],
+            ]]),
+            self::page([], false, '/v1/subscription_items'),
+        );
+        $client = new BillingClient('sk_test_a', 'https://x.test', ['transport' => $http]);
+
+        $client->subscriptions->update('sub_1', [], ['api_key' => 'sk_test_other', 'idempotency_key' => 'k1'])->items->nextPage();
+
+        $this->assertSame('Bearer sk_test_other', $http->requests[1]->header('Authorization'));
+        $this->assertNull($http->requests[1]->header('Idempotency-Key'));
+    }
+
     public function test_backward_paging_is_rejected_instead_of_looping(): void
     {
         $http = new FakeTransport(self::page(['cus_2'], true));

@@ -185,6 +185,39 @@ class SdkIntegrationTest extends TestCase
         $this->billing->customers->create(['email' => 'different@example.com'], ['idempotency_key' => 'sdk-key-1']);
     }
 
+    public function test_form_encoded_booleans_nulls_and_nested_lists_reach_the_api_as_meant(): void
+    {
+        $customer = $this->billing->customers->create(['email' => 'form@example.com', 'metadata' => ['a' => '1', 'b' => '2']]);
+        $this->assertSame(['b' => '2'], $this->billing->customers->update($customer->id, ['metadata' => ['a' => null]])->metadata->toArray());
+        $this->assertSame([], $this->billing->customers->update($customer->id, ['metadata' => null])->metadata);
+
+        $product = $this->billing->products->create(['name' => 'Seats']);
+        $this->assertFalse($this->billing->products->update($product->id, ['active' => false])->active);
+        $this->assertTrue($this->billing->products->update($product->id, ['active' => true])->active);
+        $prices = array_map(fn (int $amount) => $this->billing->prices->create([
+            'product' => $product->id, 'currency' => 'usd', 'unit_amount' => $amount, 'recurring' => ['interval' => 'month'],
+        ])->id, [1000, 250]);
+
+        $subscription = $this->billing->subscriptions->create([
+            'customer' => $customer->id, 'collection_method' => 'send_invoice', 'days_until_due' => 30,
+            'items' => [['price' => $prices[0], 'quantity' => 2], ['price' => $prices[1], 'quantity' => 3]],
+        ]);
+        $this->assertTrue($this->billing->subscriptions->update($subscription->id, ['cancel_at_period_end' => true])->cancel_at_period_end);
+
+        // Two lines, one per page.
+        $lines = $this->billing->invoices->allLines($subscription->latest_invoice, ['limit' => 1]);
+        $amounts = array_map(fn ($line) => $line->amount, iterator_to_array($lines->autoPagingIterator(), false));
+        sort($amounts);
+        $this->assertSame([750, 2000], $amounts);
+
+        $item = $this->billing->invoiceItems->create(['customer' => $customer->id, 'amount' => 500, 'currency' => 'usd', 'discountable' => false]);
+        $this->assertFalse($item->discountable);
+        $this->assertSame([$item->id], array_map(fn ($i) => $i->id, $this->billing->invoiceItems->all(['pending' => true])->data()));
+
+        $canceled = $this->billing->subscriptions->cancel($subscription->id, ['invoice_now' => false, 'prorate' => false]);
+        $this->assertSame('canceled', $canceled->status);
+    }
+
     public function test_deletes_nested_params_and_search_round_trip(): void
     {
         $customer = $this->billing->customers->create(['email' => 'find@example.com', 'address' => ['city' => 'Berlin', 'country' => 'DE']]);

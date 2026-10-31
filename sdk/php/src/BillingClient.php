@@ -49,6 +49,8 @@ class BillingClient
 
     private const OPTIONS = ['timeout', 'connectTimeout', 'maxRetries', 'autoIdempotency', 'apiVersion', 'transport', 'curlOptions', 'sleeper', 'maxRetryDelay'];
 
+    private const REQUEST_OPTIONS = ['idempotency_key', 'api_key', 'api_version', 'headers', 'timeout', 'max_retries'];
+
     /** Retry-After is honoured up to this many seconds. */
     private const RETRY_AFTER_CAP = 60;
 
@@ -122,6 +124,10 @@ class BillingClient
      */
     public function request(string $method, string $path, array $params = [], array $opts = []): BillingObject
     {
+        if ($unknown = array_diff(array_keys($opts), self::REQUEST_OPTIONS)) {
+            throw new InvalidArgumentException('Unknown request option: '.implode(', ', $unknown).'.');
+        }
+
         $method = strtoupper($method);
         $response = $this->send($method, $path, $params, $opts);
         $data = json_decode($response->body, true);
@@ -130,7 +136,9 @@ class BillingClient
             throw $this->error($response, 'The API returned a response that is not a JSON object.');
         }
 
-        $object = BillingObject::constructFrom($data, $this, $response);
+        // Nested lists page with the same key and headers, never with this call's idempotency key.
+        unset($opts['idempotency_key']);
+        $object = BillingObject::constructFrom($data, $this, $response, $opts);
 
         if ($object instanceof ListObject && $method === 'GET') {
             $object->setRequest($this, $path, $params, $opts);

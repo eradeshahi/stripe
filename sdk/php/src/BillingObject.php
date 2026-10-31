@@ -25,8 +25,11 @@ class BillingObject implements ArrayAccess, Countable, IteratorAggregate, JsonSe
 
     protected ?HttpResponse $lastResponse = null;
 
-    /** @param  array<string, mixed>  $values */
-    public static function constructFrom(array $values, ?BillingClient $client = null, ?HttpResponse $response = null): self
+    /**
+     * @param  array<string, mixed>  $values
+     * @param  array<string, mixed>  $opts  request options nested lists reuse when they fetch more pages
+     */
+    public static function constructFrom(array $values, ?BillingClient $client = null, ?HttpResponse $response = null, array $opts = []): self
     {
         $object = match ($values['object'] ?? null) {
             'list', 'search_result' => new ListObject,
@@ -34,29 +37,30 @@ class BillingObject implements ArrayAccess, Countable, IteratorAggregate, JsonSe
         };
 
         foreach ($values as $key => $value) {
-            $object->values[$key] = self::hydrate($value, $client);
+            $object->values[$key] = self::hydrate($value, $client, $opts);
         }
 
         $object->lastResponse = $response;
 
         if ($object instanceof ListObject) {
-            $object->bind($client);
+            $object->bind($client, $opts);
         }
 
         return $object;
     }
 
-    private static function hydrate(mixed $value, ?BillingClient $client): mixed
+    /** @param  array<string, mixed>  $opts */
+    private static function hydrate(mixed $value, ?BillingClient $client, array $opts): mixed
     {
         if (! is_array($value)) {
             return $value;
         }
 
         if (array_is_list($value)) {
-            return array_map(fn ($item) => self::hydrate($item, $client), $value);
+            return array_map(fn ($item) => self::hydrate($item, $client, $opts), $value);
         }
 
-        return self::constructFrom($value, $client);
+        return self::constructFrom($value, $client, null, $opts);
     }
 
     public function getLastResponse(): ?HttpResponse

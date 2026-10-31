@@ -93,6 +93,32 @@ class ClientTest extends TestCase
         $this->assertSame('t1', $http->last()->header('X-Trace'));
     }
 
+    public function test_unknown_request_options_are_rejected_instead_of_ignored(): void
+    {
+        $http = new FakeTransport;
+
+        $this->expectException(InvalidArgumentException::class);
+        $this->expectExceptionMessage('idempotencyKey');
+        $this->client($http)->customers->create([], ['idempotencyKey' => 'order-1']);
+    }
+
+    public function test_stripe_php_method_names_are_aliases(): void
+    {
+        $answer = FakeTransport::json(['object' => 'invoice', 'id' => 'in_1']);
+        $http = new FakeTransport($answer, $answer, $answer, $answer);
+        $client = $this->client($http);
+
+        $client->invoices->finalizeInvoice('in_1');
+        $client->invoices->sendInvoice('in_1');
+        $client->invoices->voidInvoice('in_1');
+        $client->creditNotes->voidCreditNote('cn_1');
+
+        $this->assertSame(
+            ['/v1/invoices/in_1/finalize', '/v1/invoices/in_1/send', '/v1/invoices/in_1/void', '/v1/credit_notes/cn_1/void'],
+            array_map(fn ($r) => parse_url($r->url, PHP_URL_PATH), $http->requests),
+        );
+    }
+
     public function test_objects_support_property_array_and_nested_access(): void
     {
         $http = new FakeTransport(FakeTransport::json([

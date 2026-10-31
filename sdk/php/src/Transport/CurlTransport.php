@@ -25,6 +25,9 @@ final class CurlTransport implements TransportInterface
             $lines[] = "{$name}: {$value}";
         }
 
+        // No "Expect: 100-continue" round trip for larger bodies.
+        $lines[] = 'Expect:';
+
         $handle = curl_init();
         curl_setopt_array($handle, [
             CURLOPT_URL => $request->url,
@@ -48,8 +51,9 @@ final class CurlTransport implements TransportInterface
             },
         ]);
 
-        if ($request->body !== null) {
-            curl_setopt($handle, CURLOPT_POSTFIELDS, $request->body);
+        // A write without parameters still sends a body ("Content-Length: 0"): proxies answer 411 otherwise.
+        if ($request->body !== null || $request->method !== 'GET') {
+            curl_setopt($handle, CURLOPT_POSTFIELDS, $request->body ?? '');
         }
 
         foreach ($this->curlOptions as $option => $value) {
@@ -61,14 +65,10 @@ final class CurlTransport implements TransportInterface
         if ($body === false) {
             $message = curl_error($handle) ?: 'unknown error';
             $code = curl_errno($handle);
-            curl_close($handle);
 
             throw new ApiConnectionException("Could not connect to {$request->url}: {$message} (curl error {$code}).", $code);
         }
 
-        $status = (int) curl_getinfo($handle, CURLINFO_RESPONSE_CODE);
-        curl_close($handle);
-
-        return new HttpResponse($status, $headers, (string) $body);
+        return new HttpResponse((int) curl_getinfo($handle, CURLINFO_RESPONSE_CODE), $headers, (string) $body);
     }
 }

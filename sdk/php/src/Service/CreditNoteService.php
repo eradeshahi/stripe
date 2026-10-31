@@ -63,6 +63,12 @@ class CreditNoteService extends AbstractService
         return $this->sendPost($this->path('/v1/credit_notes/%s/void', $note), $params, $opts);
     }
 
+    /** stripe-php name of void(). */
+    public function voidCreditNote(string $note, array $params = [], array $opts = []): BillingObject
+    {
+        return $this->void($note, $params, $opts);
+    }
+
     /**
      * GET /v1/credit_notes/preview
      *

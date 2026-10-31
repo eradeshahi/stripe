@@ -97,7 +97,7 @@ new BillingClient($apiKey, $baseUrl, [
 ```
 
 Per request, pass options as the last argument: `idempotency_key`, `api_key`, `api_version`, `headers`, `timeout`,
-`max_retries`.
+`max_retries` (any other key throws `InvalidArgumentException`).
 
 ```php
 $billing->customers->create(['email' => 'a@b.c'], ['idempotency_key' => 'order-1042']);
@@ -145,7 +145,8 @@ then `array $params = []`, then `array $opts = []`, and return a `BillingObject`
 | `billing->meterEvents` / `->meterEventAdjustments` | `create` |
 | `testHelpers->testClocks` | `all` `retrieve` `create` `advance` `delete` (test mode only) |
 
-For anything else: `$billing->request('POST', '/v1/some/path', $params, $opts)`.
+`invoices->finalizeInvoice()`, `sendInvoice()`, `voidInvoice()` and `creditNotes->voidCreditNote()` are aliases with the
+stripe-php names. For anything else: `$billing->request('POST', '/v1/some/path', $params, $opts)`.
 
 ### Results
 
