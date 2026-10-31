@@ -73,6 +73,8 @@ class PortalController extends Controller
                 'canSwitch' => $subscriptions->mapWithKeys(fn ($s) => [$s->id => $this->portal->switchOptions($config, $s) !== []]),
                 'canPromote' => $subscriptions->mapWithKeys(fn ($s) => [$s->id => $this->portal->canApplyPromotion($config, $s)]),
                 'canEditCustomer' => $this->portal->customerFields($config) !== [],
+                'paymentMethods' => $this->portal->paymentMethods($session),
+                'canSetDefaultMethod' => $this->portal->canSetDefaultPaymentMethod($config),
                 'testMode' => ! $session->livemode,
             ])));
         });
@@ -228,6 +230,18 @@ class PortalController extends Controller
                 $data['promotion_code'],
             ), 'portal.promotion_code_apply');
         });
+    }
+
+    public function defaultPaymentMethod(Request $request, string $method): RedirectResponse|Response
+    {
+        return $this->withPortal($request, fn (BillingPortalSession $session, Account $account, BillingPortalConfiguration $config) => $this->act(
+            $session,
+            $account,
+            null,
+            'Your default payment method was updated.',
+            fn () => $this->portal->setDefaultPaymentMethod($session, $config, $method),
+            'portal.payment_method_default',
+        ));
     }
 
     public function customerForm(Request $request): RedirectResponse|Response

@@ -197,10 +197,6 @@ class PortalConfigurationService
             'metadata' => ['nullable', new Metadata],
         ]);
 
-        if ($data['features']['payment_method_update']['enabled'] ?? false) {
-            throw BillingException::invalid('payment_method_update is not supported.', 'features[payment_method_update][enabled]');
-        }
-
         return $data;
     }
 

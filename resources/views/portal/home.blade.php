@@ -48,6 +48,25 @@
     @endforelse
 </div>
 
+@if ($paymentMethods->isNotEmpty())
+<div class="card">
+    <h2>Payment methods</h2>
+    @php $defaultMethod = $customer->invoiceSettings()['default_payment_method']; @endphp
+    @foreach ($paymentMethods as $method)
+        <div class="row" style="margin-bottom:10px">
+            <div style="flex:1">
+                {{ $method->label() }}
+                @if ($method->type === 'card' && $method->card)<span class="muted">expires {{ sprintf('%02d', $method->card['exp_month']) }}/{{ $method->card['exp_year'] }}</span>@endif
+                @if ($method->id === $defaultMethod)<span class="status">default</span>@endif
+            </div>
+            @if ($canSetDefaultMethod && $method->id !== $defaultMethod)
+                <form method="post" action="{{ url("/portal/payment_methods/{$method->id}/default") }}">@csrf<button class="btn secondary" type="submit">Make default</button></form>
+            @endif
+        </div>
+    @endforeach
+</div>
+@endif
+
 @if ($config->featureEnabled('invoice_history'))
 <div class="card">
     <h2>Invoices</h2>

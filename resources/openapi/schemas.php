@@ -3521,6 +3521,10 @@ return [
                 ],
                 'description' => 'Id, or the full Customer object when expanded.',
             ],
+            'payment_method' => [
+                'type' => ['string', 'null'],
+                'description' => 'The payment method an off-session charge used (pm_...).',
+            ],
             'provider' => ['type' => 'string', 'example' => 'external'],
             'provider_reference' => [
                 'type' => ['string', 'null'],
@@ -4546,6 +4550,105 @@ return [
                     ],
                 ],
             ],
+        ],
+        'required' => ['customer'],
+    ],
+    'PaymentMethod' => [
+        'type' => 'object',
+        'properties' => [
+            'id' => ['type' => 'string', 'example' => 'pm_01hx...'],
+            'object' => ['type' => 'string', 'enum' => ['payment_method']],
+            'livemode' => ['type' => 'boolean'],
+            'type' => ['type' => 'string', 'enum' => ['card', 'external']],
+            'provider' => ['type' => 'string', 'example' => 'external'],
+            'provider_reference' => ['type' => 'string', 'description' => 'The provider token that is charged for off-session payments.'],
+            'card' => [
+                'type' => 'object',
+                'description' => 'Display details of a card token (type=card only).',
+                'properties' => [
+                    'brand' => ['type' => 'string', 'example' => 'visa'],
+                    'last4' => ['type' => 'string', 'example' => '4242'],
+                    'exp_month' => ['type' => 'integer'],
+                    'exp_year' => ['type' => 'integer'],
+                ],
+            ],
+            'billing_details' => ['$ref' => '#/components/schemas/PaymentMethodBillingDetails'],
+            'customer' => [
+                'oneOf' => [
+                    ['type' => 'string'],
+                    ['$ref' => '#/components/schemas/Customer'],
+                    ['type' => 'null'],
+                ],
+                'description' => 'Id (null while not attached), or the full Customer object when expanded.',
+            ],
+            'metadata' => ['$ref' => '#/components/schemas/Metadata'],
+            'created' => ['type' => 'integer', 'format' => 'unix-time'],
+        ],
+    ],
+    'PaymentMethodBillingDetails' => [
+        'type' => 'object',
+        'properties' => [
+            'name' => ['type' => ['string', 'null'], 'maxLength' => 256],
+            'email' => ['type' => ['string', 'null'], 'maxLength' => 512],
+            'phone' => ['type' => ['string', 'null'], 'maxLength' => 20],
+            'address' => [
+                'type' => 'object',
+                'properties' => [
+                    'city' => ['type' => ['string', 'null'], 'maxLength' => 100],
+                    'country' => ['type' => ['string', 'null'], 'minLength' => 2, 'maxLength' => 2],
+                    'line1' => ['type' => ['string', 'null'], 'maxLength' => 200],
+                    'line2' => ['type' => ['string', 'null'], 'maxLength' => 200],
+                    'postal_code' => ['type' => ['string', 'null'], 'maxLength' => 30],
+                    'state' => ['type' => ['string', 'null'], 'maxLength' => 100],
+                ],
+            ],
+        ],
+    ],
+    'PaymentMethodCreateParams' => [
+        'type' => 'object',
+        'properties' => [
+            'type' => ['type' => 'string', 'enum' => ['card', 'external']],
+            'provider' => [
+                'type' => 'string',
+                'pattern' => '^[a-z0-9][a-z0-9_.-]{0,39}$',
+                'description' => 'Required for external; defaults to BILLING_PAYMENT_PROVIDER for card. Only the `external` gateway can charge a token off session.',
+            ],
+            'provider_reference' => ['type' => 'string', 'maxLength' => 191, 'description' => 'The provider token (card token, bank mandate). Unique per provider.'],
+            'card' => [
+                'type' => 'object',
+                'description' => 'Required for card, not allowed otherwise. Display details only.',
+                'properties' => [
+                    'brand' => ['type' => 'string', 'maxLength' => 20],
+                    'last4' => ['type' => 'string', 'pattern' => '^\\d{4}$'],
+                    'exp_month' => ['type' => 'integer', 'minimum' => 1, 'maximum' => 12],
+                    'exp_year' => ['type' => 'integer', 'minimum' => 2000, 'maximum' => 2200],
+                ],
+                'required' => ['brand', 'last4', 'exp_month', 'exp_year'],
+            ],
+            'billing_details' => ['$ref' => '#/components/schemas/PaymentMethodBillingDetails'],
+            'metadata' => ['$ref' => '#/components/schemas/Metadata'],
+        ],
+        'required' => ['type', 'provider_reference'],
+    ],
+    'PaymentMethodUpdateParams' => [
+        'type' => 'object',
+        'properties' => [
+            'billing_details' => ['$ref' => '#/components/schemas/PaymentMethodBillingDetails'],
+            'card' => [
+                'type' => 'object',
+                'description' => 'Card payment methods only.',
+                'properties' => [
+                    'exp_month' => ['type' => 'integer', 'minimum' => 1, 'maximum' => 12],
+                    'exp_year' => ['type' => 'integer', 'minimum' => 2000, 'maximum' => 2200],
+                ],
+            ],
+            'metadata' => ['$ref' => '#/components/schemas/Metadata'],
+        ],
+    ],
+    'PaymentMethodAttachParams' => [
+        'type' => 'object',
+        'properties' => [
+            'customer' => ['type' => 'string', 'maxLength' => 64],
         ],
         'required' => ['customer'],
     ],

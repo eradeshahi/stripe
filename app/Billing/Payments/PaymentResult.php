@@ -22,6 +22,8 @@ final readonly class PaymentResult
         // When the provider reports what it collected, a mismatch blocks marking the payment paid.
         public ?int $amount = null,
         public ?string $currency = null,
+        // A reusable token the provider returned with a successful payment (callback payment_method_details).
+        public ?array $paymentMethod = null,
     ) {}
 
     public static function failed(string $code, string $message, ?string $reference = null): self

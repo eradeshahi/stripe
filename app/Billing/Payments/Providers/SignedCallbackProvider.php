@@ -6,12 +6,15 @@ use App\Billing\Enums\PaymentStatus;
 use App\Billing\Exceptions\BillingException;
 use App\Billing\Payments\PaymentProvider;
 use App\Billing\Payments\PaymentResult;
+use App\Models\PaymentMethod;
 use Illuminate\Http\Request;
 
 /**
  * Shared callback contract (JSON body, signature checked by CallbackGuard):
  *   {"callback_id": "...", "payment_id": "pay_...", "reference": "...", "status": "succeeded|failed|canceled|requires_action",
- *    "amount": 1000, "currency": "usd", "failure_code": "...", "failure_message": "..."}
+ *    "amount": 1000, "currency": "usd", "failure_code": "...", "failure_message": "...",
+ *    "payment_method_details": {"type": "card|external", "token": "...", "card": {"brand", "last4", "exp_month", "exp_year"}, "billing_details": {}}}
+ * payment_method_details is optional and only read on "succeeded": the reusable token is attached to the paying customer.
  */
 abstract class SignedCallbackProvider implements PaymentProvider
 {
@@ -21,6 +24,11 @@ abstract class SignedCallbackProvider implements PaymentProvider
     public function supportsOffSession(): bool
     {
         return false;
+    }
+
+    public function canChargeOffSession(?PaymentMethod $method): bool
+    {
+        return $this->supportsOffSession();
     }
 
     public function callbackSecrets(): array
@@ -63,6 +71,7 @@ abstract class SignedCallbackProvider implements PaymentProvider
             callbackId: $text('callback_id'),
             amount: $body['amount'] ?? null,
             currency: $text('currency'),
+            paymentMethod: $status === PaymentStatus::Succeeded && is_array($body['payment_method_details'] ?? null) ? $body['payment_method_details'] : null,
         );
     }
 }

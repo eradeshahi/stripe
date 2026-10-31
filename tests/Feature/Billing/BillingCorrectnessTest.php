@@ -258,7 +258,8 @@ class BillingCorrectnessTest extends TestCase
         $price = $this->makePrice(['unit_amount' => 1000]);
         $settings = fn (string $behavior) => ['trial_settings' => ['end_behavior' => ['missing_payment_method' => $behavior]], 'trial_period_days' => 3];
 
-        $withMethod = $this->subscribe([['price' => $price->id]], $settings('cancel') + ['default_payment_method' => 'pm_x']);
+        $customer = $this->makeCustomer(['email' => uniqid().'@example.com']);
+        $withMethod = $this->subscribe([['price' => $price->id]], $settings('cancel') + ['default_payment_method' => $this->makePaymentMethod($customer)->id], $customer);
         $paused = $this->subscribe([['price' => $price->id]], $settings('pause'));
         $cancelled = $this->subscribe([['price' => $price->id]], $settings('cancel'));
 

@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Api\V1;
 
 use App\Billing\Exceptions\BillingException;
+use App\Billing\Services\PaymentMethodService;
 use App\Billing\Services\ScheduleManager;
 use App\Billing\Support\Expand;
 use App\Billing\Support\Page;
@@ -80,6 +81,8 @@ class SubscriptionSchedulesController extends Controller
         $customer = Customer::query()->find($data['customer'])
             ?? throw BillingException::missing("No such customer: '{$data['customer']}'", 'customer');
 
+        app(PaymentMethodService::class)->assertScheduleDefaults($customer->id, $data);
+
         return $this->respond($request, fn () => $this->schedules->create($customer, $data));
     }
 
@@ -99,6 +102,8 @@ class SubscriptionSchedulesController extends Controller
             'proration_behavior' => ['nullable', Rule::in(['create_prorations', 'none', 'always_invoice'])],
             ...$this->commonRules(),
         ])->validate();
+
+        app(PaymentMethodService::class)->assertScheduleDefaults($subscriptionSchedule->customer_id, $data);
 
         return $this->respond($request, fn () => $this->schedules->update($subscriptionSchedule, $data));
     }

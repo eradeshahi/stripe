@@ -41,7 +41,6 @@ class PortalTest extends TestCase
         $this->postJson("/v1/billing_portal/configurations/{$list['data'][0]['id']}", ['active' => false], $this->apiHeaders())->assertStatus(400);
         $this->postJson('/v1/billing_portal/configurations', ['features' => ['subscription_cancel' => ['enabled' => true, 'proration_behavior' => 'always_invoice']]], $this->apiHeaders())->assertStatus(400);
         $this->postJson('/v1/billing_portal/configurations', ['features' => ['subscription_update' => ['enabled' => true, 'default_allowed_updates' => ['price']]]], $this->apiHeaders())->assertStatus(400);
-        $this->postJson('/v1/billing_portal/configurations', ['features' => ['payment_method_update' => ['enabled' => true]]], $this->apiHeaders())->assertStatus(400);
         $this->postJson('/v1/billing_portal/configurations', ['default_return_url' => 'http://evil.example.com'], $this->apiHeaders())->assertStatus(400);
 
         $created = $this->configuration(['subscription_cancel' => ['enabled' => true, 'cancellation_reason' => ['enabled' => true, 'options' => ['too_expensive']]]]);

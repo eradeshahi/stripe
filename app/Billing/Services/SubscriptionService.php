@@ -64,6 +64,8 @@ class SubscriptionService
         $currency = $reference->currency;
         $this->assertCurrency($customer, $currency);
 
+        app(PaymentMethodService::class)->assertAttached($options['default_payment_method'] ?? null, $customer->id, 'default_payment_method');
+
         $method = CollectionMethod::from($options['collection_method'] ?? CollectionMethod::ChargeAutomatically->value);
         $behavior = $options['payment_behavior'] ?? 'default_incomplete';
         $this->assertPaymentBehavior($behavior, ['default_incomplete', 'allow_incomplete']);
@@ -1125,6 +1127,10 @@ class SubscriptionService
             if (array_key_exists($key, $params)) {
                 $attributes[$key] = $params[$key];
             }
+        }
+
+        if (($attributes['default_payment_method'] ?? $subscription->default_payment_method) !== $subscription->default_payment_method) {
+            app(PaymentMethodService::class)->assertAttached($attributes['default_payment_method'], $subscription->customer_id, 'default_payment_method');
         }
 
         if (array_key_exists('metadata', $params)) {

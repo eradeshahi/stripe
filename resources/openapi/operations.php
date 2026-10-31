@@ -26,6 +26,7 @@ return [
         'InvoicesController' => 'Invoices',
         'MeterEventSummariesController' => 'Billing meters',
         'MeterEventsController' => 'Meter events',
+        'PaymentMethodsController' => 'Payment methods',
         'PaymentsController' => 'Payments',
         'PricesController' => 'Prices',
         'ProductsController' => 'Products',
@@ -52,6 +53,7 @@ return [
         'meter' => 'Billing meter id (mtr_...).',
         'note' => 'Credit note id (cn_...).',
         'payment' => 'Payment id (pay_...).',
+        'payment_method' => 'Payment method id (pm_...).',
         'price' => 'Price id (price_...).',
         'product' => 'Product id (prod_... or a custom id).',
         'promotionCode' => 'Promotion code id (promo_...).',
@@ -453,6 +455,20 @@ Test mode only (live keys get `400`).',
         ],
         'GET /v1/invoices/{invoice}' => ['summary' => 'Retrieve an invoice'],
         'GET /v1/invoices/{invoice}/lines' => ['summary' => 'List invoice line items'],
+        'GET /v1/customers/{customer}/payment_methods' => ['summary' => 'List a customer\'s payment methods', 'description' => 'Same as GET /v1/payment_methods?customer=.'],
+        'GET /v1/payment_methods' => [
+            'summary' => 'List payment methods',
+            'query' => [
+                'customer',
+                [
+                    'name' => 'type',
+                    'in' => 'query',
+                    'required' => false,
+                    'schema' => ['type' => 'string', 'enum' => ['card', 'external']],
+                ],
+            ],
+        ],
+        'GET /v1/payment_methods/{payment_method}' => ['summary' => 'Retrieve a payment method'],
         'GET /v1/payments' => [
             'summary' => 'List payments',
             'query' => [
@@ -967,6 +983,21 @@ Test mode only (live keys get `400`).',
             'body' => 'InvoiceUpdateLinesParams',
         ],
         'POST /v1/invoices/{invoice}/void' => ['summary' => 'Void an invoice'],
+        'POST /v1/payment_methods' => [
+            'summary' => 'Create a payment method from a provider token',
+            'description' => 'Stores the provider token and display details only, never card numbers. Attach it to a customer with `/attach`.',
+            'body' => 'PaymentMethodCreateParams',
+        ],
+        'POST /v1/payment_methods/{payment_method}' => ['summary' => 'Update a payment method', 'body' => 'PaymentMethodUpdateParams'],
+        'POST /v1/payment_methods/{payment_method}/attach' => [
+            'summary' => 'Attach a payment method to a customer',
+            'description' => 'A payment method that was detached cannot be attached again. At most 50 per customer.',
+            'body' => 'PaymentMethodAttachParams',
+        ],
+        'POST /v1/payment_methods/{payment_method}/detach' => [
+            'summary' => 'Detach a payment method from its customer',
+            'description' => 'Final. Clears it as the customer\'s and the subscriptions\' default payment method.',
+        ],
         'POST /v1/payments' => [
             'summary' => 'Start a customer-present payment',
             'description' => 'Asks the configured PaymentProvider for a payment page for an open invoice; send the customer to `redirect_url`. The provider settles it through its signed callback.',
