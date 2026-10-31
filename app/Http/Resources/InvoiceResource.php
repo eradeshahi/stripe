@@ -2,6 +2,7 @@
 
 namespace App\Http\Resources;
 
+use App\Billing\Enums\InvoiceStatus;
 use App\Billing\Support\Expand;
 use App\Models\Invoice;
 use Illuminate\Http\Request;
@@ -13,6 +14,8 @@ class InvoiceResource extends JsonResource
     public function toArray(Request $request): array
     {
         $this->resource->loadMissing('lines');
+        // Until finalized, a draft shows the customer's current contact details.
+        $customer = $this->relationLoaded('customer') || $this->status === InvoiceStatus::Draft ? $this->customer : null;
 
         foreach ($this->lines as $line) {
             $line->setRelation('invoice', $this->resource);
@@ -42,8 +45,8 @@ class InvoiceResource extends JsonResource
             'next_payment_attempt' => $this->next_payment_attempt?->getTimestamp(),
             'due_date' => $this->due_date?->getTimestamp(),
             'effective_at' => $this->effective_at?->getTimestamp(),
-            'customer_email' => $this->customer_email ?? ($this->relationLoaded('customer') ? $this->customer?->email : null),
-            'customer_name' => $this->customer_name ?? ($this->relationLoaded('customer') ? $this->customer?->name : null),
+            'customer_email' => $this->customer_email ?? $customer?->email,
+            'customer_name' => $this->customer_name ?? $customer?->name,
             'customer_phone' => $this->customer_phone,
             'customer_address' => $this->customer_address,
             'customer_tax_exempt' => $this->customer_tax_exempt,

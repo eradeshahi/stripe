@@ -351,11 +351,15 @@ class DunningService
             ? $invoice->dunning_started_at->addDays(BillingSettings::current()->dunning_max_days)
             : $invoice->grace_ends_at;
 
-        $lastError = Payment::query()
+        // Merchant reports (POST .../payment_failed) land on the invoice; provider failures on Payment rows.
+        $failed = $invoice->last_payment_error ? null : Payment::query()
             ->where('invoice_id', $invoice->id)
             ->where('status', PaymentStatus::Failed)
             ->latest('created_at')
             ->first(['failure_code', 'failure_message']);
+        $lastError = $invoice->last_payment_error
+            ? ['code' => $invoice->last_payment_error['code'] ?? null, 'message' => $invoice->last_payment_error['message'] ?? null]
+            : ($failed ? ['code' => $failed->failure_code, 'message' => $failed->failure_message] : null);
 
         $this->events->record('invoice.payment_requested', $invoice, [], [
             'hosted_invoice_url' => $invoice->getAttribute('hosted_invoice_url'),
@@ -365,8 +369,8 @@ class DunningService
                 'requested_at' => $now->getTimestamp(),
                 'next_request_at' => $next?->getTimestamp(),
                 'deadline_at' => $deadline->getTimestamp(),
-                'retryable' => ! in_array($lastError?->failure_code, self::HARD_DECLINES, true),
-                'last_payment_error' => $lastError ? ['code' => $lastError->failure_code, 'message' => $lastError->failure_message] : null,
+                'retryable' => ! in_array($lastError['code'] ?? null, self::HARD_DECLINES, true),
+                'last_payment_error' => $lastError,
                 'amount_due' => $invoice->amount_due,
                 'amount_remaining' => $invoice->amount_remaining,
                 'currency' => $invoice->currency,

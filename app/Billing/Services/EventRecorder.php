@@ -35,6 +35,30 @@ class EventRecorder
         );
     }
 
+    /**
+     * Sets top-level fields of an event recorded earlier in the same transaction (deliveries only read it after commit).
+     *
+     * @param  array<string, mixed>  $data
+     * @param  array<string, mixed>  $previousAttributes
+     */
+    public function amend(Event $event, array $data, array $previousAttributes = []): void
+    {
+        $snapshot = json_decode($event->getRawOriginal('data'));
+        $previous = json_decode($event->getRawOriginal('previous_attributes') ?? 'null') ?? new \stdClass;
+
+        foreach ($data as $key => $value) {
+            $snapshot->{$key} = $value;
+        }
+
+        foreach ($previousAttributes as $key => $value) {
+            $previous->{$key} = $value;
+        }
+
+        $raw = ['data' => json_encode($snapshot), 'previous_attributes' => (array) $previous ? json_encode($previous) : null];
+        Event::withoutGlobalScopes()->whereKey($event->id)->update($raw);
+        $event->setRawAttributes($raw + $event->getAttributes(), true);
+    }
+
     /** A synthetic event delivered only to one endpoint, whatever its enabled_events say. */
     public function recordTest(WebhookEndpoint $endpoint): Event
     {
@@ -61,6 +85,8 @@ class EventRecorder
         $endpoints = $recipients($accountId, $livemode);
         $request = app()->bound('request') ? app('request') : null;
         $requestId = $request?->attributes->get('billing.request_id');
+        // Real time, like deliveries: retention, listing and resend windows must not depend on a test clock.
+        $wall = app(Clock::class)->wall();
 
         $event = Event::create([
             'type' => $type,
@@ -73,6 +99,8 @@ class EventRecorder
             'request_id' => $requestId,
             'idempotency_key' => $requestId ? ($request->header('Idempotency-Key') ?: null) : null,
             'pending_webhooks' => $endpoints->count(),
+            'created_at' => $wall,
+            'updated_at' => $wall,
         ]);
 
         foreach ($endpoints as $endpoint) {

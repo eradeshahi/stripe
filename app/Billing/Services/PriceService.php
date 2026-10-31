@@ -23,7 +23,7 @@ class PriceService
 {
     private const MAX_INTERVAL_COUNT = ['day' => 1095, 'week' => 156, 'month' => 36, 'year' => 3];
 
-    private const DECIMAL = '/^\d{1,8}(\.\d{1,12})?$/';
+    private const DECIMAL = '/^\d{1,12}(\.\d{1,12})?$/';
 
     public function __construct(private readonly EventRecorder $events) {}
 
@@ -278,7 +278,7 @@ class PriceService
     /** @return array<string, mixed> */
     private function createRules(): array
     {
-        $amount = ['nullable', 'integer', 'min:0', 'max:99999999'];
+        $amount = ['nullable', 'integer', 'min:0', 'max:999999999999'];
         $decimal = ['nullable', 'regex:'.self::DECIMAL];
 
         return [

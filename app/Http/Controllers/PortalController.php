@@ -7,6 +7,7 @@ use App\Billing\Services\AuditLogger;
 use App\Billing\Services\PortalService;
 use App\Billing\Services\PortalSessionService;
 use App\Billing\Support\BillingContext;
+use App\Billing\Support\Clock;
 use App\Models\Account;
 use App\Models\BillingPortalConfiguration;
 use App\Models\BillingPortalSession;
@@ -32,6 +33,7 @@ class PortalController extends Controller
         private readonly PortalSessionService $sessions,
         private readonly PortalService $portal,
         private readonly AuditLogger $audit,
+        private readonly Clock $clock,
     ) {}
 
     public function open(Request $request, string $token): RedirectResponse|Response
@@ -292,7 +294,7 @@ class PortalController extends Controller
             return $this->gone('Your session has expired. Please return to the merchant and open the portal again.');
         }
 
-        return $this->context->runAs($auth['account'], (bool) $auth['session']->livemode, function () use ($auth, $callback) {
+        return $this->context->runAs($auth['account'], (bool) $auth['session']->livemode, fn () => $this->clock->forCustomer($auth['session']->customer_id, function () use ($auth, $callback) {
             $session = BillingPortalSession::query()->with('configuration')->findOrFail($auth['session']->id);
 
             try {
@@ -300,7 +302,7 @@ class PortalController extends Controller
             } catch (BillingException $e) {
                 return $this->secure(response(View::make('portal.gone', ['title' => 'Not available', 'message' => $e->getMessage()]), $e->status));
             }
-        });
+        }));
     }
 
     private function disabled(): Response

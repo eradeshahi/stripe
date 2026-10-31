@@ -86,7 +86,11 @@ class EventsController extends Controller
 
     private function filterDeliverySuccess(Builder $query, bool $success): void
     {
-        $failed = fn (Builder $q) => $q->where('status', 'failed');
+        // A failure no longer counts once a later delivery of the event to that endpoint succeeded (e.g. a resend).
+        $failed = fn (Builder $q) => $q->where('status', 'failed')->whereNotExists(fn ($ok) => $ok->from('webhook_deliveries as ok')
+            ->whereColumn('ok.event_id', 'webhook_deliveries.event_id')
+            ->whereColumn('ok.webhook_endpoint_id', 'webhook_deliveries.webhook_endpoint_id')
+            ->where('ok.status', 'succeeded'));
 
         if ($success) {
             $query->where('pending_webhooks', 0)->whereDoesntHave('deliveries', $failed);

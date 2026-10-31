@@ -139,7 +139,7 @@ class WebhookEndpointService
             Event::query()->whereKey($event->id)->increment('pending_webhooks');
 
             return $this->events->schedule($event, $endpoint, 'manual');
-        });
+        })->refresh();
     }
 
     private function validUrl(string $url): string

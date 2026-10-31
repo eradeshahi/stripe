@@ -175,15 +175,16 @@ class SubscriptionService
                 }
             }
 
-            $this->applyDiscounts($subscription, $customer, $options, $trialEnd ? 0 : $this->licensedTotal($subscription));
-            $this->addInvoiceItems($subscription, $options['add_invoice_items'] ?? []);
+            $oneTime = $this->addInvoiceItems($subscription, $options['add_invoice_items'] ?? []);
+            $this->applyDiscounts($subscription, $customer, $options, ($trialEnd ? 0 : $this->licensedTotal($subscription)) + $oneTime);
 
-            $this->events->record('customer.subscription.created', $subscription);
+            $event = $this->events->record('customer.subscription.created', $subscription);
 
             $invoice = $this->firstInvoice($subscription, $now, $period, $trialEnd, $anchorOption, $backdate, $proration, $interval, $count);
 
             if ($invoice) {
                 $subscription->update(['latest_invoice_id' => $invoice->id]);
+                $this->events->amend($event, ['latest_invoice' => $invoice->id]);
             }
 
             $subscription->refresh();
@@ -352,9 +353,15 @@ class SubscriptionService
 
             // Without invoice_now a prorated cancel leaves its pending prorations for the customer's next invoice.
             $pending = InvoiceItem::query()->where('subscription_id', $subscription->id)->whereNull('invoice_id');
-            $prorate && $live ? $pending->update(['subscription_id' => null]) : $pending->delete();
+            $prorate && $live ? $pending->update(['subscription_id' => null]) : $pending->get()->each(function (InvoiceItem $item): void {
+                $this->events->record('invoiceitem.deleted', $item);
+                $item->delete();
+            });
             Invoice::query()->where('subscription_id', $subscription->id)->where('status', InvoiceStatus::Draft)
-                ->when($invoice, fn ($q) => $q->whereKeyNot($invoice->id))->delete();
+                ->when($invoice, fn ($q) => $q->whereKeyNot($invoice->id))->get()->each(function (Invoice $draft): void {
+                    $this->events->record('invoice.deleted', $draft);
+                    $draft->delete();
+                });
 
             if ($subscription->latest_invoice_id && ! Invoice::query()->whereKey($subscription->latest_invoice_id)->exists()) {
                 $subscription->update(['latest_invoice_id' => $subscription->invoices()->latest()->value('id')]);
@@ -609,7 +616,7 @@ class SubscriptionService
 
                 $amount = $item->price->amountForQuantity((int) $item->quantity);
 
-                InvoiceItem::create([
+                $this->createPendingItem([
                     'customer_id' => $subscription->customer_id,
                     'subscription_id' => $subscription->id,
                     'subscription_item_id' => $item->id,
@@ -627,9 +634,14 @@ class SubscriptionService
         }
     }
 
-    /** @param  list<array{price: string, quantity?: int}>  $items */
-    private function addInvoiceItems(Subscription $subscription, array $items): void
+    /**
+     * @param  list<array{price: string, quantity?: int}>  $items
+     * @return int the total added
+     */
+    private function addInvoiceItems(Subscription $subscription, array $items): int
     {
+        $total = 0;
+
         if (count($items) > self::MAX_ITEMS) {
             throw BillingException::invalid('add_invoice_items accepts at most 20 entries.', 'add_invoice_items');
         }
@@ -644,7 +656,7 @@ class SubscriptionService
             $quantity = (int) ($entry['quantity'] ?? 1);
             $amount = $price->amountForQuantity($quantity);
 
-            InvoiceItem::create([
+            $this->createPendingItem([
                 'customer_id' => $subscription->customer_id,
                 'subscription_id' => $subscription->id,
                 'price_id' => $price->id,
@@ -654,7 +666,10 @@ class SubscriptionService
                 'amount' => $amount,
                 'currency' => $subscription->currency,
             ]);
+            $total += $amount;
         }
+
+        return $total;
     }
 
     /**
@@ -826,6 +841,15 @@ class SubscriptionService
         }
     }
 
+    /** @param  array<string, mixed>  $attributes */
+    private function createPendingItem(array $attributes): InvoiceItem
+    {
+        $item = InvoiceItem::create($attributes)->refresh();
+        $this->events->record('invoiceitem.created', $item);
+
+        return $item;
+    }
+
     private function removeItem(Subscription $subscription, SubscriptionItem $item, bool $clearUsage): void
     {
         if ($item->price->isMetered() && ! $clearUsage && $subscription->status !== SubscriptionStatus::Trialing) {
@@ -833,7 +857,7 @@ class SubscriptionService
             $amount = $usage > 0 ? $item->price->amountForQuantity($usage) : 0;
 
             if ($amount > 0) {
-                InvoiceItem::create([
+                $this->createPendingItem([
                     'customer_id' => $subscription->customer_id,
                     'subscription_id' => $subscription->id,
                     'price_id' => $item->price_id,
@@ -1002,7 +1026,7 @@ class SubscriptionService
         (clone $credits)->whereNotNull('invoice_id')->with('invoice')->get()
             ->reject(fn (InvoiceItem $item) => ($item->metadata['reversed'] ?? false) || $item->invoice?->status === InvoiceStatus::Void)
             ->each(function (InvoiceItem $item): void {
-                InvoiceItem::create([
+                $this->createPendingItem([
                     'customer_id' => $item->customer_id,
                     'subscription_id' => $item->subscription_id,
                     'subscription_item_id' => $item->subscription_item_id,

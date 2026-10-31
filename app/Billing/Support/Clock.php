@@ -2,6 +2,8 @@
 
 namespace App\Billing\Support;
 
+use App\Models\Customer;
+use App\Models\TestClock;
 use Carbon\Carbon;
 use Carbon\CarbonImmutable;
 use Carbon\CarbonInterface;
@@ -41,6 +43,22 @@ final class Clock
             array_pop($this->walls);
             $this->pin(...$previous);
         }
+    }
+
+    /**
+     * Runs $fn at the frozen time of the customer's test clock, or at the current time when it has none.
+     *
+     * @template T
+     *
+     * @param  callable(): T  $fn
+     * @return T
+     */
+    public function forCustomer(?string $customerId, callable $fn): mixed
+    {
+        $clockId = $customerId ? Customer::withTrashed()->whereKey($customerId)->value('test_clock_id') : null;
+        $frozen = $clockId ? TestClock::query()->find($clockId)?->frozen_time : null;
+
+        return $frozen ? $this->at($frozen, $fn) : $fn();
     }
 
     public function pinned(): bool

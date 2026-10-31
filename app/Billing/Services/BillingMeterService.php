@@ -36,7 +36,7 @@ class BillingMeterService
             throw $taken();
         }
 
-        $this->events->record('billing.meter.created', $meter);
+        $this->events->record('billing.meter.created', $meter->refresh());
 
         return $meter;
     }

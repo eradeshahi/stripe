@@ -4,13 +4,18 @@ namespace App\Http\Middleware;
 
 use App\Billing\Support\BillingContext;
 use App\Billing\Support\Clock;
+use App\Models\CheckoutSession;
 use App\Models\CreditNote;
 use App\Models\Customer;
 use App\Models\Invoice;
 use App\Models\InvoiceItem;
+use App\Models\Payment;
+use App\Models\Refund;
 use App\Models\Subscription;
+use App\Models\SubscriptionItem;
 use App\Models\SubscriptionSchedule;
 use App\Models\TestClock;
+use Carbon\CarbonImmutable;
 use Closure;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Http\Request;
@@ -30,6 +35,9 @@ class ApplyTestClock
         'in' => Invoice::class,
         'ii' => InvoiceItem::class,
         'cn' => CreditNote::class,
+        'cs' => CheckoutSession::class,
+        'pay' => Payment::class,
+        're' => Refund::class,
     ];
 
     private const REFERENCE_INPUTS = ['customer', 'subscription', 'invoice', 'from_subscription'];
@@ -43,7 +51,7 @@ class ApplyTestClock
         return $frozen ? $this->clock->at($frozen, fn () => $next($request)) : $next($request);
     }
 
-    private function frozenTime(Request $request): ?\Carbon\CarbonImmutable
+    private function frozenTime(Request $request): ?CarbonImmutable
     {
         $references = array_map(fn ($value) => $value instanceof Model ? $value->getKey() : $value, $request->route()?->parameters() ?? []);
 
@@ -70,6 +78,10 @@ class ApplyTestClock
     {
         if (str_starts_with($id, 'cus_')) {
             return Customer::withTrashed()->whereKey($id)->value('test_clock_id');
+        }
+
+        if (str_starts_with($id, SubscriptionItem::ID_PREFIX.'_')) {
+            $id = SubscriptionItem::query()->whereKey($id)->value('subscription_id') ?? '';
         }
 
         $model = collect(self::OWNED)->first(fn (string $class, string $prefix) => str_starts_with($id, $prefix.'_'));

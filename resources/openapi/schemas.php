@@ -331,9 +331,9 @@ return [
             'invoice_prefix' => [
                 'type' => 'string',
                 'pattern' => '^[A-Z0-9]{1,12}$',
-                'description' => 'Unique per account.',
+                'description' => 'Unique per account. Stored for Stripe parity only: invoice numbers use the account-wide prefix and sequence.',
             ],
-            'next_invoice_sequence' => ['type' => 'integer', 'minimum' => 1],
+            'next_invoice_sequence' => ['type' => 'integer', 'minimum' => 1, 'description' => 'Stored for Stripe parity only; not used for invoice numbering.'],
             'invoice_settings' => [
                 'type' => 'object',
                 'properties' => [
@@ -405,9 +405,9 @@ return [
             'invoice_prefix' => [
                 'type' => 'string',
                 'pattern' => '^[A-Z0-9]{1,12}$',
-                'description' => 'Unique per account.',
+                'description' => 'Unique per account. Stored for Stripe parity only: invoice numbers use the account-wide prefix and sequence.',
             ],
-            'next_invoice_sequence' => ['type' => 'integer', 'minimum' => 1],
+            'next_invoice_sequence' => ['type' => 'integer', 'minimum' => 1, 'description' => 'Stored for Stripe parity only; not used for invoice numbering.'],
             'invoice_settings' => [
                 'type' => 'object',
                 'properties' => [
@@ -3847,7 +3847,7 @@ return [
                 'type' => 'string',
                 'enum' => ['pending', 'succeeded', 'failed'],
             ],
-            'trigger' => ['type' => 'string', 'description' => 'auto, resend, test.'],
+            'trigger' => ['type' => 'string', 'description' => 'auto (event and test deliveries) or manual (resends).'],
             'attempt_count' => ['type' => 'integer'],
             'error' => [
                 'type' => ['string', 'null'],

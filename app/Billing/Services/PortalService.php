@@ -6,6 +6,7 @@ use App\Billing\Enums\InvoiceStatus;
 use App\Billing\Enums\RecurringInterval;
 use App\Billing\Enums\SubscriptionStatus;
 use App\Billing\Exceptions\BillingException;
+use App\Billing\Support\Clock;
 use App\Models\BillingPortalConfiguration;
 use App\Models\BillingPortalSession;
 use App\Models\Customer;
@@ -55,15 +56,29 @@ class PortalService
             ->get();
     }
 
-    /** @return Collection<int, Invoice> */
+    /**
+     * The history links straight to hosted invoice pages, so links that are about to lapse are renewed (on wall time,
+     * which is what the hosted page checks).
+     *
+     * @return Collection<int, Invoice>
+     */
     public function invoices(BillingPortalSession $session): Collection
     {
-        return Invoice::query()
+        $invoices = Invoice::query()
             ->where('customer_id', $session->customer_id)
             ->whereNot('status', InvoiceStatus::Draft->value)
             ->orderByDesc('id')
             ->limit(24)
             ->get();
+
+        $wall = app(Clock::class)->wall();
+        $stale = $invoices->filter(fn (Invoice $i) => $i->hosted_token && $i->hostedLinkExpiresAt()->lt($wall->addDay()))->modelKeys();
+
+        if ($stale !== []) {
+            Invoice::query()->whereKey($stale)->update(['hosted_link_renewed_at' => $wall]);
+        }
+
+        return $invoices;
     }
 
     public function subscription(BillingPortalSession $session, string $id): Subscription
@@ -216,12 +231,17 @@ class PortalService
         }
 
         $line = ['id' => $item->id, 'price' => $choice['price']->id] + ($newQuantity !== null ? ['quantity' => $newQuantity] : []);
+        $trialing = $subscription->status === SubscriptionStatus::Trialing;
+        $timing = match (true) {
+            $trialing && ($settings['trial_update_behavior'] ?? 'end_trial') === 'end_trial' => ['trial_end' => 'now'],
+            $trialing => ['billing_cycle_anchor' => 'unchanged'],
+            default => ['billing_cycle_anchor' => $settings['billing_cycle_anchor'] ?? 'unchanged'],
+        };
 
         return $this->subscriptions->update($subscription, [
             'items' => [$line],
             'proration_behavior' => $settings['proration_behavior'] ?? 'create_prorations',
-            'billing_cycle_anchor' => $settings['billing_cycle_anchor'] ?? 'unchanged',
-        ]);
+        ] + $timing);
     }
 
     public function canApplyPromotion(BillingPortalConfiguration $config, Subscription $subscription): bool

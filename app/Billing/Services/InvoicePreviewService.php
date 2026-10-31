@@ -58,7 +58,7 @@ class InvoicePreviewService
         $currency = strtolower($params['currency'] ?? $subscription?->currency ?? $customer->currency ?? ($newItems ? (Price::query()->find($newItems[0]['price'] ?? '')?->currency) : null) ?? config('billing.default_currency', 'usd'));
         $this->invoices->assertCurrency($customer, $currency);
 
-        [$lines, $reason, $period, $billedAt] = $this->baseLines($subscription, $newItems);
+        [$lines, $reason, $period, $billedAt] = $this->baseLines($subscription, $newItems, $currency);
 
         $lines = [
             ...$lines,
@@ -133,7 +133,7 @@ class InvoicePreviewService
      * @param  list<array{price: string, quantity?: int}>|null  $newItems
      * @return array{list<array<string, mixed>>, BillingReason, ?Period, ?CarbonImmutable} the last entry is when the invoice would be billed
      */
-    private function baseLines(?Subscription $subscription, ?array $newItems): array
+    private function baseLines(?Subscription $subscription, ?array $newItems, string $currency): array
     {
         if ($newItems) {
             $now = CarbonImmutable::now();
@@ -143,6 +143,10 @@ class InvoicePreviewService
             foreach ($newItems as $item) {
                 $price = Price::query()->with('product')->find($item['price'] ?? '') ?? throw BillingException::missing("No such price: '".($item['price'] ?? '')."'", 'subscription_details.items');
                 $price->assertUsable();
+
+                if ($price->currency !== $currency) {
+                    throw BillingException::invalid("The price is in {$price->currency}, not {$currency}.", 'subscription_details.items');
+                }
 
                 if (! $price->isRecurring()) {
                     throw BillingException::invalid('Subscription items need recurring prices.', 'subscription_details.items');
@@ -227,6 +231,10 @@ class InvoicePreviewService
     {
         $price = isset($item['price']) ? Price::query()->with('product')->find($item['price']) ?? throw BillingException::missing("No such price: '{$item['price']}'", 'invoice_items') : null;
         $quantity = (int) ($item['quantity'] ?? 1);
+
+        if ($price && $price->currency !== $currency) {
+            throw BillingException::invalid("The price is in {$price->currency}, not {$currency}.", 'invoice_items');
+        }
 
         $amount = match (true) {
             isset($item['amount']) => (int) $item['amount'],

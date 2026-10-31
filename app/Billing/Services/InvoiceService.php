@@ -502,11 +502,8 @@ class InvoiceService
                 'last_payment_error' => null,
             ]);
 
-            if (! $outOfBand) {
-                $this->events->record('invoice.payment_succeeded', $invoice);
-            }
-
             if ($remaining > 0) {
+                $outOfBand || $this->events->record('invoice.payment_succeeded', $invoice);
                 $this->events->record('invoice.updated', $invoice, $before);
 
                 return $invoice;
@@ -516,7 +513,7 @@ class InvoiceService
                 app(CustomerBalanceService::class)->apply($invoice->customer, -$excess, 'invoice_overpaid', $invoice->currency, ['invoice_id' => $invoice->id]);
             }
 
-            $this->settle($invoice, $paidAt, $outOfBand, $excess);
+            $this->settle($invoice, $paidAt, $outOfBand, $excess, announcePayment: ! $outOfBand);
 
             return $invoice;
         });
@@ -990,7 +987,7 @@ class InvoiceService
     }
 
     /** Paid at finalize (nothing due) or by the last payment. */
-    private function settle(Invoice $invoice, ?CarbonImmutable $paidAt = null, bool $outOfBand = false, int $overpaid = 0): void
+    private function settle(Invoice $invoice, ?CarbonImmutable $paidAt = null, bool $outOfBand = false, int $overpaid = 0, bool $announcePayment = false): void
     {
         $invoice->update([
             'status' => InvoiceStatus::Paid,
@@ -1002,6 +999,8 @@ class InvoiceService
             'paid_out_of_band' => $outOfBand,
             'paid_at' => $paidAt ?? now(),
         ]);
+
+        $announcePayment && $this->events->record('invoice.payment_succeeded', $invoice);
 
         // Paid another way: an open provider payment must not be able to collect a second time.
         $this->cancelOpenPayments($invoice);

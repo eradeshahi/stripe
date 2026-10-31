@@ -6,6 +6,7 @@ use App\Billing\Enums\InvoiceStatus;
 use App\Billing\Enums\SubscriptionStatus;
 use App\Billing\Exceptions\BillingException;
 use App\Billing\Support\BillingContext;
+use App\Billing\Support\Period;
 use App\Billing\Support\RedirectUrlGuard;
 use App\Http\Rules\Metadata;
 use App\Models\Account;
@@ -49,6 +50,7 @@ class CheckoutService
         private readonly EventRecorder $events,
         private readonly RedirectUrlGuard $redirects,
         private readonly BillingContext $context,
+        private readonly ProrationService $prorations,
     ) {}
 
     /** @param  array<string, mixed>  $input */
@@ -104,12 +106,18 @@ class CheckoutService
         $items = $this->resolveItems($data['line_items']);
         $expiresAt = $this->expiry($data['expires_at'] ?? null);
         $currency = $items[0]['price']->currency;
-        [$token, $hash] = CheckoutSession::newSecret();
-        $trial = isset($subscriptionData['trial_period_days']) || isset($subscriptionData['trial_end']);
 
-        return DB::transaction(function () use ($data, $success, $cancel, $customer, $subscriptionData, $discountEntries, $items, $expiresAt, $currency, $token, $hash, $trial): CheckoutSession {
-            $subtotal = array_sum(array_column($items, 'amount'));
-            $discount = $trial ? 0 : $this->estimateDiscount($items, $discountEntries);
+        if ($customer?->currency && $customer->currency !== $currency) {
+            throw BillingException::invalid("Customer is billed in {$customer->currency}, not {$currency}.", 'line_items');
+        }
+
+        [$token, $hash] = CheckoutSession::newSecret();
+        $due = $this->dueToday($items, $subscriptionData);
+        $itemDiscounts = $this->estimateDiscounts($items, $discountEntries, $due);
+
+        return DB::transaction(function () use ($data, $success, $cancel, $customer, $subscriptionData, $discountEntries, $items, $expiresAt, $currency, $token, $hash, $due, $itemDiscounts): CheckoutSession {
+            $subtotal = array_sum($due);
+            $discount = array_sum($itemDiscounts);
 
             $session = CheckoutSession::create([
                 'secret' => $token,
@@ -122,7 +130,7 @@ class CheckoutService
                 'currency' => $currency,
                 'amount_subtotal' => $subtotal,
                 'amount_discount' => $discount,
-                'amount_total' => $trial ? 0 : $subtotal - $discount,
+                'amount_total' => $subtotal - $discount,
                 'discounts' => $discountEntries ?: null,
                 'allow_promotion_codes' => (bool) ($data['allow_promotion_codes'] ?? false),
                 'payment_method_collection' => $data['payment_method_collection'] ?? 'always',
@@ -131,9 +139,10 @@ class CheckoutService
                 'locale' => $data['locale'] ?? null,
                 'metadata' => Metadata::normalize($data['metadata'] ?? null) ?: null,
                 'expires_at' => $expiresAt,
+                'ui_mode' => $data['ui_mode'] ?? 'hosted_page',
             ]);
 
-            foreach ($items as $item) {
+            foreach ($items as $index => $item) {
                 CheckoutSessionItem::create([
                     'checkout_session_id' => $session->id,
                     'price_id' => $item['price']->id,
@@ -142,13 +151,14 @@ class CheckoutService
                     'adjustable_quantity' => $item['adjustable'],
                     'unit_amount' => $item['price']->unit_amount,
                     'amount_subtotal' => $item['amount'],
-                    'amount_total' => $item['amount'],
+                    'amount_discount' => $itemDiscounts[$index],
+                    'amount_total' => $item['amount'] - $itemDiscounts[$index],
                     'currency' => $currency,
                     'recurring' => $item['price']->isRecurring(),
                 ]);
             }
 
-            return $session->load('items');
+            return $session->refresh()->load('items');
         });
     }
 
@@ -177,10 +187,12 @@ class CheckoutService
         });
     }
 
-    /** Sweep: run inside a billing context. */
+    /** Sweep: run inside a billing context. Sessions of test clock customers lapse on their clock's time when next read. */
     public function expireDue(): int
     {
-        $due = CheckoutSession::query()->where('status', 'open')->where('expires_at', '<=', now())->pluck('id');
+        $due = CheckoutSession::query()->where('status', 'open')->where('expires_at', '<=', now())
+            ->where(fn ($q) => $q->whereNull('customer_id')->orWhereNotIn('customer_id', fn ($c) => $c->select('id')->from('customers')->whereNotNull('test_clock_id')))
+            ->pluck('id');
 
         foreach ($due as $id) {
             try {
@@ -264,6 +276,15 @@ class CheckoutService
                 'amount_tax' => $invoice?->tax ?? 0,
                 'completed_at' => now(),
             ]);
+
+            if ($invoice) {
+                $discounts = $invoice->lines()->get()->groupBy('price_id')->map(fn ($lines) => (int) $lines->sum('discount_amount'));
+
+                foreach ($session->items as $item) {
+                    $discount = min($discounts[$item->price_id] ?? 0, $item->amount_subtotal);
+                    $item->update(['amount_discount' => $discount, 'amount_total' => $item->amount_subtotal - $discount]);
+                }
+            }
 
             $this->events->record('checkout.session.completed', $session);
 
@@ -434,20 +455,60 @@ class CheckoutService
     }
 
     /**
+     * What each item adds to the first invoice: nothing for recurring items during a trial, a prorated stub up to a
+     * future billing_cycle_anchor, the full amount otherwise.
+     *
+     * @param  list<array{price: Price, amount: int}>  $items
+     * @param  array<string, mixed>  $subscriptionData
+     * @return list<int>
+     */
+    private function dueToday(array $items, array $subscriptionData): array
+    {
+        $trial = isset($subscriptionData['trial_period_days']) || isset($subscriptionData['trial_end']);
+        $anchor = isset($subscriptionData['billing_cycle_anchor']) ? CarbonImmutable::createFromTimestampUTC((int) $subscriptionData['billing_cycle_anchor']) : null;
+        $prorate = ($subscriptionData['proration_behavior'] ?? 'create_prorations') === 'create_prorations';
+
+        return array_map(function (array $item) use ($trial, $anchor, $prorate): int {
+            $price = $item['price'];
+
+            return match (true) {
+                ! $price->isRecurring() => $item['amount'],
+                $trial, $anchor && ! $prorate => 0,
+                $anchor !== null => $this->prorations->share($item['amount'], new Period($price->recurring_interval->add($anchor, -$price->recurring_interval_count), $anchor), CarbonImmutable::now()),
+                default => $item['amount'],
+            };
+        }, $items);
+    }
+
+    /**
+     * Estimated discount of each item on what is due today, split pro rata over the items the coupon applies to.
+     *
      * @param  list<array{price: Price, amount: int}>  $items
      * @param  list<array<string, string>>  $entries
+     * @param  list<int>  $due
+     * @return list<int>
      */
-    private function estimateDiscount(array $items, array $entries): int
+    private function estimateDiscounts(array $items, array $entries, array $due): array
     {
+        $shares = array_fill(0, count($items), 0);
+
         if ($entries === []) {
-            return 0;
+            return $shares;
         }
 
         $source = $this->discounts->resolve($entries[0]['coupon'] ?? null, $entries[0]['promotion_code'] ?? null);
         $coupon = $source instanceof PromotionCode ? $source->coupon : $source;
-        $eligible = collect($items)->filter(fn ($i) => $coupon->appliesToProduct($i['price']->product_id))->sum('amount');
+        $eligible = array_filter($due, fn (int $amount, int $index) => $amount > 0 && $coupon->appliesToProduct($items[$index]['price']->product_id), ARRAY_FILTER_USE_BOTH);
+        $base = array_sum($eligible);
+        $total = $left = $base > 0 ? $coupon->discountFor($base, $items[0]['price']->currency) : 0;
+        $last = array_key_last($eligible);
 
-        return $coupon->discountFor((int) $eligible, $items[0]['price']->currency);
+        foreach ($eligible as $index => $amount) {
+            $shares[$index] = $index === $last ? $left : (int) bcdiv(bcmul((string) $total, (string) $amount), (string) $base, 0);
+            $left -= $shares[$index];
+        }
+
+        return $shares;
     }
 
     private function expiry(?int $requested): CarbonImmutable

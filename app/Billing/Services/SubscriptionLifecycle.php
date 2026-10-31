@@ -7,6 +7,7 @@ use App\Billing\Enums\CollectionMethod;
 use App\Billing\Enums\InvoiceStatus;
 use App\Billing\Enums\SubscriptionStatus;
 use App\Models\BillingSettings;
+use App\Models\Event;
 use App\Models\Subscription;
 use App\Models\SubscriptionSchedule;
 use Carbon\CarbonImmutable;
@@ -21,17 +22,17 @@ class SubscriptionLifecycle
     /**
      * @param  array<string, mixed>  $attributes
      */
-    public function transition(Subscription $subscription, SubscriptionStatus $to, array $attributes = [], array $previousAttributes = []): void
+    public function transition(Subscription $subscription, SubscriptionStatus $to, array $attributes = [], array $previousAttributes = []): ?Event
     {
         $previous = $subscription->status;
 
         if ($previous === $to && $attributes === []) {
-            return;
+            return null;
         }
 
         $subscription->update(['status' => $to] + $attributes);
 
-        $this->events->record(
+        return $this->events->record(
             $to === SubscriptionStatus::Canceled ? 'customer.subscription.deleted' : 'customer.subscription.updated',
             $subscription,
             ($previous !== $to ? ['status' => $previous->value] : []) + $previousAttributes,

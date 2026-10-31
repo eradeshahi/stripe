@@ -110,6 +110,7 @@ By default 100 requests per second per API key, with test and live keys limited 
 
 In test mode, requests that touch an object attached to a test clock (through the route, or a `customer`,
 `subscription`, `invoice` or `test_clock` parameter) run at the clock's frozen time. See [Test clocks](#test-clocks).
+The hosted checkout page and the customer portal also run at the frozen time of their customer's clock.
 
 ---
 
@@ -137,7 +138,8 @@ Scopes: `customers`. Object `customer` (`cus_`).
 
 Create/update fields: `name`, `email`, `phone`, `description`, `individual_name`, `business_name`, `external_id`,
 `address{line1,line2,city,state,postal_code,country}`, `shipping{name,phone,address}`, `preferred_locales[]`,
-`tax_exempt` (`none|exempt|reverse`), `invoice_prefix` (`[A-Z0-9]{1,12}`, unique), `next_invoice_sequence`,
+`tax_exempt` (`none|exempt|reverse`), `invoice_prefix` (`[A-Z0-9]{1,12}`, unique), `next_invoice_sequence`
+(both stored for Stripe parity only: invoice numbers always come from the account-wide `invoice_prefix` and sequence),
 `invoice_settings{custom_fields[{name,value}] (max 4), default_payment_method, footer, rendering_options{amount_tax_display}}`,
 `metadata`, `currency`. Create only: `balance` (initial, integer), `test_clock` (test mode).
 Customer balance is applied to the next finalized invoice automatically.
@@ -249,7 +251,7 @@ reports back) or `send_invoice` (the customer pays a hosted page at `/i/{token}`
 | `POST /v1/invoices/{id}/pay` | **Report a collected payment.** |
 | `POST /v1/invoices/{id}/payment_failed` | **Report a failed charge attempt.** |
 | `POST /v1/invoices/{id}/request_payment` | Re-emit `invoice.payment_requested` now (open `charge_automatically` invoices only); the grace and dunning schedule is unchanged. |
-| `POST /v1/invoices/{id}/send` | Mark an open invoice as sent to the customer (`sent_at`, `invoice.sent` event) so they can pay at the hosted link. |
+| `POST /v1/invoices/{id}/send` | Mark an open invoice as sent to the customer (`invoice.sent` event) so they can pay at the hosted link. |
 | `POST /v1/invoices/{id}/void` | Void an open invoice. |
 | `POST /v1/invoices/{id}/mark_uncollectible` | Give up collecting an open invoice. |
 | `GET /v1/invoices/upcoming` | Preview the next invoice (query parameters). |
@@ -443,7 +445,7 @@ Scope: `billing_settings`. One settings object per account and mode.
 | `final_action` | `cancel` | `cancel`, `unpaid`, `keep_past_due` |
 | `mark_uncollectible` | false | also mark the invoice `uncollectible` at the final action |
 | `incomplete_expiry_hours` | 23 | 1-72 |
-| `invoice_prefix` | `INV` | up to 12 characters, letters, digits, dashes |
+| `invoice_prefix` | null | up to 12 characters, letters, digits, dashes; null numbers invoices `INV-000001`, ... |
 | `customer_emails` | all on, `invoice.payment_requested` null | map of `invoice.finalized`, `invoice.payment_requested`, `invoice.payment_failed`, `invoice.paid`, `credit_note.created`, `customer.subscription.trial_will_end`, `customer.subscription.deleted` to a boolean; for payment requests null = only `send_invoice` invoices, true = all, false = never |
 
 ## Events

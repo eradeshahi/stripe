@@ -38,12 +38,20 @@ class Event extends Model
             'api_version' => $this->api_version,
             'created' => $this->created_at?->getTimestamp(),
             'data' => array_filter([
-                'object' => $this->data,
-                'previous_attributes' => $this->previous_attributes,
+                'object' => $this->rawJson('data'),
+                'previous_attributes' => $this->rawJson('previous_attributes'),
             ], fn ($value) => $value !== null),
             'livemode' => (bool) $this->livemode,
             'request' => ['id' => $this->request_id, 'idempotency_key' => $this->idempotency_key],
             'type' => $this->type,
         ];
+    }
+
+    /** Decoded without the array cast so empty JSON objects stay `{}` instead of becoming `[]`. */
+    private function rawJson(string $key): mixed
+    {
+        $value = $this->getAttributes()[$key] ?? null;
+
+        return is_string($value) ? json_decode($value) : $value;
     }
 }

@@ -154,7 +154,7 @@ Events extend the object with extra keys only where noted. Subscribe with an exa
 |---|---|---|
 | `customer.subscription.created` | A subscription is created, including `incomplete` ones awaiting their first payment. | subscription |
 | `customer.subscription.updated` | Any change: status (`active`, `past_due`, `unpaid`, ...), items, period roll on renewal, cancellation scheduled. Check `previous_attributes`. | subscription |
-| `customer.subscription.deleted` | The subscription ended: canceled now, canceled at period end, canceled by dunning, or `incomplete_expired`. | subscription |
+| `customer.subscription.deleted` | The subscription ended: canceled now, canceled at period end, or canceled by dunning. An `incomplete` subscription that expires sends `customer.subscription.updated` (status `incomplete_expired`) instead. | subscription |
 | `customer.subscription.paused` / `resumed` | Payment collection was paused or resumed. | subscription |
 | `customer.subscription.trial_will_end` | Once, three days before `trial_end` (immediately if the trial is shorter). Use it to ask for a payment method. | subscription |
 | `subscription_schedule.created` / `updated` | A schedule is created or changed. | subscription_schedule |
@@ -178,7 +178,7 @@ Events extend the object with extra keys only where noted. Subscribe with an exa
 | `invoice.overdue` | The grace window ended unpaid and the subscription moved to `past_due`. Dunning starts. | invoice |
 | `invoice.voided` / `marked_uncollectible` | The invoice was voided, or written off (manually or by the dunning final action). | invoice |
 | `invoice.sent` | A `send_invoice` invoice was sent to the customer. | invoice |
-| `invoice.upcoming` | Once per period, `billing.collection.upcoming_invoice_days` (default 7) before renewal of a `charge_automatically` subscription. The object is a preview with no `id`. | invoice preview |
+| `invoice.upcoming` | Once per period, `billing.collection.upcoming_invoice_days` (default 7) before renewal of a `charge_automatically` subscription. The object is a preview: its `id` (`upcoming_in_...`) is new on every preview, so do not store or deduplicate on it. | invoice preview |
 | `invoice.deleted` | A draft invoice was deleted. | invoice |
 | `invoice.overpaid` | Reserved: selectable, not emitted yet. An overpayment is credited to the customer balance and shown in `amount_overpaid`. | invoice |
 | `invoiceitem.created` / `updated` / `deleted` | A pending invoice item changed. | invoiceitem |
@@ -282,7 +282,9 @@ after the grace window and requests continue on the dunning schedule. Reporting 
   Test mode makes 3 attempts within a few hours.
 - An endpoint that fails continuously for 3 days is **disabled** (`disabled_reason=failing`) and a
   `webhook_endpoint.disabled` event is sent to your other endpoints. Re-enable with `disabled=false`, then resend missed
-  events (`GET /v1/events?delivery_success=false`). Events missed while disabled are not replayed automatically.
+  events with `POST /v1/events/{id}/resend`. `GET /v1/events?delivery_success=false` only lists deliveries that were
+  abandoned when the endpoint was disabled: events emitted while it was disabled were never scheduled for it, so find
+  them with `GET /v1/events?created[gte]=<disabled_at>`. They are not replayed automatically.
 
 ## Secret rotation
 

@@ -2,6 +2,7 @@
 
 namespace App\Billing\Support;
 
+use App\Billing\Exceptions\BillingException;
 use App\Models\Price;
 
 /**
@@ -103,6 +104,10 @@ final class PriceCalculator
     {
         $negative = str_starts_with($value, '-');
         $rounded = bcadd(bcadd(ltrim($value, '-'), '0.5', self::SCALE), '0', 0);
+
+        if (bccomp($rounded, (string) PHP_INT_MAX, 0) > 0) {
+            throw BillingException::invalid('The computed amount is too large.');
+        }
 
         return (int) ($negative ? '-'.$rounded : $rounded);
     }

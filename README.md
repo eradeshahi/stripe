@@ -27,7 +27,7 @@ The OpenAPI file is generated: edit `resources/openapi/*.php` (descriptions, obj
 composer install                     # also runs `php artisan filament:upgrade`
 cp .env.example .env
 php artisan key:generate
-touch database/database.sqlite      # SQLite only (already present in a fresh checkout)
+touch database/database.sqlite      # SQLite only (not in the repository)
 php artisan migrate
 php artisan filament:upgrade         # re-publish dashboard assets if composer scripts were skipped
 php artisan billing:account "Acme" owner@example.com

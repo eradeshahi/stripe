@@ -8,8 +8,6 @@ use App\Billing\Support\Money;
 /** Currency choices and major/minor unit conversion for dashboard forms (money is stored as integer minor units). */
 final class Currencies
 {
-    private const ZERO_DECIMAL = ['bif', 'clp', 'djf', 'gnf', 'jpy', 'kmf', 'krw', 'mga', 'pyg', 'rwf', 'ugx', 'vnd', 'vuv', 'xaf', 'xof', 'xpf'];
-
     private const COMMON = [
         'usd', 'eur', 'gbp', 'cad', 'aud', 'chf', 'sek', 'nok', 'dkk', 'pln', 'czk', 'huf', 'ron', 'try', 'aed',
         'sar', 'inr', 'sgd', 'hkd', 'jpy', 'krw', 'cny', 'brl', 'mxn', 'zar', 'nzd', 'ils', 'thb', 'myr', 'idr',
@@ -30,7 +28,7 @@ final class Currencies
 
     public static function digits(string $currency): int
     {
-        return in_array(strtolower($currency), self::ZERO_DECIMAL, true) ? 0 : 2;
+        return Money::digits($currency);
     }
 
     public static function toMinor(string|int|float|null $major, string $currency): ?int

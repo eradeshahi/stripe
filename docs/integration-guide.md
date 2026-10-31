@@ -287,10 +287,12 @@ engine (renewals, payment requests, dunning) up to the new time, synchronously.
 # 1. A clock frozen at "now"
 curl https://<host>/v1/test_helpers/test_clocks -u sk_test_xxx: -d frozen_time=$(date +%s) -d name="renewal test"
 
-# 2. A customer on that clock, and a subscription (allow_incomplete skips the first-payment step)
+# 2. A customer on that clock, and an active subscription. Pay its first invoice (latest_invoice): left open, it
+#    goes through grace and dunning like any other invoice and can end the subscription before the renewal.
 curl https://<host>/v1/customers -u sk_test_xxx: -d email=test@example.com -d test_clock=clock_...
 curl https://<host>/v1/subscriptions -u sk_test_xxx: -d customer=cus_... \
   -d "items[0][price]=price_..." -d payment_behavior=allow_incomplete
+curl https://<host>/v1/invoices/in_.../pay -u sk_test_xxx: -d payment_reference=test-charge-0
 
 # 3. Jump past the period end: renewal invoice + invoice.payment_requested (phase grace)
 curl https://<host>/v1/test_helpers/test_clocks/clock_.../advance -u sk_test_xxx: -d frozen_time=<period_end + 3600>

@@ -10,7 +10,7 @@ use App\Http\Rules\Metadata;
 final class Patch
 {
     /**
-     * `metadata` semantics: null or '' clears everything, a null/'' value removes that key, other keys merge.
+     * `metadata` semantics: null, '' or an empty object clears everything, a null/'' value removes that key, other keys merge.
      *
      * @param  array<string, mixed>|null  $current
      * @param  array<string, mixed>|string|null  $incoming
@@ -18,7 +18,7 @@ final class Patch
      */
     public static function metadata(?array $current, array|string|null $incoming): array
     {
-        if ($incoming === null || $incoming === '') {
+        if ($incoming === null || $incoming === '' || $incoming === []) {
             return [];
         }
 

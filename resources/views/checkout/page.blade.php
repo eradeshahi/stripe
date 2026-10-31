@@ -32,8 +32,9 @@
             </tbody>
         </table>
         @if ($hasTrial)
-            <p class="muted">{{ $trialDays ? $trialDays.'-day' : 'Free' }} trial. You will not be charged today.</p>
-        @else
+            <p class="muted">{{ $trialDays ? $trialDays.'-day' : 'Free' }} trial.@if ($session->amount_total <= 0) You will not be charged today.@endif</p>
+        @endif
+        @if (! $hasTrial || $session->amount_total > 0)
             <p><strong>Total due today: {{ Money::format($session->amount_total, $session->currency) }}</strong></p>
         @endif
 

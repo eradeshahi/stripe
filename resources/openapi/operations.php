@@ -924,7 +924,7 @@ Test mode only (live keys get `400`).',
         'POST /v1/invoices' => ['summary' => 'Create a draft invoice', 'body' => 'InvoiceCreateParams'],
         'POST /v1/invoices/create_preview' => [
             'summary' => 'Preview an invoice',
-            'description' => 'Same as GET /v1/invoices/upcoming with a request body. The preview has no `id`; nothing is stored.',
+            'description' => 'Same as GET /v1/invoices/upcoming with a request body. Nothing is stored: the preview `id` (`upcoming_in_...`) is new on every call.',
             'body' => 'InvoicePreviewParams',
             'body_required' => false,
         ],
@@ -960,7 +960,7 @@ Test mode only (live keys get `400`).',
         ],
         'POST /v1/invoices/{invoice}/send' => [
             'summary' => 'Send an invoice to the customer',
-            'description' => 'Sets `sent_at` and emits `invoice.sent` so the customer can pay at the hosted link.',
+            'description' => 'Emits `invoice.sent` so the customer can pay at the hosted link.',
         ],
         'POST /v1/invoices/{invoice}/update_lines' => [
             'summary' => 'Update lines of a draft invoice',

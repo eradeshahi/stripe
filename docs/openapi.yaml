@@ -2338,7 +2338,7 @@ paths:
       summary: Preview an invoice
       operationId: postInvoicesCreatePreview
       description: |-
-        Same as GET /v1/invoices/upcoming with a request body. The preview has no `id`; nothing is stored.
+        Same as GET /v1/invoices/upcoming with a request body. Nothing is stored: the preview `id` (`upcoming_in_...`) is new on every call.
 
         Restricted keys need scope `invoices:read`.
       x-required-scope: 'invoices:read'
@@ -2815,7 +2815,7 @@ paths:
       summary: Send an invoice to the customer
       operationId: postInvoicesInvoiceSend
       description: |-
-        Sets `sent_at` and emits `invoice.sent` so the customer can pay at the hosted link.
+        Emits `invoice.sent` so the customer can pay at the hosted link.
 
         Restricted keys need scope `invoices:write`.
       x-required-scope: 'invoices:write'
@@ -5570,8 +5570,14 @@ components:
         tax_exempt:
           type: string
           enum: [none, exempt, reverse]
-        invoice_prefix: {type: string, pattern: '^[A-Z0-9]{1,12}$', description: Unique per account.}
-        next_invoice_sequence: {type: integer, minimum: 1}
+        invoice_prefix:
+          type: string
+          pattern: '^[A-Z0-9]{1,12}$'
+          description: 'Unique per account. Stored for Stripe parity only: invoice numbers use the account-wide prefix and sequence.'
+        next_invoice_sequence:
+          type: integer
+          minimum: 1
+          description: 'Stored for Stripe parity only; not used for invoice numbering.'
         invoice_settings:
           type: object
           properties:
@@ -5618,8 +5624,14 @@ components:
         tax_exempt:
           type: string
           enum: [none, exempt, reverse]
-        invoice_prefix: {type: string, pattern: '^[A-Z0-9]{1,12}$', description: Unique per account.}
-        next_invoice_sequence: {type: integer, minimum: 1}
+        invoice_prefix:
+          type: string
+          pattern: '^[A-Z0-9]{1,12}$'
+          description: 'Unique per account. Stored for Stripe parity only: invoice numbers use the account-wide prefix and sequence.'
+        next_invoice_sequence:
+          type: integer
+          minimum: 1
+          description: 'Stored for Stripe parity only; not used for invoice numbering.'
         invoice_settings:
           type: object
           properties:
@@ -8056,7 +8068,7 @@ components:
         status:
           type: string
           enum: [pending, succeeded, failed]
-        trigger: {type: string, description: 'auto, resend, test.'}
+        trigger: {type: string, description: auto (event and test deliveries) or manual (resends).}
         attempt_count: {type: integer}
         error:
           type: [string, 'null']

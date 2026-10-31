@@ -202,7 +202,7 @@ class SubscriptionsController extends Controller
             'trial_period_days' => ['nullable', 'integer'],
             'add_invoice_items' => ['nullable', 'array', 'max:20'],
             'add_invoice_items.*.price' => ['required', 'string'],
-            'add_invoice_items.*.quantity' => ['nullable', 'integer', 'min:1'],
+            'add_invoice_items.*.quantity' => ['nullable', 'integer', 'min:1', 'max:999999999'],
             ...$this->sharedRules(),
             ...$this->itemRules(),
         ];

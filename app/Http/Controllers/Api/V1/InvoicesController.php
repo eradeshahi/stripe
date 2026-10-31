@@ -202,9 +202,9 @@ class InvoicesController extends Controller
             'subscription' => ['nullable', 'string'],
             'currency' => ['nullable', 'string', 'alpha', 'size:3'],
             'invoice_items' => ['nullable', 'array', 'max:250'],
-            'invoice_items.*.amount' => ['nullable', 'integer'],
-            'invoice_items.*.unit_amount' => ['nullable', 'integer'],
-            'invoice_items.*.quantity' => ['nullable', 'integer', 'min:0'],
+            'invoice_items.*.amount' => ['nullable', 'integer', 'between:-999999999999,999999999999'],
+            'invoice_items.*.unit_amount' => ['nullable', 'integer', 'between:-999999999999,999999999999'],
+            'invoice_items.*.quantity' => ['nullable', 'integer', 'min:0', 'max:999999'],
             'invoice_items.*.price' => ['nullable', 'string'],
             'invoice_items.*.description' => ['nullable', 'string', 'max:5000'],
             'invoice_items.*.tax_rates' => ['nullable', 'array', 'max:10'],
@@ -214,7 +214,7 @@ class InvoicesController extends Controller
             'subscription_details' => ['nullable', 'array'],
             'subscription_details.items' => ['nullable', 'array', 'max:20'],
             'subscription_details.items.*.price' => ['required', 'string'],
-            'subscription_details.items.*.quantity' => ['nullable', 'integer', 'min:1'],
+            'subscription_details.items.*.quantity' => ['nullable', 'integer', 'min:1', 'max:999999999'],
         ]);
 
         $data = $validator->validate();

@@ -263,7 +263,7 @@ class SchedulePhaseApplier
             $price = Price::query()->with('product')->findOrFail($entry['price']);
             $amount = $price->amountForQuantity($entry['quantity']);
 
-            InvoiceItem::create([
+            $item = InvoiceItem::create([
                 'customer_id' => $subscription->customer_id,
                 'subscription_id' => $subscription->id,
                 'price_id' => $price->id,
@@ -273,6 +273,7 @@ class SchedulePhaseApplier
                 'amount' => $amount,
                 'currency' => $subscription->currency,
             ]);
+            $this->events->record('invoiceitem.created', $item->refresh());
         }
     }
 }

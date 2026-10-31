@@ -24,6 +24,7 @@ class ProrationService
     public function __construct(
         private readonly DiscountService $discounts,
         private readonly InvoiceService $invoices,
+        private readonly EventRecorder $events,
     ) {}
 
     /** proration_date must fall inside the current period. */
@@ -186,7 +187,7 @@ class ProrationService
 
         $name = $line['price']->product->name;
 
-        InvoiceItem::create([
+        $item = InvoiceItem::create([
             'customer_id' => $subscription->customer_id,
             'subscription_id' => $subscription->id,
             'subscription_item_id' => SubscriptionItem::query()->whereKey($itemId)->exists() ? $itemId : null,
@@ -203,6 +204,7 @@ class ProrationService
             'period_end' => $period->end,
             'metadata' => $metadata ?: null,
         ]);
+        $this->events->record('invoiceitem.created', $item->refresh());
 
         return true;
     }

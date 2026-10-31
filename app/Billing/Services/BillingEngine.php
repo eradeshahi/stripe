@@ -163,7 +163,7 @@ class BillingEngine
         $next = new Period($ended->end, $subscription->nextPeriodEnd($ended->end));
         $stub = $wasTrialing ? $this->invoices->stubOf($subscription, $next) : null;
 
-        $this->lifecycle->transition(
+        $renewed = $this->lifecycle->transition(
             $subscription,
             $wasTrialing ? SubscriptionStatus::Active : $subscription->status,
             ['current_period_start' => $next->start, 'current_period_end' => $next->end, 'upcoming_invoice_sent_at' => null],
@@ -193,6 +193,7 @@ class BillingEngine
         // A draft with automatically_finalizes_at waits for late meter events; finalizeDue() settles it.
         $invoice = $draft->automatically_finalizes_at !== null ? $draft : $this->settle($subscription, $draft);
 
+        $this->events->amend($renewed, ['latest_invoice' => $invoice->id], ['latest_invoice' => $subscription->latest_invoice_id]);
         $subscription->update(['latest_invoice_id' => $invoice->id]);
 
         return [true, $invoice, $this->requestPayment($invoice)];

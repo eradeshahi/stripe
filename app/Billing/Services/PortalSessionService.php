@@ -189,6 +189,16 @@ class PortalSessionService
         $subscription = Subscription::query()->where('customer_id', $customer->id)->with('items.price.product')->find($subscriptionId)
             ?? throw BillingException::missing("No such subscription: '{$subscriptionId}'", "flow_data[{$type}][subscription]");
 
+        $allowed = match ($type) {
+            'subscription_cancel' => $this->portal->canCancel($config, $subscription),
+            'subscription_update' => $this->portal->switchOptions($config, $subscription) !== [],
+            default => true,
+        };
+
+        if (! $allowed) {
+            throw BillingException::invalid("This subscription cannot be used with a {$type} flow.", "flow_data[{$type}][subscription]");
+        }
+
         $payload = $type === 'subscription_update_confirm'
             ? $this->confirmPayload($flow[$type], $subscription, $config)
             : ['subscription' => $subscription->id];

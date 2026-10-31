@@ -99,7 +99,7 @@ class CustomerService
         }
 
         if (array_key_exists('metadata', $data)) {
-            $data['metadata'] = $data['metadata'] === null ? [] : Metadata::capped(array_map('strval', array_filter(
+            $data['metadata'] = in_array($data['metadata'], [null, []], true) ? [] : Metadata::capped(array_map('strval', array_filter(
                 array_merge($customer->metadata ?? [], $data['metadata']),
                 fn ($value) => $value !== null && $value !== '',
             )));

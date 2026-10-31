@@ -174,7 +174,7 @@ class SubscriptionSchedulesController extends Controller
             ...$discount('phases.*.discounts'),
             'phases.*.add_invoice_items' => ['nullable', 'array', 'max:20'],
             'phases.*.add_invoice_items.*.price' => ['required', 'string'],
-            'phases.*.add_invoice_items.*.quantity' => ['nullable', 'integer', 'min:1'],
+            'phases.*.add_invoice_items.*.quantity' => ['nullable', 'integer', 'min:1', 'max:999999999'],
             'phases.*.billing_cycle_anchor' => ['nullable', Rule::in(['automatic', 'phase_start'])],
             'phases.*.collection_method' => ['nullable', Rule::in(['charge_automatically', 'send_invoice'])],
             'phases.*.default_payment_method' => ['nullable', 'string', 'max:255'],

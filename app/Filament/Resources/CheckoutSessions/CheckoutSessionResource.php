@@ -4,6 +4,7 @@ namespace App\Filament\Resources\CheckoutSessions;
 
 use App\Billing\Services\CheckoutService;
 use App\Filament\Resources\CheckoutSessions\Pages\ManageCheckoutSessions;
+use App\Filament\Support\Currencies;
 use App\Filament\Support\NavGroups;
 use App\Filament\Support\ServiceCall;
 use App\Models\CheckoutSession;
@@ -54,7 +55,7 @@ class CheckoutSessionResource extends Resource
 
     public static function infolist(Schema $schema): Schema
     {
-        $money = fn (?int $state, CheckoutSession $record) => $state === null ? '-' : number_format($state / 100, 2).' '.strtoupper($record->currency);
+        $money = fn (?int $state, CheckoutSession $record) => Currencies::format($state, $record->currency);
 
         return $schema->components([
             TextEntry::make('id')->copyable(),
@@ -84,7 +85,7 @@ class CheckoutSessionResource extends Resource
                 }),
                 TextColumn::make('payment_status')->badge(),
                 TextColumn::make('amount_total')->label('Total')
-                    ->formatStateUsing(fn (int $state, CheckoutSession $r) => number_format($state / 100, 2).' '.strtoupper($r->currency)),
+                    ->formatStateUsing(fn (int $state, CheckoutSession $r) => Currencies::format($state, $r->currency)),
                 TextColumn::make('expires_at')->since(),
             ])
             ->filters([

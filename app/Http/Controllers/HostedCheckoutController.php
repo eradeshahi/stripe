@@ -2,11 +2,14 @@
 
 namespace App\Http\Controllers;
 
+use App\Billing\Enums\InvoiceStatus;
 use App\Billing\Exceptions\BillingException;
 use App\Billing\Services\CheckoutService;
 use App\Billing\Support\BillingContext;
+use App\Billing\Support\Clock;
 use App\Models\Account;
 use App\Models\CheckoutSession;
+use App\Models\Invoice;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response;
@@ -18,7 +21,7 @@ use Illuminate\Support\Facades\View;
  */
 class HostedCheckoutController extends Controller
 {
-    public function __construct(private readonly BillingContext $context, private readonly CheckoutService $checkout) {}
+    public function __construct(private readonly BillingContext $context, private readonly CheckoutService $checkout, private readonly Clock $clock) {}
 
     public function show(string $token): RedirectResponse|Response
     {
@@ -29,6 +32,10 @@ class HostedCheckoutController extends Controller
 
             if ($session->status === 'complete' && $session->payment_status !== 'unpaid') {
                 return redirect()->away($session->successRedirect());
+            }
+
+            if ($session->status === 'complete' && $session->invoice_id && Invoice::query()->whereKey($session->invoice_id)->value('status') === InvoiceStatus::Void) {
+                return $this->gone($account, 'The payment for this checkout was not completed in time.');
             }
 
             $session->load('items.price');
@@ -86,11 +93,11 @@ class HostedCheckoutController extends Controller
 
         abort_unless($found && $account, 404);
 
-        return $this->context->runAs($account, (bool) $found->livemode, function () use ($found, $account, $callback) {
+        return $this->context->runAs($account, (bool) $found->livemode, fn () => $this->clock->forCustomer($found->customer_id, function () use ($found, $account, $callback) {
             $session = $this->checkout->refresh(CheckoutSession::query()->findOrFail($found->id));
 
             return $callback($session, $account);
-        });
+        }));
     }
 
     private function gone(Account $account, string $message): Response

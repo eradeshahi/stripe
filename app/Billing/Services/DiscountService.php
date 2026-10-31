@@ -189,8 +189,10 @@ class DiscountService
         $fractions = [];
 
         foreach ($eligible as $key => $amount) {
-            $result[$key] = intdiv($total * $amount, $pool);
-            $fractions[$key] = ($total * $amount) % $pool;
+            // bcmath: amount_off * line can exceed PHP_INT_MAX in high-denomination currencies.
+            $product = bcmul((string) $total, (string) $amount);
+            $result[$key] = (int) bcdiv($product, (string) $pool, 0);
+            $fractions[$key] = (int) bcmod($product, (string) $pool);
         }
 
         // Leftover units go to the largest fractional remainders; usort is stable so ties favour earlier lines.

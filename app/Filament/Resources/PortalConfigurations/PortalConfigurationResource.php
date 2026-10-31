@@ -3,6 +3,7 @@
 namespace App\Filament\Resources\PortalConfigurations;
 
 use App\Billing\Services\PortalConfigurationService;
+use App\Billing\Support\Money;
 use App\Filament\Resources\PortalConfigurations\Pages\ManagePortalConfigurations;
 use App\Filament\Support\NavGroups;
 use App\Filament\Support\ServiceCall;
@@ -127,10 +128,9 @@ class PortalConfigurationResource extends Resource
 
         return Price::query()->where('product_id', $productId)->where('type', 'recurring')->get()
             ->mapWithKeys(fn (Price $p) => [$p->id => trim(sprintf(
-                '%s %s per %s',
-                $p->unit_amount === null ? 'Tiered' : number_format($p->unit_amount / 100, 2),
-                strtoupper((string) $p->currency),
-                $p->recurring_interval,
+                '%s per %s',
+                $p->unit_amount === null ? 'Tiered '.strtoupper((string) $p->currency) : Money::format($p->unit_amount, (string) $p->currency),
+                $p->recurring_interval?->value,
             ))])->all();
     }
 
