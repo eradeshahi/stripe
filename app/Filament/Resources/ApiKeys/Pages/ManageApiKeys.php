@@ -2,6 +2,7 @@
 
 namespace App\Filament\Resources\ApiKeys\Pages;
 
+use App\Billing\Services\SignupService;
 use App\Filament\Resources\ApiKeys\ApiKeyManager;
 use App\Filament\Resources\ApiKeys\ApiKeyResource;
 use App\Models\ApiKey;
@@ -12,6 +13,16 @@ use Illuminate\Contracts\Support\Htmlable;
 class ManageApiKeys extends ManageRecords
 {
     protected static string $resource = ApiKeyResource::class;
+
+    public function mount(): void
+    {
+        parent::mount();
+
+        // A new signup's test key is shown once, on the first visit.
+        if ($key = app(SignupService::class)->pullRevealKey(auth()->user())) {
+            $this->mountAction('reveal', ['key' => $key]);
+        }
+    }
 
     public function getTitle(): string|Htmlable
     {

@@ -4,6 +4,7 @@ namespace App\Providers;
 
 use App\Billing\Services\AuditLogger;
 use App\Billing\Support\BillingContext;
+use App\Filament\Auth\Register;
 use App\Filament\Pages\Dashboard;
 use App\Filament\Support\NavGroups;
 use App\Http\Controllers\Dashboard\ContextController;
@@ -67,6 +68,8 @@ class DashboardPanelProvider extends PanelProvider
             ->id('dashboard')
             ->path('dashboard')
             ->login()
+            ->registration(config('billing.signup.enabled') ? Register::class : null)
+            ->emailVerification()
             ->profile()
             ->brandName(config('billing.brand'))
             ->colors(['primary' => Color::Indigo])

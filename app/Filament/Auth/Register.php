@@ -1,0 +1,84 @@
+<?php
+
+namespace App\Filament\Auth;
+
+use App\Billing\Services\SignupService;
+use App\Http\Rules\SignupEmail;
+use Filament\Auth\Http\Responses\Contracts\RegistrationResponse;
+use Filament\Auth\Pages\Register as BaseRegister;
+use Filament\Forms\Components\TextInput;
+use Filament\Notifications\Notification;
+use Filament\Schemas\Components\Component;
+use Filament\Schemas\Schema;
+use Filament\Support\Components\Attributes\Exposed;
+use Filament\Support\Components\Attributes\Unexposed;
+use Illuminate\Database\Eloquent\Model;
+use Illuminate\Support\Facades\RateLimiter;
+use Illuminate\Validation\Rules\Password;
+use SensitiveParameter;
+
+/** Self-service signup: creates the account, its owner and a test key. Gated by billing.signup.enabled. */
+class Register extends BaseRegister
+{
+    #[Unexposed]
+    public function mount(): void
+    {
+        $this->assertEnabled();
+
+        parent::mount();
+    }
+
+    #[Exposed]
+    public function register(): ?RegistrationResponse
+    {
+        $this->assertEnabled();
+
+        if (RateLimiter::tooManyAttempts($this->throttleKey(), (int) config('billing.signup.max_per_hour'))) {
+            Notification::make()->title('Too many signups from your network. Try again later.')->danger()->send();
+
+            return null;
+        }
+
+        return parent::register();
+    }
+
+    #[Unexposed]
+    public function form(Schema $schema): Schema
+    {
+        return $schema->components([
+            $this->getNameFormComponent(),
+            TextInput::make('account_name')->label('Company or product name')->required()->maxLength(255),
+            $this->getEmailFormComponent(),
+            $this->getPasswordFormComponent(),
+            $this->getPasswordConfirmationFormComponent(),
+        ]);
+    }
+
+    protected function getEmailFormComponent(): Component
+    {
+        return parent::getEmailFormComponent()->rule('email:rfc')->rule(new SignupEmail);
+    }
+
+    protected function getPasswordFormComponent(): Component
+    {
+        return parent::getPasswordFormComponent()->rule(Password::min((int) config('billing.signup.password_min_length')));
+    }
+
+    protected function handleRegistration(#[SensitiveParameter] array $data): Model
+    {
+        RateLimiter::hit($this->throttleKey(), 3600);
+
+        // The form hashed the password for the generic flow; the model's hashed cast accepts it as is.
+        return app(SignupService::class)->register($data['name'], $data['email'], $data['account_name'], $data['password']);
+    }
+
+    private function assertEnabled(): void
+    {
+        abort_unless(config('billing.signup.enabled'), 404);
+    }
+
+    private function throttleKey(): string
+    {
+        return 'billing:signup:'.request()->ip();
+    }
+}

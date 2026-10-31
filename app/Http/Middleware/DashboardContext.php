@@ -33,7 +33,8 @@ class DashboardContext
             $request->attributes->set('dashboard.previous_context', $this->context->active()
                 ? [$this->context->account(), $this->context->livemode(), $this->context->apiKey()]
                 : null);
-            $this->context->activate($account, (bool) $user->dashboard_livemode);
+            // Live mode stays locked until the platform approves the account.
+            $this->context->activate($account, (bool) $user->dashboard_livemode && $account->live_enabled);
             $this->audit->begin($user, $request->ip());
         }
 

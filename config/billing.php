@@ -93,4 +93,27 @@ return [
         'egress_ips' => array_filter(explode(',', (string) env('BILLING_WEBHOOK_EGRESS_IPS', ''))),
     ],
 
+    // Self-service signup at /dashboard/register (docs/features/onboarding-admin.md).
+    'signup' => [
+        // Off in production unless BILLING_SIGNUP_ENABLED=true; on by default for APP_ENV=local.
+        'enabled' => (bool) env('BILLING_SIGNUP_ENABLED', env('APP_ENV') === 'local'),
+        // Successful signups per IP per hour.
+        'max_per_hour' => (int) env('BILLING_SIGNUP_MAX_PER_HOUR', 5),
+        // Applied on top of Password::defaults().
+        'password_min_length' => 12,
+        'blocked_email_domains' => [
+            'mailinator.com', 'guerrillamail.com', '10minutemail.com', 'tempmail.com', 'trashmail.com',
+            'yopmail.com', 'getnada.com', 'sharklasers.com', 'throwawaymail.com', 'dispostable.com',
+        ],
+        // Reject domains with neither MX nor A records (needs outbound DNS).
+        'check_email_mx' => (bool) env('BILLING_SIGNUP_CHECK_MX', false),
+        // How long the one-time test key stays revealable after signup.
+        'key_reveal_days' => 7,
+    ],
+
+    // The overview checklist is shown to accounts younger than this while steps are open.
+    'onboarding' => [
+        'checklist_days' => 30,
+    ],
+
 ];
