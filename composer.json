@@ -7,6 +7,11 @@
     "license": "MIT",
     "require": {
         "php": "^8.3",
+        "ext-bcmath": "*",
+        "ext-curl": "*",
+        "ext-mbstring": "*",
+        "ext-openssl": "*",
+        "ext-pdo": "*",
         "barryvdh/laravel-dompdf": "^3.1",
         "filament/filament": "^5.11",
         "laravel/framework": "^13.17",

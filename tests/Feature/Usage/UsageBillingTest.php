@@ -11,7 +11,7 @@ use App\Models\Customer;
 use App\Models\Event;
 use App\Models\Invoice;
 use App\Models\MeterEvent;
-use App\Models\Subscription;
+use App\Models\MeterEventError;
 use App\Models\SubscriptionItem;
 use Carbon\CarbonImmutable;
 use Tests\TestCase;
@@ -163,7 +163,7 @@ class UsageBillingTest extends TestCase
         $meter->update(['status' => 'inactive']);
         $post(['stripe_customer_id' => $customer->id, 'value' => '1'])->assertStatus(400)->assertJsonPath('error.code', 'archived_meter');
 
-        $this->assertSame(5, \App\Models\MeterEventError::query()->count());
+        $this->assertSame(5, MeterEventError::query()->count());
     }
 
     public function test_aggregation_formulas_and_negative_total_clamp(): void
@@ -246,6 +246,22 @@ class UsageBillingTest extends TestCase
             '8.00000000',
             app(UsageAggregator::class)->aggregate($meter, $customer->id, now()->subDay()->toImmutable(), now()->addDay()->toImmutable()),
         );
+    }
+
+    public function test_only_the_earliest_item_of_a_customer_bills_a_shared_meter(): void
+    {
+        $meter = $this->meter();
+        $customer = $this->makeCustomer();
+        $first = $this->meteredItem($meter, $customer);
+        $second = $this->meteredItem($meter, $customer);
+        $other = $this->meteredItem($meter);
+        $first->forceFill(['created_at' => now()->subHour()])->save();
+        $this->send($meter, $customer, 5);
+        $this->send($meter, $other->subscription->customer, 3);
+
+        $this->assertSame(5, $this->quantity($first));
+        $this->assertSame(0, $this->quantity($second));
+        $this->assertSame(3, $this->quantity($other));
     }
 
     public function test_legacy_usage_records_still_bill_and_meter_items_reject_them(): void

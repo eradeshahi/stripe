@@ -5,6 +5,7 @@ namespace App\Billing\Services;
 use App\Billing\Enums\SubscriptionStatus;
 use App\Models\BillingMeter;
 use App\Models\MeterEvent;
+use App\Models\Subscription;
 use App\Models\SubscriptionItem;
 use Carbon\CarbonImmutable;
 
@@ -121,12 +122,16 @@ class UsageAggregator
     {
         $statuses = array_map(fn (SubscriptionStatus $status) => $status->value, SubscriptionStatus::billable());
 
-        return SubscriptionItem::query()
+        // Start from the customer's subscriptions: the planner otherwise walks every item that shares the meter's price.
+        $subscriptionIds = Subscription::query()
+            ->where('customer_id', $item->subscription->customer_id)
+            ->whereIn('status', $statuses)
+            ->pluck('id');
+
+        return $subscriptionIds->isNotEmpty() && SubscriptionItem::query()
             ->where('id', '!=', $item->id)
+            ->whereIn('subscription_id', $subscriptionIds)
             ->whereHas('price', fn ($q) => $q->where('meter_id', $meterId))
-            ->whereHas('subscription', fn ($q) => $q
-                ->where('customer_id', $item->subscription->customer_id)
-                ->whereIn('status', $statuses))
             ->where(fn ($q) => $q
                 ->where('created_at', '<', $item->created_at)
                 ->orWhere(fn ($q) => $q->where('created_at', $item->created_at)->where('id', '<', $item->id)))

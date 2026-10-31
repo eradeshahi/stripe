@@ -75,10 +75,10 @@ class MetricsService
         $monthStart = $now->startOfMonth();
 
         [$mrr, $subscribers] = $this->liveMrr($currency, $now);
-        $history = $this->replay($currency, $monthStart->getTimestamp());
+        $history = $this->replay($currency, $monthStart->getTimestamp(), $this->trendEnds($now));
 
         $denominator = $history['start_active'] + $history['new'] + $history['reactivated'];
-        $renewals = $this->upcomingRenewals(7, $now)->where('currency', $currency)->get();
+        $renewals = $this->upcomingRenewals(7, $now)->where('currency', $currency);
 
         return [
             'currency' => $currency,
@@ -90,7 +90,7 @@ class MetricsService
             'reactivated_subscribers' => $history['reactivated'],
             'churned_subscribers' => $history['churned'],
             'churn_rate' => $denominator > 0 ? round($history['churned'] / $denominator * 100, 1) : 0.0,
-            'mrr_trend' => $this->trend($history['entries'], $mrr, $now),
+            'mrr_trend' => $this->trend($history['trend'], $mrr, $now),
             'past_due' => [
                 'subscriptions' => Subscription::query()->where('status', SubscriptionStatus::PastDue)->where('currency', $currency)->count(),
                 'invoices' => $this->overdueInvoices($now)->where('currency', $currency)->count(),
@@ -101,8 +101,8 @@ class MetricsService
                 ->where('paid_at', '>=', $now->subDays(30))->where('paid_at', '<=', $now)
                 ->sum('amount_paid'),
             'upcoming_renewals' => [
-                'count' => $renewals->count(),
-                'amount' => $renewals->sum(fn (Subscription $subscription) => $this->renewalAmount($subscription)),
+                'count' => (clone $renewals)->count(),
+                'amount' => $this->renewalTotal($renewals),
             ],
         ];
     }
@@ -199,6 +199,18 @@ class MetricsService
             ->where(fn (Builder $query) => $query->whereNull('cancel_at')->orWhereColumn('cancel_at', '>', 'current_period_end'));
     }
 
+    /** Sum of renewalAmount() over a subscription query, read in chunks. */
+    private function renewalTotal(Builder $subscriptions): int
+    {
+        $total = 0;
+
+        $subscriptions->with('items.price')->chunkById(500, function (Collection $chunk) use (&$total): void {
+            $total += $chunk->sum(fn (Subscription $subscription) => $this->renewalAmount($subscription));
+        });
+
+        return $total;
+    }
+
     /** What the next period's licensed items cost before discounts and tax. */
     public function renewalAmount(Subscription $subscription): int
     {
@@ -248,29 +260,37 @@ class MetricsService
     /** @return array{0: int, 1: int} [mrr, active subscribers] */
     private function liveMrr(string $currency, CarbonImmutable $now): array
     {
-        $subscriptions = Subscription::query()
+        // Chunked: every subscription with its items, prices and discounts must never be in memory at once.
+        $perCustomer = [];
+
+        Subscription::query()
             ->whereIn('status', self::COUNTED)->where('currency', $currency)
-            ->with('items.price', 'discounts.coupon')->get();
+            ->with('items.price', 'discounts.coupon')
+            ->chunkById(500, function (Collection $subscriptions) use (&$perCustomer, $now): void {
+                $customerDiscounts = Discount::query()->customerLevel()->activeAt($now)
+                    ->whereIn('customer_id', $subscriptions->pluck('customer_id')->unique())
+                    ->with('coupon')->get()->groupBy('customer_id');
 
-        $customerDiscounts = Discount::query()->customerLevel()->activeAt($now)
-            ->whereIn('customer_id', $subscriptions->pluck('customer_id')->unique())
-            ->with('coupon')->get()->groupBy('customer_id');
+                foreach ($subscriptions as $subscription) {
+                    $perCustomer[$subscription->customer_id] = ($perCustomer[$subscription->customer_id] ?? 0)
+                        + $this->subscriptionMrr($subscription, $customerDiscounts->get($subscription->customer_id, collect()), $now);
+                }
+            });
 
-        $perCustomer = $subscriptions
-            ->groupBy('customer_id')
-            ->map(fn (Collection $group, string $customerId) => $group->sum(
-                fn (Subscription $subscription) => $this->subscriptionMrr($subscription, $customerDiscounts->get($customerId, collect()), $now)
-            ));
-
-        return [(int) $perCustomer->sum(), $perCustomer->filter(fn (int $mrr) => $mrr > 0)->count()];
+        return [array_sum($perCustomer), count(array_filter($perCustomer, fn (int $mrr) => $mrr > 0))];
     }
 
     /**
-     * @return array{entries: array<string, list<array{0: int, 1: int}>>, new: int, reactivated: int, churned: int, start_active: int}
+     * Streams the events once, oldest first. Instead of keeping every subscription's history, the running total
+     * is sampled at each of $trendEnds (ascending unix timestamps), so memory stays proportional to subscriptions.
+     *
+     * @param  list<int>  $trendEnds
+     * @return array{trend: list<int>, new: int, reactivated: int, churned: int, start_active: int}
      */
-    private function replay(string $currency, int $windowStart): array
+    private function replay(string $currency, int $windowStart, array $trendEnds): array
     {
-        $entries = [];
+        $trend = [];
+        $total = 0;
         $subscriptionMrr = [];
         $customerMrr = [];
         $everPositive = [];
@@ -278,13 +298,7 @@ class MetricsService
         $startActive = null;
         $counts = ['new' => 0, 'reactivated' => 0, 'churned' => 0];
 
-        $events = Event::query()
-            ->whereIn('type', self::SUBSCRIPTION_EVENTS)
-            ->orderBy('created_at')->orderBy('id')
-            ->select(['id', 'type', 'data', 'created_at'])
-            ->cursor();
-
-        foreach ($events as $event) {
+        foreach ($this->subscriptionEvents() as $event) {
             $snapshot = $event->data;
 
             if (strtolower((string) ($snapshot['currency'] ?? '')) !== $currency || ! is_string($snapshot['customer'] ?? null)) {
@@ -294,15 +308,19 @@ class MetricsService
             $at = $event->created_at->getTimestamp();
             $startActive ??= $at >= $windowStart ? $positive : null;
 
+            while (count($trend) < count($trendEnds) && $at > $trendEnds[count($trend)]) {
+                $trend[] = $total;
+            }
+
             $subscriptionId = (string) $snapshot['id'];
             $customerId = $snapshot['customer'];
             $mrr = $this->snapshotMrr($snapshot, $at);
             $before = $customerMrr[$customerId] ?? 0;
             $after = $before - ($subscriptionMrr[$subscriptionId] ?? 0) + $mrr;
 
+            $total += $mrr - ($subscriptionMrr[$subscriptionId] ?? 0);
             $subscriptionMrr[$subscriptionId] = $mrr;
             $customerMrr[$customerId] = $after;
-            $entries[$subscriptionId][] = [$at, $mrr];
 
             if ($before <= 0 && $after > 0) {
                 $positive++;
@@ -314,39 +332,61 @@ class MetricsService
             }
         }
 
-        return ['entries' => $entries, 'start_active' => $startActive ?? $positive] + $counts;
+        while (count($trend) < count($trendEnds)) {
+            $trend[] = $total;
+        }
+
+        return ['trend' => $trend, 'start_active' => $startActive ?? $positive] + $counts;
     }
 
     /**
-     * @param  array<string, list<array{0: int, 1: int}>>  $entries
+     * Subscription events oldest first, in keyset pages: a buffered cursor() would hold every snapshot in memory.
+     *
+     * @return \Generator<int, Event>
+     */
+    private function subscriptionEvents(): \Generator
+    {
+        $after = null;
+
+        do {
+            $page = Event::query()
+                ->whereIn('type', self::SUBSCRIPTION_EVENTS)
+                ->when($after, fn (Builder $query) => $query->where(fn (Builder $query) => $query
+                    ->where('created_at', '>', $after->created_at)
+                    ->orWhere(fn (Builder $query) => $query->where('created_at', $after->created_at)->where('id', '>', $after->id))))
+                ->orderBy('created_at')->orderBy('id')
+                ->limit(1000)
+                ->get(['id', 'type', 'data', 'created_at']);
+
+            yield from $page;
+
+            $after = $page->last();
+        } while ($page->count() === 1000);
+    }
+
+    /** @return list<int> end of each of the earlier trend months, oldest first */
+    private function trendEnds(CarbonImmutable $now): array
+    {
+        $ends = [];
+
+        for ($i = self::MONTHS - 1; $i > 0; $i--) {
+            $ends[] = $now->startOfMonth()->subMonthsNoOverflow($i)->endOfMonth()->getTimestamp();
+        }
+
+        return $ends;
+    }
+
+    /**
+     * @param  list<int>  $monthTotals  replay() totals at trendEnds(), oldest first
      * @return list<array{month: string, label: string, mrr: int}>
      */
-    private function trend(array $entries, int $currentMrr, CarbonImmutable $now): array
+    private function trend(array $monthTotals, int $currentMrr, CarbonImmutable $now): array
     {
         $points = [];
 
         for ($i = self::MONTHS - 1; $i >= 0; $i--) {
             $month = $now->startOfMonth()->subMonthsNoOverflow($i);
-            $mrr = $currentMrr;
-
-            if ($i > 0) {
-                $end = $month->endOfMonth()->getTimestamp();
-                $mrr = 0;
-
-                foreach ($entries as $history) {
-                    $value = 0;
-
-                    foreach ($history as [$at, $mrrAt]) {
-                        if ($at > $end) {
-                            break;
-                        }
-
-                        $value = $mrrAt;
-                    }
-
-                    $mrr += $value;
-                }
-            }
+            $mrr = $i > 0 ? $monthTotals[self::MONTHS - 1 - $i] : $currentMrr;
 
             $points[] = ['month' => $month->format('Y-m'), 'label' => $month->format('M Y'), 'mrr' => $mrr];
         }

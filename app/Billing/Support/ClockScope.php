@@ -23,7 +23,13 @@ final class ClockScope implements Scope
         $column = $model->qualifyColumn('customer_id');
 
         if ($scope[0] === null) {
-            $builder->whereNotIn($column, fn ($q) => $q->select('id')->from('customers')->whereNotNull('test_clock_id'));
+            // Test clocks exist only in test mode (TestClockService::forAttachment): live runs need no filter.
+            if (app(BillingContext::class)->active() && app(BillingContext::class)->livemode()) {
+                return;
+            }
+
+            // Correlated, not NOT IN (...): beside an OR the planner materializes the subquery with a full customers scan.
+            $builder->whereNotExists(fn ($q) => $q->selectRaw('1')->from('customers')->whereColumn('customers.id', $column)->whereNotNull('test_clock_id'));
 
             return;
         }

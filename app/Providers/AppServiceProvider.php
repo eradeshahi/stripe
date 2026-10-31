@@ -5,8 +5,12 @@ namespace App\Providers;
 use App\Billing\Support\BillingContext;
 use App\Billing\Support\DnsResolver;
 use App\Billing\Support\SystemDnsResolver;
+use App\Billing\Support\TransactionGuard;
 use Illuminate\Http\Middleware\TrustProxies;
 use Illuminate\Http\Resources\Json\JsonResource;
+use Illuminate\Queue\Events\JobExceptionOccurred;
+use Illuminate\Queue\Events\Looping;
+use Illuminate\Support\Facades\Event;
 use Illuminate\Support\ServiceProvider;
 
 class AppServiceProvider extends ServiceProvider
@@ -20,6 +24,10 @@ class AppServiceProvider extends ServiceProvider
     public function boot(): void
     {
         JsonResource::withoutWrapping();
+
+        // Workers only (the sync queue runs jobs inside the caller's transaction, e.g. a test's).
+        Event::listen(Looping::class, fn () => TransactionGuard::reset(force: true));
+        Event::listen(JobExceptionOccurred::class, fn () => TransactionGuard::reset());
 
         if ($proxies = config('billing.trusted_proxies')) {
             TrustProxies::at($proxies === '*' ? '*' : array_map('trim', explode(',', $proxies)));

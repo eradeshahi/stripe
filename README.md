@@ -19,7 +19,7 @@ The OpenAPI file is generated: edit `resources/openapi/*.php` (descriptions, obj
 
 ## Requirements
 
-- PHP 8.4 with the usual Laravel extensions (`pdo_sqlite` or `pdo_mysql`/`pdo_pgsql`, `mbstring`, `openssl`)
+- PHP 8.4 with `curl`, `bcmath`, `mbstring`, `openssl`, `intl` and a PDO driver (`pdo_sqlite`, `pdo_mysql` or `pdo_pgsql`)
 - Composer 2 (on this machine: `php C:/wamp64/bin/php/php8.4.15/composer.phar`)
 - SQLite for development and tests; MySQL or PostgreSQL in production
 
@@ -36,8 +36,9 @@ php artisan billing:account "Acme" owner@example.com
 ```
 
 `billing:account` creates an account, its owner user and one test and one live secret key. The keys and the
-dashboard password are printed **once**; store them. Create more keys later under Developers > API keys in the
-dashboard (secret or restricted, test or live; roll and revoke there too).
+dashboard password are printed **once**; store them. At first sign-in the owner must replace that password and set
+up two-factor authentication (see [Dashboard security](#dashboard-security)). Create more keys later under
+Developers > API keys in the dashboard (secret or restricted, test or live; roll and revoke there too).
 
 ## Running
 
@@ -49,7 +50,15 @@ php artisan queue:work --queue=webhooks,default   # outbound webhook delivery an
 php artisan schedule:work                         # drives the billing engine (every minute)
 ```
 
-In production run `queue:work` under a supervisor and call `php artisan schedule:run` from cron every minute.
+In production run `queue:work` under a supervisor and call `php artisan schedule:run` from cron every minute
+(samples in [`deploy/`](deploy), see the checklist below).
+
+**SQLite and the worker**: the web server and the worker share one SQLite file, and SQLite has a single writer. The
+`sqlite` connection therefore defaults to `busy_timeout=5000`, WAL and `BEGIN IMMEDIATE` transactions
+(`DB_BUSY_TIMEOUT`, `DB_JOURNAL_MODE`, `DB_TRANSACTION_MODE`), and the worker rolls back any half-open transaction
+between jobs, so "database is locked" no longer ends in "cannot start a transaction within a transaction". It is still
+the slowest setup under load: **run MySQL locally** (`DB_CONNECTION=mysql`) when you work with the queue worker and the
+scheduler together, and keep SQLite for the test suite.
 
 The scheduler runs:
 
@@ -64,7 +73,10 @@ The scheduler runs:
 
 Every entry runs `withoutOverlapping` and `onOneServer`, so several servers can run the same cron safely as long as
 they share the cache store (`CACHE_STORE=database` or `redis`). Each `billing:advance` run logs its duration
-(`billing:advance finished`) to the default log channel.
+(`billing:advance finished`) to the default log channel. A pass is one process by default; when a pass over many
+simultaneous renewals gets long, set `BILLING_ENGINE_SHARDS=4` (or run `billing:advance --shard=K/N` yourself, one
+process per K): every id belongs to exactly one shard and each step is row-locked. Measured numbers and limits (the
+gap-free invoice counter serializes finalizing) are in [load-test.md](load-test.md).
 
 Without the scheduler and the queue worker nothing renews and no webhook is sent.
 
@@ -87,13 +99,16 @@ stale scheduler, and `array` never persists between processes (`billing:health` 
   PostgreSQL, `QUEUE_CONNECTION=database` (or redis), `CACHE_STORE=database` (or redis) shared by all servers,
   `SESSION_SECURE_COOKIE=true`. Set `BILLING_BRAND` (or `APP_NAME`) for the dashboard name. Fill every variable in
   `.env.example` that applies to you; payment provider secrets must be set or callbacks are rejected.
-- **Deploy**: `composer install --no-dev -o`, `php artisan migrate --force`, `php artisan optimize`,
-  `php artisan filament:upgrade`, then `php artisan queue:restart` so workers pick up the new code.
+- **Deploy**: [`deploy/deploy.sh`](deploy/deploy.sh) runs `composer install --no-dev`, `migrate --force`, the config,
+  route and view caches, `filament:optimize` and `queue:restart` (so workers pick up the new code). Back up the database first.
+- **Samples** in [`deploy/`](deploy): [`supervisor-billing.conf`](deploy/supervisor-billing.conf) (queue workers),
+  [`crontab`](deploy/crontab) (`schedule:run`), [`nginx-billing.conf`](deploy/nginx-billing.conf) (HTTPS site; set
+  `TRUSTED_PROXIES` when another proxy or load balancer terminates TLS) and `deploy.sh`.
 - **HTTPS** everywhere: terminate TLS in front of the app (set `TRUSTED_PROXIES` to the proxy addresses), redirect HTTP to HTTPS.
   Hosted invoice, checkout and portal pages and provider callbacks must only be served over HTTPS.
-- **Cron** (one line per server; `onOneServer` keeps runs single):
+- **Cron** (one line per server; `onOneServer` keeps runs single; sample: `deploy/crontab`):
   `* * * * * cd /var/www/billing && php artisan schedule:run >> /dev/null 2>&1`
-- **Supervisor**: webhook delivery gets its own workers so a mail backlog never delays webhooks.
+- **Supervisor** (sample: `deploy/supervisor-billing.conf`): webhook delivery gets its own workers so a mail backlog never delays webhooks.
 
   ```ini
   [program:billing-webhooks]
@@ -187,12 +202,40 @@ Because the platform cannot see money, the merchant reports payments and the pla
 5. Requests continue on the dunning schedule (`dunning_retry_days`, default `[1, 3, 5, 7]` days after grace).
 6. `dunning_max_days` (default 14) after grace the account's `final_action` applies: `cancel`, `unpaid` or `keep_past_due`,
    optionally marking the invoice `uncollectible`. `unpaid` stops the requests for all of the subscription's open
-   invoices and holds new renewals as drafts. A subscription paused with `POST /pause` stays `paused` and comes back
-   `unpaid` on resume.
+   invoices and holds new renewals as drafts. A paused subscription is frozen, so its invoices never reach this step
+   while it is paused (see [Pausing](#pausing)).
 7. A payment report, or voiding or marking the overdue invoice `uncollectible` through the API, returns the
    subscription to `active` when nothing else is overdue. Coming back from `unpaid`, the held drafts are finalized and
    requested again (after `pause_collection` ends, if it is set), and the stopped invoices that were not yet overdue get
    requests again. Drafts kept by `pause_collection=keep_as_draft` are not released.
+
+### Pausing
+
+There are two ways to pause, with different meanings:
+
+- **`POST /v1/subscriptions/{id}/pause`** (status `paused`) is a **full freeze** until it is resumed: the engine does
+  not roll periods, create renewal invoices, send `invoice.upcoming` or `trial_will_end`, or run schedule phase
+  changes; every open invoice of the subscription stops collection (no `invoice.payment_requested`, no grace, past_due,
+  `invoice.overdue`, dunning or final action, no customer emails). The unused rest of the paid period, from the pause to
+  `current_period_end`, becomes a pending credit (`proration=true`, "Unused time ... while paused") that the first
+  invoice after resume deducts; `proration_behavior=none` skips it. Metered usage up to the pause moment is billed on
+  the resume invoice. Usage records are rejected while paused (`409`); meter events are accepted (they belong to the
+  customer) but usage reported while paused is never billed. `resumes_at` schedules an automatic resume. A scheduled
+  `cancel_at` still ends a paused subscription; its final invoice bills usage up to the pause and the pending credit.
+- **`POST /v1/subscriptions/{id}/resume`** starts a **new period at the resume moment** (`billing_cycle_anchor` = now,
+  period = now to now + interval) and invoices it immediately: the price minus the pause credit, plus the usage up to
+  the pause. Collection starts as usual (grace window, requests). Frozen open invoices continue where they stopped,
+  with their grace, request and dunning times (and a `send_invoice` due date) shifted by the time they were frozen, so
+  the paused time never counts. The status is `active`, or `past_due` when a resumed invoice was already overdue.
+  `billing_cycle_anchor=unchanged` keeps the anchor and charges the prorated stub to the next boundary instead. A trial
+  paused midway resumes `trialing` with its remaining trial time. Nothing the pause froze is lost: repeating coupons
+  of the subscription, schedule phases still running at the pause and the trial end move by the paused time;
+  `cancel_at_period_end` follows the new period, and a `cancel_at` credit is recomputed against it (pausing replaces
+  that credit, so the two never overlap).
+- **`pause_collection`** (Stripe's field on `POST /v1/subscriptions/{id}`) keeps periods and billing running but
+  collects nothing: invoices created meanwhile follow its `behavior` (`keep_as_draft`, `void`, `mark_uncollectible`)
+  and, unlike Stripe, already-open invoices get no payment requests or dunning while it is set. When it is unset (or
+  `resumes_at` passes) their timeline is shifted by the paused time and collection resumes.
 
 The customer's `delinquent` flag is set when an invoice goes overdue or an automatic charge failure is reported, and
 cleared when an invoice is paid or marked `uncollectible` through the API (not by the dunning final action).
@@ -253,6 +296,72 @@ Toggles are stored per account and per mode (test and live are separate):
 Developers section, `settings.write` the Settings page and portal configuration, `account.manage` the Team (members and roles) and Account
 pages, reserved for the owner.
 
+### Dashboard security
+
+The dashboard controls real billing, so sign-in follows OWASP ASVS L2 / NIST 800-63B. Code: `app/Security`,
+`app/Filament/Auth`, `app/Http/Middleware/EnforceSessionTimeouts.php` and `EnforceDashboardSecurity.php`; settings in
+`config/security.php`; tests in `tests/Feature/Security`.
+
+- **Passwords**: 12 to 128 characters, no composition rules; refused when on the local common-password list
+  (`resources/security/common-passwords.txt`), when they contain the user's email or name, and (when
+  `AUTH_PASSWORD_BREACH_CHECK` is on, the default in production) when HaveIBeenPwned knows them (k-anonymity: only 5
+  characters of the SHA-1 leave the server). Changing the password or email on the profile needs the current
+  password; an email change is confirmed from the new address and announced to the old one (both links on `APP_URL`).
+- **Password reset** (`/dashboard/password-reset/request`): the same answer and the same duration for known and
+  unknown emails; at most 3 requests per email (silently) and 10 per IP per hour. Tokens are hashed at rest, single
+  use, expire after 30 minutes and are replaced by a newer request or any password change. The link is built on
+  `APP_URL`, never on the request's Host header. A reset (like any password change) signs out every other session,
+  rotates the remember token, emails "your password was changed", and does not sign the user in, so the next login
+  still asks for the second factor.
+- **Two-factor authentication**: authenticator app (TOTP) with 8 recovery codes, shown once, hashed at rest and
+  single use; regenerating them needs the password, disabling 2FA needs the password and a current code. Owners and
+  admins (`DASHBOARD_MFA_REQUIRED_ROLES`) cannot use the dashboard until they enroll; an owner can require it of every
+  member (Settings > Account).
+- **Sign-in**: one generic error for every failure. Throttled per email + IP (5 failures, then a 1 minute lockout that
+  doubles up to 1 hour) and per IP (30 failures in 15 minutes); a wrong second factor counts as a failure. After 10
+  consecutive failures from any IP the user is locked: the correct password fails like a wrong one until the
+  single-use link emailed to them (valid 24 hours) or an owner (Team > Unlock) lifts it. Existing sessions are not
+  ended by a lock, so attackers cannot log users out by failing on purpose. "Remember me" is not offered. Throttles
+  are keyed on the stored address, so case, accent or width variants that a MySQL collation matches share them.
+- **Sessions**: a new session id at sign-in and on account or live-mode switches; ended server side after 30 minutes
+  idle (widget polling does not count) and 12 hours in total, at logout, on a password change and with "Log out
+  other sessions" (Settings > Security). Cookies are `HttpOnly`, `SameSite=Lax`, and `Secure` by default in
+  production. The Security page lists active sessions (database session driver), recent sign-ins and known devices.
+  Dashboard pages cannot be framed (`X-Frame-Options: DENY`), and pages opened from an emailed token link (reset,
+  invitation, unlock) send no `Referer`. Emails that carry a token are encrypted while queued.
+- **Sensitive actions** ask for the password again unless it was entered in the last 15 minutes: creating, rolling and
+  revoking API keys; adding or editing webhook endpoints, revealing or rolling their secrets; adding, removing or
+  changing the role of team members, unlocking them, changing the account's 2FA requirement; the first switch to live mode in a session (a stored live mode is not reused by
+  a new session); changing the dunning final action; deleting customers. The services behind these actions check it
+  too (`PasswordConfirmation::ensureRecent()`); new dashboard actions use `App\Filament\Support\SensitiveAction`.
+- **Team invitations**: a new member gets a single-use link that expires after 72 hours and chooses their own
+  password; only a hash of the token is stored and a new invitation replaces the pending one. An invitation stops
+  working once its sender is no longer an owner of the account. Nobody receives a password by email.
+- **Alerts and audit**: users are emailed on a sign-in from a new device (user agent + IP /24, or /48 for IPv6), a
+  password change, 2FA turned on or off, a recovery code used and "log out other sessions". Sign-ins (success,
+  failure, lockout), account locks and unlocks, password reset requested and completed, 2FA changes and invitations
+  are written to `security_events` (also for unknown emails, never with passwords or codes) and to the audit log of
+  every account the user belongs to, in both modes. Role changes were already audited.
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `DASHBOARD_IDLE_TIMEOUT` | 30 | minutes without activity before the session ends |
+| `DASHBOARD_SESSION_LIFETIME` | 720 | absolute session lifetime in minutes |
+| `DASHBOARD_PASSWORD_CONFIRM_SECONDS` | 900 | how long a password confirmation unlocks sensitive actions |
+| `DASHBOARD_LOGIN_MAX_ATTEMPTS` / `_LOCKOUT_SECONDS` / `_MAX_LOCKOUT_SECONDS` | 5 / 60 / 3600 | per email + IP throttle |
+| `DASHBOARD_LOGIN_IP_MAX_ATTEMPTS` / `DASHBOARD_LOGIN_IP_DECAY_SECONDS` | 30 / 900 | per IP throttle |
+| `DASHBOARD_ACCOUNT_LOCK_THRESHOLD` | 10 | consecutive failures that lock the user |
+| `DASHBOARD_RESET_MAX_PER_EMAIL` / `DASHBOARD_RESET_MAX_PER_IP` | 3 / 10 | password reset requests per hour |
+| `DASHBOARD_MFA_REQUIRED_ROLES` | `owner,admin` | roles that must use 2FA |
+| `DASHBOARD_INVITATION_HOURS` | 72 | invitation link lifetime |
+| `AUTH_PASSWORD_BREACH_CHECK` | `true` in production | HaveIBeenPwned check for new passwords |
+| `SESSION_SECURE_COOKIE` | `true` in production | `Secure` session cookie |
+
+Emails use the configured mailer (`MAIL_MAILER=log` locally writes them, including reset and invitation links, to the
+log). Run the queue worker in production: security emails are queued so that, for example, a reset request takes
+the same time whether or not the email exists. Use the database session driver (the default) so the Security page
+can list sessions; the server-side session checks work with any driver.
+
 ## Webhook security in short
 
 Events are signed (`Billing-Signature: t=...,v1=...`, HMAC-SHA256 with the endpoint's `whsec_` secret, 5 minute
@@ -263,7 +372,7 @@ protection. Details and verification snippets: [docs/webhooks.md](docs/webhooks.
 
 ## Production database
 
-Tests only run on SQLite; production needs **MySQL 8.0+ (or MariaDB 10.5+)** or **PostgreSQL 13+**.
+The default suite runs on SQLite; production needs **MySQL 8.0+ (or MariaDB 10.5+)** or **PostgreSQL 13+**.
 
 - MySQL: InnoDB with `utf8mb4` and the default `DYNAMIC` row format (long index prefixes up to 3072 bytes), and keep
   `strict => true` in `config/database.php` (`ONLY_FULL_GROUP_BY` is assumed). Keep the default case-insensitive
@@ -277,12 +386,24 @@ Tests only run on SQLite; production needs **MySQL 8.0+ (or MariaDB 10.5+)** or 
   `whereLike` searches are portable; Postgres matches case-insensitively via `ILIKE`.
 - MySQL rewrites JSON columns, so object keys in `metadata` and stored event payloads may come back reordered.
 - Queue workers use the `database` driver; on MySQL 8 and Postgres it claims jobs with `SKIP LOCKED`.
+- Postgres: the code was reviewed statically for strict `GROUP BY`, boolean literals, case sensitivity, JSON paths,
+  integer width (`signature_t` is 64-bit), identifier length (63 characters), NUL bytes (`/v1` rejects them) and unique
+  violations inside transactions (a violation aborts the whole transaction on Postgres, so the catching code uses its own
+  savepoint). No Postgres server was available during development: **the CI `pgsql` job is the first real Postgres run**,
+  so expect to fix whatever it finds.
 
 
 To run the suite against MySQL (the default suite uses in-memory SQLite), create an empty `billing_test` database and run
 `php vendor/bin/phpunit -c phpunit.mysql.xml` (override `DB_HOST`, `DB_PORT`, `DB_USERNAME`, `DB_PASSWORD` in the environment;
 defaults 127.0.0.1:3407, root, no password). Verified on MySQL 8.4: all migrations and the full suite pass; four
 SQLite query-plan checks are skipped.
+
+PostgreSQL works the same way with `php vendor/bin/phpunit -c phpunit.pgsql.xml` (database `billing_test`; defaults
+127.0.0.1:5432, user `postgres`, no password; `DB_HOST`, `DB_PORT`, `DB_USERNAME`, `DB_PASSWORD` override them).
+
+GitHub Actions ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)) runs the suite on SQLite, MySQL 8.4 and
+PostgreSQL 16, `docs:openapi --check`, and Pint on the PHP files a change touches (existing files are not Pint-clean yet).
+`.gitattributes` forces LF line endings for PHP files.
 
 ## Tests
 

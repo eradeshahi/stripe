@@ -1,0 +1,3 @@
+# /etc/cron.d/billing - drives the billing engine, webhook retries and housekeeping (one line per server).
+# Entries use onOneServer, so several servers may run it as long as they share CACHE_STORE (database or redis).
+* * * * * www-data cd /var/www/billing && php artisan schedule:run >> /dev/null 2>&1

@@ -7,6 +7,7 @@ use App\Models\IdempotencyKey;
 use Closure;
 use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
 use Symfony\Component\HttpFoundation\Response;
 use Throwable;
 
@@ -47,12 +48,13 @@ class Idempotency
         }
 
         try {
-            $record = IdempotencyKey::create([
+            // Own (sub)transaction: on Postgres a unique violation poisons the surrounding transaction, if any.
+            $record = DB::transaction(fn () => IdempotencyKey::create([
                 'key' => $key,
                 'request_hash' => $hash,
                 'method' => $request->method(),
                 'path' => '/'.$request->path(),
-            ]);
+            ]));
         } catch (UniqueConstraintViolationException) {
             return $this->replay(IdempotencyKey::query()->where('key', $key)->firstOrFail(), $hash);
         }

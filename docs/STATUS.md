@@ -1,6 +1,6 @@
 # Project status
 
-For the product owner. Snapshot after round 7 (2026-10-31). Architecture and rules: [PLAN.md](PLAN.md).
+For the product owner. Snapshot after round 8 (2026-11-01). Architecture and rules: [PLAN.md](PLAN.md).
 Merchant integration: [integration-guide.md](integration-guide.md). API: [api.md](api.md), [openapi.yaml](openapi.yaml).
 
 ## What the platform does
@@ -12,13 +12,13 @@ described in the generated OpenAPI 3.1 spec, plus a Filament dashboard at `/dash
 
 | Module | API | Dashboard |
 |---|---|---|
-| Platform: accounts, test/live mode, secret and restricted keys with scopes, idempotency, expand, pagination, request ids, rate limits | yes | API keys, request logs, audit log, team (roles owner/admin/developer/viewer), account settings |
+| Platform: accounts, test/live mode, secret and restricted keys with scopes, idempotency, expand, pagination, request ids, rate limits | yes | API keys, request logs, audit log, team (roles owner/admin/developer/viewer, email invitations), account settings, per-user security page |
 | Customers: CRUD, search, addresses, tax ids, balance and balance transactions, customer emails | yes | yes |
 | Catalog: products, prices (one-time/recurring, licensed/metered, per-unit/tiered graduated/volume, transform_quantity, lookup keys), tax rates (inclusive/exclusive) | yes | yes |
 | Discounts: coupons, promotion codes with restrictions, discounts on customers/subscriptions/invoices/items | yes | yes |
 | Invoices: draft/open/paid/void/uncollectible, invoice items, line editing, numbering, upcoming and create_preview, hosted page and PDF, send | yes | yes, including draft editing |
 | Credit notes: pre/post payment, lines, credit to balance or refund reference, preview, void | yes | yes |
-| Subscriptions: items, prorations, anchors, trials, cancel_at / at period end, pause_collection and resume, payment_behavior, search | yes | yes (create, change items, cancel, pause, resume) |
+| Subscriptions: items, prorations, anchors, trials, cancel_at / at period end, pause (full freeze, credit for unused time, new period at resume, scheduled resume), pause_collection, payment_behavior, search | yes | yes (create, change items, cancel, pause with credit preview, resume) |
 | Subscription schedules: phases, iterations, end_behavior, release/cancel | yes | yes |
 | Usage billing: billing meters (sum/count/last), meter events, summaries, legacy usage records | yes | meters |
 | Renewal and dunning: engine, grace window, payment requests, past_due, retry days, final action, incomplete expiry, billing settings | yes | billing settings |
@@ -92,9 +92,10 @@ Verified scenarios (round 7, real deliveries to a local receiver):
 
 ## How it was verified
 
-- **Automated suite** (round 7): 414 tests, 3115 assertions on SQLite (412 passed, 2 skipped); the same suite on
-  MySQL 8.4 (`phpunit.mysql.xml`): 414 tests, 410 passed, 4 skipped (SQLite-only query-plan checks), on a freshly
-  created `utf8mb4_unicode_ci` database. The OpenAPI spec is checked against the code (`docs:openapi --check`).
+- **Automated suite** (round 8): 490 tests, 3750 assertions on SQLite (487 passed, 3 skipped); the same suite on
+  MySQL 8.4 (`phpunit.mysql.xml`): 490 tests, 486 passed, 4 skipped (SQLite-only query-plan checks; the MySQL-only
+  collation throttle test runs there), on a freshly created `utf8mb4_unicode_ci` database. The OpenAPI spec is
+  checked against the code (`docs:openapi --check`). CI runs all of it, plus PostgreSQL 16, on every push.
 - **Probe rounds**: each round, agents attacked one area at a time, wrote failing probe tests
   (`tests/Feature/Probe`, 25 files, 123 tests kept as regression tests) and the bugs were fixed.
 
@@ -106,16 +107,70 @@ Verified scenarios (round 7, real deliveries to a local receiver):
 | 5 | leftovers and an adversarial review of A/B/C | - | 12 (overflow guard, 3 missing invoiceitem events, provider failures on the invoice, invoice list N+1, OpenAPI bounds, hosted link expiry on test-clock time, grace anchored at renewal, voiding the first invoice activated the subscription, webhook IP pinning without cURL, API key manager re-authorization) and 3 doc corrections |
 | 6 | metrics, crash robustness, API security, subscription update parity | 19 | 19 (MRR discount stacking, item and stacked discounts in MRR and its history, churn denominator, invoice-only currencies; per-object isolation of incomplete expiry and deferred drafts, atomic event writes, recoverable stuck test clocks; gateway endpoint leak, Request-Id on unrouted errors; resume re-billing a paid period, credits at pre-update discounts, keeping a discount by id, `add_invoice_items` on update, stale cancellation details, cancel deleting merchant items) |
 | 7 | core requirements A/B/C regression: renewal, webhooks, held invoices | 10 | 10 (a manual invoice activating an incomplete subscription, meter events ignoring test clock time; large `2xx` bodies counted as failed deliveries, bare `/v1` errors without the API envelope; paused subscriptions moved to `unpaid`, held drafts not distinguishable from `keep_as_draft` drafts nor released when `pause_collection` ends, a manual write-off not recovering the subscription, `unpaid` still requesting payment on other open invoices, `customer.delinquent` never set) |
+| 8 | pause semantics, dashboard security, API error consistency, platform (CI, Postgres, SQLite), 20k-subscription load test; adversarial reviews of pause and auth | 31 pause + 36 security + platform/shard tests | pause review: 7 (cancel_at_period_end ending a resumed period early, cancel_at and pause credits overlapping, repeating coupons running down while paused, schedule phases skipped after resume, no new trial notice, backdated `ended_at`, month-end anchors treated as stub periods); auth review: 7 (clickjacking, plaintext token URLs on the queue, throttle bypass with MySQL collation variants, unconfirmed 2FA downgrade and owner unlock, invitations outliving the inviter's ownership, Host-header email-change links); load test: 7 hotspots (see below) |
 
-## Known limitations and decisions for the owner
+## Dashboard security
 
-- **Unknown referenced ids**: some return `400 resource_missing` with `param` (generic reference checks, Stripe's
-  behaviour), others `404 resource_missing` (e.g. unknown coupon or promotion code, customer in checkout). Pick one; 400
-  matches Stripe.
-- **Dunning during pause_collection**: pausing holds new renewal invoices, but invoices that were already open keep
-  their requests and dunning (as in Stripe). Decide whether a pause should also stop them.
-- **Dashboard password reset**: there is no self-service "forgot password". The owner re-issues access from Team and
-  members change their password on the profile page. Needs a mailer-backed reset flow if wanted.
+The dashboard (`/dashboard`) follows OWASP ASVS L2 / NIST 800-63B; full list and settings in the README section
+"Dashboard security", code in `app/Security` and `app/Filament/Auth`, tests in `tests/Feature/Security`.
+
+| Area | Enforced |
+|---|---|
+| Password reset | same answer and timing for unknown emails; throttled per email (silent) and IP; tokens hashed, single use, 30 minutes, replaced by a newer request or a password change; link built on `APP_URL`; signs out every session, rotates remember tokens, emails the user; never signs in, so 2FA is still asked |
+| Passwords | 12-128 characters, common-password blocklist, not the email or name, HaveIBeenPwned check in production (`AUTH_PASSWORD_BREACH_CHECK`); current password needed to change password or email |
+| Two-factor | TOTP + hashed single-use recovery codes; required for owners and admins (`DASHBOARD_MFA_REQUIRED_ROLES`) and optionally for every member (Settings > Account); disabling needs password + code |
+| Sign-in | generic error; per email + IP throttle with doubling lockout, per IP throttle; account lock after 10 failures (password or 2FA) lifted by a single-use emailed link or an owner; no remember-me |
+| Sessions | regenerated at sign-in and on account / live-mode switches; 30 minutes idle and 12 hours absolute (`DASHBOARD_IDLE_TIMEOUT`, `DASHBOARD_SESSION_LIFETIME`); ended server side on logout, password change and "log out other sessions"; secure cookies in production |
+| Sensitive actions | password re-entry within 15 minutes for API keys, webhook endpoints and secrets, team changes, first live-mode switch per session, dunning final action, customer deletion; enforced in the services too |
+| Team | single-use invitation links valid 72 hours, the invitee sets the password; `billing:account` owners must change the printed password and enroll 2FA at first sign-in |
+| Alerts and audit | emails for new device (user agent + IP /24), password change, 2FA on/off, recovery code used, sessions revoked; sign-ins, failures, lockouts, locks, resets and 2FA changes in `security_events` and the audit log; a Security page per user (sessions, recent activity, devices) |
+
+## Operations: CI, deployment, load test
+
+- **CI** (`.github/workflows/ci.yml`): the suite on SQLite, on MySQL 8.4 (`phpunit.mysql.xml`) and on PostgreSQL 16
+  (`phpunit.pgsql.xml`), plus `docs:openapi --check` and Pint on the PHP files a change touches (a whole-app Pint
+  run is not clean yet). The Postgres job is the first real Postgres run: portability was reviewed (savepoint around
+  idempotency keys, NUL bytes refused with 400, 64-bit webhook signature timestamps, 63-character identifiers) but
+  never executed on Postgres.
+- **Deployment samples** in `deploy/`: supervisor workers (`webhooks` and `default`), crontab, nginx (HTTPS, HSTS) and
+  `deploy.sh` (install, migrate, caches, `queue:restart`). `composer.json` requires the PHP extensions used at run time.
+- **SQLite for development** runs with WAL, a 5 s busy timeout and immediate transactions; a queue worker rolls back
+  any transaction a job leaked. MySQL is still the recommended local database with a worker.
+- **Load test** (MySQL 8.4, 20,000 subscriptions, details in [load-test.md](load-test.md)): one process renews at
+  125-150 ms per subscription (commit-bound, ~78 queries), about 47 minutes for 20,000 due at once; with
+  `BILLING_ENGINE_SHARDS=4` (`billing:advance --shard=K/N`) the renewal pass took 22 minutes (2.2x: the gap-free
+  invoice counter serializes finalization), grace 8.7, escalation 5.6, dunning 5.4 and the final action 13 minutes;
+  an idle pass over 20,000 subscriptions takes 0.5 s. Memory stays under 50 MB per process. Fixed on the way: a
+  quadratic meter lookup, the test-clock scope subquery, the due-subscriptions query, missing status/type indexes
+  (`/v1/events?type=` 3.1 s to 25 ms), list N+1 with `expand[]` and MetricsService memory (106-116 MB to 14-46 MB).
+
+## Decisions taken
+
+- **Unknown referenced ids** (Stripe parity): an unknown or cross-account/mode id sent as a body or query parameter
+  is `400 resource_missing` with `param`, identical for unknown and foreign ids; an unknown id in the URL path is
+  `404 resource_missing`.
+- **Pausing**: `POST /pause` freezes the subscription and the collection of all its open invoices (no renewals,
+  requests, dunning, notices, schedule steps or customer emails), credits the unused paid time
+  (`proration_behavior=none` skips it) and `POST /resume` starts and invoices a new period at that moment;
+  `pause_collection` also stops requests and dunning on already-open invoices (unlike Stripe). Frozen time is not
+  counted: grace and dunning timelines, repeating coupons, schedule phases and a paused trial's end are shifted on
+  resume. A failure reported with `/payment_failed` while paused is recorded but starts no dunning; on resume it
+  counts as overdue (the subscription resumes `past_due`, dunning starts when the shifted grace ends).
+- **Dashboard sign-in** (see "Dashboard security" above): NIST-style passwords (length + blocklist + breach check)
+  instead of composition rules; "remember me" is off; a lock after repeated failures blocks new sign-ins but keeps
+  existing sessions; a role change takes effect on the member's next request without signing them out; security
+  events are copied to the audit log of both modes; signing in counts as a password confirmation for 15 minutes.
+
+## Known limitations and open decisions for the owner
+
+- **Pause credit after a void**: if the merchant voids the paused period's unpaid invoice after the pause, the pause
+  credit stays (upgrade/downgrade prorations behave the same, as in Stripe). The dashboard's pause preview shows the
+  full pause credit even when it replaces an existing `cancel_at` credit.
+- **Team page**: pending invitations cannot be listed or revoked yet (they expire after 72 hours and die when the
+  inviter loses ownership). Two owners demoting each other at the same instant can both succeed (needs row locking).
+- **Engine throughput**: the gap-free invoice counter caps shard speed-up (a few deadlocks per 18,000 renewals, retried
+  next minute); the dashboard overview computes MRR from history on every load (8-20 s for 8,600 subscriptions) and
+  needs a cached snapshot before large accounts use it.
 - **aggregate_usage** on legacy metered prices is not supported (meters cover sum/count/last); `max` is not offered.
 - **Amount cap**: single amounts, invoice totals and customer balances above 10^15 minor units are refused (400).
 - **Metered renewals** wait one hour for late meter events, so their grace window starts at finalization, not at
@@ -137,13 +192,16 @@ Verified scenarios (round 7, real deliveries to a local receiver):
 
 ## Next steps to production
 
-1. **CI on the production database**: run `phpunit.mysql.xml` (and a Postgres variant, not yet exercised) on every
-   change, plus `docs:openapi --check` and Pint.
-2. **Queue supervisor**: separate `webhooks` and `default` workers (config in README), `queue:restart` on deploy.
-3. **Cron**: `schedule:run` every minute on each server (`onOneServer` keeps jobs single); monitor `/health` and
-   `billing:health`, alert if `billing:advance` stops (it drives renewals and dunning).
-4. **Proxies and TLS**: set `TRUSTED_PROXIES`, serve hosted pages and callbacks only over HTTPS.
-5. **Shared cache** (`CACHE_STORE=database` or redis) for locks, rate limits and idempotency across servers.
-6. **APP_KEY**: back it up; it encrypts webhook secrets and idempotent responses. Rotate with `APP_PREVIOUS_KEYS`.
-7. Require `ext-curl` and `ext-bcmath` in `composer.json` (both are used at run time) and configure a real mailer.
-8. Wire the real payment provider driver and its callback secrets; load-test the engine with production volumes.
+1. **Push to GitHub and watch the first CI run**, especially the PostgreSQL job (first real Postgres run). Then one
+   whole-app Pint pass so CI can check every file.
+2. **Queue supervisor, cron, nginx**: adapt the samples in `deploy/`; monitor `/health` and `billing:health`, alert
+   if `billing:advance` stops (it drives renewals and dunning). Set `BILLING_ENGINE_SHARDS` for large volumes.
+3. **Proxies and TLS**: set `TRUSTED_PROXIES`, serve hosted pages, callbacks and the dashboard only over HTTPS;
+   `APP_URL` must be the public URL (every emailed link is built on it).
+4. **Shared cache and queue** (redis preferred) for locks, rate limits, login throttles and idempotency across servers;
+   it also removes most of the per-event fsync cost measured in the load test.
+5. **APP_KEY**: back it up; it encrypts webhook secrets, MFA secrets, queued security emails and idempotent responses.
+   Rotate with `APP_PREVIOUS_KEYS`.
+6. **Mail**: configure a real mailer (password reset, unlock, invitations and security alerts depend on it).
+7. **First owner**: `billing:account` prints a one-time password; the owner must change it and enroll 2FA at first sign-in.
+8. Wire the real payment provider driver and its callback secrets; cache the dashboard MRR overview for large accounts.

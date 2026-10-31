@@ -78,6 +78,8 @@ class EngineScaleProbeTest extends TestCase
 
         $this->assertLessThanOrEqual(1, $count('/v1/invoices', 'invoice_line_items'));
         $this->assertLessThanOrEqual(1, $count('/v1/subscriptions', 'customers'));
+        $this->assertLessThanOrEqual(1, $count('/v1/invoices?expand[]=payments&expand[]=customer', 'invoice_payments'));
+        $this->assertLessThanOrEqual(1, $count('/v1/subscriptions?expand[]=latest_invoice&expand[]=customer', 'invoice_line_items'));
     }
 
     /** A killed run must not leave the overlap mutex blocking billing for the default 24 hours. */

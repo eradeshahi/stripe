@@ -61,7 +61,7 @@ class InvoicesController extends Controller
         }
 
         $query = Invoice::query()
-            ->with(Expand::has($request, 'customer') ? ['lines', 'customer'] : ['lines'])
+            ->with(['lines', ...$this->expansions($request)])
             // Drafts show the customer's live contact details; load them in one query, not one per row.
             ->afterQuery(function ($invoices): void {
                 $invoices->where('status', InvoiceStatus::Draft)->loadMissing('customer');

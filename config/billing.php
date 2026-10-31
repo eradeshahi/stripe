@@ -26,6 +26,9 @@ return [
 
     'request_log_retention_days' => 30,
 
+    // billing:advance processes per minute (1 = one process). Raise it when a pass over all due renewals gets slow.
+    'engine_shards' => (int) env('BILLING_ENGINE_SHARDS', 1),
+
     'invoice_number_prefix' => env('BILLING_INVOICE_PREFIX', 'INV'),
 
     'default_days_until_due' => (int) env('BILLING_DAYS_UNTIL_DUE', 7),

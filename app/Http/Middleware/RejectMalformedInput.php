@@ -8,7 +8,10 @@ use Illuminate\Http\Request;
 use JsonException;
 use Symfony\Component\HttpFoundation\Response;
 
-/** Rejects a /v1 request whose JSON body does not parse or whose input is not valid UTF-8, instead of dropping it. */
+/**
+ * Rejects a /v1 request whose JSON body does not parse or whose input is not valid UTF-8 (or holds a NUL byte,
+ * which Postgres cannot store), instead of dropping it.
+ */
 class RejectMalformedInput
 {
     public function handle(Request $request, Closure $next): Response
@@ -29,6 +32,10 @@ class RejectMalformedInput
             if (! is_array($decoded)) {
                 throw BillingException::invalid('The JSON request body must be an object.');
             }
+
+            if (! $this->isUtf8($decoded)) {
+                throw BillingException::invalid('Parameters must be valid UTF-8 strings without NUL bytes.');
+            }
         }
 
         foreach (['Authorization', 'Idempotency-Key'] as $header) {
@@ -42,7 +49,7 @@ class RejectMalformedInput
                 if (! $this->isUtf8([$key => $value])) {
                     $param = mb_check_encoding((string) $key, 'UTF-8') ? (string) $key : null;
 
-                    throw BillingException::invalid('Parameters must be valid UTF-8 strings.', $param);
+                    throw BillingException::invalid('Parameters must be valid UTF-8 strings without NUL bytes.', $param);
                 }
             }
         }
@@ -54,8 +61,8 @@ class RejectMalformedInput
     private function isUtf8(array $input): bool
     {
         foreach ($input as $key => $value) {
-            if (! mb_check_encoding((string) $key, 'UTF-8')
-                || (is_string($value) && ! mb_check_encoding($value, 'UTF-8'))
+            if (! mb_check_encoding((string) $key, 'UTF-8') || str_contains((string) $key, "\0")
+                || (is_string($value) && (! mb_check_encoding($value, 'UTF-8') || str_contains($value, "\0")))
                 || (is_array($value) && ! $this->isUtf8($value))) {
                 return false;
             }
