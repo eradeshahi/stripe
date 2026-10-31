@@ -240,7 +240,27 @@ final class SpecGenerator
             default => 'string',
         };
 
-        return array_filter(['type' => $type, 'enum' => $rule['in'] ?: null]);
+        return array_filter(['type' => $type, 'enum' => $rule['in'] ?: null]) + $this->limits($type, $rule['limits'] ?? []);
+    }
+
+    /** min/max/size/between/digits_between as JSON Schema bounds: a value range for numbers, a length for strings. */
+    private function limits(string $type, array $limits): array
+    {
+        if ($type !== 'string' && $type !== 'integer' && $type !== 'number') {
+            return [];
+        }
+
+        $low = $limits['between'][0] ?? $limits['size'][0] ?? $limits['min'][0] ?? null;
+        $high = $limits['between'][1] ?? $limits['size'][0] ?? $limits['max'][0] ?? null;
+
+        if (isset($limits['digits_between'][1])) {
+            [$fewest, $most] = $limits['digits_between'];
+            [$low, $high] = $type === 'string' ? [$fewest, $most] : [$fewest > 1 ? 10 ** ($fewest - 1) : 0, 10 ** $most - 1];
+        }
+
+        $keys = $type === 'string' ? ['minLength', 'maxLength'] : ['minimum', 'maximum'];
+
+        return array_filter([$keys[0] => $low, $keys[1] => $high], fn ($value) => $value !== null && ($type !== 'string' || $value >= 0));
     }
 
     private function responses(SourceInspector $source, array $curated, string $method): array
@@ -316,6 +336,8 @@ final class SpecGenerator
                 if (isset($schemas[$name]['properties']) && ! isset($schemas[$name]['properties'][$property])
                     && ! in_array($property, $this->curated['undocumented_parameters'] ?? [], true)) {
                     $schemas[$name]['properties'][$property] = $schema ?? (object) [];
+                } elseif (is_array($curated = $schemas[$name]['properties'][$property] ?? null) && isset($schema['type']) && ($curated['type'] ?? null) === $schema['type']) {
+                    $schemas[$name]['properties'][$property] += array_intersect_key($schema, array_flip(['minimum', 'maximum', 'minLength', 'maxLength']));
                 }
             }
         }

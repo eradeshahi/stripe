@@ -6,11 +6,14 @@ use App\Billing\Enums\UserRole;
 use App\Billing\Jobs\DeliverWebhook;
 use App\Billing\Services\EventRecorder;
 use App\Billing\Services\WebhookEndpointService;
+use App\Billing\Support\BillingContext;
+use App\Filament\Resources\ApiKeys\ApiKeyManager;
 use App\Filament\Resources\Events\Pages\ManageEvents;
 use App\Filament\Resources\RequestLogs\Pages\ManageRequestLogs;
 use App\Filament\Resources\WebhookDeliveries\Pages\ManageWebhookDeliveries;
 use App\Filament\Resources\WebhookEndpoints\Pages\ManageWebhookEndpoints;
 use App\Filament\Resources\WebhookEndpoints\WebhookEndpointManager;
+use App\Models\ApiKey;
 use App\Models\AuditLog;
 use App\Models\Event;
 use App\Models\RequestLog;
@@ -129,6 +132,15 @@ class DeveloperToolsTest extends TestCase
 
         $this->expectException(AuthorizationException::class);
         app(WebhookEndpointManager::class)->delete($endpoint);
+    }
+
+    public function test_a_viewer_cannot_mint_api_keys_through_the_manager(): void
+    {
+        $this->signIn(UserRole::Viewer);
+        app(BillingContext::class)->activate($this->billingAccount(), false);
+
+        $this->expectException(AuthorizationException::class);
+        app(ApiKeyManager::class)->create('sneaky', ApiKey::SECRET, null, null);
     }
 
     public function test_request_logs_are_scoped_to_the_account_and_mode(): void

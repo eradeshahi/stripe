@@ -12,7 +12,8 @@ enabled_events[]=invoice.*            # exact types, "invoice.*" families or "*"
 ```
 
 The response contains `secret` (`whsec_...`). **It is shown only on create, `rotate_secret` and when the URL changes.**
-Store it; it cannot be retrieved later.
+Store it; the API never returns it again (dashboard users with developer access can reveal it, and every reveal is
+written to the audit log).
 
 - Live mode requires `https`, a public domain name (no IP addresses, no `localhost`/`.internal`/`.local`) and port
   443, 8443 or 1024-65535. Test mode also accepts `http`.
@@ -216,13 +217,13 @@ Sent when a payment provider reports back (hosted invoice, Checkout); not sent f
 
 | Type | Fires when | `data.object` |
 |---|---|---|
-| `webhook_endpoint.disabled` | An endpoint failed continuously for 3 days and was disabled (`disabled_reason=failing`). Delivered to your other enabled endpoints that listen to it, never to the disabled one. | webhook_endpoint |
+| `webhook_endpoint.disabled` | An endpoint kept failing until a delivery's retries ran out (about 3 days) and was disabled (`disabled_reason=failing`). Delivered to your other enabled endpoints that listen to it, never to the disabled one. | webhook_endpoint |
 | `test.webhook` | You called `POST /v1/webhook_endpoints/{id}/test`. Only that endpoint receives it. | `{id, object: "test", message}` |
 
 ## Charging customers: `invoice.payment_requested`
 
 For `collection_method=charge_automatically` this event is the "please charge now" signal. It is sent when a renewal invoice
-is finalized and again every `payment_request_interval_hours` while the invoice is open (new `evt_` each time). Report the
+is finalized and again every `payment_request_interval_hours` during the grace window (new `evt_` each time). Report the
 outcome with `POST /v1/invoices/{id}/pay` or `/payment_failed`; if nothing is reported the subscription goes `past_due`
 after the grace window and requests continue on the dunning schedule. Reporting a payment stops the requests.
 
@@ -280,7 +281,7 @@ after the grace window and requests continue on the dunning schedule. Reporting 
 - A delivery succeeds on any `2xx`. Anything else (3xx, 4xx, 5xx, timeout, TLS/connect error) is retried with exponential
   backoff (1 min, 5 min, 15 min, 30 min, 1 h, 2 h, 4 h, 8 h, then every 12 h, +/-10% jitter) for up to **3 days** in live mode.
   Test mode makes 3 attempts within a few hours.
-- An endpoint that fails continuously for 3 days is **disabled** (`disabled_reason=failing`) and a
+- An endpoint that keeps failing until a delivery's last retry (60 to 72 hours after the first failure) is **disabled** (`disabled_reason=failing`) and a
   `webhook_endpoint.disabled` event is sent to your other endpoints. Re-enable with `disabled=false`, then resend missed
   events with `POST /v1/events/{id}/resend`. `GET /v1/events?delivery_success=false` only lists deliveries that were
   abandoned when the endpoint was disabled: events emitted while it was disabled were never scheduled for it, so find

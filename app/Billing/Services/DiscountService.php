@@ -174,7 +174,7 @@ class DiscountService
             $basisPoints = (int) round($coupon->percent_off * 100);
 
             foreach ($eligible as $key => $amount) {
-                $result[$key] = min($amount, intdiv($amount * $basisPoints + 5000, 10000));
+                $result[$key] = min($amount, (int) bcdiv(bcadd(bcmul((string) $amount, (string) $basisPoints), '5000'), '10000', 0));
             }
 
             return $result;

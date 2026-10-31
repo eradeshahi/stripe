@@ -57,8 +57,8 @@ class PortalService
     }
 
     /**
-     * The history links straight to hosted invoice pages, so links that are about to lapse are renewed (on wall time,
-     * which is what the hosted page checks).
+     * The history links straight to hosted invoice pages, so links that are about to lapse are renewed (on the
+     * customer's clock time, which is what the hosted page checks).
      *
      * @return Collection<int, Invoice>
      */
@@ -71,11 +71,11 @@ class PortalService
             ->limit(24)
             ->get();
 
-        $wall = app(Clock::class)->wall();
-        $stale = $invoices->filter(fn (Invoice $i) => $i->hosted_token && $i->hostedLinkExpiresAt()->lt($wall->addDay()))->modelKeys();
+        $now = now()->toImmutable();
+        $stale = $invoices->filter(fn (Invoice $i) => $i->hosted_token && $i->hostedLinkExpiresAt()->lt($now->addDay()))->modelKeys();
 
         if ($stale !== []) {
-            Invoice::query()->whereKey($stale)->update(['hosted_link_renewed_at' => $wall]);
+            Invoice::query()->whereKey($stale)->update(['hosted_link_renewed_at' => $now]);
         }
 
         return $invoices;

@@ -3,6 +3,7 @@
 namespace App\Billing\Services;
 
 use App\Billing\Exceptions\BillingException;
+use App\Billing\Support\Amount;
 use App\Models\Customer;
 use App\Models\CustomerBalanceTransaction;
 use Illuminate\Support\Facades\DB;
@@ -56,7 +57,7 @@ class CustomerBalanceService
             }
 
             $previous = $locked->balance;
-            $ending = $previous + $amount;
+            $ending = Amount::add($previous, $amount);
             $locked->update(['balance' => $ending, 'currency' => $currency]);
 
             $transaction = CustomerBalanceTransaction::create([

@@ -93,6 +93,21 @@ class PaymentsTest extends TestCase
         $this->assertTrue(Event::query()->where('type', 'payment.failed')->exists());
     }
 
+    public function test_provider_failure_sets_invoice_last_payment_error_until_a_payment_succeeds(): void
+    {
+        $invoice = $this->openInvoice();
+        $failed = $this->startPayment($invoice);
+        $this->sendCallback(['callback_id' => 'cb_f', 'payment_id' => $failed['id'], 'status' => 'failed', 'failure_code' => 'card_declined', 'failure_message' => 'Declined'])->assertOk();
+
+        $this->getJson("/v1/invoices/{$invoice->id}", $this->apiHeaders())
+            ->assertJsonPath('last_payment_error', ['code' => 'card_declined', 'message' => 'Declined'])->assertJsonPath('attempted', true);
+
+        $paid = $this->startPayment($invoice);
+        $this->sendCallback(['callback_id' => 'cb_s', 'payment_id' => $paid['id'], 'status' => 'succeeded', 'amount' => $invoice->amount_remaining, 'currency' => 'usd'])->assertOk();
+
+        $this->assertNull($invoice->fresh()->last_payment_error);
+    }
+
     public function test_callbacks_must_be_signed_fresh_and_from_allowed_sources(): void
     {
         $payment = $this->startPayment();

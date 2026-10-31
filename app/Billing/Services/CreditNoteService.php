@@ -5,6 +5,7 @@ namespace App\Billing\Services;
 use App\Billing\Enums\InvoiceStatus;
 use App\Billing\Enums\PaymentStatus;
 use App\Billing\Exceptions\BillingException;
+use App\Billing\Support\Amount;
 use App\Billing\Support\Patch;
 use App\Billing\Support\PriceCalculator;
 use App\Billing\Support\TaxCalculator;
@@ -329,7 +330,7 @@ class CreditNoteService
             throw BillingException::invalid('A custom line needs a description, a quantity of at least 1 and a non-negative unit_amount.', $param);
         }
 
-        $amount = $unit * $quantity;
+        $amount = Amount::mul($unit, $quantity);
         $rateIds = $this->invoices->resolveTaxRates($spec['tax_rates'] ?? []);
         $tax = $rateIds
             ? (new TaxCalculator)->calculate([['amount' => $amount, 'tax_rates' => TaxRate::query()->whereIn('id', $rateIds)->get()]])['lines'][0]

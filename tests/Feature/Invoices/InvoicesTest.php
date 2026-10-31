@@ -6,6 +6,7 @@ use App\Billing\Services\CustomerBalanceService;
 use App\Models\Event;
 use App\Models\Invoice;
 use App\Models\TaxRate;
+use Illuminate\Support\Facades\DB;
 use Tests\TestCase;
 
 class InvoicesTest extends TestCase
@@ -68,7 +69,7 @@ class InvoicesTest extends TestCase
         $this->postJson("/v1/invoices/{$draft['id']}/pay", ['payment_reference' => 'bank-2'], $this->h())->assertStatus(400)->assertJsonPath('error.code', 'invoice_already_paid');
 
         $this->assertSame(
-            ['invoiceitem.created', 'invoiceitem.created', 'invoice.created', 'invoice.finalized', 'invoice.payment_requested', 'invoice.payment_succeeded', 'invoice.paid'],
+            ['invoiceitem.created', 'invoiceitem.created', 'invoice.created', 'invoiceitem.updated', 'invoiceitem.updated', 'invoice.finalized', 'invoice.payment_requested', 'invoice.payment_succeeded', 'invoice.paid'],
             $this->eventTypes(),
         );
 
@@ -182,6 +183,18 @@ class InvoicesTest extends TestCase
         $this->assertCount(1, $this->getJson('/v1/invoiceitems?pending=true', $this->h())->json('data'));
     }
 
+    public function test_invoice_list_loads_draft_customers_in_one_query(): void
+    {
+        foreach (range(1, 3) as $i) {
+            $this->draft($this->makeCustomer()->id);
+        }
+
+        DB::enableQueryLog();
+        $this->getJson('/v1/invoices', $this->h())->assertOk()->assertJsonCount(3, 'data');
+
+        $this->assertCount(1, array_filter(DB::getQueryLog(), fn ($q) => preg_match('/from [`"]customers[`"]/', $q['query']) === 1));
+    }
+
     public function test_hosted_page_and_pdf_resolve_through_the_token_only(): void
     {
         $customer = $this->makeCustomer();
@@ -200,5 +213,19 @@ class InvoicesTest extends TestCase
         $this->travelTo(now()->addDays(40));
         $this->get($path)->assertStatus(410);
         $this->assertNotNull($invoice);
+    }
+
+    public function test_hosted_link_expiry_follows_the_customer_test_clock(): void
+    {
+        $clock = $this->postJson('/v1/test_helpers/test_clocks', ['frozen_time' => now()->subDays(90)->getTimestamp()], $this->h())->json('id');
+        $customer = $this->postJson('/v1/customers', ['email' => 'clock@example.com', 'test_clock' => $clock], $this->h())->json('id');
+        $this->item($customer, 4200);
+        $draft = $this->draft($customer);
+        $path = parse_url($this->postJson("/v1/invoices/{$draft['id']}/finalize", [], $this->h())->json('hosted_invoice_url'), PHP_URL_PATH);
+
+        $this->get($path)->assertOk();
+
+        $this->postJson("/v1/test_helpers/test_clocks/{$clock}/advance", ['frozen_time' => now()->subDays(50)->getTimestamp()], $this->h())->assertOk();
+        $this->get($path)->assertStatus(410);
     }
 }

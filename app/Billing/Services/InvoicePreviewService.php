@@ -7,6 +7,7 @@ use App\Billing\Enums\CollectionMethod;
 use App\Billing\Enums\InvoiceStatus;
 use App\Billing\Enums\SubscriptionStatus;
 use App\Billing\Exceptions\BillingException;
+use App\Billing\Support\Amount;
 use App\Billing\Support\BillingContext;
 use App\Billing\Support\Period;
 use App\Models\Customer;
@@ -239,7 +240,7 @@ class InvoicePreviewService
         $amount = match (true) {
             isset($item['amount']) => (int) $item['amount'],
             $price !== null => $price->amountForQuantity($quantity),
-            isset($item['unit_amount']) => (int) $item['unit_amount'] * $quantity,
+            isset($item['unit_amount']) => Amount::mul((int) $item['unit_amount'], $quantity),
             default => throw BillingException::invalid('Each invoice item needs an amount, unit_amount or price.', 'invoice_items'),
         };
 

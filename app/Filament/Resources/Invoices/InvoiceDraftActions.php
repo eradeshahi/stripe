@@ -7,6 +7,7 @@ use App\Billing\Enums\InvoiceStatus;
 use App\Billing\Exceptions\BillingException;
 use App\Billing\Services\InvoiceItemService;
 use App\Billing\Services\InvoiceService;
+use App\Billing\Support\Amount;
 use App\Filament\Resources\InvoiceItems\InvoiceLineForm;
 use App\Filament\Support\BillingActions;
 use App\Filament\Support\Currencies;
@@ -174,7 +175,7 @@ final class InvoiceDraftActions
                         $payload['quantity'] = $quantity;
 
                         if ($line->price_id === null && filled($data['unit_amount'] ?? null)) {
-                            $payload['amount'] = (Currencies::toMinor($data['unit_amount'], $record->currency) ?? 0) * $quantity;
+                            $payload['amount'] = Amount::mul(Currencies::toMinor($data['unit_amount'], $record->currency) ?? 0, $quantity);
                         }
                     }
 

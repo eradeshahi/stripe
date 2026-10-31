@@ -1034,7 +1034,7 @@ paths:
         - name: memo
           in: query
           required: false
-          schema: {type: string}
+          schema: {type: string, maxLength: 5000}
         - name: metadata
           in: query
           required: false
@@ -1048,15 +1048,15 @@ paths:
         - name: credit_amount
           in: query
           required: false
-          schema: {type: integer}
+          schema: {type: integer, minimum: 0}
         - name: refund_amount
           in: query
           required: false
-          schema: {type: integer}
+          schema: {type: integer, minimum: 0}
         - name: refund_reference
           in: query
           required: false
-          schema: {type: string}
+          schema: {type: string, maxLength: 255}
         - name: refunds
           in: query
           required: false
@@ -1066,7 +1066,7 @@ paths:
         - name: out_of_band_amount
           in: query
           required: false
-          schema: {type: integer}
+          schema: {type: integer, minimum: 0}
         - name: email_type
           in: query
           required: false
@@ -1106,7 +1106,7 @@ paths:
         - name: amount
           in: query
           required: false
-          schema: {type: integer}
+          schema: {type: integer, minimum: 1, maximum: 999999999999}
         - name: lines
           in: query
           required: false
@@ -1122,7 +1122,7 @@ paths:
         - name: memo
           in: query
           required: false
-          schema: {type: string}
+          schema: {type: string, maxLength: 5000}
         - name: metadata
           in: query
           required: false
@@ -1136,15 +1136,15 @@ paths:
         - name: credit_amount
           in: query
           required: false
-          schema: {type: integer}
+          schema: {type: integer, minimum: 0}
         - name: refund_amount
           in: query
           required: false
-          schema: {type: integer}
+          schema: {type: integer, minimum: 0}
         - name: refund_reference
           in: query
           required: false
-          schema: {type: string}
+          schema: {type: string, maxLength: 255}
         - name: refunds
           in: query
           required: false
@@ -1154,7 +1154,7 @@ paths:
         - name: out_of_band_amount
           in: query
           required: false
-          schema: {type: integer}
+          schema: {type: integer, minimum: 0}
         - name: email_type
           in: query
           required: false
@@ -2385,7 +2385,7 @@ paths:
         - name: currency
           in: query
           required: false
-          schema: {type: string}
+          schema: {type: string, minLength: 3, maxLength: 3}
         - name: invoice_items
           in: query
           required: false
@@ -5595,8 +5595,12 @@ components:
                   enum: [exclude_tax, include_inclusive_tax]
         currency: {type: string, description: Lowercase ISO 4217 code., minLength: 3, maxLength: 3, example: usd}
         metadata: {$ref: '#/components/schemas/Metadata'}
-        balance: {type: integer, description: Initial balance (create only).}
-        test_clock: {type: string, description: 'Attach a test clock (test mode only, create only).'}
+        balance:
+          type: integer
+          description: Initial balance (create only).
+          minimum: -999999999999
+          maximum: 999999999999
+        test_clock: {type: string, description: 'Attach a test clock (test mode only, create only).', maxLength: 64}
     CustomerUpdateParams:
       type: object
       properties:
@@ -5712,7 +5716,11 @@ components:
     BalanceTransactionCreateParams:
       type: object
       properties:
-        amount: {type: integer, description: 'Negative credits the customer, positive debits.'}
+        amount:
+          type: integer
+          description: Negative credits the customer, positive debits.
+          minimum: -999999999999
+          maximum: 999999999999
         currency: {type: string, description: Lowercase ISO 4217 code., minLength: 3, maxLength: 3, example: usd}
         description: {type: string, maxLength: 350}
         metadata: {$ref: '#/components/schemas/Metadata'}
@@ -6576,6 +6584,7 @@ components:
           type: integer
           minimum: 1
           description: 'Minor units; defaults to amount_remaining. A smaller amount is a partial payment.'
+          maximum: 999999999999
         paid_at:
           type: integer
           format: unix-time
@@ -6596,8 +6605,8 @@ components:
         description: {type: string, maxLength: 5000}
         metadata: {$ref: '#/components/schemas/Metadata'}
         period: {$ref: '#/components/schemas/Period'}
-        quantity: {type: integer, minimum: 0}
-        amount: {type: integer}
+        quantity: {type: integer, minimum: 0, maximum: 999999}
+        amount: {type: integer, minimum: -999999999999, maximum: 999999999999}
         discountable: {type: boolean}
         tax_rates:
           type: array
@@ -6773,9 +6782,9 @@ components:
           type: array
           items: {$ref: '#/components/schemas/DiscountParam'}
           maxItems: 20
-        amount: {type: integer}
-        unit_amount: {type: integer}
-        quantity: {type: integer, minimum: 0}
+        amount: {type: integer, minimum: -999999999999, maximum: 999999999999}
+        unit_amount: {type: integer, minimum: -999999999999, maximum: 999999999999}
+        quantity: {type: integer, minimum: 0, maximum: 999999}
         description: {type: string, maxLength: 5000}
         discountable: {type: boolean}
         tax_rates:
@@ -6790,9 +6799,9 @@ components:
     InvoiceItemUpdateParams:
       type: object
       properties:
-        amount: {type: integer}
-        unit_amount: {type: integer}
-        quantity: {type: integer, minimum: 0}
+        amount: {type: integer, minimum: -999999999999, maximum: 999999999999}
+        unit_amount: {type: integer, minimum: -999999999999, maximum: 999999999999}
+        quantity: {type: integer, minimum: 0, maximum: 999999}
         description: {type: string, maxLength: 5000}
         discountable: {type: boolean}
         tax_rates:
@@ -6916,7 +6925,7 @@ components:
       type: object
       properties:
         invoice: {type: string}
-        amount: {type: integer, minimum: 1}
+        amount: {type: integer, minimum: 1, maximum: 999999999999}
         lines:
           type: array
           items:
@@ -7160,6 +7169,7 @@ components:
           type: string
           enum: [default_incomplete, allow_incomplete]
           description: default_incomplete keeps the subscription incomplete until the first invoice is reported paid.
+          maxLength: 40
         proration_behavior:
           type: string
           enum: [create_prorations, none, always_invoice]
@@ -7207,7 +7217,7 @@ components:
               enum: [keep_as_draft, mark_uncollectible, void]
             resumes_at: {type: integer, format: unix-time}
         metadata: {$ref: '#/components/schemas/Metadata'}
-        billing_cycle_anchor: {type: integer, format: unix-time}
+        billing_cycle_anchor: {type: integer, format: unix-time, minimum: 1, maximum: 99999999999}
         billing_cycle_anchor_config:
           type: object
           properties:
@@ -7217,7 +7227,7 @@ components:
             minute: {type: integer}
             second: {type: integer}
           required: [day_of_month]
-        backdate_start_date: {type: integer, format: unix-time}
+        backdate_start_date: {type: integer, format: unix-time, minimum: 1, maximum: 99999999999}
         trial_period_days: {type: integer, minimum: 0}
         add_invoice_items:
           type: array
@@ -7266,6 +7276,7 @@ components:
           type: string
           enum: [default_incomplete, allow_incomplete]
           description: default_incomplete keeps the subscription incomplete until the first invoice is reported paid.
+          maxLength: 40
         proration_behavior:
           type: string
           enum: [create_prorations, none, always_invoice]
@@ -7316,7 +7327,7 @@ components:
         billing_cycle_anchor:
           type: string
           enum: [now, unchanged]
-        proration_date: {type: integer, format: unix-time}
+        proration_date: {type: integer, format: unix-time, minimum: 1, maximum: 99999999999}
         cancellation_details:
           type: object
           properties:
@@ -7367,7 +7378,7 @@ components:
       properties:
         subscription: {type: string}
         price: {type: string}
-        quantity: {type: integer, minimum: 0}
+        quantity: {type: integer, minimum: 0, maximum: 999999999}
         metadata: {$ref: '#/components/schemas/Metadata'}
         tax_rates:
           type: array
@@ -7377,16 +7388,17 @@ components:
         payment_behavior:
           type: string
           enum: [default_incomplete, allow_incomplete]
+          maxLength: 40
         proration_behavior:
           type: string
           enum: [create_prorations, none, always_invoice]
-        proration_date: {type: integer, format: unix-time}
+        proration_date: {type: integer, format: unix-time, minimum: 1, maximum: 99999999999}
       required: [subscription, price]
     SubscriptionItemUpdateParams:
       type: object
       properties:
         price: {type: string}
-        quantity: {type: integer, minimum: 0}
+        quantity: {type: integer, minimum: 0, maximum: 999999999}
         metadata: {$ref: '#/components/schemas/Metadata'}
         tax_rates:
           type: array
@@ -7397,10 +7409,11 @@ components:
         payment_behavior:
           type: string
           enum: [default_incomplete, allow_incomplete]
+          maxLength: 40
         proration_behavior:
           type: string
           enum: [create_prorations, none, always_invoice]
-        proration_date: {type: integer, format: unix-time}
+        proration_date: {type: integer, format: unix-time, minimum: 1, maximum: 99999999999}
     SubscriptionItemDeleteParams:
       type: object
       properties:
@@ -7408,7 +7421,7 @@ components:
         proration_behavior:
           type: string
           enum: [create_prorations, none, always_invoice]
-        proration_date: {type: integer, format: unix-time}
+        proration_date: {type: integer, format: unix-time, minimum: 1, maximum: 99999999999}
     UsageRecord:
       type: object
       properties:
@@ -7426,7 +7439,7 @@ components:
     UsageRecordCreateParams:
       type: object
       properties:
-        quantity: {type: integer, minimum: 0}
+        quantity: {type: integer, minimum: 0, maximum: 999999999}
         timestamp:
           oneOf:
             - {type: integer, format: unix-time}
@@ -7702,8 +7715,8 @@ components:
     BillingMeterCreateParams:
       type: object
       properties:
-        display_name: {type: string}
-        event_name: {type: string}
+        display_name: {type: string, maxLength: 250}
+        event_name: {type: string, maxLength: 100}
         default_aggregation:
           type: object
           properties:
@@ -7729,7 +7742,7 @@ components:
     BillingMeterUpdateParams:
       type: object
       properties:
-        display_name: {type: string}
+        display_name: {type: string, maxLength: 250}
     MeterEvent:
       type: object
       properties:
@@ -7754,7 +7767,7 @@ components:
           description: 'String values; carries the customer id under the meter''s customer_mapping key and the value under value_settings.'
           example: {stripe_customer_id: cus_01hx..., value: '25'}
         identifier: {type: string, maxLength: 100, description: Per-event idempotency key.}
-        timestamp: {type: integer, format: unix-time, description: Defaults to now.}
+        timestamp: {type: integer, format: unix-time, description: Defaults to now., minimum: 0}
       required: [event_name, payload]
     MeterEventAdjustment:
       type: object
@@ -7875,7 +7888,7 @@ components:
     RefundCreateParams:
       type: object
       properties:
-        reference: {type: string}
+        reference: {type: string, maxLength: 255}
         amount: {type: integer, minimum: 1, description: Defaults to the unrefunded remainder.}
         status:
           type: string
@@ -8141,13 +8154,18 @@ components:
     TestClockCreateParams:
       type: object
       properties:
-        frozen_time: {type: integer, format: unix-time}
+        frozen_time: {type: integer, format: unix-time, minimum: 0, maximum: 4102444800}
         name: {type: string, maxLength: 256}
       required: [frozen_time]
     TestClockAdvanceParams:
       type: object
       properties:
-        frozen_time: {type: integer, format: unix-time, description: Must be later than the current frozen_time.}
+        frozen_time:
+          type: integer
+          format: unix-time
+          description: Must be later than the current frozen_time.
+          minimum: 0
+          maximum: 4102444800
       required: [frozen_time]
     CheckoutSessionLineItem:
       type: object

@@ -15,7 +15,7 @@ final class SourceInspector
 {
     private const RULES = [
         'accepted', 'alpha', 'alpha_dash', 'alpha_num', 'array', 'between', 'boolean', 'bail', 'date', 'decimal', 'digits',
-        'email', 'filled', 'in', 'integer', 'list', 'max', 'min', 'nullable', 'numeric', 'present', 'prohibited', 'regex',
+        'digits_between', 'email', 'filled', 'in', 'integer', 'list', 'max', 'min', 'nullable', 'numeric', 'present', 'prohibited', 'regex',
         'required', 'required_with', 'required_without', 'required_if', 'size', 'sometimes', 'string', 'url', 'uuid',
     ];
 
@@ -103,7 +103,7 @@ final class SourceInspector
     /**
      * Validation rules written as `'key' => [...rules]`, keyed by the literal key.
      *
-     * @return array<string, array{rules: list<string>, in: list<string>, metadata: bool}>
+     * @return array<string, array{rules: list<string>, in: list<string>, metadata: bool, limits: array<string, list<int|float>>}>
      */
     public function rules(): array
     {
@@ -212,7 +212,7 @@ final class SourceInspector
         return $values;
     }
 
-    /** @return array{0: array{rules: list<string>, in: list<string>, metadata: bool}|null, 1: int} */
+    /** @return array{0: array{rules: list<string>, in: list<string>, metadata: bool, limits: array<string, list<int|float>>}|null, 1: int} */
     private function ruleList(array $tokens, int $open): array
     {
         $depth = 0;
@@ -245,13 +245,22 @@ final class SourceInspector
             return [null, $i];
         }
 
+        $limits = [];
+
         foreach ($rules as $rule) {
             if (str_starts_with($rule, 'in:')) {
                 $in = explode(',', substr($rule, 3));
             }
+
+            [$name, $arguments] = explode(':', $rule, 2) + [1 => ''];
+            $arguments = explode(',', $arguments);
+
+            if (in_array($name, ['min', 'max', 'size', 'between', 'digits_between'], true) && array_filter($arguments, 'is_numeric') === $arguments) {
+                $limits[$name] = array_map(fn (string $value) => $value + 0, $arguments);
+            }
         }
 
-        return [['rules' => $names, 'in' => $in, 'metadata' => $metadata], $i];
+        return [['rules' => $names, 'in' => $in, 'metadata' => $metadata, 'limits' => $limits], $i];
     }
 
     private function until(array $tokens, int $from, string $stop): string

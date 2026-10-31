@@ -7,6 +7,7 @@ use App\Billing\Enums\CollectionMethod;
 use App\Billing\Enums\CouponDuration;
 use App\Billing\Enums\InvoiceStatus;
 use App\Billing\Enums\PaymentStatus;
+use App\Billing\Enums\SubscriptionStatus;
 use App\Billing\Exceptions\BillingException;
 use App\Billing\Support\BillingContext;
 use App\Billing\Support\Patch;
@@ -91,12 +92,13 @@ class InvoiceService
                 $invoice->update(['automatically_finalizes_at' => now()->addHour(), 'discount_ids' => $this->discountsFor($invoice)->pluck('id')->all()]);
             }
 
-            $this->addLines($invoice, [
+            $claimed = $this->addLines($invoice, [
                 ...$lines,
                 ...$this->pendingLines($invoice->customer_id, $invoice->subscription_id, $invoice->currency),
             ]);
             $this->recalculate($invoice);
             $this->events->record('invoice.created', $invoice);
+            $this->recordClaimed($claimed);
 
             return $invoice;
         });
@@ -161,9 +163,7 @@ class InvoiceService
                 'metadata' => $data['metadata'] ?? null,
             ]);
 
-            if ($include) {
-                $this->addLines($invoice, $this->pendingLines($customer->id, $subscription?->id, $currency));
-            }
+            $claimed = $include ? $this->addLines($invoice, $this->pendingLines($customer->id, $subscription?->id, $currency)) : [];
 
             if (array_key_exists('discounts', $data)) {
                 $this->setDiscounts($invoice, $data['discounts']);
@@ -171,6 +171,7 @@ class InvoiceService
 
             $this->recalculate($invoice);
             $this->events->record('invoice.created', $invoice);
+            $this->recordClaimed($claimed);
 
             return $invoice;
         });
@@ -626,7 +627,8 @@ class InvoiceService
 
             $this->events->record('invoice.voided', $invoice);
 
-            if ($invoice->subscription) {
+            // Only a payment activates an incomplete subscription; with its first invoice voided it just expires.
+            if ($invoice->subscription && $invoice->subscription->status !== SubscriptionStatus::Incomplete) {
                 $this->lifecycle->recover($invoice->subscription);
             }
 
@@ -815,22 +817,37 @@ class InvoiceService
      * Adds lines to a draft; lines made from invoice items claim those items.
      *
      * @param  list<array<string, mixed>>  $lines
+     * @return list<string> ids of the invoice items claimed
      */
-    public function addLines(Invoice $invoice, array $lines): void
+    public function addLines(Invoice $invoice, array $lines): array
     {
         if ($invoice->lines()->count() + count($lines) > self::MAX_LINES) {
             throw BillingException::invalid('An invoice can have at most '.self::MAX_LINES.' line items.', 'invoice');
         }
 
+        $claimed = [];
+
         foreach ($lines as $line) {
-            // Claim first, atomically: a concurrent invoice that got the item first keeps it.
-            if (! empty($line['invoice_item_id'])
-                && InvoiceItem::query()->whereKey($line['invoice_item_id'])->whereNull('invoice_id')->update(['invoice_id' => $invoice->id]) === 0) {
-                continue;
+            if (! empty($line['invoice_item_id'])) {
+                // Claim first, atomically: a concurrent invoice that got the item first keeps it.
+                if (InvoiceItem::query()->whereKey($line['invoice_item_id'])->whereNull('invoice_id')->update(['invoice_id' => $invoice->id]) === 0) {
+                    continue;
+                }
+
+                $claimed[] = $line['invoice_item_id'];
             }
 
             $invoice->lines()->create($line);
         }
+
+        return $claimed;
+    }
+
+    /** @param  list<string>  $ids */
+    private function recordClaimed(array $ids): void
+    {
+        InvoiceItem::query()->whereKey($ids)->get()
+            ->each(fn (InvoiceItem $item) => $this->events->record('invoiceitem.updated', $item, ['invoice' => null]));
     }
 
     /**

@@ -4,12 +4,10 @@ namespace App\Billing\Services;
 
 use App\Billing\Enums\CollectionMethod;
 use App\Billing\Enums\InvoiceStatus;
-use App\Billing\Enums\PaymentStatus;
 use App\Billing\Enums\SubscriptionStatus;
 use App\Billing\Exceptions\BillingException;
 use App\Models\BillingSettings;
 use App\Models\Invoice;
-use App\Models\Payment;
 use App\Models\Subscription;
 use Carbon\CarbonImmutable;
 use Illuminate\Support\Collection;
@@ -116,10 +114,11 @@ class DunningService
     /**
      * Run every step of one invoice that is due, in order. Safe to call repeatedly and concurrently.
      * Returns true when a payment request went out, i.e. a provider that can charge off-session should try now.
+     * $renewedAt (the period boundary of a renewal) anchors the grace window, so a late engine run cannot extend it.
      */
-    public function process(string $invoiceId): bool
+    public function process(string $invoiceId, ?CarbonImmutable $renewedAt = null): bool
     {
-        return DB::transaction(function () use ($invoiceId): bool {
+        return DB::transaction(function () use ($invoiceId, $renewedAt): bool {
             $subscriptionId = Invoice::query()->whereKey($invoiceId)->value('subscription_id');
             [$subscription, $invoice] = $this->lockPair($invoiceId, $subscriptionId);
 
@@ -132,7 +131,7 @@ class DunningService
 
             for ($i = 0; $i < 25 && ($step = $this->nextStep($invoice, $subscription, $settings)) !== null; $i++) {
                 match ($step) {
-                    'start' => $requested = $this->start($invoice, $subscription, $settings) || $requested,
+                    'start' => $requested = $this->start($invoice, $subscription, $settings, $renewedAt) || $requested,
                     'request' => $requested = $this->request($invoice, $subscription, $settings) || $requested,
                     'escalate' => $this->escalate($invoice, $subscription, $settings),
                     'final' => $this->giveUp($invoice, $subscription, $settings),
@@ -226,7 +225,7 @@ class DunningService
         return array_key_first($due);
     }
 
-    private function start(Invoice $invoice, ?Subscription $subscription, BillingSettings $settings): bool
+    private function start(Invoice $invoice, ?Subscription $subscription, BillingSettings $settings, ?CarbonImmutable $renewedAt = null): bool
     {
         $now = CarbonImmutable::now();
 
@@ -238,10 +237,38 @@ class DunningService
 
         $graceEnd = $subscription?->status === SubscriptionStatus::Incomplete
             ? $subscription->created_at->toImmutable()->addHours($settings->incomplete_expiry_hours)
-            : $now->addHours($settings->renewal_grace_hours);
+            : ($renewedAt?->min($now) ?? $now)->addHours($settings->renewal_grace_hours);
 
         $invoice->update(['grace_ends_at' => $graceEnd]);
+
+        if ($subscription?->status !== SubscriptionStatus::Incomplete && $graceEnd->lessThanOrEqualTo($now)) {
+            return $this->startLate($invoice, $subscription, $settings, $now);
+        }
+
         $this->emitRequest($invoice, 1, $this->nextRequestAfter($invoice, $now, $settings), $subscription);
+
+        return true;
+    }
+
+    /**
+     * The renewal ran after its grace window had already ended (engine downtime): past_due now, and one request
+     * in the dunning phase right away unless the final action is due as well.
+     */
+    private function startLate(Invoice $invoice, ?Subscription $subscription, BillingSettings $settings, CarbonImmutable $now): bool
+    {
+        $this->escalate($invoice, $subscription, $settings);
+
+        if ($invoice->dunning_started_at->addDays($settings->dunning_max_days)->lessThanOrEqualTo($now)) {
+            return false;
+        }
+
+        $next = $invoice->next_payment_request_at;
+
+        while ($next !== null && $next->lessThanOrEqualTo($now)) {
+            $next = $this->nextRequestAfter($invoice, $next, $settings);
+        }
+
+        $this->emitRequest($invoice, $invoice->payment_request_count + 1, $next, $subscription);
 
         return true;
     }
@@ -351,15 +378,9 @@ class DunningService
             ? $invoice->dunning_started_at->addDays(BillingSettings::current()->dunning_max_days)
             : $invoice->grace_ends_at;
 
-        // Merchant reports (POST .../payment_failed) land on the invoice; provider failures on Payment rows.
-        $failed = $invoice->last_payment_error ? null : Payment::query()
-            ->where('invoice_id', $invoice->id)
-            ->where('status', PaymentStatus::Failed)
-            ->latest('created_at')
-            ->first(['failure_code', 'failure_message']);
         $lastError = $invoice->last_payment_error
             ? ['code' => $invoice->last_payment_error['code'] ?? null, 'message' => $invoice->last_payment_error['message'] ?? null]
-            : ($failed ? ['code' => $failed->failure_code, 'message' => $failed->failure_message] : null);
+            : null;
 
         $this->events->record('invoice.payment_requested', $invoice, [], [
             'hosted_invoice_url' => $invoice->getAttribute('hosted_invoice_url'),

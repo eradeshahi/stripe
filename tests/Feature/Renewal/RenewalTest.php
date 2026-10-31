@@ -163,6 +163,19 @@ class RenewalTest extends TestCase
         $this->assertSame(SubscriptionStatus::Active, $subscription->refresh()->status);
     }
 
+    public function test_a_renewal_processed_late_keeps_the_grace_window_anchored_at_the_renewal_time(): void
+    {
+        $subscription = $this->subscription();
+
+        $this->tick('+1 month +3 days'); // scheduler was down since before the renewal
+
+        $requests = $this->requests($this->renewalInvoice($subscription));
+        $this->assertSame(SubscriptionStatus::PastDue, $subscription->refresh()->status);
+        $this->assertSame(1, Event::query()->where('type', 'invoice.overdue')->count());
+        $this->assertSame([[1, 'dunning']], array_map(fn ($r) => [$r['attempt'], $r['phase']], $requests));
+        $this->assertSame($this->start->addMonth()->addDays(4)->getTimestamp(), $requests[0]['next_request_at']);
+    }
+
     public function test_dunning_requests_follow_the_retry_days_then_the_subscription_is_canceled(): void
     {
         $subscription = $this->subscription();
@@ -278,6 +291,7 @@ class RenewalTest extends TestCase
         $this->assertSame(InvoiceStatus::Draft, $invoice->status);
         $this->assertSame([], $this->requests($invoice));
 
+        $this->tick('+2 months');
         $this->tick('+2 months +1 day');
         $subscription->refresh();
         $this->assertNull($subscription->pause_collection_behavior);

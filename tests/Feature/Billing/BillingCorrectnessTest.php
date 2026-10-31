@@ -14,6 +14,7 @@ use App\Billing\Services\SubscriptionService;
 use App\Billing\Support\Period;
 use App\Models\BillingMeter;
 use App\Models\Customer;
+use App\Models\Event;
 use App\Models\Invoice;
 use App\Models\InvoiceItem;
 use App\Models\Subscription;
@@ -281,5 +282,23 @@ class BillingCorrectnessTest extends TestCase
 
         $this->assertSame(SubscriptionStatus::Active, $subscription->refresh()->status);
         $this->assertSame(InvoiceStatus::Open, $held->refresh()->status);
+    }
+
+    public function test_bulk_invoice_item_changes_emit_events(): void
+    {
+        $subscription = $this->subscribe([['price' => $this->makePrice(['unit_amount' => 10000])->id]]);
+        $this->travelTo($this->start->addDays(15));
+
+        $this->update($subscription, ['cancel_at' => $this->start->addDays(20)->getTimestamp()]);
+        $credit = InvoiceItem::query()->where('subscription_id', $subscription->id)->sole();
+        $this->update($subscription, ['cancel_at' => null]);
+        $this->assertTrue(Event::query()->where('type', 'invoiceitem.deleted')->where('object_id', $credit->id)->exists());
+
+        app(SubscriptionService::class)->cancel($subscription->refresh(), prorate: true);
+        $moved = InvoiceItem::query()->whereNull('invoice_id')->sole();
+        $this->assertSame(['subscription' => $subscription->id], Event::query()->where('type', 'invoiceitem.updated')->where('object_id', $moved->id)->sole()->previous_attributes);
+
+        app(InvoiceService::class)->createDraft($subscription->customer, ['pending_invoice_items_behavior' => 'include']);
+        $this->assertContains(['invoice' => null], Event::query()->where('type', 'invoiceitem.updated')->where('object_id', $moved->id)->pluck('previous_attributes')->all());
     }
 }

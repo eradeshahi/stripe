@@ -74,6 +74,16 @@ class SubscriptionsTest extends TestCase
         $this->assertSame(SubscriptionStatus::Active, $subscription->refresh()->status);
     }
 
+    public function test_voiding_the_first_invoice_does_not_activate_an_incomplete_subscription(): void
+    {
+        $id = $this->create()->assertOk()->json('id');
+        $invoice = Subscription::query()->findOrFail($id)->latest_invoice_id;
+
+        $this->postJson("/v1/invoices/{$invoice}/void", [], $this->apiHeaders())->assertOk();
+
+        $this->assertSame(SubscriptionStatus::Incomplete, Subscription::query()->findOrFail($id)->status);
+    }
+
     public function test_allow_incomplete_and_send_invoice_are_active_at_once(): void
     {
         $this->create(['payment_behavior' => 'allow_incomplete'])->assertOk()->assertJsonPath('status', 'active');

@@ -134,8 +134,9 @@ curl https://<host>/v1/invoices/in_.../payment_failed -u sk_test_xxx: \
   -d failure_code=card_declined -d failure_message="Your card was declined."
 ```
 
-The invoice stays open and the attempt counts toward dunning (`invoice.payment_failed`). Hard-decline codes such as
-`lost_card`, `stolen_card`, `pickup_card`, `incorrect_number`, `revocation_of_authorization` and
+The invoice stays open and the attempt counts toward dunning (`invoice.payment_failed`). The first failure on a renewal
+invoice ends its grace window at once: the subscription becomes `past_due` and requests follow the dunning schedule.
+Hard-decline codes such as `lost_card`, `stolen_card`, `pickup_card`, `incorrect_number`, `revocation_of_authorization` and
 `authentication_required` set `retryable: false` on the next request.
 
 **No report at all** is also handled: after the grace window the subscription becomes `past_due` and requests continue

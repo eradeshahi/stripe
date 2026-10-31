@@ -6,6 +6,7 @@ use App\Billing\Enums\InvoiceStatus;
 use App\Billing\Exceptions\BillingException;
 use App\Billing\Services\PaymentService;
 use App\Billing\Support\BillingContext;
+use App\Billing\Support\Clock;
 use App\Models\Account;
 use App\Models\CreditNote;
 use App\Models\Invoice;
@@ -22,7 +23,7 @@ use Illuminate\Support\Facades\View;
  */
 class HostedInvoiceController extends Controller
 {
-    public function __construct(private readonly BillingContext $context, private readonly PaymentService $payments) {}
+    public function __construct(private readonly BillingContext $context, private readonly PaymentService $payments, private readonly Clock $clock) {}
 
     public function show(string $token): Response
     {
@@ -93,13 +94,14 @@ class HostedInvoiceController extends Controller
 
         abort_unless($found && $account, 404);
 
-        if (now()->greaterThan($found->hostedLinkExpiresAt())) {
-            return $this->secure(response(View::make('hosted.gone', ['account' => $account]), 410));
-        }
+        // Expiry anchors (finalized_at, due_date, renewals) are on the customer's test clock time, so is the check.
+        return $this->context->runAs($account, (bool) $found->livemode, fn () => $this->clock->forCustomer($found->customer_id, function () use ($found, $account, $callback) {
+            if (now()->greaterThan($found->hostedLinkExpiresAt())) {
+                return $this->secure(response(View::make('hosted.gone', ['account' => $account]), 410));
+            }
 
-        return $this->context->runAs($account, (bool) $found->livemode, function () use ($found, $account, $callback) {
             return $callback(Invoice::query()->findOrFail($found->id), $account);
-        });
+        }));
     }
 
     private function canPay(): bool

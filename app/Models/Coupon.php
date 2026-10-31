@@ -83,7 +83,7 @@ class Coupon extends Model
         }
 
         if ($this->percent_off !== null) {
-            return min($subtotal, intdiv($subtotal * (int) round($this->percent_off * 100) + 5000, 10000));
+            return min($subtotal, (int) bcdiv(bcadd(bcmul((string) $subtotal, (string) (int) round($this->percent_off * 100)), '5000'), '10000', 0));
         }
 
         if ($this->amount_off !== null && strcasecmp((string) $this->currency, $currency) === 0) {

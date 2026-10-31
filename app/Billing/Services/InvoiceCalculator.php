@@ -2,6 +2,7 @@
 
 namespace App\Billing\Services;
 
+use App\Billing\Support\Amount;
 use App\Billing\Support\TaxCalculator;
 use App\Models\Discount;
 use App\Models\TaxRate;
@@ -78,7 +79,8 @@ class InvoiceCalculator
 
         // A tax-exempt customer is not charged the inclusive tax, so it comes off the subtotal too.
         $exempt = array_map(fn (array $row, int $i) => $net[$i] - $row['amount'], $tax['lines'], array_keys($tax['lines']));
-        $subtotal = array_sum(array_column($lines, 'amount')) - array_sum($exempt);
+        $subtotal = Amount::sum(array_column($lines, 'amount')) - array_sum($exempt);
+        $total = Amount::check($tax['total']);
 
         return [
             'lines' => array_map(fn (array $row, int $i) => [
@@ -94,8 +96,8 @@ class InvoiceCalculator
             'discount_amounts' => array_map(fn (string $id, int $amount) => ['amount' => $amount, 'discount' => $id], array_keys($totals), $totals),
             'taxes' => $tax['total_tax_amounts'],
             'tax' => $tax['tax_exclusive'],
-            'total' => $tax['total'],
-            'total_excluding_tax' => $tax['total'] - $tax['tax_exclusive'] - $tax['tax_inclusive'],
+            'total' => $total,
+            'total_excluding_tax' => $total - $tax['tax_exclusive'] - $tax['tax_inclusive'],
         ];
     }
 

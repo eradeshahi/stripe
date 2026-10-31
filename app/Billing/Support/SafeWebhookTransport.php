@@ -2,6 +2,7 @@
 
 namespace App\Billing\Support;
 
+use GuzzleHttp\Handler\CurlHandler;
 use Illuminate\Support\Facades\Http;
 use Throwable;
 
@@ -25,7 +26,9 @@ class SafeWebhookTransport
         }
 
         try {
-            $response = Http::withHeaders($headers)
+            // Always cURL: the stream handler would ignore CURLOPT_RESOLVE and resolve the host again (DNS rebinding).
+            $response = Http::setHandler(new CurlHandler)
+                ->withHeaders($headers)
                 ->withOptions($this->requestOptions($target, $livemode))
                 ->withBody($body, 'application/json')
                 ->post($target['url']);

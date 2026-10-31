@@ -9,6 +9,8 @@ you when to charge (`invoice.payment_requested` webhook) and you report the resu
 (`POST /v1/invoices/{id}/pay` or `/payment_failed`). Customer-present payments (`collection_method=send_invoice`,
 hosted invoice, Checkout) go through a `PaymentProvider` driver whose signed callback reports the outcome.
 
+Project status, verification and open decisions: [docs/STATUS.md](docs/STATUS.md).
+
 Docs: [docs/integration-guide.md](docs/integration-guide.md) (merchant integration, step by step),
 [docs/api.md](docs/api.md) (API reference), [docs/openapi.yaml](docs/openapi.yaml) (OpenAPI 3.1 spec),
 [docs/webhooks.md](docs/webhooks.md) (events, signing, verification), [docs/PLAN.md](docs/PLAN.md) (architecture and rules).
@@ -172,13 +174,17 @@ Settings in the dashboard) that default to the `collection` block of `config/bil
 Because the platform cannot see money, the merchant reports payments and the platform waits for the report.
 
 1. At `current_period_end` the engine rolls the period and creates and finalizes the renewal invoice.
-2. The subscription stays `active` during a **grace window** (`renewal_grace_hours`, default 24).
+2. The subscription stays `active` during a **grace window** (`renewal_grace_hours`, default 24), counted from
+   `current_period_end` even when the engine runs late (after scheduler downtime an expired window goes straight to
+   step 4, with one immediate payment request in the dunning phase). An invoice with metered usage waits one hour for
+   late meter events, so its grace window starts when it is finalized.
 3. `invoice.payment_requested` is emitted immediately and then every `payment_request_interval_hours` (default 6)
-   while the invoice is open, each with an `attempt` number and `next_request_at`. Charge the customer and report it.
+   during the grace window, each with an `attempt` number and `next_request_at`. Charge the customer and report it.
 4. If the invoice is still unpaid when the grace window ends, the subscription becomes `past_due`
-   (`customer.subscription.updated`, `invoice.overdue`).
+   (`customer.subscription.updated`, `invoice.overdue`). A failure reported with `/payment_failed` during grace
+   makes it `past_due` and starts dunning at once (without `invoice.overdue`).
 5. Requests continue on the dunning schedule (`dunning_retry_days`, default `[1, 3, 5, 7]` days after grace).
-6. After `dunning_max_days` (default 14) the account's `final_action` applies: `cancel`, `unpaid` or `keep_past_due`,
+6. `dunning_max_days` (default 14) after grace the account's `final_action` applies: `cancel`, `unpaid` or `keep_past_due`,
    optionally marking the invoice `uncollectible`.
 7. A payment report at any point marks the invoice `paid` and returns the subscription to `active` when nothing else
    is overdue.

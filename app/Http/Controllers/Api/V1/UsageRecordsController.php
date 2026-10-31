@@ -26,7 +26,7 @@ class UsageRecordsController extends Controller
     public function store(Request $request, SubscriptionItem $subscriptionItem): JsonResponse
     {
         $data = $request->validate([
-            'quantity' => ['required', 'integer', 'min:0'],
+            'quantity' => ['required', 'integer', 'min:0', 'max:999999999'],
             'timestamp' => ['nullable', 'regex:/^(now|\d{1,11})$/'],
             'action' => ['nullable', 'in:increment,set'],
         ]);

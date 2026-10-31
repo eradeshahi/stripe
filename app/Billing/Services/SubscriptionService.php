@@ -352,8 +352,15 @@ class SubscriptionService
             }
 
             // Without invoice_now a prorated cancel leaves its pending prorations for the customer's next invoice.
-            $pending = InvoiceItem::query()->where('subscription_id', $subscription->id)->whereNull('invoice_id');
-            $prorate && $live ? $pending->update(['subscription_id' => null]) : $pending->get()->each(function (InvoiceItem $item): void {
+            $keep = $prorate && $live;
+            InvoiceItem::query()->where('subscription_id', $subscription->id)->whereNull('invoice_id')->get()->each(function (InvoiceItem $item) use ($keep, $subscription): void {
+                if ($keep) {
+                    $item->update(['subscription_id' => null]);
+                    $this->events->record('invoiceitem.updated', $item, ['subscription' => $subscription->id]);
+
+                    return;
+                }
+
                 $this->events->record('invoiceitem.deleted', $item);
                 $item->delete();
             });
@@ -1021,7 +1028,10 @@ class SubscriptionService
     {
         $credits = InvoiceItem::query()->where('subscription_id', $subscription->id)->where('metadata->source', 'cancel_at');
 
-        (clone $credits)->whereNull('invoice_id')->delete();
+        (clone $credits)->whereNull('invoice_id')->get()->each(function (InvoiceItem $item): void {
+            $this->events->record('invoiceitem.deleted', $item);
+            $item->delete();
+        });
 
         (clone $credits)->whereNotNull('invoice_id')->with('invoice')->get()
             ->reject(fn (InvoiceItem $item) => ($item->metadata['reversed'] ?? false) || $item->invoice?->status === InvoiceStatus::Void)

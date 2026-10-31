@@ -2,6 +2,7 @@
 
 namespace Tests\Feature\Platform;
 
+use App\Console\OpenApi\SpecGenerator;
 use Illuminate\Support\Facades\Route;
 use Tests\TestCase;
 
@@ -32,5 +33,14 @@ class OpenApiCoverageTest extends TestCase
     public function test_openapi_spec_is_regenerated_from_the_code(): void
     {
         $this->artisan('docs:openapi --check')->assertExitCode(0);
+    }
+
+    public function test_validation_limits_become_schema_bounds(): void
+    {
+        $parameters = collect(app(SpecGenerator::class)->build()['paths']['/v1/credit_notes/preview']['get']['parameters'])
+            ->keyBy(fn ($parameter) => $parameter['name'] ?? '')->map(fn ($parameter) => $parameter['schema'] ?? null);
+
+        $this->assertSame(['type' => 'string', 'maxLength' => 5000], $parameters['memo']);
+        $this->assertSame(['type' => 'integer', 'minimum' => 0], $parameters['credit_amount']);
     }
 }

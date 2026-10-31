@@ -196,7 +196,7 @@ class BillingEngine
         $this->events->amend($renewed, ['latest_invoice' => $invoice->id], ['latest_invoice' => $subscription->latest_invoice_id]);
         $subscription->update(['latest_invoice_id' => $invoice->id]);
 
-        return [true, $invoice, $this->requestPayment($invoice)];
+        return [true, $invoice, $this->requestPayment($invoice, $ended->end)];
     }
 
     /**
@@ -247,9 +247,9 @@ class BillingEngine
     }
 
     /** Starts collection for the new invoice; true when the provider should now try to charge it. */
-    private function requestPayment(Invoice $invoice): bool
+    private function requestPayment(Invoice $invoice, ?CarbonImmutable $renewedAt = null): bool
     {
-        return $invoice->status === InvoiceStatus::Open && $this->dunning->process($invoice->id);
+        return $invoice->status === InvoiceStatus::Open && $this->dunning->process($invoice->id, $renewedAt);
     }
 
     /**

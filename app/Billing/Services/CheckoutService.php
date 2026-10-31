@@ -5,6 +5,7 @@ namespace App\Billing\Services;
 use App\Billing\Enums\InvoiceStatus;
 use App\Billing\Enums\SubscriptionStatus;
 use App\Billing\Exceptions\BillingException;
+use App\Billing\Support\Amount;
 use App\Billing\Support\BillingContext;
 use App\Billing\Support\Period;
 use App\Billing\Support\RedirectUrlGuard;
@@ -116,7 +117,7 @@ class CheckoutService
         $itemDiscounts = $this->estimateDiscounts($items, $discountEntries, $due);
 
         return DB::transaction(function () use ($data, $success, $cancel, $customer, $subscriptionData, $discountEntries, $items, $expiresAt, $currency, $token, $hash, $due, $itemDiscounts): CheckoutSession {
-            $subtotal = array_sum($due);
+            $subtotal = Amount::sum($due);
             $discount = array_sum($itemDiscounts);
 
             $session = CheckoutSession::create([
@@ -499,7 +500,7 @@ class CheckoutService
         $source = $this->discounts->resolve($entries[0]['coupon'] ?? null, $entries[0]['promotion_code'] ?? null);
         $coupon = $source instanceof PromotionCode ? $source->coupon : $source;
         $eligible = array_filter($due, fn (int $amount, int $index) => $amount > 0 && $coupon->appliesToProduct($items[$index]['price']->product_id), ARRAY_FILTER_USE_BOTH);
-        $base = array_sum($eligible);
+        $base = Amount::sum($eligible);
         $total = $left = $base > 0 ? $coupon->discountFor($base, $items[0]['price']->currency) : 0;
         $last = array_key_last($eligible);
 

@@ -179,6 +179,10 @@ class PaymentService
                     $this->events->record('payment.requires_refund', $payment);
                 }
             } elseif ($result->status === PaymentStatus::Failed && $countAttempt && $invoice->isOpen()) {
+                $invoice->update([
+                    'attempted' => true,
+                    'last_payment_error' => array_filter(['code' => $result->failureCode ?? 'payment_failed', 'message' => $result->failureMessage], fn ($v) => $v !== null),
+                ]);
                 $this->dunning->paymentFailed($invoice);
             }
 

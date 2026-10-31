@@ -4,6 +4,7 @@ namespace App\Billing\Services;
 
 use App\Billing\Enums\InvoiceStatus;
 use App\Billing\Exceptions\BillingException;
+use App\Billing\Support\Amount;
 use App\Billing\Support\Patch;
 use App\Models\Customer;
 use App\Models\Discount;
@@ -313,7 +314,7 @@ class InvoiceItemService
                 $amount = (int) $data['amount'];
             } else {
                 $price = $line->price_id && ! $line->subscription_item_id ? Price::query()->find($line->price_id) : null;
-                $amount = $price ? $price->amountForQuantity($quantity) : $line->unit_amount * $quantity;
+                $amount = $price ? $price->amountForQuantity($quantity) : Amount::mul((int) $line->unit_amount, $quantity);
             }
 
             $changes += ['quantity' => $quantity, 'amount' => $amount, 'unit_amount' => $quantity > 0 ? (int) round($amount / $quantity) : $amount];
@@ -446,7 +447,7 @@ class InvoiceItemService
         }
 
         $quantity = (int) ($data['quantity'] ?? 1);
-        $amount = $price ? $price->amountForQuantity($quantity) : (int) $data['unit_amount'] * $quantity;
+        $amount = $price ? $price->amountForQuantity($quantity) : Amount::mul((int) $data['unit_amount'], $quantity);
 
         return [$quantity, $quantity > 0 ? (int) round($amount / $quantity) : $amount, $amount];
     }
