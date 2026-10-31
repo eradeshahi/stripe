@@ -158,8 +158,8 @@ class SubscriptionSchedulesController extends Controller
             'default_settings.description' => ['nullable', 'string', 'max:500'],
             'default_settings.invoice_settings.days_until_due' => ['nullable', 'integer', 'min:1', 'max:3650'],
             'phases.*' => ['array'],
-            'phases.*.start_date' => ['nullable', 'integer', 'min:1'],
-            'phases.*.end_date' => ['nullable', 'integer', 'min:1'],
+            'phases.*.start_date' => ['nullable', 'integer', 'min:1', 'max:99999999999'],
+            'phases.*.end_date' => ['nullable', 'integer', 'min:1', 'max:99999999999'],
             'phases.*.iterations' => ['nullable', 'integer', 'min:1'],
             'phases.*.duration' => ['nullable', 'array'],
             'phases.*.duration.interval' => ['required_with:phases.*.duration', Rule::in(['day', 'week', 'month', 'year'])],
@@ -184,7 +184,7 @@ class SubscriptionSchedulesController extends Controller
             'phases.*.invoice_settings.days_until_due' => ['nullable', 'integer', 'min:1', 'max:3650'],
             'phases.*.metadata' => ['nullable', new Metadata],
             'phases.*.proration_behavior' => ['nullable', Rule::in(['create_prorations', 'none', 'always_invoice'])],
-            'phases.*.trial_end' => ['nullable', 'integer', 'min:1'],
+            'phases.*.trial_end' => ['nullable', 'integer', 'min:1', 'max:99999999999'],
         ];
     }
 

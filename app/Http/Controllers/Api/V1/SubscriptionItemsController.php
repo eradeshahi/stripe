@@ -85,7 +85,7 @@ class SubscriptionItemsController extends Controller
         $data = validator($this->input($request), [
             'clear_usage' => ['nullable', 'boolean'],
             'proration_behavior' => ['nullable', Rule::in(['create_prorations', 'none', 'always_invoice'])],
-            'proration_date' => ['nullable', 'integer', 'min:1'],
+            'proration_date' => ['nullable', 'integer', 'min:1', 'max:99999999999'],
         ])->validate();
 
         $entry = ['id' => $subscriptionItem->id, 'deleted' => true, 'clear_usage' => (bool) ($data['clear_usage'] ?? false)];
@@ -118,7 +118,7 @@ class SubscriptionItemsController extends Controller
             'tax_rates' => ['nullable', 'array', 'max:5'],
             'tax_rates.*' => ['string'],
             'proration_behavior' => ['nullable', Rule::in(['create_prorations', 'none', 'always_invoice'])],
-            'proration_date' => ['nullable', 'integer', 'min:1'],
+            'proration_date' => ['nullable', 'integer', 'min:1', 'max:99999999999'],
             'payment_behavior' => ['nullable', 'string', 'max:40'],
         ];
     }

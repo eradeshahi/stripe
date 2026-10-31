@@ -27,6 +27,17 @@ class ApiFuzzProbeTest extends TestCase
             ->assertJsonPath('error.param', 'cancel_at');
     }
 
+    public function test_nineteen_digit_billing_cycle_anchor_is_a_400_not_a_500(): void
+    {
+        $this->postJson('/v1/subscriptions', [
+            'customer' => $this->makeCustomer()->id,
+            'items' => [['price' => $this->makePrice()->id]],
+            'billing_cycle_anchor' => 9223372036854775807,
+        ], $this->apiHeaders())
+            ->assertStatus(400)
+            ->assertJsonPath('error.param', 'billing_cycle_anchor');
+    }
+
     public function test_array_email_filter_on_customer_list_is_a_400_not_a_500(): void
     {
         $this->getJson('/v1/customers?email[]=a@example.com', $this->apiHeaders())
