@@ -46,7 +46,7 @@ final class InvoiceActions
     public static function finalize(): Action
     {
         return Action::make('finalize')->icon(Heroicon::OutlinedLockClosed)->requiresConfirmation()
-            ->modalDescription('The invoice is numbered, the customer balance is applied and the invoice can no longer be edited.')
+            ->modalDescription(__('The invoice is numbered, the customer balance is applied and the invoice can no longer be edited.'))
             ->visible(fn (Invoice $record) => self::in($record, InvoiceStatus::Draft))
             ->action(fn (Invoice $record) => BillingActions::run(
                 'invoice.finalized',
@@ -64,7 +64,7 @@ final class InvoiceActions
     public static function markPaid(): Action
     {
         return Action::make('markPaid')->label('Mark paid')->icon(Heroicon::OutlinedCheckCircle)->color('success')
-            ->modalHeading('Record a payment')
+            ->modalHeading(__('Record a payment'))
             ->visible(fn (Invoice $record) => self::in($record, InvoiceStatus::Open, InvoiceStatus::Uncollectible))
             ->fillForm(fn (Invoice $record) => ['amount' => BillingActions::majorAmount($record->amount_remaining, $record->currency)])
             ->schema([
@@ -72,8 +72,8 @@ final class InvoiceActions
                 TextInput::make('payment_reference')->label('Payment reference')->maxLength(255)
                     ->required(fn (Get $get) => ! $get('paid_out_of_band')),
                 TextInput::make('amount')->label('Amount')->numeric()->minValue(0.01)->required()
-                    ->helperText('Defaults to the amount remaining. Paying more credits the difference to the customer balance.'),
-                DateTimePicker::make('paid_at')->maxDate(now()->addMinutes(5))->helperText('Optional, defaults to now.'),
+                    ->helperText(__('Defaults to the amount remaining. Paying more credits the difference to the customer balance.')),
+                DateTimePicker::make('paid_at')->maxDate(now()->addMinutes(5))->helperText(__('Optional, defaults to now.')),
             ])
             ->action(fn (Invoice $record, array $data) => BillingActions::run(
                 'invoice.marked_paid',
@@ -90,7 +90,7 @@ final class InvoiceActions
     public static function paymentFailed(): Action
     {
         return Action::make('paymentFailed')->label('Record payment failure')->icon(Heroicon::OutlinedExclamationTriangle)->color('warning')
-            ->modalDescription('Counts as a failed collection attempt and moves the invoice along the dunning schedule.')
+            ->modalDescription(__('Counts as a failed collection attempt and moves the invoice along the dunning schedule.'))
             ->visible(fn (Invoice $record) => self::in($record, InvoiceStatus::Open))
             ->schema([
                 TextInput::make('failure_code')->maxLength(100)->default('payment_failed'),
@@ -106,7 +106,7 @@ final class InvoiceActions
     public static function requestPayment(): Action
     {
         return Action::make('requestPayment')->label('Request payment again')->icon(Heroicon::OutlinedBellAlert)->requiresConfirmation()
-            ->modalDescription('Re-sends invoice.payment_requested now. The collection schedule is not changed.')
+            ->modalDescription(__('Re-sends invoice.payment_requested now. The collection schedule is not changed.'))
             ->visible(fn (Invoice $record) => self::in($record, InvoiceStatus::Open) && $record->collection_method === CollectionMethod::ChargeAutomatically)
             ->action(fn (Invoice $record) => BillingActions::run(
                 'invoice.payment_requested', fn () => app(DunningService::class)->requestNow($record), 'Payment requested', $record, self::WATCH,
@@ -125,7 +125,7 @@ final class InvoiceActions
     public static function void(): Action
     {
         return Action::make('void')->icon(Heroicon::OutlinedXCircle)->color('danger')->requiresConfirmation()
-            ->modalDescription('A voided invoice can never be paid. Any customer balance applied to it is returned.')
+            ->modalDescription(__('A voided invoice can never be paid. Any customer balance applied to it is returned.'))
             ->visible(fn (Invoice $record) => self::in($record, InvoiceStatus::Open, InvoiceStatus::Uncollectible))
             ->action(fn (Invoice $record) => BillingActions::run(
                 'invoice.voided', fn () => app(InvoiceService::class)->void($record), 'Invoice voided', $record, self::WATCH,
@@ -135,7 +135,7 @@ final class InvoiceActions
     public static function markUncollectible(): Action
     {
         return Action::make('markUncollectible')->label('Mark uncollectible')->icon(Heroicon::OutlinedNoSymbol)->color('gray')->requiresConfirmation()
-            ->modalDescription('Stops collection. The invoice can still be paid later or voided.')
+            ->modalDescription(__('Stops collection. The invoice can still be paid later or voided.'))
             ->visible(fn (Invoice $record) => self::in($record, InvoiceStatus::Open))
             ->action(fn (Invoice $record) => BillingActions::run(
                 'invoice.marked_uncollectible', fn () => app(InvoiceService::class)->markUncollectible($record), 'Invoice marked uncollectible', $record, self::WATCH,

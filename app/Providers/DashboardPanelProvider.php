@@ -7,6 +7,7 @@ use App\Billing\Support\BillingContext;
 use App\Filament\Pages\Dashboard;
 use App\Filament\Support\NavGroups;
 use App\Http\Controllers\Dashboard\ContextController;
+use App\Http\Middleware\ApplyLocale;
 use App\Http\Middleware\DashboardContext;
 use App\Models\User;
 use Filament\Http\Middleware\Authenticate;
@@ -70,7 +71,7 @@ class DashboardPanelProvider extends PanelProvider
             ->profile()
             ->brandName(config('billing.brand'))
             ->colors(['primary' => Color::Indigo])
-            ->navigationGroups(array_map(NavigationGroup::make(...), NavGroups::ORDER))
+            ->navigationGroups(array_combine(NavGroups::ORDER, array_map(fn (string $group) => NavigationGroup::make()->label(fn () => __($group)), NavGroups::ORDER)))
             ->discoverResources(in: app_path('Filament/Resources'), for: 'App\Filament\Resources')
             ->discoverPages(in: app_path('Filament/Pages'), for: 'App\Filament\Pages')
             ->discoverWidgets(in: app_path('Filament/Widgets'), for: 'App\Filament\Widgets')
@@ -86,7 +87,7 @@ class DashboardPanelProvider extends PanelProvider
                 DisableBladeIconComponents::class,
                 DispatchServingFilamentEvent::class,
             ])
-            ->authMiddleware([Authenticate::class, DashboardContext::class], isPersistent: true)
+            ->authMiddleware([Authenticate::class, DashboardContext::class, ApplyLocale::class], isPersistent: true)
             ->authenticatedRoutes(function (): void {
                 Route::post('context/mode', [ContextController::class, 'mode'])->name('context.mode');
                 Route::post('context/account', [ContextController::class, 'account'])->name('context.account');

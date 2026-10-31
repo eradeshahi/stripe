@@ -2,6 +2,7 @@
 
 namespace App\Filament\Resources\Products;
 
+use App\Billing\Support\Locale;
 use App\Filament\Support\Currencies;
 use App\Models\BillingMeter;
 use App\Models\Price;
@@ -23,32 +24,32 @@ final class PriceForm
 
         return [
             Select::make('currency')->options(Currencies::options())->default(Currencies::default())->required()->searchable(),
-            Select::make('type')->options(['recurring' => 'Recurring', 'one_time' => 'One time'])->default('recurring')->required()->live(),
-            Select::make('interval')->options(['day' => 'Daily', 'week' => 'Weekly', 'month' => 'Monthly', 'year' => 'Yearly'])
+            Select::make('type')->options(['recurring' => __('Recurring'), 'one_time' => __('One time')])->default('recurring')->required()->live(),
+            Select::make('interval')->options(['day' => __('Daily'), 'week' => __('Weekly'), 'month' => __('Monthly'), 'year' => __('Yearly')])
                 ->default('month')->required()->visible($recurring),
             TextInput::make('interval_count')->label('Every N intervals')->numeric()->integer()->minValue(1)->default(1)->required()->visible($recurring),
-            Select::make('usage_type')->options(['licensed' => 'Licensed (fixed or per seat)', 'metered' => 'Metered (usage based)'])
+            Select::make('usage_type')->options(['licensed' => __('Licensed (fixed or per seat)'), 'metered' => __('Metered (usage based)')])
                 ->default('licensed')->required()->live()->visible($recurring),
             Select::make('meter')->options(fn () => BillingMeter::query()->where('status', 'active')->orderBy('display_name')->pluck('display_name', 'id')->all())
-                ->helperText('Optional. Link the price to a billing meter.')->visible($metered),
-            Select::make('billing_scheme')->label('Pricing model')->options(['per_unit' => 'Standard (per unit)', 'tiered' => 'Tiered'])
+                ->helperText(__('Optional. Link the price to a billing meter.'))->visible($metered),
+            Select::make('billing_scheme')->label('Pricing model')->options(['per_unit' => __('Standard (per unit)'), 'tiered' => __('Tiered')])
                 ->default('per_unit')->required()->live(),
             TextInput::make('unit_amount')->label('Amount')->required()->rules($money)->visible($perUnit)
-                ->helperText('In major units, e.g. 9.99'),
-            Select::make('tiers_mode')->label('Tier mode')->options(['graduated' => 'Graduated', 'volume' => 'Volume'])
+                ->helperText(__('In major units, e.g. 9.99')),
+            Select::make('tiers_mode')->label('Tier mode')->options(['graduated' => __('Graduated'), 'volume' => __('Volume')])
                 ->default('graduated')->required()->visible($tiered),
             Repeater::make('tiers')->columns(3)->columnSpanFull()->visible($tiered)->minItems(1)->required()
                 ->default([['up_to' => null, 'unit_amount' => null, 'flat_amount' => null]])
                 ->addActionLabel('Add tier')
                 ->schema([
                     TextInput::make('up_to')->label('Up to (units)')->numeric()->integer()->minValue(1)
-                        ->helperText('Leave empty on the last tier (no upper limit).'),
+                        ->helperText(__('Leave empty on the last tier (no upper limit).')),
                     TextInput::make('unit_amount')->label('Per unit')->rules($money),
                     TextInput::make('flat_amount')->label('Flat fee')->rules($money),
                 ]),
             TextInput::make('nickname')->maxLength(250),
             TextInput::make('lookup_key')->maxLength(200),
-            Select::make('tax_behavior')->options(['unspecified' => 'Unspecified', 'exclusive' => 'Exclusive', 'inclusive' => 'Inclusive'])->default('unspecified'),
+            Select::make('tax_behavior')->options(['unspecified' => __('Unspecified'), 'exclusive' => __('Exclusive'), 'inclusive' => __('Inclusive')])->default('unspecified'),
         ];
     }
 
@@ -96,18 +97,17 @@ final class PriceForm
         $currency = $price->currency;
 
         $amount = match (true) {
-            $price->billing_scheme === 'tiered' => 'Tiered ('.$price->tiers_mode.', '.count($price->tiers ?? []).' tiers)',
+            $price->billing_scheme === 'tiered' => __('Tiered (:mode, :count tiers)', ['mode' => Locale::value($price->tiers_mode), 'count' => count($price->tiers ?? [])]),
             $price->unit_amount !== null => Currencies::format($price->unit_amount, $currency),
-            default => ($price->unit_amount_decimal ?? '0').' '.strtoupper($currency).' (minor units)',
+            default => ($price->unit_amount_decimal ?? '0').' '.strtoupper($currency).' '.__('(minor units)'),
         };
 
         if (! $price->isRecurring()) {
-            return $amount.' one time';
+            return $amount.' '.__('one time');
         }
 
-        $interval = $price->recurring_interval->value;
-        $every = $price->recurring_interval_count > 1 ? "every {$price->recurring_interval_count} {$interval}s" : "per {$interval}";
+        $every = Locale::interval($price->recurring_interval->value, $price->recurring_interval_count);
 
-        return "{$amount} {$every}".($price->isMetered() ? ' (metered)' : '');
+        return "{$amount} {$every}".($price->isMetered() ? ' '.__('(metered)') : '');
     }
 }

@@ -24,7 +24,7 @@ class InvoicesRelationManager extends RelationManager
         return $table
             ->defaultSort('created_at', 'desc')
             ->columns([
-                TextColumn::make('number')->placeholder('Draft')->copyable(),
+                TextColumn::make('number')->placeholder(__('Draft'))->copyable(),
                 TextColumn::make('status')->badge()
                     ->formatStateUsing(fn (InvoiceStatus $state) => $state->value)
                     ->color(fn (InvoiceStatus $state) => match ($state) {
@@ -35,10 +35,10 @@ class InvoicesRelationManager extends RelationManager
                     }),
                 TextColumn::make('total')->state(fn (Invoice $i) => Currencies::format($i->total, $i->currency))->alignEnd(),
                 TextColumn::make('amount_remaining')->label('Remaining')->state(fn (Invoice $i) => Currencies::format($i->amount_remaining, $i->currency))->alignEnd(),
-                TextColumn::make('due_date')->dateTime()->placeholder('-'),
-                TextColumn::make('created_at')->dateTime(),
+                TextColumn::make('due_date')->localDateTime()->placeholder('-'),
+                TextColumn::make('created_at')->localDateTime(),
             ])
             ->headerActions([InvoiceDraftActions::create($this->getOwnerRecord()->getKey())])
-            ->emptyStateHeading('No invoices');
+            ->emptyStateHeading(__('No invoices'));
     }
 }

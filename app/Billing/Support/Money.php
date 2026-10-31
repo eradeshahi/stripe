@@ -5,7 +5,7 @@ namespace App\Billing\Support;
 /** Display formatting for integer minor units. */
 final class Money
 {
-    private const ZERO_DECIMAL = ['bif', 'clp', 'djf', 'gnf', 'jpy', 'kmf', 'krw', 'mga', 'pyg', 'rwf', 'ugx', 'vnd', 'vuv', 'xaf', 'xof', 'xpf'];
+    private const ZERO_DECIMAL = ['bif', 'clp', 'djf', 'gnf', 'irr', 'irt', 'jpy', 'kmf', 'krw', 'mga', 'pyg', 'rwf', 'ugx', 'vnd', 'vuv', 'xaf', 'xof', 'xpf'];
 
     private const THREE_DECIMAL = ['bhd', 'iqd', 'jod', 'kwd', 'lyd', 'omr', 'tnd'];
 
@@ -34,12 +34,46 @@ final class Money
         return (int) bcadd($scaled, $scaled[0] === '-' ? '-0.5' : '0.5', 0);
     }
 
-    public static function format(int $amount, string $currency): string
+    /**
+     * Amounts are always IRR minor units: "irt" (or "irr" on an account that displays Toman) shows them divided
+     * by ten. Persian output gets Persian digits and separators (unless the account switched them off) and a
+     * Rial/Toman suffix.
+     */
+    public static function format(int $amount, string $currency, ?string $locale = null): string
     {
         $currency = strtolower($currency);
-        $digits = self::digits($currency);
-        $value = number_format(abs($amount) / (10 ** $digits), $digits, '.', ',');
 
-        return ($amount < 0 ? '-' : '').$value.' '.strtoupper($currency);
+        if ($currency === 'irr' && self::displaysToman()) {
+            $currency = 'irt';
+        }
+
+        $digits = self::digits($currency);
+        $value = abs($amount) / (10 ** $digits);
+
+        if ($currency === 'irt') {
+            $value = abs($amount) / 10;
+            $digits = abs($amount) % 10 === 0 ? 0 : 1;
+        }
+
+        $persian = Locale::isPersian($locale);
+        $digitsOn = Locale::usesPersianDigits($locale);
+        $text = number_format($value, $digits, $digitsOn ? '٫' : '.', $digitsOn ? '٬' : ',');
+        $text = $digitsOn ? Locale::digits($text, $locale) : $text;
+        $sign = $amount < 0 ? '-' : '';
+
+        if (! $persian) {
+            return $sign.$text.' '.strtoupper($currency);
+        }
+
+        $unit = ['irr' => 'ریال', 'irt' => 'تومان'][$currency] ?? strtoupper($currency);
+
+        return $sign.$text.' '.$unit;
+    }
+
+    private static function displaysToman(): bool
+    {
+        $context = app(BillingContext::class);
+
+        return $context->active() && $context->account()->irr_display === 'irt';
     }
 }

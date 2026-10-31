@@ -25,6 +25,16 @@ class Dashboard extends BaseDashboard
 
     protected static ?int $navigationSort = -10;
 
+    public function getTitle(): string|\Illuminate\Contracts\Support\Htmlable
+    {
+        return __('Overview');
+    }
+
+    public static function getNavigationLabel(): string
+    {
+        return __('Overview');
+    }
+
     public function getWidgets(): array
     {
         return [OverviewStats::class, MrrTrendChart::class, UpcomingRenewals::class, OverdueInvoices::class, ArAging::class];

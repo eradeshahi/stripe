@@ -3,6 +3,8 @@
 namespace App\Filament\Resources\Events;
 
 use App\Billing\Support\EventCatalog;
+use App\Billing\Support\Locale;
+use App\Filament\Concerns\TranslatesResourceLabels;
 use App\Filament\Resources\Events\Pages\ManageEvents;
 use App\Filament\Resources\WebhookEndpoints\WebhookEndpointManager;
 use App\Filament\Support\NavGroups;
@@ -30,6 +32,8 @@ use UnitEnum;
 
 class EventResource extends Resource
 {
+    use TranslatesResourceLabels;
+
     protected static ?string $model = Event::class;
 
     protected static string|BackedEnum|null $navigationIcon = Heroicon::OutlinedBellAlert;
@@ -75,10 +79,10 @@ class EventResource extends Resource
     public static function infolist(Schema $schema): Schema
     {
         return $schema->components([
-            TextEntry::make('type')->badge(),
+            TextEntry::make('type')->badge()->formatStateUsing(fn ($state) => Locale::value($state)),
             TextEntry::make('id')->copyable(),
-            TextEntry::make('created_at')->dateTime(),
-            TextEntry::make('request_id')->label('API request')->placeholder('Not caused by an API request'),
+            TextEntry::make('created_at')->localDateTime(),
+            TextEntry::make('request_id')->label('API request')->placeholder(__('Not caused by an API request')),
             TextEntry::make('pending_webhooks')->label('Pending deliveries'),
             TextEntry::make('api_version'),
             ViewEntry::make('deliveries_list')->label('Deliveries')->columnSpanFull()
@@ -95,17 +99,17 @@ class EventResource extends Resource
         return $table
             ->defaultSort('created_at', 'desc')
             ->columns([
-                TextColumn::make('type')->badge()->searchable(),
+                TextColumn::make('type')->badge()->formatStateUsing(fn ($state) => Locale::value($state))->searchable(),
                 TextColumn::make('id')->label('ID')->searchable()->copyable(),
                 TextColumn::make('object_id')->label('Object')->searchable()->toggleable(),
                 TextColumn::make('pending_webhooks')->label('Pending')->numeric(),
-                TextColumn::make('created_at')->dateTime()->sortable(),
+                TextColumn::make('created_at')->localDateTime()->sortable(),
             ])
             ->filters([
                 SelectFilter::make('type')->multiple()->searchable()
                     ->options(array_combine([...EventCatalog::TYPES, EventCatalog::TEST_TYPE], [...EventCatalog::TYPES, EventCatalog::TEST_TYPE])),
                 SelectFilter::make('delivery')->label('Delivery')
-                    ->options(['failed' => 'Has failed deliveries', 'pending' => 'Awaiting delivery', 'succeeded' => 'Delivered'])
+                    ->options(['failed' => __('Has failed deliveries'), 'pending' => __('Awaiting delivery'), 'succeeded' => __('Delivered')])
                     ->query(fn (Builder $query, array $data) => $data['value']
                         ? $query->whereHas('deliveries', fn (Builder $q) => $q->where('status', $data['value']))
                         : $query),
@@ -128,7 +132,7 @@ class EventResource extends Resource
 
                         ServiceCall::run($action, fn () => app(WebhookEndpointManager::class)->resend($record, $endpoint));
 
-                        Notification::make()->success()->title('Delivery queued')->send();
+                        Notification::make()->success()->title(__('Delivery queued'))->send();
                     }),
             ]);
     }

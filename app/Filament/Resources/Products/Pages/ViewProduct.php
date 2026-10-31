@@ -29,7 +29,7 @@ class ViewProduct extends ViewRecord
 
         return [
             Action::make('edit')->icon('heroicon-o-pencil-square')->visible($write)
-                ->modalHeading('Edit product')->modalWidth('3xl')
+                ->modalHeading(__('Edit product'))->modalWidth('3xl')
                 ->schema([Grid::make(2)->schema(ProductForm::schema())])
                 ->fillForm(fn (Product $record) => ProductForm::fill($record))
                 ->action(function (array $data, Product $record, Action $action): void {
@@ -38,7 +38,7 @@ class ViewProduct extends ViewRecord
                 }),
 
             Action::make('archive')->icon('heroicon-o-archive-box')->color('gray')->requiresConfirmation()
-                ->modalDescription('Archived products cannot be added to new subscriptions. Existing subscriptions keep billing.')
+                ->modalDescription(__('Archived products cannot be added to new subscriptions. Existing subscriptions keep billing.'))
                 ->visible(fn () => Gate::allows('billing.write') && $this->record->active)
                 ->action(fn (Product $record, Action $action) => $this->setActive($record, $action, false)),
 
@@ -58,7 +58,7 @@ class ViewProduct extends ViewRecord
 
     private function setActive(Product $record, Action $action, bool $active): void
     {
-        ServiceCall::run($action, fn () => app(ProductService::class)->update($record, ['active' => $active]), $active ? 'Product restored' : 'Product archived');
+        ServiceCall::run($action, fn () => app(ProductService::class)->update($record, ['active' => $active]), $active ? __('Product restored') : __('Product archived'));
         app(AuditLogger::class)->record($active ? 'product.unarchived' : 'product.archived', $record);
         $this->record->refresh();
     }

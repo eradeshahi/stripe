@@ -8,6 +8,7 @@ use App\Billing\Services\PortalService;
 use App\Billing\Services\PortalSessionService;
 use App\Billing\Support\BillingContext;
 use App\Billing\Support\Clock;
+use App\Billing\Support\Locale;
 use App\Models\Account;
 use App\Models\BillingPortalConfiguration;
 use App\Models\BillingPortalSession;
@@ -41,7 +42,7 @@ class PortalController extends Controller
         $opened = $this->sessions->open($token);
 
         if (! $opened) {
-            return $this->gone('This link has expired or was already used. Please request a new one.');
+            return $this->gone(__('This link has expired or was already used. Please request a new one.'));
         }
 
         $cookie = cookie(self::COOKIE, $opened['cookie'], PortalSessionService::ACCESS_TTL_MINUTES, '/', null, $request->isSecure(), true, false, 'lax');
@@ -100,7 +101,7 @@ class PortalController extends Controller
             $sub = $this->portal->subscription($session, $subscription);
 
             if (! $this->portal->canCancel($config, $sub)) {
-                return redirect('/portal')->with('error', 'This subscription cannot be canceled here.');
+                return redirect('/portal')->with('error', __('This subscription cannot be canceled here.'));
             }
 
             return $this->secure(response(View::make('portal.cancel', [
@@ -117,7 +118,7 @@ class PortalController extends Controller
         return $this->withPortal($request, function (BillingPortalSession $session, Account $account, BillingPortalConfiguration $config) use ($request, $subscription) {
             $data = $request->validate(['feedback' => ['nullable', 'string', 'max:40'], 'comment' => ['nullable', 'string', 'max:5000']]);
 
-            return $this->act($session, $account, 'subscription_cancel', 'Your subscription was canceled.', fn () => $this->portal->cancel(
+            return $this->act($session, $account, 'subscription_cancel', __('Your subscription was canceled.'), fn () => $this->portal->cancel(
                 $config,
                 $this->portal->subscription($session, $subscription),
                 $data['feedback'] ?? null,
@@ -145,7 +146,7 @@ class PortalController extends Controller
             $options = $this->portal->switchOptions($config, $sub);
 
             if ($options === []) {
-                return redirect('/portal')->with('error', 'This subscription cannot be changed here.');
+                return redirect('/portal')->with('error', __('This subscription cannot be changed here.'));
             }
 
             return $this->secure(response(View::make('portal.update', [
@@ -163,7 +164,7 @@ class PortalController extends Controller
         return $this->withPortal($request, function (BillingPortalSession $session, Account $account, BillingPortalConfiguration $config) use ($request, $subscription) {
             $data = $request->validate(['price' => ['required', 'string', 'max:60'], 'quantity' => ['nullable', 'integer', 'min:1', 'max:999999']]);
 
-            return $this->act($session, $account, 'subscription_update', 'Your plan was updated.', fn () => $this->portal->switchPrice(
+            return $this->act($session, $account, 'subscription_update', __('Your plan was updated.'), fn () => $this->portal->switchPrice(
                 $config,
                 $this->portal->subscription($session, $subscription),
                 $data['price'],
@@ -179,7 +180,7 @@ class PortalController extends Controller
             $payload = $flow['subscription_update_confirm'] ?? null;
 
             if (! $payload || $payload['subscription'] !== $subscription || ! empty($flow['completed_at'])) {
-                return redirect('/portal')->with('error', 'There is no pending change to confirm.');
+                return redirect('/portal')->with('error', __('There is no pending change to confirm.'));
             }
 
             $sub = $this->portal->subscription($session, $subscription);
@@ -210,10 +211,10 @@ class PortalController extends Controller
     {
         return $this->withPortal($request, function (BillingPortalSession $session, Account $account, BillingPortalConfiguration $config) use ($subscription) {
             if (($session->flow['subscription_update_confirm']['subscription'] ?? null) !== $subscription) {
-                return redirect('/portal')->with('error', 'There is no pending change to confirm.');
+                return redirect('/portal')->with('error', __('There is no pending change to confirm.'));
             }
 
-            return $this->act($session, $account, 'subscription_update_confirm', 'Your plan was updated.', fn () => $this->portal->confirmUpdate($session, $config), 'portal.subscription_update_confirm');
+            return $this->act($session, $account, 'subscription_update_confirm', __('Your plan was updated.'), fn () => $this->portal->confirmUpdate($session, $config), 'portal.subscription_update_confirm');
         });
     }
 
@@ -222,7 +223,7 @@ class PortalController extends Controller
         return $this->withPortal($request, function (BillingPortalSession $session, Account $account, BillingPortalConfiguration $config) use ($request, $subscription) {
             $data = $request->validate(['promotion_code' => ['required', 'string', 'max:500']]);
 
-            return $this->act($session, $account, null, 'Your promotion code was applied.', fn () => $this->portal->applyPromotionCode(
+            return $this->act($session, $account, null, __('Your promotion code was applied.'), fn () => $this->portal->applyPromotionCode(
                 $config,
                 $this->portal->subscription($session, $subscription),
                 $data['promotion_code'],
@@ -255,7 +256,7 @@ class PortalController extends Controller
                 return $this->disabled();
             }
 
-            return $this->act($session, $account, 'customer_update', 'Your details were updated.', fn () => $this->portal->updateCustomer($session, $config, $request->all(), $request->ip()));
+            return $this->act($session, $account, 'customer_update', __('Your details were updated.'), fn () => $this->portal->updateCustomer($session, $config, $request->all(), $request->ip()));
         });
     }
 
@@ -291,23 +292,23 @@ class PortalController extends Controller
         $auth = $this->sessions->authenticate($request->cookie(self::COOKIE));
 
         if (! $auth) {
-            return $this->gone('Your session has expired. Please return to the merchant and open the portal again.');
+            return $this->gone(__('Your session has expired. Please return to the merchant and open the portal again.'));
         }
 
-        return $this->context->runAs($auth['account'], (bool) $auth['session']->livemode, fn () => $this->clock->forCustomer($auth['session']->customer_id, function () use ($auth, $callback) {
+        return $this->context->runAs($auth['account'], (bool) $auth['session']->livemode, fn () => Locale::run(Locale::forCustomerId($auth['session']->customer_id, $auth['account']), fn () => $this->clock->forCustomer($auth['session']->customer_id, function () use ($auth, $callback) {
             $session = BillingPortalSession::query()->with('configuration')->findOrFail($auth['session']->id);
 
             try {
                 return $callback($session, $auth['account'], $session->configuration);
             } catch (BillingException $e) {
-                return $this->secure(response(View::make('portal.gone', ['title' => 'Not available', 'message' => $e->getMessage()]), $e->status));
+                return $this->secure(response(View::make('portal.gone', ['title' => __('Not available'), 'message' => $e->getMessage()]), $e->status));
             }
-        }));
+        })));
     }
 
     private function disabled(): Response
     {
-        return $this->secure(response(View::make('portal.gone', ['title' => 'Not available', 'message' => 'This option is not available.']), 403));
+        return $this->secure(response(View::make('portal.gone', ['title' => __('Not available'), 'message' => __('This option is not available.')]), 403));
     }
 
     private function gone(string $message): Response

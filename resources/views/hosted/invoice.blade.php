@@ -1,10 +1,11 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="{{ app()->getLocale() }}" dir="{{ \App\Billing\Support\Locale::dir() }}">
 <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <meta name="robots" content="noindex, nofollow">
-    <title>Invoice {{ $invoice->number ?? '' }} from {{ $account->name }}</title>
+    <title>{{ __('Invoice :number from :name', ['number' => $invoice->number ?? '', 'name' => $account->name]) }}</title>
+    @include('localization.styles')
     <style>
         body { font-family: system-ui, sans-serif; background: #f4f5f7; color: #1f2933; margin: 0; padding: 24px 16px; }
         .card { max-width: 720px; margin: 0 auto; background: #fff; border-radius: 8px; padding: 32px; box-shadow: 0 1px 3px rgba(0,0,0,.08); }
@@ -18,21 +19,22 @@
         .actions { margin-top: 24px; display: flex; gap: 12px; flex-wrap: wrap; align-items: center; }
         .btn { background: #1d4ed8; color: #fff; border: 0; border-radius: 6px; padding: 10px 18px; font-size: 15px; cursor: pointer; text-decoration: none; }
         .btn.secondary { background: #e4e7eb; color: #1f2933; } .footer { color: #52606d; font-size: 14px; margin-top: 24px; }
+        @include('localization.dir-css')
     </style>
 </head>
 <body>
 <div class="card">
-    @if ($testMode)<div class="banner">Test mode: this invoice is not real.</div>@endif
+    @if ($testMode)<div class="banner">{{ __('Test mode: this invoice is not real.') }}</div>@endif
     @if (session('error'))<div class="error">{{ session('error') }}</div>@endif
-    <p><span class="status {{ $invoice->status->value }}">{{ $invoice->status->value }}</span></p>
+    <p><span class="status {{ $invoice->status->value }}">{{ \App\Billing\Support\Locale::value($invoice->status) }}</span></p>
     @include('hosted._body')
     <div class="actions">
         @if ($canPay)
-            <form method="post" action="{{ $payUrl }}">@csrf<button class="btn" type="submit">Pay {{ \App\Billing\Support\Money::format($invoice->amount_remaining, $invoice->currency) }}</button></form>
+            <form method="post" action="{{ $payUrl }}">@csrf<button class="btn" type="submit">{{ __('Pay :amount', ['amount' => \App\Billing\Support\Money::format($invoice->amount_remaining, $invoice->currency)]) }}</button></form>
         @elseif ($invoice->status->value === 'open')
-            <span>Please pay this invoice using the instructions from {{ $account->name }}.</span>
+            <span>{{ __('Please pay this invoice using the instructions from :name.', ['name' => $account->name]) }}</span>
         @endif
-        <a class="btn secondary" href="{{ $pdfUrl }}">Download PDF</a>
+        <a class="btn secondary" href="{{ $pdfUrl }}">{{ __('Download PDF') }}</a>
     </div>
 </div>
 </body>

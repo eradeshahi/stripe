@@ -3,6 +3,7 @@
 namespace App\Filament\Pages;
 
 use App\Billing\Enums\UserRole;
+use App\Billing\Support\Locale;
 use App\Filament\Support\NavGroups;
 use App\Filament\Support\TeamManager;
 use App\Models\User;
@@ -39,6 +40,11 @@ class TeamSettingsPage extends Page implements HasTable
 
     protected static ?string $slug = 'team';
 
+    public static function getNavigationLabel(): string
+    {
+        return __('Team');
+    }
+
     public static function canAccess(): bool
     {
         return Gate::allows('account.manage');
@@ -46,7 +52,7 @@ class TeamSettingsPage extends Page implements HasTable
 
     public function getTitle(): string|Htmlable
     {
-        return 'Team';
+        return __('Team');
     }
 
     public function content(Schema $schema): Schema
@@ -68,9 +74,9 @@ class TeamSettingsPage extends Page implements HasTable
             ->query(fn () => $manager->members())
             ->paginated(false)
             ->columns([
-                TextColumn::make('name')->description(fn (User $user) => $self($user) ? 'You' : null),
+                TextColumn::make('name')->description(fn (User $user) => $self($user) ? __('You') : null),
                 TextColumn::make('email'),
-                TextColumn::make('role')->badge()->state(fn (User $user) => $manager->roleOf($user)?->value),
+                TextColumn::make('role')->badge()->formatStateUsing(fn ($state) => Locale::value($state))->state(fn (User $user) => $manager->roleOf($user)?->value),
             ])
             ->recordActions([
                 Action::make('changeRole')->label('Change role')->icon(Heroicon::OutlinedPencilSquare)
@@ -84,7 +90,7 @@ class TeamSettingsPage extends Page implements HasTable
                 Action::make('remove')->label('Remove')->icon(Heroicon::OutlinedTrash)->color('danger')
                     ->visible(fn (User $user) => ! $self($user))
                     ->requiresConfirmation()
-                    ->modalDescription('They lose access to this account immediately.')
+                    ->modalDescription(__('They lose access to this account immediately.'))
                     ->action(fn (User $user) => $this->guarded(fn () => $manager->remove($user), 'Member removed')),
             ]);
     }
@@ -92,11 +98,11 @@ class TeamSettingsPage extends Page implements HasTable
     public function addMemberAction(): Action
     {
         return Action::make('addMember')->label('Add member')->icon(Heroicon::OutlinedUserPlus)
-            ->modalHeading('Add a team member')
-            ->modalDescription('A new user gets a random password that is shown once. An existing user is given access to this account.')
+            ->modalHeading(__('Add a team member'))
+            ->modalDescription(__('A new user gets a random password that is shown once. An existing user is given access to this account.'))
             ->schema([
                 TextInput::make('email')->email()->required()->maxLength(255),
-                TextInput::make('name')->maxLength(255)->helperText('Only used for new users.'),
+                TextInput::make('name')->maxLength(255)->helperText(__('Only used for new users.')),
                 $this->roleSelect()->default(UserRole::Viewer->value),
             ])
             ->action(function (array $data): void {
@@ -107,7 +113,7 @@ class TeamSettingsPage extends Page implements HasTable
                 }
 
                 if ($result['password'] === null) {
-                    Notification::make()->success()->title('Member added')->send();
+                    Notification::make()->success()->title(__('Member added'))->send();
 
                     return;
                 }
@@ -119,21 +125,21 @@ class TeamSettingsPage extends Page implements HasTable
     public function revealAction(): Action
     {
         return Action::make('reveal')
-            ->modalHeading('Share these sign-in details')
+            ->modalHeading(__('Share these sign-in details'))
             ->modalContent(fn (array $arguments) => view('filament.settings.password-reveal', [
                 'email' => $arguments['email'] ?? '', 'password' => $arguments['password'] ?? '',
             ]))
             ->modalSubmitAction(false)
-            ->modalCancelActionLabel('Done');
+            ->modalCancelActionLabel(__('Done'));
     }
 
     private function roleSelect(): Select
     {
         return Select::make('role')->required()->options([
-            UserRole::Owner->value => 'Owner - everything, including team and account',
-            UserRole::Admin->value => 'Admin - billing and settings',
-            UserRole::Developer->value => 'Developer - API keys and webhooks',
-            UserRole::Viewer->value => 'Viewer - read only',
+            UserRole::Owner->value => __('Owner - everything, including team and account'),
+            UserRole::Admin->value => __('Admin - billing and settings'),
+            UserRole::Developer->value => __('Developer - API keys and webhooks'),
+            UserRole::Viewer->value => __('Viewer - read only'),
         ]);
     }
 

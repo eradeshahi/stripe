@@ -2,6 +2,7 @@
 
 namespace App\Filament\Resources\AuditLogs;
 
+use App\Filament\Concerns\TranslatesResourceLabels;
 use App\Filament\Resources\AuditLogs\Pages\ManageAuditLogs;
 use App\Filament\Support\NavGroups;
 use App\Models\AuditLog;
@@ -17,6 +18,8 @@ use UnitEnum;
 
 class AuditLogResource extends Resource
 {
+    use TranslatesResourceLabels;
+
     protected static ?string $model = AuditLog::class;
 
     protected static string|BackedEnum|null $navigationIcon = Heroicon::OutlinedClipboardDocumentList;
@@ -63,7 +66,7 @@ class AuditLogResource extends Resource
         return $table
             ->defaultSort('created_at', 'desc')
             ->columns([
-                TextColumn::make('created_at')->dateTime()->sortable(),
+                TextColumn::make('created_at')->localDateTime()->sortable(),
                 TextColumn::make('user_email')->label('User')->searchable(),
                 TextColumn::make('action')->badge()->searchable(),
                 TextColumn::make('object_type')->label('Object'),

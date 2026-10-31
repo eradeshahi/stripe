@@ -3,6 +3,7 @@
 namespace App\Filament\Widgets\Overview;
 
 use App\Billing\Services\MetricsService;
+use App\Billing\Support\Locale;
 use App\Billing\Support\Money;
 use Filament\Tables\Columns\TextColumn;
 use Filament\Tables\Table;
@@ -13,7 +14,10 @@ class ArAging extends TableWidget
 {
     use InteractsWithPageFilters;
 
-    protected static ?string $heading = 'Collections: open invoices by days past due';
+    protected function getTableHeading(): string|\Illuminate\Contracts\Support\Htmlable|null
+    {
+        return __('Collections: open invoices by days past due');
+    }
 
     public function table(Table $table): Table
     {
@@ -23,16 +27,16 @@ class ArAging extends TableWidget
 
         return $table
             ->description($trials['rate'] === null
-                ? 'Trial conversion: no trials ended in the last 30 days'
-                : "Trial conversion: {$trials['converted']} of {$trials['ended']} trials ended in the last 30 days ({$trials['rate']}%)")
+                ? __('Trial conversion: no trials ended in the last 30 days')
+                : __('Trial conversion: :converted of :ended trials ended in the last 30 days (:rate%)', ['converted' => Locale::digits($trials['converted']), 'ended' => Locale::digits($trials['ended']), 'rate' => Locale::digits($trials['rate'])]))
             ->records(fn () => collect($aging()['buckets'])->keyBy('key')->all())
             ->paginated(false)
             ->columns([
-                TextColumn::make('label')->label('Past due'),
+                TextColumn::make('label')->label('Past due')->formatStateUsing(fn ($state) => __($state)),
                 TextColumn::make('invoices')->label('Invoices')->numeric(),
                 TextColumn::make('amount')->label('Remaining')
                     ->formatStateUsing(fn ($state) => Money::format((int) $state, $aging()['currency'])),
             ])
-            ->emptyStateHeading('No open invoices');
+            ->emptyStateHeading(__('No open invoices'));
     }
 }

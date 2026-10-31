@@ -23,7 +23,7 @@ class ListCustomers extends ListRecords
         return [
             Action::make('create')->label('New customer')->icon('heroicon-o-plus')
                 ->visible(fn () => Gate::allows('billing.write'))
-                ->modalHeading('Create customer')->modalWidth('3xl')
+                ->modalHeading(__('Create customer'))->modalWidth('3xl')
                 ->schema([Grid::make(2)->schema(CustomerForm::schema(creating: true))])
                 ->action(function (array $data, Action $action): void {
                     $customer = ServiceCall::run($action, fn () => app(CustomerService::class)->create(CustomerForm::payload($data)), 'Customer created');

@@ -34,7 +34,7 @@ final class BillingActions
 
         $after = $subject ? Arr::only($subject->refresh()->getAttributes(), $watch) : null;
         app(AuditLogger::class)->record($auditAction, $result ?? $subject, $before, $after);
-        Notification::make()->success()->title($success)->send();
+        Notification::make()->success()->title(__($success))->send();
 
         return true;
     }

@@ -1,16 +1,16 @@
 <x-mail::message>
-# Invoice {{ $number }} from {{ $business }}
+# {{ __('Invoice :number from :name', ['number' => $number, 'name' => $business]) }}
 
-Hi {{ $name }},
+{{ __('Hi :name,', ['name' => $name]) }}
 
-Here is your invoice for **{{ $amount }}**.@if ($dueDate) It is due on {{ $dueDate }}.@endif
+{{ __('Here is your invoice for **:amount**.', ['amount' => $amount]) }}@if ($dueDate) {{ __('It is due on :date.', ['date' => $dueDate]) }}@endif
 
 <x-mail::button :url="$hostedUrl">
-View and pay invoice
+{{ __('View and pay invoice') }}
 </x-mail::button>
 
-[Download PDF]({{ $pdfUrl }})
+[{{ __('Download PDF') }}]({{ $pdfUrl }})
 
-Thanks,<br>
+{{ __('Thanks,') }}<br>
 {{ $business }}
 </x-mail::message>

@@ -5,7 +5,9 @@ namespace App\Filament\Resources\Meters;
 use App\Billing\Exceptions\BillingException;
 use App\Billing\Services\AuditLogger;
 use App\Billing\Services\BillingMeterService;
+use App\Billing\Support\Locale;
 use App\Filament\Concerns\AuthorizesByRole;
+use App\Filament\Concerns\TranslatesResourceLabels;
 use App\Filament\Resources\Meters\Pages\ListMeters;
 use App\Filament\Resources\Meters\Pages\ViewMeter;
 use App\Filament\Support\NavGroups;
@@ -29,7 +31,7 @@ use UnitEnum;
 
 class MeterResource extends Resource
 {
-    use AuthorizesByRole;
+    use AuthorizesByRole, TranslatesResourceLabels;
 
     protected static ?string $model = BillingMeter::class;
 
@@ -92,11 +94,11 @@ class MeterResource extends Resource
         $inactive = fn (BillingMeter $m) => $m->status !== 'active';
 
         return Action::make('toggle')
-            ->label(fn (BillingMeter $r) => $inactive($r) ? 'Reactivate' : 'Deactivate')
+            ->label(fn (BillingMeter $r) => $inactive($r) ? __('Reactivate') : __('Deactivate'))
             ->icon(fn (BillingMeter $r) => $inactive($r) ? Heroicon::OutlinedPlay : Heroicon::OutlinedPause)
             ->color(fn (BillingMeter $r) => $inactive($r) ? 'success' : 'warning')
             ->requiresConfirmation()
-            ->modalDescription(fn (BillingMeter $r) => $inactive($r) ? 'New events will be accepted again.' : 'The meter stops accepting new events.')
+            ->modalDescription(fn (BillingMeter $r) => $inactive($r) ? __('New events will be accepted again.') : __('The meter stops accepting new events.'))
             ->visible(fn () => Gate::allows('billing.write'))
             ->action(fn (BillingMeter $record) => $inactive($record)
                 ? static::mutate('reactivated', $record, 'Meter reactivated', fn (BillingMeterService $s, BillingMeter $m) => $s->reactivate($m))
@@ -110,31 +112,31 @@ class MeterResource extends Resource
             ->columns([
                 TextColumn::make('display_name')->label('Name')->searchable()->weight('medium'),
                 TextColumn::make('event_name')->label('Event name')->searchable()->fontFamily('mono'),
-                TextColumn::make('aggregation')->badge()->color('gray'),
-                TextColumn::make('status')->badge()->color(fn (string $state) => $state === 'active' ? 'success' : 'gray'),
+                TextColumn::make('aggregation')->badge()->formatStateUsing(fn ($state) => Locale::value($state))->color('gray'),
+                TextColumn::make('status')->badge()->formatStateUsing(fn ($state) => Locale::value($state))->color(fn (string $state) => $state === 'active' ? 'success' : 'gray'),
                 TextColumn::make('events_count')->label('Events')->numeric()->sortable(),
-                TextColumn::make('events_max_timestamp')->label('Last event')->since()->placeholder('Never')->sortable(),
-                TextColumn::make('created_at')->dateTime()->sortable()->toggleable(isToggledHiddenByDefault: true),
+                TextColumn::make('events_max_timestamp')->label('Last event')->since()->placeholder(__('Never'))->sortable(),
+                TextColumn::make('created_at')->localDateTime()->sortable()->toggleable(isToggledHiddenByDefault: true),
             ])
-            ->filters([SelectFilter::make('status')->options(['active' => 'Active', 'inactive' => 'Inactive'])])
+            ->filters([SelectFilter::make('status')->options(['active' => __('Active'), 'inactive' => __('Inactive')])])
             ->recordActions([ViewAction::make(), static::toggleAction()]);
     }
 
     public static function infolist(Schema $schema): Schema
     {
         return $schema->components([
-            Section::make('Meter')->columns(3)->schema([
+            Section::make(__('Meter'))->columns(3)->schema([
                 TextEntry::make('id')->label('ID')->copyable(),
                 TextEntry::make('display_name')->label('Name'),
-                TextEntry::make('status')->badge()->color(fn (string $state) => $state === 'active' ? 'success' : 'gray'),
+                TextEntry::make('status')->badge()->formatStateUsing(fn ($state) => Locale::value($state))->color(fn (string $state) => $state === 'active' ? 'success' : 'gray'),
                 TextEntry::make('event_name')->fontFamily('mono')->copyable(),
-                TextEntry::make('aggregation')->badge()->color('gray'),
-                TextEntry::make('event_time_window')->placeholder('none'),
+                TextEntry::make('aggregation')->badge()->formatStateUsing(fn ($state) => Locale::value($state))->color('gray'),
+                TextEntry::make('event_time_window')->placeholder(__('none')),
                 TextEntry::make('customer_key')->label('Customer key in payload')->fontFamily('mono'),
                 TextEntry::make('value_key')->label('Value key in payload')->fontFamily('mono'),
                 TextEntry::make('events_count')->label('Events')->numeric(),
-                TextEntry::make('events_max_timestamp')->label('Last event')->since()->placeholder('Never'),
-                TextEntry::make('deactivated_at')->dateTime()->placeholder('-'),
+                TextEntry::make('events_max_timestamp')->label('Last event')->since()->placeholder(__('Never')),
+                TextEntry::make('deactivated_at')->localDateTime()->placeholder('-'),
             ]),
         ]);
     }

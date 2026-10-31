@@ -13,7 +13,7 @@ class ViewInvoice extends ViewRecord
 
     public function getTitle(): string|Htmlable
     {
-        return 'Invoice '.InvoiceResource::title($this->getRecord());
+        return __('Invoice :number', ['number' => InvoiceResource::title($this->getRecord())]);
     }
 
     protected function getHeaderActions(): array

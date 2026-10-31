@@ -11,7 +11,10 @@ class MrrTrendChart extends ChartWidget
 {
     use InteractsWithPageFilters;
 
-    protected ?string $heading = 'MRR, last 12 months';
+    public function getHeading(): string|\Illuminate\Contracts\Support\Htmlable|null
+    {
+        return __('MRR, last 12 months');
+    }
 
     protected int|string|array $columnSpan = 'full';
 
@@ -29,7 +32,7 @@ class MrrTrendChart extends ChartWidget
 
         return [
             'datasets' => [[
-                'label' => 'MRR ('.strtoupper($data['currency']).')',
+                'label' => __('MRR').' ('.strtoupper($data['currency']).')',
                 'data' => array_map(fn (array $point) => $point['mrr'] / $unit, $data['mrr_trend']),
                 'fill' => true,
                 'tension' => 0.3,

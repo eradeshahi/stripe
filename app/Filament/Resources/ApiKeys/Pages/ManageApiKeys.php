@@ -15,7 +15,7 @@ class ManageApiKeys extends ManageRecords
 
     public function getTitle(): string|Htmlable
     {
-        return 'API keys';
+        return __('API keys');
     }
 
     protected function getHeaderActions(): array
@@ -26,7 +26,7 @@ class ManageApiKeys extends ManageRecords
     public function createKeyAction(): Action
     {
         return Action::make('createKey')->label('Create key')->schema(ApiKeyResource::createForm())
-            ->modalHeading('Create API key')
+            ->modalHeading(__('Create API key'))
             ->action(function (array $data): void {
                 $restricted = $data['type'] === ApiKey::RESTRICTED;
 
@@ -44,9 +44,9 @@ class ManageApiKeys extends ManageRecords
     public function revealAction(): Action
     {
         return Action::make('reveal')
-            ->modalHeading('Copy your API key')
+            ->modalHeading(__('Copy your API key'))
             ->modalContent(fn (array $arguments) => view('filament.api-keys.reveal', ['key' => $arguments['key'] ?? '']))
             ->modalSubmitAction(false)
-            ->modalCancelActionLabel('Done');
+            ->modalCancelActionLabel(__('Done'));
     }
 }

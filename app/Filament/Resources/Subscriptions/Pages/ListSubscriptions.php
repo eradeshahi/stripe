@@ -37,7 +37,7 @@ class ListSubscriptions extends ListRecords
         $out = [];
 
         foreach ($tabs as $key => [$scope, $label]) {
-            $tab = Tab::make($label ?? 'All');
+            $tab = Tab::make(__($label ?? 'All'));
 
             if ($scope) {
                 $tab->modifyQueryUsing($scope);

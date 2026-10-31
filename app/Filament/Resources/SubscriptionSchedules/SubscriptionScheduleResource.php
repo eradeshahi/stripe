@@ -2,7 +2,9 @@
 
 namespace App\Filament\Resources\SubscriptionSchedules;
 
+use App\Billing\Support\Locale;
 use App\Filament\Concerns\AuthorizesByRole;
+use App\Filament\Concerns\TranslatesResourceLabels;
 use App\Filament\Resources\SubscriptionSchedules\Pages\ListSubscriptionSchedules;
 use App\Filament\Resources\SubscriptionSchedules\Pages\ViewSubscriptionSchedule;
 use App\Filament\Support\NavGroups;
@@ -25,7 +27,7 @@ use UnitEnum;
 
 class SubscriptionScheduleResource extends Resource
 {
-    use AuthorizesByRole;
+    use AuthorizesByRole, TranslatesResourceLabels;
 
     protected static ?string $model = SubscriptionSchedule::class;
 
@@ -78,21 +80,21 @@ class SubscriptionScheduleResource extends Resource
                         fn (Builder $q) => $q->whereLike('email', "%{$search}%")->orWhereLike('name', "%{$search}%"),
                     )),
                 TextColumn::make('status')->badge()
-                    ->formatStateUsing(fn ($state) => str_replace('_', ' ', $state))
+                    ->formatStateUsing(fn ($state) => Locale::value($state, true))
                     ->color(fn ($state) => self::COLORS[$state] ?? 'gray'),
                 TextColumn::make('phase')->state(fn (SubscriptionSchedule $r) => $r->current_phase_position !== null
-                    ? 'Phase '.($r->current_phase_position + 1).' of '.$r->phases_count
-                    : $r->phases_count.' phases'),
-                TextColumn::make('end_behavior')->badge()->color('gray'),
+                    ? __('Phase :current of :total', ['current' => Locale::digits($r->current_phase_position + 1), 'total' => Locale::digits($r->phases_count)])
+                    : __(':count phases', ['count' => Locale::digits($r->phases_count)])),
+                TextColumn::make('end_behavior')->badge()->formatStateUsing(fn ($state) => Locale::value($state))->color('gray'),
                 TextColumn::make('subscription_id')->label('Subscription')->placeholder('-')->copyable(),
-                TextColumn::make('start_date')->dateTime()->sortable(),
-                TextColumn::make('created_at')->dateTime()->sortable()->toggleable(isToggledHiddenByDefault: true),
+                TextColumn::make('start_date')->localDateTime()->sortable(),
+                TextColumn::make('created_at')->localDateTime()->sortable()->toggleable(isToggledHiddenByDefault: true),
             ])
             ->filters([
                 SelectFilter::make('status')->options([
-                    SubscriptionSchedule::NOT_STARTED => 'Not started', SubscriptionSchedule::ACTIVE => 'Active',
-                    SubscriptionSchedule::COMPLETED => 'Completed', SubscriptionSchedule::RELEASED => 'Released',
-                    SubscriptionSchedule::CANCELED => 'Canceled',
+                    SubscriptionSchedule::NOT_STARTED => __('Not started'), SubscriptionSchedule::ACTIVE => __('Active'),
+                    SubscriptionSchedule::COMPLETED => __('Completed'), SubscriptionSchedule::RELEASED => __('Released'),
+                    SubscriptionSchedule::CANCELED => __('Canceled'),
                 ]),
             ])
             ->recordActions([ViewAction::make()]);
@@ -100,24 +102,24 @@ class SubscriptionScheduleResource extends Resource
 
     public static function infolist(Schema $schema): Schema
     {
-        $date = fn (string $name) => TextEntry::make($name)->dateTime()->placeholder('-');
+        $date = fn (string $name) => TextEntry::make($name)->localDateTime()->placeholder('-');
 
         return $schema->components([
-            Section::make('Schedule')->columns(3)->schema([
+            Section::make(__('Schedule'))->columns(3)->schema([
                 TextEntry::make('id')->label('ID')->copyable(),
                 TextEntry::make('status')->badge()
-                    ->formatStateUsing(fn ($state) => str_replace('_', ' ', $state))
+                    ->formatStateUsing(fn ($state) => Locale::value($state, true))
                     ->color(fn ($state) => self::COLORS[$state] ?? 'gray'),
                 TextEntry::make('customer')->state(fn (SubscriptionSchedule $r) => $r->customer?->name ?: $r->customer?->email ?: $r->customer_id),
                 TextEntry::make('subscription_id')->label('Subscription')->placeholder('-')->copyable(),
                 TextEntry::make('released_subscription_id')->label('Released subscription')->placeholder('-')->copyable(),
-                TextEntry::make('end_behavior')->badge()->color('gray'),
+                TextEntry::make('end_behavior')->badge()->formatStateUsing(fn ($state) => Locale::value($state))->color('gray'),
                 $date('start_date'),
                 $date('released_at'),
                 $date('canceled_at'),
                 $date('completed_at'),
             ]),
-            Section::make('Phases')->schema([
+            Section::make(__('Phases'))->schema([
                 View::make('filament.schedules.phases')
                     ->viewData(fn (SubscriptionSchedule $record) => ['schedule' => $record, 'phases' => static::phaseRows($record)]),
             ]),

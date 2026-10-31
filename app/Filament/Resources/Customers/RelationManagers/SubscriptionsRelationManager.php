@@ -34,11 +34,11 @@ class SubscriptionsRelationManager extends RelationManager
                         default => 'gray',
                     }),
                 TextColumn::make('items_count')->label('Items'),
-                TextColumn::make('current_period_end')->label('Renews / ends')->dateTime()->placeholder('-'),
+                TextColumn::make('current_period_end')->label('Renews / ends')->localDateTime()->placeholder('-'),
                 IconColumn::make('cancel_at_period_end')->label('Cancels at period end')->boolean(),
-                TextColumn::make('created_at')->dateTime(),
+                TextColumn::make('created_at')->localDateTime(),
             ])
             ->headerActions([SubscriptionForm::action($this->getOwnerRecord())])
-            ->emptyStateHeading('No subscriptions');
+            ->emptyStateHeading(__('No subscriptions'));
     }
 }

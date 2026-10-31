@@ -32,8 +32,8 @@ class MeterUsageChart extends ChartWidget
     {
         return $schema->components([
             Select::make('days')->label('Range')->default(30)
-                ->options([7 => 'Last 7 days', 30 => 'Last 30 days', 90 => 'Last 90 days']),
-            Select::make('customer')->label('Customer')->placeholder('All customers')->searchable()
+                ->options([7 => __('Last 7 days'), 30 => __('Last 30 days'), 90 => __('Last 90 days')]),
+            Select::make('customer')->label('Customer')->placeholder(__('All customers'))->searchable()
                 ->options(fn () => $this->customerOptions()),
         ]);
     }

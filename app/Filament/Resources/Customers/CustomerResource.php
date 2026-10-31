@@ -2,7 +2,9 @@
 
 namespace App\Filament\Resources\Customers;
 
+use App\Billing\Support\Locale;
 use App\Filament\Concerns\AuthorizesByRole;
+use App\Filament\Concerns\TranslatesResourceLabels;
 use App\Filament\Resources\Customers\Pages\ListCustomers;
 use App\Filament\Resources\Customers\Pages\ViewCustomer;
 use App\Filament\Resources\Customers\RelationManagers\BalanceTransactionsRelationManager;
@@ -27,7 +29,7 @@ use UnitEnum;
 
 class CustomerResource extends Resource
 {
-    use AuthorizesByRole;
+    use AuthorizesByRole, TranslatesResourceLabels;
 
     protected static ?string $model = Customer::class;
 
@@ -48,7 +50,7 @@ class CustomerResource extends Resource
     {
         return $table
             ->defaultSort('created_at', 'desc')
-            ->searchPlaceholder('Search name, email, id or email:"a@b.com"')
+            ->searchPlaceholder(__('Search name, email, id or email:"a@b.com"'))
             ->columns([
                 TextColumn::make('name')->placeholder('-')->searchable(),
                 TextColumn::make('email')->placeholder('-')->searchable()->copyable(),
@@ -58,12 +60,12 @@ class CustomerResource extends Resource
                     ->color(fn (Customer $c) => $c->balance < 0 ? 'success' : ($c->balance > 0 ? 'warning' : null))
                     ->alignEnd(),
                 IconColumn::make('delinquent')->boolean()->trueColor('danger')->falseIcon(''),
-                TextColumn::make('created_at')->dateTime()->sortable(),
+                TextColumn::make('created_at')->localDateTime()->sortable(),
             ])
             ->filters([
                 TernaryFilter::make('delinquent')->label('Delinquent'),
                 TernaryFilter::make('has_balance')->label('Balance')
-                    ->trueLabel('Has a balance')->falseLabel('No balance')
+                    ->trueLabel(__('Has a balance'))->falseLabel(__('No balance'))
                     ->queries(
                         true: fn (Builder $q) => $q->where('balance', '!=', 0),
                         false: fn (Builder $q) => $q->where('balance', 0),
@@ -76,26 +78,26 @@ class CustomerResource extends Resource
     public static function infolist(Schema $schema): Schema
     {
         return $schema->components([
-            Section::make('Details')->columns(3)->schema([
+            Section::make(__('Details'))->columns(3)->schema([
                 TextEntry::make('name')->placeholder('-'),
                 TextEntry::make('email')->placeholder('-')->copyable(),
                 TextEntry::make('phone')->placeholder('-'),
                 TextEntry::make('id')->label('ID')->copyable(),
                 TextEntry::make('external_id')->label('External ID')->placeholder('-'),
-                TextEntry::make('created_at')->dateTime(),
+                TextEntry::make('created_at')->localDateTime(),
                 TextEntry::make('address')->state(fn (Customer $c) => collect($c->address ?? [])->filter()->implode(', ') ?: null)->placeholder('-'),
-                TextEntry::make('tax_exempt')->badge(),
+                TextEntry::make('tax_exempt')->badge()->formatStateUsing(fn ($state) => Locale::value($state)),
                 TextEntry::make('description')->placeholder('-'),
             ]),
-            Section::make('Billing')->columns(3)->schema([
+            Section::make(__('Billing'))->columns(3)->schema([
                 TextEntry::make('balance')
                     ->state(fn (Customer $c) => Currencies::format($c->balance, $c->currency ?? Currencies::default()))
-                    ->helperText(fn (Customer $c) => $c->balance < 0 ? 'Credit applied to the next invoice' : ($c->balance > 0 ? 'Added to the next invoice' : null)),
+                    ->helperText(fn (Customer $c) => $c->balance < 0 ? __('Credit applied to the next invoice') : ($c->balance > 0 ? __('Added to the next invoice') : null)),
                 TextEntry::make('invoice_prefix'),
-                TextEntry::make('standing')->badge()->state(fn (Customer $c) => $c->delinquent ? 'Delinquent' : 'In good standing')
+                TextEntry::make('standing')->badge()->formatStateUsing(fn ($state) => Locale::value($state))->state(fn (Customer $c) => $c->delinquent ? 'Delinquent' : 'In good standing')
                     ->color(fn (string $state) => $state === 'Delinquent' ? 'danger' : 'success'),
                 TextEntry::make('discount')->columnSpanFull()
-                    ->state(fn (Customer $c) => static::discountLabel($c))->placeholder('No active discount'),
+                    ->state(fn (Customer $c) => static::discountLabel($c))->placeholder(__('No active discount')),
             ]),
         ]);
     }
@@ -116,14 +118,14 @@ class CustomerResource extends Resource
 
         $coupon = $discount->coupon;
         $off = $coupon->percent_off !== null
-            ? rtrim(rtrim(number_format($coupon->percent_off, 2), '0'), '.').'% off'
-            : Currencies::format($coupon->amount_off, $coupon->currency).' off';
+            ? __(':amount% off', ['amount' => Locale::digits(rtrim(rtrim(number_format($coupon->percent_off, 2), '0'), '.'))])
+            : __(':amount off', ['amount' => Currencies::format($coupon->amount_off, $coupon->currency)]);
 
         return collect([
             $coupon->name ?? $coupon->public_id,
             $off,
-            $coupon->duration->value.($coupon->duration_in_months ? " ({$coupon->duration_in_months} months)" : ''),
-            $discount->promotionCode ? 'code '.$discount->promotionCode->code : null,
+            Locale::value($coupon->duration).($coupon->duration_in_months ? ' ('.__(':count months', ['count' => $coupon->duration_in_months]).')' : ''),
+            $discount->promotionCode ? __('code :code', ['code' => $discount->promotionCode->code]) : null,
         ])->filter()->implode(' - ');
     }
 

@@ -1,10 +1,10 @@
 <x-mail::message>
-# Your trial ends soon
+# {{ __('Your trial ends soon') }}
 
-Hi {{ $name }},
+{{ __('Hi :name,', ['name' => $name]) }}
 
-Your free trial with {{ $business }} ends on **{{ $trialEnd }}**. After that your subscription continues as a paid one.
+{{ __('Your free trial with :business ends on **:date**. After that your subscription continues as a paid one.', ['business' => $business, 'date' => $trialEnd]) }}
 
-Thanks,<br>
+{{ __('Thanks,') }}<br>
 {{ $business }}
 </x-mail::message>

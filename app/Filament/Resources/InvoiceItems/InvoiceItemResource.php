@@ -4,6 +4,7 @@ namespace App\Filament\Resources\InvoiceItems;
 
 use App\Billing\Services\InvoiceItemService;
 use App\Filament\Concerns\AuthorizesByRole;
+use App\Filament\Concerns\TranslatesResourceLabels;
 use App\Filament\Resources\InvoiceItems\Pages\ManageInvoiceItems;
 use App\Filament\Support\BillingActions;
 use App\Filament\Support\Currencies;
@@ -21,7 +22,7 @@ use UnitEnum;
 /** One-off items waiting to be swept into the customer's next invoice. */
 class InvoiceItemResource extends Resource
 {
-    use AuthorizesByRole;
+    use AuthorizesByRole, TranslatesResourceLabels;
 
     protected static ?string $model = InvoiceItem::class;
 
@@ -54,17 +55,17 @@ class InvoiceItemResource extends Resource
                     ->formatStateUsing(fn ($state, InvoiceItem $r) => Currencies::format($state, $r->currency)),
                 TextColumn::make('amount')->alignEnd()->sortable()
                     ->formatStateUsing(fn ($state, InvoiceItem $r) => Currencies::format($state, $r->currency)),
-                TextColumn::make('created_at')->label('Created')->dateTime()->sortable(),
+                TextColumn::make('created_at')->label('Created')->localDateTime()->sortable(),
             ])
             ->recordActions([
                 Action::make('delete')->icon(Heroicon::OutlinedTrash)->color('danger')->requiresConfirmation()
-                    ->modalDescription('The item will no longer be added to an invoice.')
+                    ->modalDescription(__('The item will no longer be added to an invoice.'))
                     ->visible(fn () => BillingActions::canWrite())
                     ->action(fn (InvoiceItem $record) => BillingActions::run(
                         'invoiceitem.deleted', fn () => app(InvoiceItemService::class)->delete($record), 'Invoice item deleted',
                     )),
             ])
-            ->emptyStateHeading('No pending invoice items');
+            ->emptyStateHeading(__('No pending invoice items'));
     }
 
     public static function getPages(): array

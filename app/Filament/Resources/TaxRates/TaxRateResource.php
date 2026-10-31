@@ -3,7 +3,9 @@
 namespace App\Filament\Resources\TaxRates;
 
 use App\Billing\Services\TaxRateService;
+use App\Billing\Support\Locale;
 use App\Filament\Concerns\AuthorizesByRole;
+use App\Filament\Concerns\TranslatesResourceLabels;
 use App\Filament\Resources\TaxRates\Pages\ManageTaxRates;
 use App\Filament\Support\NavGroups;
 use App\Filament\Support\ServiceCall;
@@ -26,7 +28,7 @@ use UnitEnum;
 
 class TaxRateResource extends Resource
 {
-    use AuthorizesByRole;
+    use AuthorizesByRole, TranslatesResourceLabels;
 
     protected static ?string $model = TaxRate::class;
 
@@ -42,14 +44,14 @@ class TaxRateResource extends Resource
     public static function createForm(): array
     {
         return [
-            TextInput::make('display_name')->required()->maxLength(50)->helperText('Shown to customers on invoices.'),
+            TextInput::make('display_name')->required()->maxLength(50)->helperText(__('Shown to customers on invoices.')),
             TextInput::make('percentage')->required()->numeric()->minValue(0)->maxValue(100)
-                ->rules(['regex:/^\d{1,3}(\.\d{1,4})?$/'])->suffix('%')->helperText('Cannot be changed later.'),
-            Toggle::make('inclusive')->label('Inclusive (already part of the price)')->default(false)->inline(false)->helperText('Cannot be changed later.'),
+                ->rules(['regex:/^\d{1,3}(\.\d{1,4})?$/'])->suffix('%')->helperText(__('Cannot be changed later.')),
+            Toggle::make('inclusive')->label('Inclusive (already part of the price)')->default(false)->inline(false)->helperText(__('Cannot be changed later.')),
             TextInput::make('jurisdiction')->maxLength(50),
             TextInput::make('country')->label('Country (ISO code)')->alpha()->length(2),
             TextInput::make('state')->maxLength(10),
-            Select::make('tax_type')->options(collect(TaxRateService::TAX_TYPES)->mapWithKeys(fn ($t) => [$t => str_replace('_', ' ', $t)])->all())->searchable(),
+            Select::make('tax_type')->options(collect(TaxRateService::TAX_TYPES)->mapWithKeys(fn ($t) => [$t => Locale::value($t, true)])->all())->searchable(),
             Textarea::make('description')->maxLength(5000)->columnSpanFull(),
             KeyValue::make('metadata')->rule(new Metadata)->columnSpanFull(),
         ];
@@ -74,21 +76,21 @@ class TaxRateResource extends Resource
             ->columns([
                 TextColumn::make('display_name')->searchable(),
                 TextColumn::make('percentage')->suffix('%')->state(fn (TaxRate $r) => rtrim(rtrim((string) $r->percentage, '0'), '.')),
-                TextColumn::make('type')->badge()->state(fn (TaxRate $r) => $r->inclusive ? 'Inclusive' : 'Exclusive')->color('gray'),
+                TextColumn::make('type')->badge()->formatStateUsing(fn ($state) => Locale::value($state))->state(fn (TaxRate $r) => $r->inclusive ? 'Inclusive' : 'Exclusive')->color('gray'),
                 TextColumn::make('jurisdiction')->placeholder('-')->searchable(),
                 TextColumn::make('region')->state(fn (TaxRate $r) => collect([$r->country, $r->state])->filter()->implode(' / '))->placeholder('-'),
                 TextColumn::make('tax_type')->placeholder('-')->toggleable(),
-                TextColumn::make('status')->badge()->state(fn (TaxRate $r) => $r->active ? 'Active' : 'Archived')
+                TextColumn::make('status')->badge()->formatStateUsing(fn ($state) => Locale::value($state))->state(fn (TaxRate $r) => $r->active ? 'Active' : 'Archived')
                     ->color(fn (string $state) => $state === 'Active' ? 'success' : 'gray'),
                 TextColumn::make('id')->label('ID')->copyable()->toggleable(isToggledHiddenByDefault: true),
             ])
             ->filters([
-                TernaryFilter::make('active')->label('Status')->trueLabel('Active')->falseLabel('Archived')->default(true),
+                TernaryFilter::make('active')->label('Status')->trueLabel(__('Active'))->falseLabel(__('Archived'))->default(true),
             ])
             ->recordActions([
                 Action::make('edit')->icon('heroicon-o-pencil-square')->visible(fn () => Gate::allows('billing.write'))
-                    ->modalHeading('Edit tax rate')
-                    ->modalDescription('Percentage and inclusive/exclusive are fixed once created.')
+                    ->modalHeading(__('Edit tax rate'))
+                    ->modalDescription(__('Percentage and inclusive/exclusive are fixed once created.'))
                     ->schema([
                         TextInput::make('display_name')->required()->maxLength(50),
                         TextInput::make('jurisdiction')->maxLength(50),
@@ -106,7 +108,7 @@ class TaxRateResource extends Resource
                     }),
 
                 Action::make('archive')->icon('heroicon-o-archive-box')->color('gray')->requiresConfirmation()
-                    ->modalDescription('Archived tax rates cannot be attached to anything new. Existing invoices and subscriptions keep using them.')
+                    ->modalDescription(__('Archived tax rates cannot be attached to anything new. Existing invoices and subscriptions keep using them.'))
                     ->visible(fn (TaxRate $record) => Gate::allows('billing.write') && $record->active)
                     ->action(fn (TaxRate $record, Action $action) => ServiceCall::run(
                         $action, fn () => app(TaxRateService::class)->update($record, ['active' => false]), 'Tax rate archived',

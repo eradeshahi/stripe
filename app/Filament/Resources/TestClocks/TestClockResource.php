@@ -4,7 +4,10 @@ namespace App\Filament\Resources\TestClocks;
 
 use App\Billing\Services\TestClockService;
 use App\Billing\Support\BillingContext;
+use App\Billing\Support\LocalDate;
+use App\Billing\Support\Locale;
 use App\Filament\Concerns\AuthorizesByRole;
+use App\Filament\Concerns\TranslatesResourceLabels;
 use App\Filament\Resources\TestClocks\Pages\ListTestClocks;
 use App\Filament\Resources\TestClocks\Pages\ViewTestClock;
 use App\Filament\Resources\TestClocks\RelationManagers\CustomersRelationManager;
@@ -31,7 +34,7 @@ use UnitEnum;
 
 class TestClockResource extends Resource
 {
-    use AuthorizesByRole;
+    use AuthorizesByRole, TranslatesResourceLabels;
 
     protected static ?string $model = TestClock::class;
 
@@ -102,14 +105,14 @@ class TestClockResource extends Resource
     {
         return Action::make('advance')->icon(Heroicon::OutlinedForward)->color('primary')
             ->visible(fn (TestClock $record) => ($record->status === 'ready' || $record->advanceInterrupted()) && Gate::allows('developers.write'))
-            ->modalHeading('Advance test clock')
-            ->modalDescription('Replays renewals, grace windows, payment requests and dunning for the attached customers up to the chosen time.')
+            ->modalHeading(__('Advance test clock'))
+            ->modalDescription(__('Replays renewals, grace windows, payment requests and dunning for the attached customers up to the chosen time.'))
             ->modalWidth('md')
             ->schema([
                 DateTimePicker::make('frozen_time')->label('Advance to')->required()->seconds(false)
                     ->minDate(fn (TestClock $record) => $record->frozen_time->addMinute())
                     ->default(fn (TestClock $record) => $record->frozen_time->addMonth())
-                    ->helperText(fn (TestClock $record) => 'Currently frozen at '.$record->frozen_time->format('M j, Y H:i').'.'),
+                    ->helperText(fn (TestClock $record) => __('Currently frozen at :date.', ['date' => LocalDate::dateTime($record->frozen_time)])),
             ])
             ->action(function (TestClock $record, array $data, Action $action): void {
                 Gate::authorize('developers.write');
@@ -118,9 +121,9 @@ class TestClockResource extends Resource
                     ->advance($record, CarbonImmutable::parse($data['frozen_time'])));
 
                 if ($clock->status === 'ready') {
-                    Notification::make()->success()->title('Test clock advanced')->send();
+                    Notification::make()->success()->title(__('Test clock advanced'))->send();
                 } else {
-                    Notification::make()->danger()->title('Advancing failed')->body("The test clock is now {$clock->status}.")->send();
+                    Notification::make()->danger()->title(__('Advancing failed'))->body("The test clock is now {$clock->status}.")->send();
                 }
             });
     }
@@ -130,7 +133,7 @@ class TestClockResource extends Resource
         return Action::make('delete')->icon(Heroicon::OutlinedTrash)->color('danger')
             ->visible(fn (TestClock $record) => ($record->status !== 'advancing' || $record->advanceInterrupted()) && Gate::allows('developers.write'))
             ->requiresConfirmation()
-            ->modalDescription('The clock and every customer attached to it (with their subscriptions) are deleted.')
+            ->modalDescription(__('The clock and every customer attached to it (with their subscriptions) are deleted.'))
             ->action(function (TestClock $record, Action $action) {
                 Gate::authorize('developers.write');
 
@@ -155,12 +158,12 @@ class TestClockResource extends Resource
         return $table
             ->defaultSort('created_at', 'desc')
             ->columns([
-                TextColumn::make('name')->searchable()->placeholder('Untitled')->weight('medium'),
+                TextColumn::make('name')->searchable()->placeholder(__('Untitled'))->weight('medium'),
                 TextColumn::make('id')->label('ID')->searchable()->copyable()->toggleable(),
-                TextColumn::make('frozen_time')->dateTime()->sortable(),
-                TextColumn::make('status')->badge()->color(fn (string $state) => static::statusColor($state)),
+                TextColumn::make('frozen_time')->localDateTime()->sortable(),
+                TextColumn::make('status')->badge()->formatStateUsing(fn ($state) => Locale::value($state))->color(fn (string $state) => static::statusColor($state)),
                 TextColumn::make('customers_count')->label('Customers')->numeric()->sortable(),
-                TextColumn::make('created_at')->dateTime()->sortable()->toggleable(isToggledHiddenByDefault: true),
+                TextColumn::make('created_at')->localDateTime()->sortable()->toggleable(isToggledHiddenByDefault: true),
             ])
             ->recordActions([ViewAction::make(), static::advanceAction(), static::deleteAction()]);
     }
@@ -168,13 +171,13 @@ class TestClockResource extends Resource
     public static function infolist(Schema $schema): Schema
     {
         return $schema->components([
-            Section::make('Test clock')->columns(3)->schema([
+            Section::make(__('Test clock'))->columns(3)->schema([
                 TextEntry::make('id')->label('ID')->copyable(),
-                TextEntry::make('name')->placeholder('Untitled'),
-                TextEntry::make('status')->badge()->color(fn (string $state) => static::statusColor($state)),
-                TextEntry::make('frozen_time')->dateTime(),
-                TextEntry::make('advancing_to')->dateTime()->placeholder('-'),
-                TextEntry::make('deletes_after')->dateTime()->placeholder('-'),
+                TextEntry::make('name')->placeholder(__('Untitled')),
+                TextEntry::make('status')->badge()->formatStateUsing(fn ($state) => Locale::value($state))->color(fn (string $state) => static::statusColor($state)),
+                TextEntry::make('frozen_time')->localDateTime(),
+                TextEntry::make('advancing_to')->localDateTime()->placeholder('-'),
+                TextEntry::make('deletes_after')->localDateTime()->placeholder('-'),
             ]),
         ]);
     }

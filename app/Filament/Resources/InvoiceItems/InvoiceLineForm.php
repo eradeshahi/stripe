@@ -20,7 +20,7 @@ final class InvoiceLineForm
     {
         return [
             ToggleButtons::make('kind')->label('Charge')->inline()->required()->live()->default('custom')
-                ->options(['custom' => 'Custom amount', 'price' => 'Price']),
+                ->options(['custom' => __('Custom amount'), 'price' => __('Price')]),
             Select::make('price')->searchable()->required()
                 ->visible(fn (Get $get) => $get('kind') === 'price')
                 ->getSearchResultsUsing(fn (string $search) => self::prices($currency)
@@ -30,14 +30,14 @@ final class InvoiceLineForm
                 ->getOptionLabelUsing(fn ($value) => ($p = Price::query()->with('product')->find($value)) ? self::priceLabel($p) : $value),
             TextInput::make('description')->maxLength(5000)
                 ->required(fn (Get $get) => $get('kind') !== 'price')
-                ->helperText(fn (Get $get) => $get('kind') === 'price' ? 'Defaults to the product name.' : null),
+                ->helperText(fn (Get $get) => $get('kind') === 'price' ? __('Defaults to the product name.') : null),
             TextInput::make('unit_amount')->label('Unit amount')->numeric()->required()
                 ->visible(fn (Get $get) => $get('kind') !== 'price')
-                ->helperText('In major units, for example 12.50. Negative amounts are credits.'),
+                ->helperText(__('In major units, for example 12.50. Negative amounts are credits.')),
             TextInput::make('quantity')->numeric()->integer()->minValue(1)->default(1)->required(),
             Select::make('tax_rates')->label('Tax rates')->multiple()->searchable()->preload()
                 ->options(fn () => TaxRate::query()->where('active', true)->limit(100)->get()
-                    ->mapWithKeys(fn (TaxRate $t) => [$t->id => $t->display_name.' ('.rtrim(rtrim((string) $t->percentage, '0'), '.').'%'.($t->inclusive ? ', inclusive' : '').')'])->all()),
+                    ->mapWithKeys(fn (TaxRate $t) => [$t->id => $t->display_name.' ('.rtrim(rtrim((string) $t->percentage, '0'), '.').'%'.($t->inclusive ? ', '.__('inclusive') : '').')'])->all()),
         ];
     }
 

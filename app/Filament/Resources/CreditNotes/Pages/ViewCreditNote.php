@@ -16,7 +16,7 @@ class ViewCreditNote extends ViewRecord
 
     public function getTitle(): string|Htmlable
     {
-        return 'Credit note '.($this->getRecord()->number ?? $this->getRecord()->id);
+        return __('Credit note :number', ['number' => $this->getRecord()->number ?? $this->getRecord()->id]);
     }
 
     protected function getHeaderActions(): array

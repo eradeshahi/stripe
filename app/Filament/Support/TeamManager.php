@@ -43,7 +43,7 @@ class TeamManager
         $existing = User::query()->where('email', $email)->first();
 
         if ($existing && $this->roleOf($existing) !== null) {
-            throw ValidationException::withMessages(['email' => 'This user is already a member of the account.']);
+            throw ValidationException::withMessages(['email' => __('This user is already a member of the account.')]);
         }
 
         $password = null;
@@ -129,11 +129,11 @@ class TeamManager
         $role = $this->roleOf($user);
 
         if ($role === null) {
-            throw ValidationException::withMessages(['user' => 'This user is not a member of the account.']);
+            throw ValidationException::withMessages(['user' => __('This user is not a member of the account.')]);
         }
 
         if ($user->getKey() === Auth::id()) {
-            throw ValidationException::withMessages(['user' => 'You cannot change or remove your own membership.']);
+            throw ValidationException::withMessages(['user' => __('You cannot change or remove your own membership.')]);
         }
 
         return $role;
@@ -145,7 +145,7 @@ class TeamManager
             ->filter(fn (User $member) => $member->isNot($leaving) && $this->roleOf($member) === UserRole::Owner);
 
         if ($others->isEmpty()) {
-            throw ValidationException::withMessages(['user' => 'The account must keep at least one owner.']);
+            throw ValidationException::withMessages(['user' => __('The account must keep at least one owner.')]);
         }
     }
 

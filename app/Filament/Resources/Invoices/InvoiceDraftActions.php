@@ -50,7 +50,7 @@ final class InvoiceDraftActions
     public static function create(?string $customerId = null): Action
     {
         return Action::make('createInvoice')->label('New invoice')->icon(Heroicon::OutlinedPlus)
-            ->modalHeading('Create draft invoice')->modalWidth('2xl')
+            ->modalHeading(__('Create draft invoice'))->modalWidth('2xl')
             ->visible(fn () => BillingActions::canWrite())
             ->schema([
                 Select::make('customer')->searchable()->required()->visible($customerId === null)
@@ -59,17 +59,17 @@ final class InvoiceDraftActions
                         ->limit(50)->get()->mapWithKeys(fn (Customer $c) => [$c->id => $c->email ?? $c->name ?? $c->id])->all())
                     ->getOptionLabelUsing(fn ($value) => ($c = Customer::query()->find($value))?->email ?? $c?->name ?? $value),
                 Select::make('collection_method')->label('Collection')->required()->live()->default('charge_automatically')
-                    ->options(['charge_automatically' => 'Charge automatically (payment requested from your system)', 'send_invoice' => 'Send invoice (customer pays by the due date)']),
+                    ->options(['charge_automatically' => __('Charge automatically (payment requested from your system)'), 'send_invoice' => __('Send invoice (customer pays by the due date)')]),
                 TextInput::make('days_until_due')->numeric()->integer()->minValue(1)->maxValue(3650)
-                    ->visible(fn (Get $get) => $get('collection_method') === 'send_invoice')->helperText('Set this or a due date, not both.'),
+                    ->visible(fn (Get $get) => $get('collection_method') === 'send_invoice')->helperText(__('Set this or a due date, not both.')),
                 DatePicker::make('due_date')->minDate(now()->startOfDay())
                     ->visible(fn (Get $get) => $get('collection_method') === 'send_invoice'),
-                Select::make('currency')->options(Currencies::options())->searchable()->placeholder('Customer or account default'),
+                Select::make('currency')->options(Currencies::options())->searchable()->placeholder(__('Customer or account default')),
                 Textarea::make('description')->label('Memo')->maxLength(5000)->rows(2),
                 Textarea::make('footer')->maxLength(5000)->rows(2),
                 Select::make('pending_invoice_items_behavior')->label('Pending invoice items')->required()->default('exclude')
-                    ->options(['exclude' => 'Leave pending', 'include' => 'Add to this invoice'])
-                    ->helperText('One-off items already waiting for this customer.'),
+                    ->options(['exclude' => __('Leave pending'), 'include' => __('Add to this invoice')])
+                    ->helperText(__('One-off items already waiting for this customer.')),
             ])
             ->action(function (array $data, Action $action) use ($customerId): void {
                 $invoice = null;
@@ -114,11 +114,11 @@ final class InvoiceDraftActions
     public static function addLine(): Action
     {
         return Action::make('addLine')->label('Add line')->icon(Heroicon::OutlinedPlusCircle)
-            ->modalHeading('Add line to draft invoice')
+            ->modalHeading(__('Add line to draft invoice'))
             ->visible(fn (Invoice $record) => self::isDraft($record))
             ->schema(fn (Invoice $record) => [
                 Select::make('pending_item')->label('Pending invoice item')->searchable()->live()
-                    ->helperText('Optional. Attach a one-off item that is waiting for this customer, or leave empty to create a new line below.')
+                    ->helperText(__('Optional. Attach a one-off item that is waiting for this customer, or leave empty to create a new line below.'))
                     ->options(fn () => InvoiceItem::query()->whereNull('invoice_id')
                         ->where('customer_id', $record->customer_id)->where('currency', $record->currency)
                         ->limit(50)->get()
@@ -140,7 +140,7 @@ final class InvoiceDraftActions
     public static function editLine(): Action
     {
         return Action::make('editLine')->label('Edit line')->icon(Heroicon::OutlinedPencilSquare)
-            ->modalHeading('Edit invoice line')
+            ->modalHeading(__('Edit invoice line'))
             ->visible(fn (Invoice $record) => self::isDraft($record) && $record->lines()->exists())
             ->schema(fn (Invoice $record) => [
                 Select::make('line')->required()->live()->options(self::lineOptions($record))
@@ -156,7 +156,7 @@ final class InvoiceDraftActions
                     ->hidden(fn (Get $get) => self::lineOf($record, $get('line'))?->proration ?? false),
                 TextInput::make('unit_amount')->label('Unit amount')->numeric()
                     ->hidden(fn (Get $get) => ($line = self::lineOf($record, $get('line'))) === null || $line->proration || $line->price_id !== null)
-                    ->helperText('In major units. Lines created from a price keep the price amount.'),
+                    ->helperText(__('In major units. Lines created from a price keep the price amount.')),
                 Select::make('tax_rates')->label('Tax rates')->multiple()->searchable()->preload()
                     ->options(fn () => TaxRate::query()->where('active', true)->limit(100)->pluck('display_name', 'id')->all()),
             ])
@@ -187,12 +187,12 @@ final class InvoiceDraftActions
     public static function removeLine(): Action
     {
         return Action::make('removeLine')->label('Remove lines')->icon(Heroicon::OutlinedMinusCircle)->color('danger')
-            ->modalHeading('Remove lines from draft invoice')
+            ->modalHeading(__('Remove lines from draft invoice'))
             ->visible(fn (Invoice $record) => self::isDraft($record) && $record->lines()->exists())
             ->schema(fn (Invoice $record) => [
                 Select::make('lines')->multiple()->required()->options(self::lineOptions($record)),
                 Toggle::make('keep_pending')->label('Keep the one-off items as pending invoice items')->default(false)
-                    ->helperText('Otherwise the items behind the lines are deleted.'),
+                    ->helperText(__('Otherwise the items behind the lines are deleted.')),
             ])
             ->action(fn (Invoice $record, array $data) => BillingActions::run(
                 'invoice.line_removed',
@@ -204,7 +204,7 @@ final class InvoiceDraftActions
     public static function deleteDraft(): Action
     {
         return Action::make('deleteDraft')->label('Delete draft')->icon(Heroicon::OutlinedTrash)->color('danger')->requiresConfirmation()
-            ->modalDescription('The draft is removed and its one-off items go back to pending. Finalized invoices cannot be deleted, only voided.')
+            ->modalDescription(__('The draft is removed and its one-off items go back to pending. Finalized invoices cannot be deleted, only voided.'))
             ->visible(fn (Invoice $record) => self::isDraft($record) && $record->billing_reason === BillingReason::Manual)
             ->action(function (Invoice $record, Action $action): void {
                 $ok = BillingActions::run('invoice.deleted', fn () => app(InvoiceService::class)->delete($record), 'Draft invoice deleted');

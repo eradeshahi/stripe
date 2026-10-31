@@ -3,8 +3,10 @@
 namespace App\Filament\Resources\Payments;
 
 use App\Billing\Enums\PaymentStatus;
+use App\Billing\Support\Locale;
 use App\Billing\Support\Money;
 use App\Filament\Concerns\AuthorizesByRole;
+use App\Filament\Concerns\TranslatesResourceLabels;
 use App\Filament\Resources\Invoices\InvoiceResource;
 use App\Filament\Resources\Payments\Pages\ListPayments;
 use App\Filament\Resources\Payments\Pages\ViewPayment;
@@ -27,7 +29,7 @@ use UnitEnum;
 
 class PaymentResource extends Resource
 {
-    use AuthorizesByRole;
+    use AuthorizesByRole, TranslatesResourceLabels;
 
     protected static ?string $model = Payment::class;
 
@@ -95,17 +97,17 @@ class PaymentResource extends Resource
                     ->description(fn (Payment $r) => $r->customer?->email),
                 TextColumn::make('invoice.number')->label('Invoice')->placeholder('-')
                     ->url(fn (Payment $r) => $r->invoice ? InvoiceResource::getUrl('view', ['record' => $r->invoice_id]) : null),
-                TextColumn::make('provider')->badge()->color('gray'),
+                TextColumn::make('provider')->badge()->formatStateUsing(fn ($state) => Locale::value($state))->color('gray'),
                 TextColumn::make('status')->badge()
-                    ->formatStateUsing(fn ($state) => str_replace('_', ' ', $state->value ?? $state))
+                    ->formatStateUsing(fn ($state) => Locale::value($state->value ?? $state, true))
                     ->color(fn ($state) => self::statusColor($state->value ?? $state)),
                 TextColumn::make('amount')->alignEnd()->sortable()->formatStateUsing(fn ($state, Payment $r) => self::money($state, $r)),
                 TextColumn::make('refunded_amount')->label('Refunded')->alignEnd()->sortable()
                     ->formatStateUsing(fn ($state, Payment $r) => $state ? self::money($state, $r) : '-'),
-                TextColumn::make('created_at')->label('Created')->dateTime()->sortable(),
+                TextColumn::make('created_at')->label('Created')->localDateTime()->sortable(),
             ])
             ->filters([
-                SelectFilter::make('status')->options(collect(PaymentStatus::cases())->mapWithKeys(fn ($s) => [$s->value => ucfirst(str_replace('_', ' ', $s->value))])->all()),
+                SelectFilter::make('status')->options(collect(PaymentStatus::cases())->mapWithKeys(fn ($s) => [$s->value => ucfirst(Locale::value($s->value, true))])->all()),
                 SelectFilter::make('provider')->options(fn () => Payment::query()->distinct()->pluck('provider', 'provider')->all()),
             ])
             ->recordActions([ViewAction::make()]);
@@ -114,10 +116,10 @@ class PaymentResource extends Resource
     public static function infolist(Schema $schema): Schema
     {
         return $schema->components([
-            Section::make('Summary')->columns(4)->schema([
+            Section::make(__('Summary'))->columns(4)->schema([
                 TextEntry::make('id')->copyable(),
                 TextEntry::make('status')->badge()
-                    ->formatStateUsing(fn ($state) => str_replace('_', ' ', $state->value ?? $state))
+                    ->formatStateUsing(fn ($state) => Locale::value($state->value ?? $state, true))
                     ->color(fn ($state) => self::statusColor($state->value ?? $state)),
                 TextEntry::make('amount')->formatStateUsing(fn ($state, Payment $r) => self::money($state, $r)),
                 TextEntry::make('refunded_amount')->label('Refunded')->formatStateUsing(fn ($state, Payment $r) => self::money($state, $r)),
@@ -126,21 +128,21 @@ class PaymentResource extends Resource
                     ->url(fn (Payment $r) => InvoiceResource::getUrl('view', ['record' => $r->invoice_id])),
                 TextEntry::make('provider'),
                 TextEntry::make('provider_reference')->label('Provider reference')->placeholder('-')->copyable(),
-                TextEntry::make('created_at')->label('Created')->dateTime(),
-                TextEntry::make('updated_at')->label('Updated')->dateTime(),
+                TextEntry::make('created_at')->label('Created')->localDateTime(),
+                TextEntry::make('updated_at')->label('Updated')->localDateTime(),
                 TextEntry::make('failure')->color('danger')->placeholder('-')->columnSpan(2)
                     ->state(fn (Payment $r) => $r->failure_code ? trim("{$r->failure_code} {$r->failure_message}") : null),
             ]),
-            Section::make('Refunds')->schema([
+            Section::make(__('Refunds'))->schema([
                 RepeatableEntry::make('refund_rows')->hiddenLabel()
                     ->state(fn (Payment $r) => $r->refunds()->orderBy('created_at')->get()->map(fn ($refund) => [
                         'reference' => $refund->reference,
                         'status' => $refund->status->value,
-                        'reason' => $refund->reason ? str_replace('_', ' ', $refund->reason) : '-',
+                        'reason' => $refund->reason ? Locale::value($refund->reason, true) : '-',
                         'amount' => self::money($refund->amount, $r),
                         'date' => $refund->created_at->format('M j, Y H:i'),
                     ])->all())
-                    ->placeholder('No refunds recorded')
+                    ->placeholder(__('No refunds recorded'))
                     ->table([TableColumn::make('Reference'), TableColumn::make('Status'), TableColumn::make('Reason'), TableColumn::make('Amount'), TableColumn::make('Date')])
                     ->schema([TextEntry::make('reference'), TextEntry::make('status'), TextEntry::make('reason'), TextEntry::make('amount'), TextEntry::make('date')]),
             ]),

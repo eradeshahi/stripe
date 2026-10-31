@@ -3,6 +3,8 @@
 namespace App\Filament\Resources\ApiKeys;
 
 use App\Billing\Support\BillingContext;
+use App\Billing\Support\Locale;
+use App\Filament\Concerns\TranslatesResourceLabels;
 use App\Filament\Resources\ApiKeys\Pages\ManageApiKeys;
 use App\Filament\Support\NavGroups;
 use App\Models\ApiKey;
@@ -25,6 +27,8 @@ use UnitEnum;
 
 class ApiKeyResource extends Resource
 {
+    use TranslatesResourceLabels;
+
     protected static ?string $model = ApiKey::class;
 
     protected static string|BackedEnum|null $navigationIcon = Heroicon::OutlinedKey;
@@ -83,18 +87,18 @@ class ApiKeyResource extends Resource
 
     public static function createForm(): array
     {
-        $levels = ['none' => 'None', 'read' => 'Read', 'write' => 'Write'];
+        $levels = ['none' => __('None'), 'read' => __('Read'), 'write' => __('Write')];
 
         return [
             TextInput::make('name')->required()->maxLength(100),
-            Select::make('type')->options(['secret' => 'Secret key (full access)', 'restricted' => 'Restricted key'])
+            Select::make('type')->options(['secret' => __('Secret key (full access)'), 'restricted' => __('Restricted key')])
                 ->default('secret')->required()->live(),
-            Fieldset::make('Permissions')->columns(2)->visible(fn (Get $get) => $get('type') === 'restricted')
+            Fieldset::make(__('Permissions'))->columns(2)->visible(fn (Get $get) => $get('type') === 'restricted')
                 ->schema(array_map(
                     fn (string $r) => Select::make("scopes.{$r}")->label($r)->options($levels)->default('none')->required(),
                     static::scopeResources(),
                 )),
-            DateTimePicker::make('expires_at')->label('Expires')->minDate(now())->helperText('Optional.'),
+            DateTimePicker::make('expires_at')->label('Expires')->minDate(now())->helperText(__('Optional.')),
         ];
     }
 
@@ -103,10 +107,10 @@ class ApiKeyResource extends Resource
         return $table
             ->defaultSort('created_at', 'desc')
             ->columns([
-                TextColumn::make('name')->placeholder('Unnamed')->searchable(),
-                TextColumn::make('type')->badge(),
+                TextColumn::make('name')->placeholder(__('Unnamed'))->searchable(),
+                TextColumn::make('type')->badge()->formatStateUsing(fn ($state) => Locale::value($state)),
                 TextColumn::make('token')->state(fn (ApiKey $r) => $r->redacted())->fontFamily('mono'),
-                TextColumn::make('status')->badge()
+                TextColumn::make('status')->badge()->formatStateUsing(fn ($state) => Locale::value($state))
                     ->state(fn (ApiKey $r) => match (true) {
                         $r->revoked_at !== null => 'Revoked',
                         ! $r->isUsable() => 'Expired',
@@ -116,16 +120,16 @@ class ApiKeyResource extends Resource
                     ->color(fn (string $state) => match ($state) {
                         'Active' => 'success', 'Expiring' => 'warning', default => 'gray',
                     }),
-                TextColumn::make('last_used_at')->since()->placeholder('Never'),
-                TextColumn::make('expires_at')->dateTime()->placeholder('-'),
-                TextColumn::make('created_at')->dateTime(),
+                TextColumn::make('last_used_at')->since()->placeholder(__('Never')),
+                TextColumn::make('expires_at')->localDateTime()->placeholder('-'),
+                TextColumn::make('created_at')->localDateTime(),
             ])
             ->recordActions([
                 Action::make('roll')->icon(Heroicon::OutlinedArrowPath)
                     ->visible(fn (ApiKey $r) => $r->isUsable())
                     ->schema([
                         Select::make('expire_in_hours')->label('Expire the old key')
-                            ->options([0 => 'Immediately', 1 => 'In 1 hour', 24 => 'In 24 hours', 168 => 'In 7 days'])
+                            ->options([0 => __('Immediately'), 1 => __('In 1 hour'), 24 => __('In 24 hours'), 168 => __('In 7 days')])
                             ->default(24)->required(),
                     ])
                     ->action(function (ApiKey $record, array $data, $livewire): void {
@@ -134,7 +138,7 @@ class ApiKeyResource extends Resource
                         $livewire->replaceMountedAction('reveal', ['key' => $new->plaintext]);
                     }),
                 Action::make('revoke')->icon(Heroicon::OutlinedNoSymbol)->color('danger')->requiresConfirmation()
-                    ->modalDescription('Requests using this key will fail immediately.')
+                    ->modalDescription(__('Requests using this key will fail immediately.'))
                     ->visible(fn (ApiKey $r) => $r->revoked_at === null)
                     ->action(fn (ApiKey $record) => app(ApiKeyManager::class)->revoke($record)),
             ]);

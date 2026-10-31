@@ -24,12 +24,12 @@ class ViewSubscriptionSchedule extends ViewRecord
     {
         return [
             Action::make('release')->label('Release schedule')->icon(Heroicon::OutlinedLockOpen)
-                ->modalDescription('The subscription keeps running with the current phase settings and no further phases are applied.')
+                ->modalDescription(__('The subscription keeps running with the current phase settings and no further phases are applied.'))
                 ->visible(fn () => Gate::allows('billing.write') && $this->record->status === SubscriptionSchedule::ACTIVE)
                 ->requiresConfirmation()
                 ->action(fn () => $this->run('released', 'Schedule released', fn (ScheduleManager $m, SubscriptionSchedule $s) => $m->release($s))),
             Action::make('cancel')->label('Cancel schedule')->icon(Heroicon::OutlinedXCircle)->color('danger')
-                ->modalDescription('Cancels the schedule and the subscription it manages.')
+                ->modalDescription(__('Cancels the schedule and the subscription it manages.'))
                 ->visible(fn () => Gate::allows('billing.write') && $this->record->isUpdatable())
                 ->schema([
                     Toggle::make('invoice_now')->label('Invoice unbilled usage now')->default(true),

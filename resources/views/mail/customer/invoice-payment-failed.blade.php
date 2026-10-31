@@ -1,16 +1,16 @@
 <x-mail::message>
-# Your payment did not go through
+# {{ __('Your payment did not go through') }}
 
-Hi {{ $name }},
+{{ __('Hi :name,', ['name' => $name]) }}
 
-We could not collect **{{ $amount }}** for invoice {{ $number }} from {{ $business }}.@if ($reason) Reason: {{ $reason }}@endif
+{{ __('We could not collect **:amount** for invoice :number from :business.', ['amount' => $amount, 'number' => $number, 'business' => $business]) }}@if ($reason) {{ __('Reason: :reason', ['reason' => $reason]) }}@endif
 
-Please pay it as soon as possible to keep your subscription active.
+{{ __('Please pay it as soon as possible to keep your subscription active.') }}
 
 <x-mail::button :url="$hostedUrl">
-Pay invoice
+{{ __('Pay invoice') }}
 </x-mail::button>
 
-Thanks,<br>
+{{ __('Thanks,') }}<br>
 {{ $business }}
 </x-mail::message>

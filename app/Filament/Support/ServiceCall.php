@@ -20,7 +20,7 @@ final class ServiceCall
         }
 
         if ($success !== null) {
-            Notification::make()->success()->title($success)->send();
+            Notification::make()->success()->title(__($success))->send();
         }
 
         return $result ?? null;
@@ -35,7 +35,7 @@ final class ServiceCall
 
     public static function fail(?Action $action, string $message): void
     {
-        Notification::make()->danger()->title('Action failed')->body($message)->send();
+        Notification::make()->danger()->title(__('Action failed'))->body($message)->send();
 
         $action?->halt();
     }

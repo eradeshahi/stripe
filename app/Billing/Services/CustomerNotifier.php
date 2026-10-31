@@ -6,6 +6,8 @@ use App\Billing\Enums\CollectionMethod;
 use App\Billing\Enums\InvoiceStatus;
 use App\Billing\Enums\SubscriptionStatus;
 use App\Billing\Support\BillingContext;
+use App\Billing\Support\LocalDate;
+use App\Billing\Support\Locale;
 use App\Billing\Support\Money;
 use App\Mail\CustomerNotificationMail;
 use App\Models\Account;
@@ -15,6 +17,7 @@ use App\Models\Customer;
 use App\Models\Event;
 use App\Models\Invoice;
 use App\Models\Subscription;
+use Closure;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Mail;
 use Throwable;
@@ -65,7 +68,8 @@ class CustomerNotifier
             return;
         }
 
-        [$customer, $message] = $mail;
+        [$customer, $build] = $mail;
+        $locale = Locale::forCustomer($customer, $account);
 
         $claimed = DB::table('customer_notifications')->insertOrIgnore([
             'event_id' => $event->id,
@@ -82,7 +86,7 @@ class CustomerNotifier
         }
 
         try {
-            Mail::to($customer->email)->send($message);
+            Locale::run($locale, fn () => Mail::to($customer->email)->locale($locale)->send($build()));
         } catch (Throwable $e) {
             DB::table('customer_notifications')->where('event_id', $event->id)->delete();
 
@@ -90,7 +94,7 @@ class CustomerNotifier
         }
     }
 
-    /** @return array{0: Customer, 1: CustomerNotificationMail}|null */
+    /** @return array{0: Customer, 1: Closure(): CustomerNotificationMail}|null */
     private function invoiceMail(Event $event, Account $account, BillingSettings $settings): ?array
     {
         $invoice = Invoice::query()->find($event->object_id);
@@ -114,25 +118,30 @@ class CustomerNotifier
 
         $failure = $invoice->last_payment_error['message'] ?? null;
         $slug = str_replace(['.', '_'], '-', $event->type);
-        $subjects = [
-            'invoice-finalized' => "Invoice {$invoice->number} from {$account->name}",
-            'invoice-sent' => "Invoice {$invoice->number} from {$account->name}",
-            'invoice-payment-requested' => "Payment due for invoice {$invoice->number}",
-            'invoice-payment-failed' => "Payment failed for invoice {$invoice->number}",
-        ];
+        $number = ['number' => $invoice->number];
 
-        return [$customer, new CustomerNotificationMail($slug, $subjects[$slug], $account->name, $account->email, [
-            'name' => $customer->name ?: $customer->email,
-            'number' => $invoice->number,
-            'amount' => Money::format($invoice->amount_remaining, $invoice->currency),
-            'dueDate' => $invoice->due_date?->toFormattedDateString(),
-            'hostedUrl' => $invoice->hostedUrl(),
-            'pdfUrl' => $invoice->pdfUrl(),
-            'reason' => $failure,
-        ])];
+        return [$customer, fn () => new CustomerNotificationMail(
+            $slug,
+            match ($slug) {
+                'invoice-payment-requested' => __('Payment due for invoice :number', $number),
+                'invoice-payment-failed' => __('Payment failed for invoice :number', $number),
+                default => __('Invoice :number from :name', $number + ['name' => $account->name]),
+            },
+            $account->name,
+            $account->email,
+            [
+                'name' => $customer->name ?: $customer->email,
+                'number' => $invoice->number,
+                'amount' => Money::format($invoice->amount_remaining, $invoice->currency),
+                'dueDate' => LocalDate::date($invoice->due_date),
+                'hostedUrl' => $invoice->hostedUrl(),
+                'pdfUrl' => $invoice->pdfUrl(),
+                'reason' => $failure,
+            ],
+        )];
     }
 
-    /** @return array{0: Customer, 1: CustomerNotificationMail}|null */
+    /** @return array{0: Customer, 1: Closure(): CustomerNotificationMail}|null */
     private function receiptMail(Event $event, Account $account): ?array
     {
         $invoice = Invoice::query()->find($event->object_id);
@@ -144,17 +153,17 @@ class CustomerNotifier
             return null;
         }
 
-        return [$customer, new CustomerNotificationMail('invoice-paid', "Receipt for invoice {$invoice->number}", $account->name, $account->email, [
+        return [$customer, fn () => new CustomerNotificationMail('invoice-paid', __('Receipt for invoice :number', ['number' => $invoice->number]), $account->name, $account->email, [
             'name' => $customer->name ?: $customer->email,
             'number' => $invoice->number,
             'amount' => Money::format($invoice->amount_paid, $invoice->currency),
-            'paidAt' => ($invoice->paid_at ?? now())->toFormattedDateString(),
+            'paidAt' => LocalDate::date($invoice->paid_at ?? now()),
             'hostedUrl' => $invoice->hostedUrl(),
             'pdfUrl' => $invoice->pdfUrl(),
         ])];
     }
 
-    /** @return array{0: Customer, 1: CustomerNotificationMail}|null */
+    /** @return array{0: Customer, 1: Closure(): CustomerNotificationMail}|null */
     private function creditNoteMail(Event $event, Account $account): ?array
     {
         $note = CreditNote::query()->find($event->object_id);
@@ -166,7 +175,7 @@ class CustomerNotifier
             return null;
         }
 
-        return [$customer, new CustomerNotificationMail('credit-note-created', "Credit note {$note->number} from {$account->name}", $account->name, $account->email, [
+        return [$customer, fn () => new CustomerNotificationMail('credit-note-created', __('Credit note :number from :name', ['number' => $note->number, 'name' => $account->name]), $account->name, $account->email, [
             'name' => $customer->name ?: $customer->email,
             'number' => $note->number,
             'invoiceNumber' => $note->invoice?->number,
@@ -198,7 +207,7 @@ class CustomerNotifier
             || $settings->customerEmails()['invoice.payment_requested'] === true;
     }
 
-    /** @return array{0: Customer, 1: CustomerNotificationMail}|null */
+    /** @return array{0: Customer, 1: Closure(): CustomerNotificationMail}|null */
     private function subscriptionMail(Event $event, Account $account): ?array
     {
         $subscription = Subscription::query()->find($event->object_id);
@@ -225,11 +234,11 @@ class CustomerNotifier
 
         $data = ['name' => $customer->name ?: $customer->email];
 
-        return [$customer, $trial
-            ? new CustomerNotificationMail('trial-will-end', 'Your trial ends soon', $account->name, $account->email,
-                $data + ['trialEnd' => $subscription->trial_end->toFormattedDateString()])
-            : new CustomerNotificationMail('subscription-canceled', 'Your subscription was canceled', $account->name, $account->email,
-                $data + ['canceledAt' => $subscription->canceled_at?->toFormattedDateString()])];
+        return [$customer, fn () => $trial
+            ? new CustomerNotificationMail('trial-will-end', __('Your trial ends soon'), $account->name, $account->email,
+                $data + ['trialEnd' => LocalDate::date($subscription->trial_end)])
+            : new CustomerNotificationMail('subscription-canceled', __('Your subscription was canceled'), $account->name, $account->email,
+                $data + ['canceledAt' => LocalDate::date($subscription->canceled_at)])];
     }
 
     private function recipient(?string $customerId): ?Customer
