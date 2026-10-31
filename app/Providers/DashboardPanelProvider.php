@@ -4,11 +4,22 @@ namespace App\Providers;
 
 use App\Billing\Services\AuditLogger;
 use App\Billing\Support\BillingContext;
+use App\Filament\Auth\AcceptInvitation;
+use App\Filament\Auth\ConfirmPassword;
+use App\Filament\Auth\EditProfile;
+use App\Filament\Auth\Login;
+use App\Filament\Auth\RequestPasswordReset;
+use App\Filament\Auth\ResetPassword;
 use App\Filament\Pages\Dashboard;
 use App\Filament\Support\NavGroups;
 use App\Http\Controllers\Dashboard\ContextController;
+use App\Http\Controllers\Dashboard\UnlockAccountController;
 use App\Http\Middleware\DashboardContext;
+use App\Http\Middleware\DashboardSecurityHeaders;
+use App\Http\Middleware\EnforceDashboardSecurity;
+use App\Http\Middleware\EnforceSessionTimeouts;
 use App\Models\User;
+use Filament\Auth\MultiFactor\App\AppAuthentication;
 use Filament\Http\Middleware\Authenticate;
 use Filament\Http\Middleware\AuthenticateSession;
 use Filament\Http\Middleware\DisableBladeIconComponents;
@@ -66,8 +77,13 @@ class DashboardPanelProvider extends PanelProvider
             ->default()
             ->id('dashboard')
             ->path('dashboard')
-            ->login()
-            ->profile()
+            // Dashboard security: see README "Dashboard security" and config/security.php.
+            ->login(Login::class)
+            ->passwordReset(RequestPasswordReset::class, ResetPassword::class)
+            ->profile(EditProfile::class)
+            ->emailChangeVerification()
+            ->multiFactorAuthentication([AppAuthentication::make()->recoverable()], isRequired: true)
+            ->multiFactorAuthenticationRequiredMiddlewareName(EnforceDashboardSecurity::class)
             ->brandName(config('billing.brand'))
             ->colors(['primary' => Color::Indigo])
             ->navigationGroups(array_map(NavigationGroup::make(...), NavGroups::ORDER))
@@ -76,6 +92,7 @@ class DashboardPanelProvider extends PanelProvider
             ->discoverWidgets(in: app_path('Filament/Widgets'), for: 'App\Filament\Widgets')
             ->pages([Dashboard::class])
             ->middleware([
+                DashboardSecurityHeaders::class,
                 EncryptCookies::class,
                 AddQueuedCookiesToResponse::class,
                 StartSession::class,
@@ -86,10 +103,15 @@ class DashboardPanelProvider extends PanelProvider
                 DisableBladeIconComponents::class,
                 DispatchServingFilamentEvent::class,
             ])
-            ->authMiddleware([Authenticate::class, DashboardContext::class], isPersistent: true)
+            ->authMiddleware([EnforceSessionTimeouts::class, Authenticate::class, EnforceDashboardSecurity::class, DashboardContext::class], isPersistent: true)
+            ->routes(function (): void {
+                Route::get('unlock/{user}', UnlockAccountController::class)->middleware(['signed', 'throttle:10,1'])->name('security.unlock');
+                Route::get('invitations/{token}', AcceptInvitation::class)->middleware('throttle:30,1')->name('invitations.accept');
+            })
             ->authenticatedRoutes(function (): void {
                 Route::post('context/mode', [ContextController::class, 'mode'])->name('context.mode');
                 Route::post('context/account', [ContextController::class, 'account'])->name('context.account');
+                Route::get('confirm-password', ConfirmPassword::class)->name('security.confirm-password');
             });
     }
 }

@@ -4,24 +4,25 @@ namespace Tests\Feature\Dashboard;
 
 use App\Billing\Enums\SubscriptionStatus;
 use App\Billing\Enums\UserRole;
+use App\Billing\Services\BillingMeterService;
 use App\Billing\Services\ScheduleManager;
 use App\Filament\Resources\Meters\MeterResource;
 use App\Filament\Resources\Meters\Pages\ListMeters;
-use App\Filament\Resources\Meters\Pages\ViewMeter;
 use App\Filament\Resources\Meters\Widgets\MeterUsageChart;
-use App\Filament\Resources\SubscriptionSchedules\Pages\ListSubscriptionSchedules;
-use App\Filament\Resources\SubscriptionSchedules\Pages\ViewSubscriptionSchedule;
 use App\Filament\Resources\Subscriptions\Pages\ListSubscriptions;
 use App\Filament\Resources\Subscriptions\Pages\ViewSubscription;
-use App\Models\Account;
+use App\Filament\Resources\Subscriptions\SubscriptionOperator;
+use App\Filament\Resources\SubscriptionSchedules\Pages\ListSubscriptionSchedules;
+use App\Filament\Resources\SubscriptionSchedules\Pages\ViewSubscriptionSchedule;
 use App\Models\AuditLog;
 use App\Models\BillingMeter;
 use App\Models\Event;
+use App\Models\InvoiceItem;
 use App\Models\MeterEvent;
-use App\Models\Subscription;
 use App\Models\SubscriptionSchedule;
 use App\Models\User;
 use Livewire\Livewire;
+use Symfony\Component\HttpKernel\Exception\HttpException;
 use Tests\TestCase;
 
 class BillingObjectsDashboardTest extends TestCase
@@ -62,6 +63,7 @@ class BillingObjectsDashboardTest extends TestCase
         $subscription = $this->makeSubscription();
         $item = $subscription->items()->first();
         $this->travelTo(now()->addDays(10));
+        $this->actingAs($admin); // a fresh sign-in: the earlier session has timed out
 
         $this->get("/dashboard/subscriptions/{$subscription->id}")->assertOk()->assertSee('Upcoming invoice');
 
@@ -70,15 +72,15 @@ class BillingObjectsDashboardTest extends TestCase
             ->fillForm(['item' => $item->id, 'price' => $item->price_id, 'quantity' => 5, 'proration' => 'create_prorations'])
             ->assertMountedActionModalSee('Proration adjustment');
 
-        $preview = app(\App\Filament\Resources\Subscriptions\SubscriptionOperator::class)
+        $preview = app(SubscriptionOperator::class)
             ->previewChange($subscription, $item->id, $item->price_id, 5, 'create_prorations');
         $this->assertGreaterThan(0, $preview['prorations']);
-        $this->assertSame(0, \App\Models\InvoiceItem::query()->where('subscription_id', $subscription->id)->count(), 'preview must roll back');
+        $this->assertSame(0, InvoiceItem::query()->where('subscription_id', $subscription->id)->count(), 'preview must roll back');
         $this->assertSame(1, $item->fresh()->quantity);
 
         $page->callMountedAction()->assertHasNoFormErrors();
         $this->assertSame(5, $item->fresh()->quantity);
-        $this->assertGreaterThan(0, \App\Models\InvoiceItem::query()->where('subscription_id', $subscription->id)->count());
+        $this->assertGreaterThan(0, InvoiceItem::query()->where('subscription_id', $subscription->id)->count());
 
         $page->callAction('cancel', ['when' => 'period_end']);
         $this->assertTrue($subscription->fresh()->cancel_at_period_end);
@@ -111,8 +113,8 @@ class BillingObjectsDashboardTest extends TestCase
             $page->assertActionHidden($action);
         }
 
-        $this->expectException(\Symfony\Component\HttpKernel\Exception\HttpException::class);
-        app(\App\Filament\Resources\Subscriptions\SubscriptionOperator::class)->cancelNow($subscription, false, false, null, null);
+        $this->expectException(HttpException::class);
+        app(SubscriptionOperator::class)->cancelNow($subscription, false, false, null, null);
     }
 
     public function test_schedules_list_view_and_release(): void
@@ -188,7 +190,7 @@ class BillingObjectsDashboardTest extends TestCase
     public function test_viewer_cannot_mutate_meters(): void
     {
         $this->login(UserRole::Viewer);
-        $meter = app(\App\Billing\Services\BillingMeterService::class)->create([
+        $meter = app(BillingMeterService::class)->create([
             'display_name' => 'M', 'event_name' => 'm', 'default_aggregation' => ['formula' => 'count'],
         ]);
 
@@ -196,7 +198,7 @@ class BillingObjectsDashboardTest extends TestCase
             ->assertActionHidden('createMeter')
             ->assertTableActionHidden('toggle', $meter);
 
-        $this->expectException(\Symfony\Component\HttpKernel\Exception\HttpException::class);
+        $this->expectException(HttpException::class);
         MeterResource::mutate('deactivated', $meter, 'x', fn ($s, $m) => $s->deactivate($m));
     }
 }

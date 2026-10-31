@@ -5,6 +5,7 @@ namespace App\Filament\Resources\ApiKeys;
 use App\Billing\Support\BillingContext;
 use App\Filament\Resources\ApiKeys\Pages\ManageApiKeys;
 use App\Filament\Support\NavGroups;
+use App\Filament\Support\SensitiveAction;
 use App\Models\ApiKey;
 use BackedEnum;
 use Filament\Actions\Action;
@@ -121,19 +122,18 @@ class ApiKeyResource extends Resource
                 TextColumn::make('created_at')->dateTime(),
             ])
             ->recordActions([
-                Action::make('roll')->icon(Heroicon::OutlinedArrowPath)
+                SensitiveAction::protect(Action::make('roll'), [
+                    Select::make('expire_in_hours')->label('Expire the old key')
+                        ->options([0 => 'Immediately', 1 => 'In 1 hour', 24 => 'In 24 hours', 168 => 'In 7 days'])
+                        ->default(24)->required(),
+                ])->icon(Heroicon::OutlinedArrowPath)
                     ->visible(fn (ApiKey $r) => $r->isUsable())
-                    ->schema([
-                        Select::make('expire_in_hours')->label('Expire the old key')
-                            ->options([0 => 'Immediately', 1 => 'In 1 hour', 24 => 'In 24 hours', 168 => 'In 7 days'])
-                            ->default(24)->required(),
-                    ])
                     ->action(function (ApiKey $record, array $data, $livewire): void {
                         $new = app(ApiKeyManager::class)->roll($record, (int) $data['expire_in_hours']);
 
                         $livewire->replaceMountedAction('reveal', ['key' => $new->plaintext]);
                     }),
-                Action::make('revoke')->icon(Heroicon::OutlinedNoSymbol)->color('danger')->requiresConfirmation()
+                SensitiveAction::protect(Action::make('revoke'))->icon(Heroicon::OutlinedNoSymbol)->color('danger')->requiresConfirmation()
                     ->modalDescription('Requests using this key will fail immediately.')
                     ->visible(fn (ApiKey $r) => $r->revoked_at === null)
                     ->action(fn (ApiKey $record) => app(ApiKeyManager::class)->revoke($record)),

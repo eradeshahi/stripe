@@ -26,6 +26,8 @@ scheduler (`billing:advance` every minute). Dashboard: Filament (fallback: Livew
 - Code layout:
   - `app/Billing/Enums`, `app/Billing/Services`, `app/Billing/Payments`, `app/Billing/Jobs`, `app/Billing/Support`
   - `app/Models` — Eloquent models (`#[Unguarded]`, `HasPrefixedId`, `BelongsToAccount`)
+  - `app/Security`, `app/Filament/Auth` — dashboard sign-in security (README "Dashboard security"); gate new
+    sensitive dashboard actions with `App\Filament\Support\SensitiveAction` + `PasswordConfirmation::ensureRecent()`
   - `app/Http/Controllers/Api/V1/<Resource>Controller.php`, `app/Http/Resources/<Model>Resource.php`
   - `routes/api/<module>.php` — each module owns its route file; `routes/api.php` auto-loads them all
   - `database/migrations` — each module owns its own migration files (unique timestamps per module)

@@ -28,6 +28,7 @@ class CreateAccount extends Command
         $this->line("Test key:     {$created['test_key']}");
         $this->line("Live key:     {$created['live_key']}");
         $this->warn('Store these now: the keys and the password cannot be shown again.');
+        $this->line('At first sign-in the owner must choose a new password and set up two-factor authentication.');
 
         return self::SUCCESS;
     }

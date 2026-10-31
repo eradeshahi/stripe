@@ -5,6 +5,7 @@ namespace App\Filament\Resources\ApiKeys;
 use App\Billing\Services\AuditLogger;
 use App\Billing\Support\BillingContext;
 use App\Models\ApiKey;
+use App\Security\PasswordConfirmation;
 use DateTimeInterface;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Gate;
@@ -62,6 +63,7 @@ class ApiKeyManager
     private function authorize(?ApiKey $key = null): void
     {
         Gate::authorize('developers.write');
+        app(PasswordConfirmation::class)->ensureRecent();
         abort_if($key && ($key->account_id !== $this->context->accountId() || $key->livemode !== $this->context->livemode()), 404);
     }
 

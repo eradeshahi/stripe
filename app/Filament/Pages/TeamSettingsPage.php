@@ -4,6 +4,7 @@ namespace App\Filament\Pages;
 
 use App\Billing\Enums\UserRole;
 use App\Filament\Support\NavGroups;
+use App\Filament\Support\SensitiveAction;
 use App\Filament\Support\TeamManager;
 use App\Models\User;
 use BackedEnum;
@@ -71,17 +72,27 @@ class TeamSettingsPage extends Page implements HasTable
                 TextColumn::make('name')->description(fn (User $user) => $self($user) ? 'You' : null),
                 TextColumn::make('email'),
                 TextColumn::make('role')->badge()->state(fn (User $user) => $manager->roleOf($user)?->value),
+                TextColumn::make('security')->label('Security')->badge()
+                    ->state(fn (User $user) => $user->isLocked() ? 'Locked' : ($user->hasMultiFactor() ? '2FA on' : '2FA off'))
+                    ->color(fn (string $state) => match ($state) {
+                        'Locked' => 'danger', '2FA on' => 'success', default => 'gray',
+                    }),
             ])
             ->recordActions([
-                Action::make('changeRole')->label('Change role')->icon(Heroicon::OutlinedPencilSquare)
+                SensitiveAction::protect(Action::make('changeRole'), fn () => [$this->roleSelect()])
+                    ->label('Change role')->icon(Heroicon::OutlinedPencilSquare)
                     ->visible(fn (User $user) => ! $self($user))
-                    ->schema(fn () => [$this->roleSelect()])
                     ->fillForm(fn (User $user) => ['role' => $manager->roleOf($user)?->value])
                     ->action(fn (User $user, array $data) => $this->guarded(
                         fn () => $manager->changeRole($user, UserRole::from($data['role'])),
                         'Role updated',
                     )),
-                Action::make('remove')->label('Remove')->icon(Heroicon::OutlinedTrash)->color('danger')
+                SensitiveAction::protect(Action::make('unlock'))->label('Unlock')->icon(Heroicon::OutlinedLockOpen)
+                    ->visible(fn (User $user) => $user->isLocked())
+                    ->requiresConfirmation()
+                    ->modalDescription('The account was locked after repeated failed sign-ins. Unlock it only if you know the attempts were theirs.')
+                    ->action(fn (User $user) => $this->guarded(fn () => $manager->unlock($user), 'Member unlocked')),
+                SensitiveAction::protect(Action::make('remove'))->label('Remove')->icon(Heroicon::OutlinedTrash)->color('danger')
                     ->visible(fn (User $user) => ! $self($user))
                     ->requiresConfirmation()
                     ->modalDescription('They lose access to this account immediately.')
@@ -91,40 +102,24 @@ class TeamSettingsPage extends Page implements HasTable
 
     public function addMemberAction(): Action
     {
-        return Action::make('addMember')->label('Add member')->icon(Heroicon::OutlinedUserPlus)
+        return SensitiveAction::protect(Action::make('addMember'), [
+            TextInput::make('email')->email()->required()->maxLength(255),
+            $this->roleSelect()->default(UserRole::Viewer->value),
+        ])
+            ->label('Add member')->icon(Heroicon::OutlinedUserPlus)
             ->modalHeading('Add a team member')
-            ->modalDescription('A new user gets a random password that is shown once. An existing user is given access to this account.')
-            ->schema([
-                TextInput::make('email')->email()->required()->maxLength(255),
-                TextInput::make('name')->maxLength(255)->helperText('Only used for new users.'),
-                $this->roleSelect()->default(UserRole::Viewer->value),
-            ])
+            ->modalDescription('A new email gets a single-use invitation link (valid '.config('security.invitation_hours').' hours) and chooses their own password. An existing user is given access to this account at once.')
             ->action(function (array $data): void {
-                $result = $this->guarded(fn () => app(TeamManager::class)->add($data['email'], $data['name'] ?? null, UserRole::from($data['role'])));
+                $result = $this->guarded(fn () => app(TeamManager::class)->add($data['email'], UserRole::from($data['role'])));
 
                 if ($result === null) {
                     return;
                 }
 
-                if ($result['password'] === null) {
-                    Notification::make()->success()->title('Member added')->send();
-
-                    return;
-                }
-
-                $this->replaceMountedAction('reveal', ['email' => $result['user']->email, 'password' => $result['password']]);
+                $result['invitation'] !== null
+                    ? Notification::make()->success()->title('Invitation sent')->body('We emailed an invitation link to '.$result['invitation']->email.'.')->send()
+                    : Notification::make()->success()->title('Member added')->send();
             });
-    }
-
-    public function revealAction(): Action
-    {
-        return Action::make('reveal')
-            ->modalHeading('Share these sign-in details')
-            ->modalContent(fn (array $arguments) => view('filament.settings.password-reveal', [
-                'email' => $arguments['email'] ?? '', 'password' => $arguments['password'] ?? '',
-            ]))
-            ->modalSubmitAction(false)
-            ->modalCancelActionLabel('Done');
     }
 
     private function roleSelect(): Select

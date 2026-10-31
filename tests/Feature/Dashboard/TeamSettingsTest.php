@@ -3,12 +3,16 @@
 namespace Tests\Feature\Dashboard;
 
 use App\Billing\Enums\UserRole;
+use App\Filament\Auth\AcceptInvitation;
 use App\Filament\Pages\AccountSettingsPage;
 use App\Filament\Pages\TeamSettingsPage;
 use App\Filament\Support\TeamManager;
 use App\Models\AuditLog;
 use App\Models\User;
+use App\Notifications\Security\TeamInvitationNotification;
+use Illuminate\Notifications\AnonymousNotifiable;
 use Illuminate\Support\Facades\Gate;
+use Illuminate\Support\Facades\Notification;
 use Illuminate\Validation\ValidationException;
 use Livewire\Livewire;
 use Tests\TestCase;
@@ -34,14 +38,30 @@ class TeamSettingsTest extends TestCase
 
         $this->get('/dashboard/team')->assertOk()->assertSee('Add member');
 
+        Notification::fake();
         Livewire::test(TeamSettingsPage::class)
-            ->callAction('addMember', ['email' => 'New@Example.com', 'name' => 'Newbie', 'role' => 'viewer']);
+            ->callAction('addMember', ['email' => 'New@Example.com', 'role' => 'viewer'])
+            ->assertNotified('Invitation sent');
+
+        $this->assertSame('team_member.invited', AuditLog::query()->latest('created_at')->first()->action);
+        $url = null;
+        Notification::assertSentTo(new AnonymousNotifiable, TeamInvitationNotification::class, function ($n, $channels, $notifiable) use (&$url) {
+            $url = $n->url;
+
+            return $notifiable->routes['mail'] === 'new@example.com';
+        });
+
+        $this->flushSession();
+        auth()->logout();
+        Livewire::test(AcceptInvitation::class, ['token' => basename($url)])
+            ->fillForm(['name' => 'Newbie', 'password' => 'a-long-viewer-pass', 'passwordConfirmation' => 'a-long-viewer-pass'])
+            ->call('accept')
+            ->assertHasNoFormErrors();
 
         $viewer = User::query()->where('email', 'new@example.com')->firstOrFail();
         $this->assertSame(UserRole::Viewer, $viewer->roleIn($this->billingAccount()->id));
         $this->assertTrue(Gate::forUser($viewer)->denies('billing.write'));
         $this->assertTrue(Gate::forUser($viewer)->denies('account.manage'));
-        $this->assertSame('team_member.added', AuditLog::query()->latest('created_at')->first()->action);
 
         $this->flushSession();
         $this->actingAs($viewer)->get('/dashboard/team')->assertForbidden();

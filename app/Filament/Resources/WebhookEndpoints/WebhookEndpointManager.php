@@ -9,6 +9,7 @@ use App\Billing\Support\BillingContext;
 use App\Models\Event;
 use App\Models\WebhookDelivery;
 use App\Models\WebhookEndpoint;
+use App\Security\PasswordConfirmation;
 use Illuminate\Support\Facades\Gate;
 
 /** Dashboard entry point for webhook mutations: authorizes, delegates to the services, audits what they do not. */
@@ -24,7 +25,7 @@ class WebhookEndpointManager
     /** @param  array<string, mixed>  $data */
     public function create(array $data): WebhookEndpoint
     {
-        $this->authorize();
+        $this->authorize(sensitive: true);
 
         return $this->endpoints->create($data);
     }
@@ -32,7 +33,7 @@ class WebhookEndpointManager
     /** @param  array<string, mixed>  $data  a changed url comes back with a fresh secret */
     public function update(WebhookEndpoint $endpoint, array $data): WebhookEndpoint
     {
-        $this->authorize();
+        $this->authorize(sensitive: true);
 
         return $this->endpoints->update($endpoint, $data);
     }
@@ -45,7 +46,7 @@ class WebhookEndpointManager
 
     public function rotate(WebhookEndpoint $endpoint, int $expireOldInHours): WebhookEndpoint
     {
-        $this->authorize();
+        $this->authorize(sensitive: true);
 
         $rotated = $this->endpoints->rotateSecret($endpoint, $expireOldInHours);
         $this->audit->record('webhook_endpoint.secret_rotated', $endpoint, after: [
@@ -63,7 +64,7 @@ class WebhookEndpointManager
 
     public function revealSecret(WebhookEndpoint $endpoint): string
     {
-        $this->authorize();
+        $this->authorize(sensitive: true);
         $this->audit->record('webhook_endpoint.secret_revealed', $endpoint);
 
         return $endpoint->secret;
@@ -89,9 +90,14 @@ class WebhookEndpointManager
         return $delivery;
     }
 
-    private function authorize(): void
+    /** Sensitive operations (where events go, the signing secret) also need a recent password confirmation. */
+    private function authorize(bool $sensitive = false): void
     {
         Gate::authorize('developers.write');
         abort_unless($this->context->active(), 403);
+
+        if ($sensitive) {
+            app(PasswordConfirmation::class)->ensureRecent();
+        }
     }
 }

@@ -6,6 +6,7 @@ use App\Billing\Support\EventCatalog;
 use App\Filament\Resources\WebhookDeliveries\WebhookDeliveryResource;
 use App\Filament\Resources\WebhookEndpoints\Pages\ManageWebhookEndpoints;
 use App\Filament\Support\NavGroups;
+use App\Filament\Support\SensitiveAction;
 use App\Filament\Support\ServiceCall;
 use App\Models\WebhookEndpoint;
 use BackedEnum;
@@ -109,8 +110,7 @@ class WebhookEndpointResource extends Resource
                 SelectFilter::make('status')->options(['enabled' => 'Enabled', 'disabled' => 'Disabled']),
             ])
             ->recordActions([
-                Action::make('edit')->icon(Heroicon::OutlinedPencilSquare)->visible($writable)
-                    ->schema(static::formFields(true))
+                SensitiveAction::protect(Action::make('edit'), static::formFields(true))->icon(Heroicon::OutlinedPencilSquare)->visible($writable)
                     ->fillForm(fn (WebhookEndpoint $r) => [
                         'url' => $r->url, 'enabled_events' => $r->enabled_events, 'description' => $r->description,
                     ])
@@ -133,17 +133,16 @@ class WebhookEndpointResource extends Resource
 
                             Notification::make()->success()->title("Test event {$event->id} queued")->send();
                         }),
-                    Action::make('revealSecret')->label('Reveal secret')->icon(Heroicon::OutlinedEye)->visible($writable)
+                    SensitiveAction::protect(Action::make('revealSecret'))->label('Reveal secret')->icon(Heroicon::OutlinedEye)->visible($writable)
                         ->requiresConfirmation()->modalDescription('Revealing the signing secret is recorded in the audit log.')
                         ->action(fn (WebhookEndpoint $record, $livewire) => $livewire->replaceMountedAction('reveal', [
                             'secret' => app(WebhookEndpointManager::class)->revealSecret($record),
                         ])),
-                    Action::make('rotateSecret')->label('Roll secret')->icon(Heroicon::OutlinedArrowPath)->visible($writable)
-                        ->schema([
-                            Select::make('expire_in_hours')->label('Keep accepting the old secret')
-                                ->options([0 => 'No, expire it now', 1 => 'For 1 hour', 6 => 'For 6 hours', 24 => 'For 24 hours'])
-                                ->default(24)->required(),
-                        ])
+                    SensitiveAction::protect(Action::make('rotateSecret'), [
+                        Select::make('expire_in_hours')->label('Keep accepting the old secret')
+                            ->options([0 => 'No, expire it now', 1 => 'For 1 hour', 6 => 'For 6 hours', 24 => 'For 24 hours'])
+                            ->default(24)->required(),
+                    ])->label('Roll secret')->icon(Heroicon::OutlinedArrowPath)->visible($writable)
                         ->action(function (WebhookEndpoint $record, array $data, $livewire): void {
                             $rotated = app(WebhookEndpointManager::class)->rotate($record, (int) $data['expire_in_hours']);
 

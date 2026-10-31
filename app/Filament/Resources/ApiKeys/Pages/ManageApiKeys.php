@@ -4,6 +4,7 @@ namespace App\Filament\Resources\ApiKeys\Pages;
 
 use App\Filament\Resources\ApiKeys\ApiKeyManager;
 use App\Filament\Resources\ApiKeys\ApiKeyResource;
+use App\Filament\Support\SensitiveAction;
 use App\Models\ApiKey;
 use Filament\Actions\Action;
 use Filament\Resources\Pages\ManageRecords;
@@ -25,7 +26,7 @@ class ManageApiKeys extends ManageRecords
 
     public function createKeyAction(): Action
     {
-        return Action::make('createKey')->label('Create key')->schema(ApiKeyResource::createForm())
+        return SensitiveAction::protect(Action::make('createKey'), ApiKeyResource::createForm())->label('Create key')
             ->modalHeading('Create API key')
             ->action(function (array $data): void {
                 $restricted = $data['type'] === ApiKey::RESTRICTED;

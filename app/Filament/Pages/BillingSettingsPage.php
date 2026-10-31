@@ -4,7 +4,9 @@ namespace App\Filament\Pages;
 
 use App\Billing\Services\BillingSettingsService;
 use App\Filament\Support\NavGroups;
+use App\Filament\Support\SensitiveAction;
 use App\Models\BillingSettings;
+use App\Security\PasswordConfirmation;
 use BackedEnum;
 use Filament\Actions\Action;
 use Filament\Forms\Components\CheckboxList;
@@ -18,6 +20,7 @@ use Filament\Schemas\Components\Actions;
 use Filament\Schemas\Components\EmbeddedSchema;
 use Filament\Schemas\Components\Form;
 use Filament\Schemas\Components\Section;
+use Filament\Schemas\Components\Utilities\Get;
 use Filament\Schemas\Schema;
 use Filament\Support\Icons\Heroicon;
 use Illuminate\Contracts\Support\Htmlable;
@@ -88,11 +91,14 @@ class BillingSettingsPage extends Page
                     TagsInput::make('dunning_retry_days')->label('Retry days after grace')->placeholder('Add day')
                         ->helperText('Ascending day numbers, for example 1, 3, 5, 7.'),
                     TextInput::make('dunning_max_days')->label('Give up after (days)')->numeric()->required()->minValue(1)->maxValue(90),
-                    Select::make('final_action')->label('Then')->required()->options([
+                    Select::make('final_action')->label('Then')->required()->live()->options([
                         'cancel' => 'Cancel the subscription',
                         'unpaid' => 'Mark the subscription unpaid',
                         'keep_past_due' => 'Keep it past due',
                     ]),
+                    SensitiveAction::field()
+                        ->visible(fn (Get $get) => $get('final_action') !== BillingSettings::current()->final_action
+                            && ! app(PasswordConfirmation::class)->isRecent()),
                     Toggle::make('mark_uncollectible')->label('Mark the invoice uncollectible')->inline(false),
                 ]),
             Section::make('Invoices')->schema([
@@ -146,6 +152,10 @@ class BillingSettingsPage extends Page
             ->all();
         $state['customer_emails']['invoice.payment_requested'] = ['auto' => null, 'all' => true, 'off' => false][$state['payment_request_emails']];
         unset($state['customer_emails_enabled'], $state['payment_request_emails']);
+
+        if (($state['final_action'] ?? null) !== BillingSettings::current()->final_action) {
+            app(PasswordConfirmation::class)->ensureRecent();
+        }
 
         try {
             app(BillingSettingsService::class)->update($state);

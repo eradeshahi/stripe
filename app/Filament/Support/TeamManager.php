@@ -5,7 +5,11 @@ namespace App\Filament\Support;
 use App\Billing\Enums\UserRole;
 use App\Billing\Services\AuditLogger;
 use App\Billing\Support\BillingContext;
+use App\Models\TeamInvitation;
 use App\Models\User;
+use App\Security\AccountLock;
+use App\Security\PasswordConfirmation;
+use App\Security\TeamInvitations;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
@@ -18,7 +22,12 @@ use Illuminate\Validation\ValidationException;
  */
 class TeamManager
 {
-    public function __construct(private BillingContext $context, private AuditLogger $audit) {}
+    public function __construct(
+        private BillingContext $context,
+        private AuditLogger $audit,
+        private TeamInvitations $invitations,
+        private PasswordConfirmation $confirmation,
+    ) {}
 
     /** @return Builder<User> */
     public function members(): Builder
@@ -36,9 +45,15 @@ class TeamManager
         return $user->roleIn($this->context->accountId());
     }
 
-    /** @return array{user: User, password: ?string} the password is set only for newly created users */
-    public function add(string $email, ?string $name, UserRole $role): array
+    /**
+     * An existing user gets access at once; a new email gets a single-use invitation link and chooses a password.
+     *
+     * @return array{user: ?User, invitation: ?TeamInvitation}
+     */
+    public function add(string $email, UserRole $role): array
     {
+        $this->confirmation->ensureRecent();
+
         $email = Str::lower(trim($email));
         $existing = User::query()->where('email', $email)->first();
 
@@ -46,36 +61,44 @@ class TeamManager
             throw ValidationException::withMessages(['email' => 'This user is already a member of the account.']);
         }
 
-        $password = null;
+        if ($existing === null) {
+            $invitation = $this->invitations->invite($this->context->account(), $email, $role, Auth::user());
+            $this->audit->record('team_member.invited', $invitation, null, ['email' => $email, 'role' => $role->value]);
 
-        $user = DB::transaction(function () use ($existing, $email, $name, $role, &$password): User {
-            if ($existing === null) {
-                $password = Str::password(16, symbols: false);
+            return ['user' => null, 'invitation' => $invitation];
+        }
 
-                return User::create([
-                    'name' => $name ?: Str::before($email, '@'), 'email' => $email, 'password' => $password,
-                    'account_id' => $this->context->accountId(), 'role' => $role,
-                ]);
-            }
-
+        DB::transaction(function () use ($existing, $role): void {
             if ($existing->account_id === null) {
                 $existing->forceFill(['account_id' => $this->context->accountId(), 'role' => $role])->save();
             } else {
                 $existing->memberships()->attach($this->context->accountId(), ['role' => $role->value]);
             }
-
-            return $existing;
         });
 
-        $this->audit->record('team_member.added', $user, null, [
-            'email' => $user->email, 'role' => $role->value, 'new_user' => $password !== null,
+        $this->audit->record('team_member.added', $existing, null, [
+            'email' => $existing->email, 'role' => $role->value, 'new_user' => false,
         ]);
 
-        return ['user' => $user, 'password' => $password];
+        return ['user' => $existing, 'invitation' => null];
+    }
+
+    /** Owners can lift a lock caused by failed sign-ins. */
+    public function unlock(User $user): void
+    {
+        $this->confirmation->ensureRecent();
+
+        if ($this->roleOf($user) === null) {
+            throw ValidationException::withMessages(['user' => 'This user is not a member of the account.']);
+        }
+
+        app(AccountLock::class)->unlock($user, 'owner');
+        $this->audit->record('team_member.unlocked', $user);
     }
 
     public function changeRole(User $user, UserRole $role): void
     {
+        $this->confirmation->ensureRecent();
         $current = $this->assertManageable($user);
 
         if ($current === $role) {
@@ -93,6 +116,7 @@ class TeamManager
 
     public function remove(User $user): void
     {
+        $this->confirmation->ensureRecent();
         $current = $this->assertManageable($user);
 
         if ($current === UserRole::Owner) {

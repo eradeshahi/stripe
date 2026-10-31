@@ -9,10 +9,12 @@ use App\Billing\Services\DiscountService;
 use App\Filament\Resources\Customers\CustomerForm;
 use App\Filament\Resources\Customers\CustomerResource;
 use App\Filament\Support\Currencies;
+use App\Filament\Support\SensitiveAction;
 use App\Filament\Support\ServiceCall;
 use App\Models\Coupon;
 use App\Models\Customer;
 use App\Models\PromotionCode;
+use App\Security\PasswordConfirmation;
 use Filament\Actions\Action;
 use Filament\Forms\Components\Radio;
 use Filament\Forms\Components\Select;
@@ -120,10 +122,11 @@ class ViewCustomer extends ViewRecord
                     app(AuditLogger::class)->record('customer.discount_removed', $record, ['discount' => $discount->id]);
                 }),
 
-            Action::make('delete')->icon('heroicon-o-trash')->color('danger')->visible($write)
+            SensitiveAction::protect(Action::make('delete'))->icon('heroicon-o-trash')->color('danger')->visible($write)
                 ->requiresConfirmation()
                 ->modalDescription('Deleting a customer cancels all of their active subscriptions immediately.')
                 ->action(function (Customer $record, Action $action): void {
+                    app(PasswordConfirmation::class)->ensureRecent();
                     ServiceCall::run($action, fn () => app(CustomerService::class)->delete($record), 'Customer deleted');
 
                     $this->redirect(CustomerResource::getUrl());

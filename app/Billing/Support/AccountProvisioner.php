@@ -20,13 +20,16 @@ final class AccountProvisioner
             $account = Account::create(['name' => $name, 'email' => $email]);
             $password = Str::password(20, symbols: false);
 
-            $user = User::create([
+            // The printed password is single-use in effect: the owner must replace it (and enroll MFA) at first login.
+            $user = (new User)->forceFill([
                 'name' => $name,
                 'email' => $email,
                 'password' => $password,
                 'account_id' => $account->id,
                 'role' => UserRole::Owner,
+                'must_change_password' => true,
             ]);
+            $user->save();
 
             return [
                 'account' => $account,

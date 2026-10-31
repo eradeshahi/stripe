@@ -35,8 +35,10 @@ class DashboardFoundationTest extends TestCase
             ->call('authenticate')
             ->assertHasNoFormErrors();
 
+        // The printed initial password must be replaced before anything else (then MFA enrollment, as an owner).
         $this->assertAuthenticatedAs($created['user']);
-        $this->get('/dashboard')->assertOk()->assertSee('Globex');
+        $this->get('/dashboard')->assertRedirect('/dashboard/profile');
+        $this->get('/dashboard/profile')->assertOk()->assertSee('choose a new password');
     }
 
     public function test_mode_toggle_persists_and_isolates_data(): void

@@ -4,6 +4,7 @@ namespace App\Filament\Resources\WebhookEndpoints\Pages;
 
 use App\Filament\Resources\WebhookEndpoints\WebhookEndpointManager;
 use App\Filament\Resources\WebhookEndpoints\WebhookEndpointResource;
+use App\Filament\Support\SensitiveAction;
 use App\Filament\Support\ServiceCall;
 use Filament\Actions\Action;
 use Filament\Resources\Pages\ManageRecords;
@@ -26,10 +27,9 @@ class ManageWebhookEndpoints extends ManageRecords
 
     public function createEndpointAction(): Action
     {
-        return Action::make('createEndpoint')->label('Add endpoint')
+        return SensitiveAction::protect(Action::make('createEndpoint'), WebhookEndpointResource::formFields(false))->label('Add endpoint')
             ->visible(fn () => Gate::allows('developers.write'))
             ->modalHeading('Add webhook endpoint')
-            ->schema(WebhookEndpointResource::formFields(false))
             ->action(function (array $data, Action $action): void {
                 $endpoint = ServiceCall::run($action, fn () => app(WebhookEndpointManager::class)->create($data));
 

@@ -96,7 +96,7 @@ return [
         'users' => [
             'provider' => 'users',
             'table' => env('AUTH_PASSWORD_RESET_TOKEN_TABLE', 'password_reset_tokens'),
-            'expire' => 60,
+            'expire' => 30,
             'throttle' => 60,
         ],
     ],
@@ -113,5 +113,8 @@ return [
     */
 
     'password_timeout' => env('AUTH_PASSWORD_TIMEOUT', 10800),
+
+    // Reject passwords found in public breaches (HaveIBeenPwned k-anonymity API: only a 5-char hash prefix leaves).
+    'password_breach_check' => (bool) env('AUTH_PASSWORD_BREACH_CHECK', env('APP_ENV') === 'production'),
 
 ];

@@ -5,15 +5,19 @@ namespace App\Filament\Pages;
 use App\Billing\Services\AuditLogger;
 use App\Billing\Support\BillingContext;
 use App\Filament\Support\NavGroups;
+use App\Filament\Support\SensitiveAction;
+use App\Security\PasswordConfirmation;
 use BackedEnum;
 use Filament\Actions\Action;
 use Filament\Forms\Components\TextInput;
+use Filament\Forms\Components\Toggle;
 use Filament\Notifications\Notification;
 use Filament\Pages\Page;
 use Filament\Schemas\Components\Actions;
 use Filament\Schemas\Components\EmbeddedSchema;
 use Filament\Schemas\Components\Form;
 use Filament\Schemas\Components\Section;
+use Filament\Schemas\Components\Utilities\Get;
 use Filament\Schemas\Schema;
 use Filament\Support\Icons\Heroicon;
 use Illuminate\Contracts\Support\Htmlable;
@@ -50,7 +54,8 @@ class AccountSettingsPage extends Page
 
     public function mount(): void
     {
-        $this->form->fill(app(BillingContext::class)->account()->only(['name', 'email']));
+        $account = app(BillingContext::class)->account();
+        $this->form->fill($account->only(['name', 'email']) + ['require_mfa' => (bool) ($account->settings['require_mfa'] ?? false)]);
     }
 
     public function form(Schema $schema): Schema
@@ -61,6 +66,15 @@ class AccountSettingsPage extends Page
                 ->columns(2)->schema([
                     TextInput::make('name')->required()->maxLength(255),
                     TextInput::make('email')->label('Support email')->email()->required()->maxLength(255),
+                ]),
+            Section::make('Security')
+                ->description('Owners and admins always need two-factor authentication.')
+                ->schema([
+                    Toggle::make('require_mfa')->label('Require two-factor authentication for all members')->live()
+                        ->helperText('Members without it are sent to set it up before they can use the dashboard.'),
+                    SensitiveAction::field()
+                        ->visible(fn (Get $get) => (bool) $get('require_mfa') !== $this->requiresMfa()
+                            && ! app(PasswordConfirmation::class)->isRecent()),
                 ]),
         ]);
     }
@@ -84,13 +98,31 @@ class AccountSettingsPage extends Page
         $state = $this->form->getState();
         $account = app(BillingContext::class)->account();
         $before = $account->only(['name', 'email']);
+        $requireMfa = (bool) ($state['require_mfa'] ?? false);
+        $mfaBefore = (bool) ($account->settings['require_mfa'] ?? false);
 
-        $account->forceFill(['name' => trim($state['name']), 'email' => trim($state['email'])])->save();
+        if ($requireMfa !== $mfaBefore) {
+            app(PasswordConfirmation::class)->ensureRecent();
+        }
+
+        $account->forceFill([
+            'name' => trim($state['name']), 'email' => trim($state['email']),
+            'settings' => ['require_mfa' => $requireMfa] + ($account->settings ?? []),
+        ])->save();
 
         if ($account->wasChanged(['name', 'email'])) {
             app(AuditLogger::class)->record('account.updated', $account, $before, $account->only(['name', 'email']));
         }
 
+        if ($requireMfa !== $mfaBefore) {
+            app(AuditLogger::class)->record('account.mfa_requirement_changed', $account, ['require_mfa' => $mfaBefore], ['require_mfa' => $requireMfa]);
+        }
+
         Notification::make()->success()->title('Account saved')->send();
+    }
+
+    private function requiresMfa(): bool
+    {
+        return (bool) (app(BillingContext::class)->account()->settings['require_mfa'] ?? false);
     }
 }
