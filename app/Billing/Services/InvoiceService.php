@@ -424,7 +424,12 @@ class InvoiceService
             ->where('automatically_finalizes_at', '<=', now())
             ->pluck('id');
 
-        $due->each(fn (string $id) => $this->finalize(Invoice::query()->findOrFail($id)));
+        $due->each(function (string $id): void {
+            $invoice = Invoice::query()->findOrFail($id);
+
+            // A pause_collection set during the deferred window still applies to the subscription's draft.
+            $invoice->subscription ? $this->finalizeForSubscription($invoice->subscription, $invoice) : $this->finalize($invoice);
+        });
 
         return $due->count();
     }

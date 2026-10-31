@@ -2,10 +2,13 @@
 
 namespace Tests\Feature\Usage;
 
+use App\Billing\Enums\InvoiceStatus;
+use App\Billing\Services\BillingEngine;
 use App\Billing\Services\UsageAggregator;
 use App\Models\BillingMeter;
 use App\Models\Customer;
 use App\Models\Event;
+use App\Models\Invoice;
 use App\Models\MeterEvent;
 use App\Models\Subscription;
 use App\Models\SubscriptionItem;
@@ -83,6 +86,22 @@ class UsageBillingTest extends TestCase
         $this->postJson('/v1/billing/meters', [
             'display_name' => 'API calls', 'event_name' => 'api_calls', 'default_aggregation' => ['formula' => 'sum'],
         ], $this->apiHeaders(livemode: true))->assertOk();
+    }
+
+    public function test_pause_set_during_the_deferred_renewal_window_keeps_the_draft(): void
+    {
+        $subscription = $this->meteredItem($this->meter())->subscription;
+
+        $this->travelTo($subscription->current_period_end->addMinute());
+        app(BillingEngine::class)->run();
+        $draft = Invoice::query()->where('subscription_id', $subscription->id)->where('status', InvoiceStatus::Draft)->sole();
+        $this->assertNotNull($draft->automatically_finalizes_at);
+
+        $this->postJson("/v1/subscriptions/{$subscription->id}", ['pause_collection' => ['behavior' => 'keep_as_draft']], $this->apiHeaders())->assertOk();
+        $this->travel(2)->hours();
+        app(BillingEngine::class)->run();
+
+        $this->assertSame(InvoiceStatus::Draft, $draft->fresh()->status);
     }
 
     public function test_identifier_dedupes_and_timestamp_window_is_enforced(): void
