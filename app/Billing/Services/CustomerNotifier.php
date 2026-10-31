@@ -109,6 +109,9 @@ class CustomerNotifier
             return null;
         }
 
+        // The email asks the customer to pay at the hosted link, so it must work for the link's full lifetime from now.
+        $invoice->update(['hosted_link_renewed_at' => now()]);
+
         $failure = $invoice->last_payment_error['message'] ?? null;
         $slug = str_replace(['.', '_'], '-', $event->type);
         $subjects = [
@@ -182,7 +185,12 @@ class CustomerNotifier
     {
         $request = $event->data['payment_request'] ?? [];
 
-        if (($request['phase'] ?? null) === 'grace' && (int) ($request['attempt'] ?? 1) > 1) {
+        $phase = $request['phase'] ?? null;
+        // An incomplete subscription's first invoice reports phase "incomplete" in both its grace and dunning stages.
+        $dunning = $invoice->dunning_started_at !== null && $invoice->dunning_started_at->getTimestamp() <= (int) ($request['requested_at'] ?? 0);
+        $graceRequest = $phase === 'grace' || ($phase === 'incomplete' && ! $dunning);
+
+        if ($graceRequest && (int) ($request['attempt'] ?? 1) > 1) {
             return false;
         }
 

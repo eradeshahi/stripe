@@ -24,10 +24,13 @@ class SchedulePhases
 
     /**
      * @param  list<array<string, mixed>>  $specs
+     * @param  ?CarbonImmutable  $anchor  the subscription's billing cycle anchor; defaults to $start
      * @return array{phases: list<array<string, mixed>>, currency: string}
      */
-    public function build(array $specs, CarbonImmutable $start, int $firstPosition = 0, ?string $currency = null): array
+    public function build(array $specs, CarbonImmutable $start, int $firstPosition = 0, ?string $currency = null, ?CarbonImmutable $anchor = null): array
     {
+        $anchor ??= $start;
+
         if ($specs === [] || count($specs) + $firstPosition > self::MAX_PHASES) {
             throw BillingException::invalid('A schedule needs between 1 and '.self::MAX_PHASES.' phases.', 'phases');
         }
@@ -41,7 +44,11 @@ class SchedulePhases
                 throw BillingException::invalid("phases[{$i}][start_date] must equal the end of the previous phase.", "phases[{$i}][start_date]");
             }
 
-            $row = $this->row($spec, $start, $i, $firstPosition + $i);
+            if (($spec['billing_cycle_anchor'] ?? null) === 'phase_start') {
+                $anchor = $start;
+            }
+
+            $row = $this->row($spec, $start, $i, $firstPosition + $i, $anchor);
             $currency ??= $row['currency'];
 
             if ($row['currency'] !== $currency) {
@@ -60,10 +67,10 @@ class SchedulePhases
      * @param  array<string, mixed>  $spec
      * @return array<string, mixed>
      */
-    private function row(array $spec, CarbonImmutable $start, int $i, int $position): array
+    private function row(array $spec, CarbonImmutable $start, int $i, int $position, CarbonImmutable $anchor): array
     {
         [$items, $currency, $interval] = $this->items($spec['items'] ?? [], $i);
-        [$end, $iterations, $duration] = $this->end($spec, $start, $interval, $i);
+        [$end, $iterations, $duration] = $this->end($spec, $start, $interval, $i, $anchor);
 
         $trialEnd = isset($spec['trial_end']) ? CarbonImmutable::createFromTimestampUTC((int) $spec['trial_end']) : null;
 
@@ -159,7 +166,7 @@ class SchedulePhases
      * @param  array{RecurringInterval, int}  $billing
      * @return array{0: CarbonImmutable, 1: ?int, 2: ?array{interval: string, interval_count: int}}
      */
-    private function end(array $spec, CarbonImmutable $start, array $billing, int $i): array
+    private function end(array $spec, CarbonImmutable $start, array $billing, int $i, CarbonImmutable $anchor): array
     {
         $given = array_filter(array_intersect_key($spec, array_flip(['end_date', 'iterations', 'duration'])), fn ($v) => $v !== null);
 
@@ -178,7 +185,7 @@ class SchedulePhases
                 throw BillingException::invalid('iterations must be between 1 and 600.', "phases[{$i}][iterations]");
             }
 
-            return [$billing[0]->add($start, $billing[1] * $iterations), $iterations, null];
+            return [$this->cycleEnd($anchor, $start, $billing, $iterations), $iterations, null];
         }
 
         $interval = RecurringInterval::tryFrom((string) ($given['duration']['interval'] ?? ''));
@@ -189,6 +196,27 @@ class SchedulePhases
         }
 
         return [$this->afterStart($interval->add($start, $count), $start, $i), null, ['interval' => $interval->value, 'interval_count' => $count]];
+    }
+
+    /**
+     * Iterations count billing cycles: a phase that starts on a period end of the anchor ends on one too
+     * (anchor Jan 31: Feb 28 + 1 cycle = Mar 31, not Mar 28).
+     *
+     * @param  array{RecurringInterval, int}  $billing
+     */
+    private function cycleEnd(CarbonImmutable $anchor, CarbonImmutable $start, array $billing, int $iterations): CarbonImmutable
+    {
+        [$interval, $count] = $billing;
+
+        if ($anchor->lessThanOrEqualTo($start)) {
+            for ($k = 0; ($at = $interval->add($anchor, $count * $k))->lessThanOrEqualTo($start); $k++) {
+                if ($at->equalTo($start)) {
+                    return $interval->add($anchor, $count * ($k + $iterations));
+                }
+            }
+        }
+
+        return $interval->add($start, $count * $iterations);
     }
 
     /** Empty values are kept: on entering a phase they unset the key on the subscription. */

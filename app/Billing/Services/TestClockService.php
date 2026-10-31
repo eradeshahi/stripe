@@ -11,6 +11,7 @@ use App\Models\BillingSettings;
 use App\Models\Customer;
 use App\Models\Invoice;
 use App\Models\Subscription;
+use App\Models\SubscriptionSchedule;
 use App\Models\TestClock;
 use Carbon\CarbonImmutable;
 use Illuminate\Support\Facades\DB;
@@ -181,6 +182,12 @@ class TestClockService
                 $moments[] = $subscription->created_at->toImmutable()->addHours($settings->incomplete_expiry_hours);
             }
         });
+
+        SubscriptionSchedule::query()->whereIn('customer_id', $customerIds)
+            ->whereIn('status', [SubscriptionSchedule::NOT_STARTED, SubscriptionSchedule::ACTIVE])->with('phases')->get()
+            ->each(function (SubscriptionSchedule $schedule) use (&$moments): void {
+                $moments[] = $schedule->status === SubscriptionSchedule::NOT_STARTED ? $schedule->start_date : $schedule->currentPhase()?->end_date;
+            });
 
         Invoice::query()->whereIn('customer_id', $customerIds)->whereIn('status', [InvoiceStatus::Draft, InvoiceStatus::Open])->get()
             ->each(function (Invoice $invoice) use (&$moments, $settings, $clock): void {

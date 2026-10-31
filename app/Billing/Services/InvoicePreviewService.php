@@ -16,6 +16,8 @@ use App\Models\InvoiceLineItem;
 use App\Models\Price;
 use App\Models\PromotionCode;
 use App\Models\Subscription;
+use App\Models\SubscriptionItem;
+use App\Models\SubscriptionSchedule;
 use Carbon\CarbonImmutable;
 
 /**
@@ -182,13 +184,39 @@ class InvoicePreviewService
         $advance = $subscription->cancel_at_period_end ? null : new Period($current->end, $subscription->nextPeriodEnd($current->end));
 
         $stub = $trialing && $advance ? $this->invoices->stubOf($subscription, $advance) : null;
+        $scheduled = $advance ? $this->nextPhase($subscription, $current) : null;
 
         return [
-            $this->invoices->subscriptionLines($subscription, $advance, $trialing ? null : $current, fullPeriod: $stub, discountsAt: $current->end),
+            $scheduled ? [
+                ...$this->invoices->subscriptionLines($scheduled, $advance, null, fullPeriod: $stub, discountsAt: $current->end),
+                ...$this->invoices->subscriptionLines($subscription, null, $trialing ? null : $current, discountsAt: $current->end),
+            ] : $this->invoices->subscriptionLines($subscription, $advance, $trialing ? null : $current, fullPeriod: $stub, discountsAt: $current->end),
             BillingReason::Upcoming,
             $advance ?? $current,
             $current->end,
         ];
+    }
+
+    /** The subscription as the schedule's next phase will bill it, when that phase starts by the end of this period. */
+    private function nextPhase(Subscription $subscription, Period $current): ?Subscription
+    {
+        $schedule = $subscription->schedule_id ? SubscriptionSchedule::query()->with('phases')->find($subscription->schedule_id) : null;
+        $phase = $schedule?->currentPhase();
+        $next = $phase?->end_date->lessThanOrEqualTo($current->end) ? $schedule->phases->firstWhere('position', $phase->position + 1) : null;
+
+        if (! $next) {
+            return null;
+        }
+
+        $live = $subscription->loadMissing('items.price.product')->items->keyBy('price_id');
+        $items = collect($next->items)->map(function (array $spec) use ($live): SubscriptionItem {
+            $item = $live->has($spec['price']) ? clone $live->get($spec['price']) : new SubscriptionItem(['price_id' => $spec['price']]);
+            $item->fill(['quantity' => $spec['quantity'], 'tax_rates' => $spec['tax_rates'] ?: null]);
+
+            return $item->setRelation('price', Price::query()->with('product')->findOrFail($spec['price']));
+        });
+
+        return (clone $subscription)->setRelation('items', $items);
     }
 
     /**

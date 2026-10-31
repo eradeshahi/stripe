@@ -82,6 +82,8 @@ class PortalService
         }
 
         if (! $this->checkout->providerConfigured()) {
+            $invoice->hosted_token && $invoice->update(['hosted_link_renewed_at' => now()]);
+
             return $invoice->hostedUrl() ?? throw BillingException::state('This invoice cannot be paid online.');
         }
 

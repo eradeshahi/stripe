@@ -1,0 +1,4533 @@
+<?php
+
+// Object and request-body schemas (components.schemas). Fields found in the code but missing here are added as {}.
+
+return [
+    'Error' => [
+        'type' => 'object',
+        'properties' => [
+            'error' => [
+                'type' => 'object',
+                'properties' => [
+                    'type' => [
+                        'type' => 'string',
+                        'enum' => ['invalid_request_error', 'idempotency_error', 'api_error'],
+                    ],
+                    'code' => [
+                        'type' => ['string', 'null'],
+                        'description' => 'Machine readable code, e.g. parameter_invalid, parameter_missing, parameter_unknown, resource_missing, state_conflict, api_key_invalid, api_key_permission_denied, idempotency_key_mismatch, idempotency_key_in_use, rate_limit.',
+                    ],
+                    'message' => ['type' => 'string'],
+                    'param' => [
+                        'type' => ['string', 'null'],
+                        'description' => 'The offending parameter, when there is one.',
+                    ],
+                ],
+                'required' => ['type', 'message'],
+            ],
+        ],
+        'required' => ['error'],
+        'example' => [
+            'error' => [
+                'type' => 'invalid_request_error',
+                'code' => 'parameter_invalid',
+                'message' => 'The amount must be an integer.',
+                'param' => 'amount',
+            ],
+        ],
+    ],
+    'ListObject' => [
+        'type' => 'object',
+        'properties' => [
+            'object' => [
+                'type' => 'string',
+                'enum' => ['list'],
+            ],
+            'data' => [
+                'type' => 'array',
+                'items' => ['type' => 'object'],
+            ],
+            'has_more' => ['type' => 'boolean'],
+            'url' => ['type' => 'string'],
+        ],
+        'required' => ['object', 'data', 'has_more', 'url'],
+        'description' => 'Cursor-paginated list, newest first. Page with starting_after / ending_before.',
+    ],
+    'SearchResult' => [
+        'type' => 'object',
+        'properties' => [
+            'object' => [
+                'type' => 'string',
+                'enum' => ['search_result'],
+            ],
+            'data' => [
+                'type' => 'array',
+                'items' => ['type' => 'object'],
+            ],
+            'has_more' => ['type' => 'boolean'],
+            'next_page' => [
+                'type' => ['string', 'null'],
+                'description' => 'Pass back as `page` to fetch the next page.',
+            ],
+            'url' => ['type' => 'string'],
+        ],
+        'required' => ['object', 'data', 'has_more'],
+    ],
+    'DeletedObject' => [
+        'type' => 'object',
+        'properties' => [
+            'id' => ['type' => 'string'],
+            'object' => ['type' => 'string'],
+            'deleted' => [
+                'type' => 'boolean',
+                'enum' => [true],
+            ],
+        ],
+        'required' => ['id', 'object', 'deleted'],
+    ],
+    'Metadata' => [
+        'type' => 'object',
+        'additionalProperties' => ['type' => 'string', 'maxLength' => 500],
+        'maxProperties' => 50,
+        'description' => 'Flat string map: at most 50 keys, keys up to 40 characters, values up to 500. On update keys merge; an empty value removes a key and an empty map clears all.',
+    ],
+    'Address' => [
+        'type' => 'object',
+        'properties' => [
+            'line1' => [
+                'type' => ['string', 'null'],
+                'maxLength' => 200,
+            ],
+            'line2' => [
+                'type' => ['string', 'null'],
+                'maxLength' => 200,
+            ],
+            'city' => [
+                'type' => ['string', 'null'],
+                'maxLength' => 100,
+            ],
+            'state' => [
+                'type' => ['string', 'null'],
+                'maxLength' => 100,
+            ],
+            'postal_code' => [
+                'type' => ['string', 'null'],
+                'maxLength' => 30,
+            ],
+            'country' => [
+                'type' => ['string', 'null'],
+                'description' => 'ISO 3166-1 alpha-2.',
+                'minLength' => 2,
+                'maxLength' => 2,
+            ],
+        ],
+    ],
+    'Period' => [
+        'type' => 'object',
+        'properties' => [
+            'start' => [
+                'type' => ['integer', 'null'],
+                'format' => 'unix-time',
+            ],
+            'end' => [
+                'type' => ['integer', 'null'],
+                'format' => 'unix-time',
+            ],
+        ],
+    ],
+    'DiscountParam' => [
+        'type' => 'object',
+        'properties' => [
+            'coupon' => ['type' => 'string'],
+            'promotion_code' => ['type' => 'string'],
+        ],
+        'description' => 'Exactly one of coupon or promotion_code.',
+    ],
+    'CustomField' => [
+        'type' => 'object',
+        'properties' => [
+            'name' => ['type' => 'string', 'maxLength' => 40],
+            'value' => ['type' => 'string', 'maxLength' => 140],
+        ],
+        'required' => ['name', 'value'],
+    ],
+    'TaxAmount' => [
+        'type' => 'object',
+        'properties' => [
+            'amount' => ['type' => 'integer'],
+            'tax_behavior' => [
+                'type' => 'string',
+                'enum' => ['inclusive', 'exclusive'],
+            ],
+            'taxable_amount' => [
+                'type' => ['integer', 'null'],
+            ],
+            'tax_rate_details' => [
+                'type' => 'object',
+                'properties' => [
+                    'tax_rate' => ['type' => 'string'],
+                ],
+            ],
+        ],
+    ],
+    'Customer' => [
+        'type' => 'object',
+        'properties' => [
+            'id' => ['type' => 'string', 'example' => 'cus_01hx...'],
+            'object' => [
+                'type' => 'string',
+                'enum' => ['customer'],
+            ],
+            'livemode' => ['type' => 'boolean'],
+            'external_id' => [
+                'type' => ['string', 'null'],
+            ],
+            'email' => [
+                'type' => ['string', 'null'],
+            ],
+            'name' => [
+                'type' => ['string', 'null'],
+            ],
+            'phone' => [
+                'type' => ['string', 'null'],
+            ],
+            'description' => [
+                'type' => ['string', 'null'],
+            ],
+            'individual_name' => [
+                'type' => ['string', 'null'],
+            ],
+            'business_name' => [
+                'type' => ['string', 'null'],
+            ],
+            'address' => [
+                'oneOf' => [
+                    ['$ref' => '#/components/schemas/Address'],
+                    ['type' => 'null'],
+                ],
+            ],
+            'shipping' => [
+                'type' => ['object', 'null'],
+                'properties' => [
+                    'name' => ['type' => 'string'],
+                    'phone' => [
+                        'type' => ['string', 'null'],
+                    ],
+                    'address' => ['$ref' => '#/components/schemas/Address'],
+                ],
+            ],
+            'preferred_locales' => [
+                'type' => 'array',
+                'items' => ['type' => 'string'],
+            ],
+            'currency' => [
+                'type' => ['string', 'null'],
+                'description' => 'Lowercase ISO 4217 code.',
+                'minLength' => 3,
+                'maxLength' => 3,
+                'example' => 'usd',
+            ],
+            'balance' => [
+                'type' => 'integer',
+                'description' => 'Negative = credit applied to the next invoice; positive = amount owed.',
+            ],
+            'delinquent' => ['type' => 'boolean'],
+            'tax_exempt' => [
+                'type' => ['string', 'null'],
+                'enum' => ['none', 'exempt', 'reverse', null],
+            ],
+            'invoice_prefix' => [
+                'type' => ['string', 'null'],
+            ],
+            'next_invoice_sequence' => [
+                'type' => ['integer', 'null'],
+            ],
+            'invoice_settings' => [
+                'type' => 'object',
+                'properties' => [
+                    'custom_fields' => [
+                        'type' => ['array', 'null'],
+                        'items' => ['$ref' => '#/components/schemas/CustomField'],
+                    ],
+                    'default_payment_method' => [
+                        'type' => ['string', 'null'],
+                    ],
+                    'footer' => [
+                        'type' => ['string', 'null'],
+                    ],
+                    'rendering_options' => [
+                        'type' => ['object', 'null'],
+                        'properties' => [
+                            'amount_tax_display' => [
+                                'type' => ['string', 'null'],
+                                'enum' => ['exclude_tax', 'include_inclusive_tax', null],
+                            ],
+                        ],
+                    ],
+                ],
+            ],
+            'test_clock' => [
+                'oneOf' => [
+                    ['type' => 'string'],
+                    ['$ref' => '#/components/schemas/TestClock'],
+                    ['type' => 'null'],
+                ],
+                'description' => 'Id, or the full TestClock object when expanded.',
+            ],
+            'tax_ids' => [
+                'type' => 'object',
+                'properties' => [
+                    'object' => [
+                        'type' => 'string',
+                        'enum' => ['list'],
+                    ],
+                    'data' => [
+                        'type' => 'array',
+                        'items' => ['$ref' => '#/components/schemas/TaxId'],
+                    ],
+                    'has_more' => ['type' => 'boolean'],
+                    'url' => ['type' => 'string'],
+                ],
+                'required' => ['object', 'data', 'has_more', 'url'],
+                'description' => 'Only present with expand[]=tax_ids.',
+            ],
+            'metadata' => ['$ref' => '#/components/schemas/Metadata'],
+            'created' => ['type' => 'integer', 'format' => 'unix-time'],
+        ],
+        'required' => ['id', 'object', 'livemode', 'balance', 'metadata', 'created'],
+    ],
+    'CustomerCreateParams' => [
+        'type' => 'object',
+        'properties' => [
+            'name' => ['type' => 'string', 'maxLength' => 256],
+            'email' => ['type' => 'string', 'maxLength' => 512],
+            'phone' => ['type' => 'string', 'maxLength' => 20],
+            'description' => ['type' => 'string', 'maxLength' => 5000],
+            'individual_name' => ['type' => 'string', 'maxLength' => 150],
+            'business_name' => ['type' => 'string', 'maxLength' => 150],
+            'external_id' => [
+                'type' => 'string',
+                'maxLength' => 255,
+                'description' => 'Your own id for this customer (searchable, list filter).',
+            ],
+            'address' => ['$ref' => '#/components/schemas/Address'],
+            'shipping' => [
+                'type' => 'object',
+                'properties' => [
+                    'name' => ['type' => 'string', 'maxLength' => 256],
+                    'phone' => ['type' => 'string', 'maxLength' => 20],
+                    'address' => ['$ref' => '#/components/schemas/Address'],
+                ],
+            ],
+            'preferred_locales' => [
+                'type' => 'array',
+                'items' => ['type' => 'string', 'maxLength' => 20],
+                'maxItems' => 10,
+            ],
+            'tax_exempt' => [
+                'type' => 'string',
+                'enum' => ['none', 'exempt', 'reverse'],
+            ],
+            'invoice_prefix' => [
+                'type' => 'string',
+                'pattern' => '^[A-Z0-9]{1,12}$',
+                'description' => 'Unique per account.',
+            ],
+            'next_invoice_sequence' => ['type' => 'integer', 'minimum' => 1],
+            'invoice_settings' => [
+                'type' => 'object',
+                'properties' => [
+                    'custom_fields' => [
+                        'type' => 'array',
+                        'items' => ['$ref' => '#/components/schemas/CustomField'],
+                        'maxItems' => 4,
+                    ],
+                    'default_payment_method' => ['type' => 'string', 'maxLength' => 255],
+                    'footer' => ['type' => 'string', 'maxLength' => 5000],
+                    'rendering_options' => [
+                        'type' => 'object',
+                        'properties' => [
+                            'amount_tax_display' => [
+                                'type' => 'string',
+                                'enum' => ['exclude_tax', 'include_inclusive_tax'],
+                            ],
+                        ],
+                    ],
+                ],
+            ],
+            'currency' => [
+                'type' => 'string',
+                'description' => 'Lowercase ISO 4217 code.',
+                'minLength' => 3,
+                'maxLength' => 3,
+                'example' => 'usd',
+            ],
+            'metadata' => ['$ref' => '#/components/schemas/Metadata'],
+            'balance' => ['type' => 'integer', 'description' => 'Initial balance (create only).'],
+            'test_clock' => [
+                'type' => 'string',
+                'description' => 'Attach a test clock (test mode only, create only).',
+            ],
+        ],
+    ],
+    'CustomerUpdateParams' => [
+        'type' => 'object',
+        'properties' => [
+            'name' => ['type' => 'string', 'maxLength' => 256],
+            'email' => ['type' => 'string', 'maxLength' => 512],
+            'phone' => ['type' => 'string', 'maxLength' => 20],
+            'description' => ['type' => 'string', 'maxLength' => 5000],
+            'individual_name' => ['type' => 'string', 'maxLength' => 150],
+            'business_name' => ['type' => 'string', 'maxLength' => 150],
+            'external_id' => [
+                'type' => 'string',
+                'maxLength' => 255,
+                'description' => 'Your own id for this customer (searchable, list filter).',
+            ],
+            'address' => ['$ref' => '#/components/schemas/Address'],
+            'shipping' => [
+                'type' => 'object',
+                'properties' => [
+                    'name' => ['type' => 'string', 'maxLength' => 256],
+                    'phone' => ['type' => 'string', 'maxLength' => 20],
+                    'address' => ['$ref' => '#/components/schemas/Address'],
+                ],
+            ],
+            'preferred_locales' => [
+                'type' => 'array',
+                'items' => ['type' => 'string', 'maxLength' => 20],
+                'maxItems' => 10,
+            ],
+            'tax_exempt' => [
+                'type' => 'string',
+                'enum' => ['none', 'exempt', 'reverse'],
+            ],
+            'invoice_prefix' => [
+                'type' => 'string',
+                'pattern' => '^[A-Z0-9]{1,12}$',
+                'description' => 'Unique per account.',
+            ],
+            'next_invoice_sequence' => ['type' => 'integer', 'minimum' => 1],
+            'invoice_settings' => [
+                'type' => 'object',
+                'properties' => [
+                    'custom_fields' => [
+                        'type' => 'array',
+                        'items' => ['$ref' => '#/components/schemas/CustomField'],
+                        'maxItems' => 4,
+                    ],
+                    'default_payment_method' => ['type' => 'string', 'maxLength' => 255],
+                    'footer' => ['type' => 'string', 'maxLength' => 5000],
+                    'rendering_options' => [
+                        'type' => 'object',
+                        'properties' => [
+                            'amount_tax_display' => [
+                                'type' => 'string',
+                                'enum' => ['exclude_tax', 'include_inclusive_tax'],
+                            ],
+                        ],
+                    ],
+                ],
+            ],
+            'currency' => [
+                'type' => 'string',
+                'description' => 'Lowercase ISO 4217 code.',
+                'minLength' => 3,
+                'maxLength' => 3,
+                'example' => 'usd',
+            ],
+            'metadata' => ['$ref' => '#/components/schemas/Metadata'],
+        ],
+    ],
+    'TaxId' => [
+        'type' => 'object',
+        'properties' => [
+            'id' => ['type' => 'string', 'example' => 'txi_01hx...'],
+            'object' => [
+                'type' => 'string',
+                'enum' => ['tax_id'],
+            ],
+            'country' => [
+                'type' => ['string', 'null'],
+            ],
+            'created' => ['type' => 'integer', 'format' => 'unix-time'],
+            'customer' => ['type' => 'string'],
+            'livemode' => ['type' => 'boolean'],
+            'type' => ['type' => 'string', 'example' => 'eu_vat'],
+            'value' => ['type' => 'string'],
+            'verification' => [
+                'type' => 'object',
+                'properties' => [
+                    'status' => ['type' => 'string'],
+                    'verified_address' => [
+                        'type' => ['string', 'null'],
+                    ],
+                    'verified_name' => [
+                        'type' => ['string', 'null'],
+                    ],
+                ],
+            ],
+        ],
+    ],
+    'TaxIdCreateParams' => [
+        'type' => 'object',
+        'properties' => [
+            'type' => ['type' => 'string', 'pattern' => '^[a-z_]{2,40}$', 'example' => 'eu_vat'],
+            'value' => ['type' => 'string', 'maxLength' => 255],
+        ],
+        'required' => ['type', 'value'],
+    ],
+    'CustomerBalanceTransaction' => [
+        'type' => 'object',
+        'properties' => [
+            'id' => ['type' => 'string', 'example' => 'cbtxn_01hx...'],
+            'object' => [
+                'type' => 'string',
+                'enum' => ['customer_balance_transaction'],
+            ],
+            'livemode' => ['type' => 'boolean'],
+            'type' => [
+                'type' => 'string',
+                'description' => 'adjustment, applied_to_invoice, credit_note, initial, ...',
+            ],
+            'amount' => ['type' => 'integer'],
+            'ending_balance' => ['type' => 'integer'],
+            'currency' => [
+                'type' => 'string',
+                'description' => 'Lowercase ISO 4217 code.',
+                'minLength' => 3,
+                'maxLength' => 3,
+                'example' => 'usd',
+            ],
+            'description' => [
+                'type' => ['string', 'null'],
+            ],
+            'customer' => [
+                'oneOf' => [
+                    ['type' => 'string'],
+                    ['$ref' => '#/components/schemas/Customer'],
+                ],
+                'description' => 'Id, or the full Customer object when expanded.',
+            ],
+            'invoice' => [
+                'oneOf' => [
+                    ['type' => 'string'],
+                    ['$ref' => '#/components/schemas/Invoice'],
+                    ['type' => 'null'],
+                ],
+                'description' => 'Id, or the full Invoice object when expanded.',
+            ],
+            'credit_note' => [
+                'type' => ['string', 'null'],
+            ],
+            'metadata' => [
+                'oneOf' => [
+                    ['$ref' => '#/components/schemas/Metadata'],
+                    ['type' => 'null'],
+                ],
+            ],
+            'created' => ['type' => 'integer', 'format' => 'unix-time'],
+        ],
+    ],
+    'BalanceTransactionCreateParams' => [
+        'type' => 'object',
+        'properties' => [
+            'amount' => [
+                'type' => 'integer',
+                'description' => 'Negative credits the customer, positive debits.',
+            ],
+            'currency' => [
+                'type' => 'string',
+                'description' => 'Lowercase ISO 4217 code.',
+                'minLength' => 3,
+                'maxLength' => 3,
+                'example' => 'usd',
+            ],
+            'description' => ['type' => 'string', 'maxLength' => 350],
+            'metadata' => ['$ref' => '#/components/schemas/Metadata'],
+        ],
+        'required' => ['amount', 'currency'],
+    ],
+    'BalanceTransactionUpdateParams' => [
+        'type' => 'object',
+        'properties' => [
+            'description' => ['type' => 'string', 'maxLength' => 350],
+            'metadata' => ['$ref' => '#/components/schemas/Metadata'],
+        ],
+    ],
+    'Product' => [
+        'type' => 'object',
+        'properties' => [
+            'id' => ['type' => 'string', 'example' => 'prod_01hx...'],
+            'object' => [
+                'type' => 'string',
+                'enum' => ['product'],
+            ],
+            'active' => ['type' => 'boolean'],
+            'created' => ['type' => 'integer', 'format' => 'unix-time'],
+            'default_price' => [
+                'oneOf' => [
+                    ['type' => 'string'],
+                    ['$ref' => '#/components/schemas/Price'],
+                    ['type' => 'null'],
+                ],
+                'description' => 'Id, or the full Price object when expanded.',
+            ],
+            'description' => [
+                'type' => ['string', 'null'],
+            ],
+            'images' => [
+                'type' => 'array',
+                'items' => ['type' => 'string'],
+            ],
+            'livemode' => ['type' => 'boolean'],
+            'marketing_features' => [
+                'type' => 'array',
+                'items' => [
+                    'type' => 'object',
+                    'properties' => [
+                        'name' => ['type' => 'string'],
+                    ],
+                ],
+            ],
+            'metadata' => ['$ref' => '#/components/schemas/Metadata'],
+            'name' => ['type' => 'string'],
+            'statement_descriptor' => [
+                'type' => ['string', 'null'],
+            ],
+            'unit_label' => [
+                'type' => ['string', 'null'],
+            ],
+            'updated' => ['type' => 'integer', 'format' => 'unix-time'],
+            'url' => [
+                'type' => ['string', 'null'],
+            ],
+        ],
+        'required' => ['id', 'object', 'active', 'name'],
+    ],
+    'ProductCreateParams' => [
+        'type' => 'object',
+        'properties' => [
+            'id' => [
+                'type' => 'string',
+                'pattern' => '^[A-Za-z0-9_-]{1,40}$',
+                'description' => 'Custom id.',
+            ],
+            'name' => ['type' => 'string'],
+            'active' => ['type' => 'boolean'],
+            'description' => ['type' => 'string'],
+            'images' => [
+                'type' => 'array',
+                'items' => ['type' => 'string'],
+            ],
+            'marketing_features' => [
+                'type' => 'array',
+                'items' => [
+                    'type' => 'object',
+                    'properties' => [
+                        'name' => ['type' => 'string'],
+                    ],
+                ],
+            ],
+            'statement_descriptor' => ['type' => 'string'],
+            'unit_label' => ['type' => 'string'],
+            'url' => ['type' => 'string'],
+            'metadata' => ['$ref' => '#/components/schemas/Metadata'],
+            'default_price_data' => [
+                'type' => 'object',
+                'properties' => [
+                    'currency' => [
+                        'type' => 'string',
+                        'description' => 'Lowercase ISO 4217 code.',
+                        'minLength' => 3,
+                        'maxLength' => 3,
+                        'example' => 'usd',
+                    ],
+                    'unit_amount' => ['type' => 'integer'],
+                    'unit_amount_decimal' => ['type' => 'string'],
+                    'recurring' => [
+                        'type' => 'object',
+                        'properties' => [
+                            'interval' => [
+                                'type' => 'string',
+                                'enum' => ['day', 'week', 'month', 'year'],
+                            ],
+                            'interval_count' => ['type' => 'integer'],
+                        ],
+                    ],
+                    'tax_behavior' => [
+                        'type' => 'string',
+                        'enum' => ['inclusive', 'exclusive', 'unspecified'],
+                    ],
+                ],
+            ],
+        ],
+        'required' => ['name'],
+    ],
+    'ProductUpdateParams' => [
+        'type' => 'object',
+        'properties' => [
+            'name' => ['type' => 'string'],
+            'active' => ['type' => 'boolean'],
+            'description' => ['type' => 'string'],
+            'images' => [
+                'type' => 'array',
+                'items' => ['type' => 'string'],
+            ],
+            'marketing_features' => [
+                'type' => 'array',
+                'items' => [
+                    'type' => 'object',
+                    'properties' => [
+                        'name' => ['type' => 'string'],
+                    ],
+                ],
+            ],
+            'statement_descriptor' => ['type' => 'string'],
+            'unit_label' => ['type' => 'string'],
+            'url' => ['type' => 'string'],
+            'metadata' => ['$ref' => '#/components/schemas/Metadata'],
+            'default_price' => ['type' => 'string', 'description' => 'Price id.'],
+        ],
+    ],
+    'Price' => [
+        'type' => 'object',
+        'properties' => [
+            'id' => ['type' => 'string', 'example' => 'price_01hx...'],
+            'object' => [
+                'type' => 'string',
+                'enum' => ['price'],
+            ],
+            'active' => ['type' => 'boolean'],
+            'billing_scheme' => [
+                'type' => 'string',
+                'enum' => ['per_unit', 'tiered'],
+            ],
+            'created' => ['type' => 'integer', 'format' => 'unix-time'],
+            'currency' => [
+                'type' => 'string',
+                'description' => 'Lowercase ISO 4217 code.',
+                'minLength' => 3,
+                'maxLength' => 3,
+                'example' => 'usd',
+            ],
+            'livemode' => ['type' => 'boolean'],
+            'lookup_key' => [
+                'type' => ['string', 'null'],
+            ],
+            'metadata' => ['$ref' => '#/components/schemas/Metadata'],
+            'nickname' => [
+                'type' => ['string', 'null'],
+            ],
+            'product' => [
+                'oneOf' => [
+                    ['type' => 'string'],
+                    ['$ref' => '#/components/schemas/Product'],
+                ],
+                'description' => 'Id, or the full Product object when expanded.',
+            ],
+            'recurring' => [
+                'type' => ['object', 'null'],
+                'properties' => [
+                    'interval' => [
+                        'type' => 'string',
+                        'enum' => ['day', 'week', 'month', 'year'],
+                    ],
+                    'interval_count' => ['type' => 'integer', 'minimum' => 1],
+                    'meter' => [
+                        'type' => ['string', 'null'],
+                        'description' => 'Billing meter id (mtr_) for metered prices.',
+                    ],
+                    'trial_period_days' => [
+                        'type' => ['integer', 'null'],
+                    ],
+                    'usage_type' => [
+                        'type' => 'string',
+                        'enum' => ['licensed', 'metered'],
+                    ],
+                ],
+            ],
+            'tax_behavior' => [
+                'type' => 'string',
+                'enum' => ['inclusive', 'exclusive', 'unspecified'],
+            ],
+            'tiers_mode' => [
+                'type' => ['string', 'null'],
+                'enum' => ['graduated', 'volume', null],
+            ],
+            'transform_quantity' => [
+                'type' => ['object', 'null'],
+                'properties' => [
+                    'divide_by' => ['type' => 'integer'],
+                    'round' => [
+                        'type' => 'string',
+                        'enum' => ['up', 'down'],
+                    ],
+                ],
+            ],
+            'type' => [
+                'type' => 'string',
+                'enum' => ['one_time', 'recurring'],
+            ],
+            'unit_amount' => [
+                'type' => ['integer', 'null'],
+            ],
+            'unit_amount_decimal' => [
+                'type' => ['string', 'null'],
+            ],
+            'tiers' => [
+                'type' => 'array',
+                'items' => [
+                    'type' => 'object',
+                    'properties' => [
+                        'up_to' => [
+                            'oneOf' => [
+                                ['type' => 'integer'],
+                                [
+                                    'type' => 'string',
+                                    'enum' => ['inf'],
+                                ],
+                            ],
+                        ],
+                        'unit_amount' => [
+                            'type' => ['integer', 'null'],
+                        ],
+                        'unit_amount_decimal' => [
+                            'type' => ['string', 'null'],
+                        ],
+                        'flat_amount' => [
+                            'type' => ['integer', 'null'],
+                        ],
+                    ],
+                ],
+                'description' => 'Only present with expand[]=tiers.',
+            ],
+        ],
+        'required' => ['id', 'object', 'currency', 'type'],
+    ],
+    'PriceCreateParams' => [
+        'type' => 'object',
+        'properties' => [
+            'currency' => [
+                'type' => 'string',
+                'description' => 'Lowercase ISO 4217 code.',
+                'minLength' => 3,
+                'maxLength' => 3,
+                'example' => 'usd',
+            ],
+            'product' => ['type' => 'string'],
+            'product_data' => [
+                'type' => 'object',
+                'properties' => [
+                    'name' => ['type' => 'string'],
+                    'active' => ['type' => 'boolean'],
+                    'metadata' => ['$ref' => '#/components/schemas/Metadata'],
+                    'statement_descriptor' => ['type' => 'string'],
+                    'unit_label' => ['type' => 'string'],
+                ],
+            ],
+            'billing_scheme' => [
+                'type' => 'string',
+                'enum' => ['per_unit', 'tiered'],
+            ],
+            'unit_amount' => ['type' => 'integer', 'minimum' => 0],
+            'unit_amount_decimal' => ['type' => 'string'],
+            'tiers_mode' => [
+                'type' => 'string',
+                'enum' => ['graduated', 'volume'],
+            ],
+            'tiers' => [
+                'type' => 'array',
+                'items' => [
+                    'type' => 'object',
+                    'properties' => [
+                        'up_to' => [
+                            'oneOf' => [
+                                ['type' => 'integer'],
+                                [
+                                    'type' => 'string',
+                                    'enum' => ['inf'],
+                                ],
+                            ],
+                        ],
+                        'unit_amount' => [
+                            'type' => ['integer', 'null'],
+                        ],
+                        'unit_amount_decimal' => [
+                            'type' => ['string', 'null'],
+                        ],
+                        'flat_amount' => [
+                            'type' => ['integer', 'null'],
+                        ],
+                    ],
+                ],
+            ],
+            'transform_quantity' => [
+                'type' => 'object',
+                'properties' => [
+                    'divide_by' => ['type' => 'integer', 'minimum' => 1],
+                    'round' => [
+                        'type' => 'string',
+                        'enum' => ['up', 'down'],
+                    ],
+                ],
+                'required' => ['divide_by', 'round'],
+            ],
+            'recurring' => [
+                'type' => 'object',
+                'properties' => [
+                    'interval' => [
+                        'type' => 'string',
+                        'enum' => ['day', 'week', 'month', 'year'],
+                    ],
+                    'interval_count' => ['type' => 'integer', 'minimum' => 1],
+                    'usage_type' => [
+                        'type' => 'string',
+                        'enum' => ['licensed', 'metered'],
+                    ],
+                    'meter' => ['type' => 'string'],
+                ],
+                'required' => ['interval'],
+            ],
+            'lookup_key' => ['type' => 'string'],
+            'transfer_lookup_key' => ['type' => 'boolean'],
+            'nickname' => ['type' => 'string'],
+            'tax_behavior' => [
+                'type' => 'string',
+                'enum' => ['inclusive', 'exclusive', 'unspecified'],
+            ],
+            'metadata' => ['$ref' => '#/components/schemas/Metadata'],
+            'active' => ['type' => 'boolean'],
+        ],
+        'required' => ['currency'],
+        'description' => 'Pass product or product_data. Prices are immutable apart from the update fields.',
+    ],
+    'PriceUpdateParams' => [
+        'type' => 'object',
+        'properties' => [
+            'active' => ['type' => 'boolean'],
+            'metadata' => ['$ref' => '#/components/schemas/Metadata'],
+            'nickname' => ['type' => 'string'],
+            'lookup_key' => ['type' => 'string'],
+            'transfer_lookup_key' => ['type' => 'boolean'],
+            'tax_behavior' => [
+                'type' => 'string',
+                'enum' => ['inclusive', 'exclusive', 'unspecified'],
+            ],
+        ],
+    ],
+    'TaxRate' => [
+        'type' => 'object',
+        'properties' => [
+            'id' => ['type' => 'string', 'example' => 'txr_01hx...'],
+            'object' => [
+                'type' => 'string',
+                'enum' => ['tax_rate'],
+            ],
+            'active' => ['type' => 'boolean'],
+            'country' => [
+                'type' => ['string', 'null'],
+            ],
+            'created' => ['type' => 'integer', 'format' => 'unix-time'],
+            'description' => [
+                'type' => ['string', 'null'],
+            ],
+            'display_name' => ['type' => 'string'],
+            'inclusive' => ['type' => 'boolean'],
+            'jurisdiction' => [
+                'type' => ['string', 'null'],
+            ],
+            'livemode' => ['type' => 'boolean'],
+            'metadata' => ['$ref' => '#/components/schemas/Metadata'],
+            'percentage' => ['type' => 'number'],
+            'state' => [
+                'type' => ['string', 'null'],
+            ],
+            'tax_type' => [
+                'type' => ['string', 'null'],
+            ],
+        ],
+    ],
+    'TaxRateCreateParams' => [
+        'type' => 'object',
+        'properties' => [
+            'display_name' => ['type' => 'string'],
+            'percentage' => ['type' => 'number', 'minimum' => 0, 'maximum' => 100],
+            'inclusive' => ['type' => 'boolean'],
+            'country' => ['type' => 'string'],
+            'state' => ['type' => 'string'],
+            'tax_type' => ['type' => 'string', 'example' => 'vat'],
+            'description' => ['type' => 'string'],
+            'jurisdiction' => ['type' => 'string'],
+            'metadata' => ['$ref' => '#/components/schemas/Metadata'],
+            'active' => ['type' => 'boolean'],
+        ],
+        'required' => ['display_name', 'percentage', 'inclusive'],
+    ],
+    'TaxRateUpdateParams' => [
+        'type' => 'object',
+        'properties' => [
+            'active' => ['type' => 'boolean'],
+            'description' => ['type' => 'string'],
+            'display_name' => ['type' => 'string'],
+            'jurisdiction' => ['type' => 'string'],
+            'metadata' => ['$ref' => '#/components/schemas/Metadata'],
+        ],
+    ],
+    'Coupon' => [
+        'type' => 'object',
+        'properties' => [
+            'id' => ['type' => 'string'],
+            'object' => [
+                'type' => 'string',
+                'enum' => ['coupon'],
+            ],
+            'amount_off' => [
+                'type' => ['integer', 'null'],
+            ],
+            'percent_off' => [
+                'type' => ['number', 'null'],
+            ],
+            'currency' => [
+                'type' => ['string', 'null'],
+                'description' => 'Lowercase ISO 4217 code.',
+                'minLength' => 3,
+                'maxLength' => 3,
+                'example' => 'usd',
+            ],
+            'duration' => [
+                'type' => 'string',
+                'enum' => ['once', 'repeating', 'forever'],
+            ],
+            'duration_in_months' => [
+                'type' => ['integer', 'null'],
+            ],
+            'max_redemptions' => [
+                'type' => ['integer', 'null'],
+            ],
+            'redeem_by' => [
+                'type' => ['integer', 'null'],
+                'format' => 'unix-time',
+            ],
+            'times_redeemed' => ['type' => 'integer'],
+            'valid' => ['type' => 'boolean'],
+            'name' => [
+                'type' => ['string', 'null'],
+            ],
+            'metadata' => ['$ref' => '#/components/schemas/Metadata'],
+            'created' => ['type' => 'integer', 'format' => 'unix-time'],
+            'livemode' => ['type' => 'boolean'],
+            'applies_to' => [
+                'type' => 'object',
+                'properties' => [
+                    'products' => [
+                        'type' => 'array',
+                        'items' => ['type' => 'string'],
+                    ],
+                ],
+                'description' => 'Only present with expand[]=applies_to.',
+            ],
+        ],
+        'required' => ['id', 'object', 'duration'],
+    ],
+    'CouponCreateParams' => [
+        'type' => 'object',
+        'properties' => [
+            'id' => ['type' => 'string'],
+            'name' => ['type' => 'string', 'maxLength' => 40],
+            'percent_off' => ['type' => 'number', 'minimum' => 0, 'maximum' => 100],
+            'amount_off' => ['type' => 'integer', 'minimum' => 1],
+            'currency' => [
+                'type' => 'string',
+                'description' => 'Lowercase ISO 4217 code.',
+                'minLength' => 3,
+                'maxLength' => 3,
+                'example' => 'usd',
+            ],
+            'duration' => [
+                'type' => 'string',
+                'enum' => ['once', 'repeating', 'forever'],
+            ],
+            'duration_in_months' => ['type' => 'integer', 'minimum' => 1],
+            'max_redemptions' => ['type' => 'integer', 'minimum' => 1],
+            'redeem_by' => ['type' => 'integer', 'format' => 'unix-time'],
+            'applies_to' => [
+                'type' => 'object',
+                'properties' => [
+                    'products' => [
+                        'type' => 'array',
+                        'items' => ['type' => 'string'],
+                    ],
+                ],
+            ],
+            'metadata' => ['$ref' => '#/components/schemas/Metadata'],
+        ],
+        'description' => 'Exactly one of percent_off or amount_off (with currency).',
+    ],
+    'CouponUpdateParams' => [
+        'type' => 'object',
+        'properties' => [
+            'name' => ['type' => 'string', 'maxLength' => 40],
+            'metadata' => ['$ref' => '#/components/schemas/Metadata'],
+        ],
+    ],
+    'PromotionCode' => [
+        'type' => 'object',
+        'properties' => [
+            'id' => ['type' => 'string', 'example' => 'promo_01hx...'],
+            'object' => [
+                'type' => 'string',
+                'enum' => ['promotion_code'],
+            ],
+            'active' => ['type' => 'boolean'],
+            'code' => ['type' => 'string'],
+            'promotion' => [
+                'type' => 'object',
+                'properties' => [
+                    'type' => [
+                        'type' => 'string',
+                        'enum' => ['coupon'],
+                    ],
+                    'coupon' => [
+                        'oneOf' => [
+                            ['type' => 'string'],
+                            ['$ref' => '#/components/schemas/Coupon'],
+                        ],
+                        'description' => 'Id, or the full Coupon object when expanded.',
+                    ],
+                ],
+            ],
+            'coupon' => ['$ref' => '#/components/schemas/Coupon'],
+            'customer' => [
+                'oneOf' => [
+                    ['type' => 'string'],
+                    ['$ref' => '#/components/schemas/Customer'],
+                    ['type' => 'null'],
+                ],
+                'description' => 'Id, or the full Customer object when expanded.',
+            ],
+            'expires_at' => [
+                'type' => ['integer', 'null'],
+                'format' => 'unix-time',
+            ],
+            'max_redemptions' => [
+                'type' => ['integer', 'null'],
+            ],
+            'restrictions' => [
+                'type' => 'object',
+                'properties' => [
+                    'first_time_transaction' => ['type' => 'boolean'],
+                    'minimum_amount' => [
+                        'type' => ['integer', 'null'],
+                    ],
+                    'minimum_amount_currency' => [
+                        'type' => ['string', 'null'],
+                        'description' => 'Lowercase ISO 4217 code.',
+                        'minLength' => 3,
+                        'maxLength' => 3,
+                        'example' => 'usd',
+                    ],
+                ],
+            ],
+            'times_redeemed' => ['type' => 'integer'],
+            'metadata' => ['$ref' => '#/components/schemas/Metadata'],
+            'created' => ['type' => 'integer', 'format' => 'unix-time'],
+            'livemode' => ['type' => 'boolean'],
+        ],
+        'required' => ['id', 'object', 'code', 'coupon'],
+    ],
+    'PromotionCodeCreateParams' => [
+        'type' => 'object',
+        'properties' => [
+            'coupon' => ['type' => 'string'],
+            'promotion' => [
+                'type' => 'object',
+                'properties' => [
+                    'type' => [
+                        'type' => 'string',
+                        'enum' => ['coupon'],
+                    ],
+                    'coupon' => ['type' => 'string'],
+                ],
+            ],
+            'code' => [
+                'type' => 'string',
+                'pattern' => '^[A-Za-z0-9-]+$',
+                'description' => 'Generated when omitted.',
+            ],
+            'active' => ['type' => 'boolean'],
+            'customer' => ['type' => 'string'],
+            'expires_at' => ['type' => 'integer', 'format' => 'unix-time'],
+            'max_redemptions' => ['type' => 'integer', 'minimum' => 1],
+            'restrictions' => [
+                'type' => 'object',
+                'properties' => [
+                    'first_time_transaction' => ['type' => 'boolean'],
+                    'minimum_amount' => ['type' => 'integer'],
+                    'minimum_amount_currency' => [
+                        'type' => 'string',
+                        'description' => 'Lowercase ISO 4217 code.',
+                        'minLength' => 3,
+                        'maxLength' => 3,
+                        'example' => 'usd',
+                    ],
+                ],
+            ],
+            'metadata' => ['$ref' => '#/components/schemas/Metadata'],
+        ],
+        'description' => 'Pass coupon or promotion[coupon].',
+    ],
+    'PromotionCodeUpdateParams' => [
+        'type' => 'object',
+        'properties' => [
+            'active' => ['type' => 'boolean'],
+            'metadata' => ['$ref' => '#/components/schemas/Metadata'],
+        ],
+    ],
+    'Discount' => [
+        'type' => 'object',
+        'properties' => [
+            'id' => ['type' => 'string', 'example' => 'di_01hx...'],
+            'object' => [
+                'type' => 'string',
+                'enum' => ['discount'],
+            ],
+            'source' => [
+                'type' => 'object',
+                'properties' => [
+                    'type' => [
+                        'type' => 'string',
+                        'enum' => ['coupon'],
+                    ],
+                    'coupon' => ['type' => 'string'],
+                ],
+            ],
+            'coupon' => ['$ref' => '#/components/schemas/Coupon'],
+            'promotion_code' => [
+                'type' => ['string', 'null'],
+            ],
+            'customer' => [
+                'type' => ['string', 'null'],
+            ],
+            'subscription' => [
+                'type' => ['string', 'null'],
+            ],
+            'subscription_item' => [
+                'type' => ['string', 'null'],
+            ],
+            'invoice' => [
+                'type' => ['string', 'null'],
+            ],
+            'invoice_item' => [
+                'type' => ['string', 'null'],
+            ],
+            'checkout_session' => [
+                'type' => ['string', 'null'],
+            ],
+            'start' => ['type' => 'integer', 'format' => 'unix-time'],
+            'end' => [
+                'type' => ['integer', 'null'],
+                'format' => 'unix-time',
+            ],
+        ],
+    ],
+    'InvoiceLineItem' => [
+        'type' => 'object',
+        'properties' => [
+            'id' => ['type' => 'string', 'example' => 'il_01hx...'],
+            'object' => [
+                'type' => 'string',
+                'enum' => ['line_item'],
+            ],
+            'livemode' => ['type' => 'boolean'],
+            'invoice' => ['type' => 'string'],
+            'currency' => [
+                'type' => ['string', 'null'],
+                'description' => 'Lowercase ISO 4217 code.',
+                'minLength' => 3,
+                'maxLength' => 3,
+                'example' => 'usd',
+            ],
+            'description' => [
+                'type' => ['string', 'null'],
+            ],
+            'quantity' => [
+                'type' => ['integer', 'null'],
+            ],
+            'unit_amount' => [
+                'type' => ['integer', 'null'],
+            ],
+            'amount' => ['type' => 'integer'],
+            'subtotal' => ['type' => 'integer'],
+            'discountable' => ['type' => 'boolean'],
+            'discounts' => [
+                'type' => 'array',
+                'items' => ['type' => 'string'],
+            ],
+            'discount_amounts' => [
+                'type' => 'array',
+                'items' => [
+                    'type' => 'object',
+                    'properties' => [
+                        'amount' => ['type' => 'integer'],
+                        'discount' => ['type' => 'string'],
+                    ],
+                ],
+            ],
+            'taxes' => [
+                'type' => 'array',
+                'items' => ['$ref' => '#/components/schemas/TaxAmount'],
+            ],
+            'proration' => ['type' => 'boolean'],
+            'price' => [
+                'type' => ['string', 'null'],
+            ],
+            'subscription_item' => [
+                'type' => ['string', 'null'],
+            ],
+            'parent' => [
+                'type' => ['object', 'null'],
+                'properties' => [
+                    'type' => [
+                        'type' => 'string',
+                        'enum' => ['subscription_item_details', 'invoice_item_details'],
+                    ],
+                    'subscription_item_details' => ['type' => 'object'],
+                    'invoice_item_details' => ['type' => 'object'],
+                ],
+            ],
+            'pricing' => [
+                'type' => ['object', 'null'],
+                'properties' => [
+                    'type' => [
+                        'type' => 'string',
+                        'enum' => ['price_details'],
+                    ],
+                    'price_details' => [
+                        'type' => 'object',
+                        'properties' => [
+                            'price' => ['type' => 'string'],
+                            'product' => [
+                                'type' => ['string', 'null'],
+                            ],
+                        ],
+                    ],
+                    'unit_amount_decimal' => ['type' => 'string'],
+                ],
+            ],
+            'period' => ['$ref' => '#/components/schemas/Period'],
+            'metadata' => ['$ref' => '#/components/schemas/Metadata'],
+        ],
+        'required' => ['id', 'object', 'amount'],
+    ],
+    'InvoicePayment' => [
+        'type' => 'object',
+        'properties' => [
+            'id' => ['type' => 'string', 'example' => 'inpay_01hx...'],
+            'object' => [
+                'type' => 'string',
+                'enum' => ['invoice_payment'],
+            ],
+            'livemode' => ['type' => 'boolean'],
+            'invoice' => ['type' => 'string'],
+            'amount_paid' => ['type' => 'integer'],
+            'currency' => [
+                'type' => 'string',
+                'description' => 'Lowercase ISO 4217 code.',
+                'minLength' => 3,
+                'maxLength' => 3,
+                'example' => 'usd',
+            ],
+            'status' => [
+                'type' => 'string',
+                'enum' => ['paid'],
+            ],
+            'payment' => [
+                'type' => 'object',
+                'properties' => [
+                    'type' => [
+                        'type' => 'string',
+                        'enum' => ['payment', 'out_of_band'],
+                    ],
+                    'reference' => [
+                        'type' => ['string', 'null'],
+                        'description' => 'Your payment_reference.',
+                    ],
+                    'payment' => [
+                        'type' => ['string', 'null'],
+                        'description' => 'pay_ id for provider payments.',
+                    ],
+                ],
+            ],
+            'status_transitions' => [
+                'type' => 'object',
+                'properties' => [
+                    'paid_at' => [
+                        'type' => ['integer', 'null'],
+                        'format' => 'unix-time',
+                    ],
+                ],
+            ],
+            'created' => ['type' => 'integer', 'format' => 'unix-time'],
+        ],
+    ],
+    'Invoice' => [
+        'type' => 'object',
+        'properties' => [
+            'id' => ['type' => 'string', 'example' => 'in_01hx...'],
+            'object' => [
+                'type' => 'string',
+                'enum' => ['invoice'],
+            ],
+            'livemode' => ['type' => 'boolean'],
+            'number' => [
+                'type' => ['string', 'null'],
+            ],
+            'customer' => [
+                'oneOf' => [
+                    ['type' => 'string'],
+                    ['$ref' => '#/components/schemas/Customer'],
+                ],
+                'description' => 'Id, or the full Customer object when expanded.',
+            ],
+            'subscription' => [
+                'type' => ['string', 'null'],
+            ],
+            'parent' => [
+                'type' => ['object', 'null'],
+            ],
+            'status' => [
+                'type' => 'string',
+                'enum' => ['draft', 'open', 'paid', 'void', 'uncollectible'],
+            ],
+            'billing_reason' => [
+                'type' => 'string',
+                'enum' => [
+                    'subscription_create',
+                    'subscription_cycle',
+                    'subscription_update',
+                    'manual',
+                    'upcoming',
+                ],
+            ],
+            'collection_method' => [
+                'type' => 'string',
+                'enum' => ['charge_automatically', 'send_invoice'],
+            ],
+            'currency' => [
+                'type' => 'string',
+                'description' => 'Lowercase ISO 4217 code.',
+                'minLength' => 3,
+                'maxLength' => 3,
+                'example' => 'usd',
+            ],
+            'auto_advance' => ['type' => 'boolean'],
+            'automatically_finalizes_at' => [
+                'type' => ['integer', 'null'],
+                'format' => 'unix-time',
+            ],
+            'attempted' => ['type' => 'boolean'],
+            'attempt_count' => ['type' => 'integer'],
+            'next_payment_attempt' => [
+                'type' => ['integer', 'null'],
+                'format' => 'unix-time',
+            ],
+            'due_date' => [
+                'type' => ['integer', 'null'],
+                'format' => 'unix-time',
+            ],
+            'effective_at' => [
+                'type' => ['integer', 'null'],
+                'format' => 'unix-time',
+            ],
+            'customer_email' => [
+                'type' => ['string', 'null'],
+            ],
+            'customer_name' => [
+                'type' => ['string', 'null'],
+            ],
+            'customer_phone' => [
+                'type' => ['string', 'null'],
+            ],
+            'customer_address' => [
+                'oneOf' => [
+                    ['$ref' => '#/components/schemas/Address'],
+                    ['type' => 'null'],
+                ],
+            ],
+            'customer_tax_exempt' => [
+                'type' => ['string', 'null'],
+            ],
+            'description' => [
+                'type' => ['string', 'null'],
+            ],
+            'footer' => [
+                'type' => ['string', 'null'],
+            ],
+            'statement_descriptor' => [
+                'type' => ['string', 'null'],
+            ],
+            'custom_fields' => [
+                'type' => ['array', 'null'],
+                'items' => ['$ref' => '#/components/schemas/CustomField'],
+            ],
+            'default_tax_rates' => [
+                'type' => 'array',
+                'items' => ['type' => 'string'],
+            ],
+            'discounts' => [
+                'type' => 'array',
+                'items' => ['type' => 'string'],
+            ],
+            'lines' => [
+                'type' => 'object',
+                'properties' => [
+                    'object' => [
+                        'type' => 'string',
+                        'enum' => ['list'],
+                    ],
+                    'data' => [
+                        'type' => 'array',
+                        'items' => ['$ref' => '#/components/schemas/InvoiceLineItem'],
+                    ],
+                    'has_more' => ['type' => 'boolean'],
+                    'url' => ['type' => 'string'],
+                ],
+                'required' => ['object', 'data', 'has_more', 'url'],
+            ],
+            'period_start' => [
+                'type' => ['integer', 'null'],
+                'format' => 'unix-time',
+            ],
+            'period_end' => [
+                'type' => ['integer', 'null'],
+                'format' => 'unix-time',
+            ],
+            'subtotal' => ['type' => 'integer'],
+            'subtotal_excluding_tax' => [
+                'type' => ['integer', 'null'],
+            ],
+            'total_discount_amount' => [
+                'type' => ['integer', 'null'],
+            ],
+            'total_discount_amounts' => [
+                'type' => 'array',
+                'items' => [
+                    'type' => 'object',
+                    'properties' => [
+                        'amount' => ['type' => 'integer'],
+                        'discount' => ['type' => 'string'],
+                    ],
+                ],
+            ],
+            'total_taxes' => [
+                'type' => 'array',
+                'items' => ['$ref' => '#/components/schemas/TaxAmount'],
+            ],
+            'total' => ['type' => 'integer'],
+            'total_excluding_tax' => [
+                'type' => ['integer', 'null'],
+            ],
+            'amount_due' => ['type' => 'integer'],
+            'amount_paid' => ['type' => 'integer'],
+            'amount_remaining' => ['type' => 'integer'],
+            'amount_overpaid' => ['type' => 'integer'],
+            'amount_paid_out_of_band' => ['type' => 'integer'],
+            'starting_balance' => ['type' => 'integer'],
+            'ending_balance' => [
+                'type' => ['integer', 'null'],
+            ],
+            'pre_payment_credit_notes_amount' => ['type' => 'integer'],
+            'post_payment_credit_notes_amount' => ['type' => 'integer'],
+            'paid_out_of_band' => ['type' => 'boolean'],
+            'last_payment_reference' => [
+                'type' => ['string', 'null'],
+            ],
+            'last_payment_error' => [
+                'type' => ['object', 'null'],
+                'properties' => [
+                    'code' => [
+                        'type' => ['string', 'null'],
+                    ],
+                    'message' => [
+                        'type' => ['string', 'null'],
+                    ],
+                ],
+            ],
+            'payments' => [
+                'type' => 'object',
+                'properties' => [
+                    'object' => [
+                        'type' => 'string',
+                        'enum' => ['list'],
+                    ],
+                    'data' => [
+                        'type' => 'array',
+                        'items' => ['$ref' => '#/components/schemas/InvoicePayment'],
+                    ],
+                    'has_more' => ['type' => 'boolean'],
+                    'url' => ['type' => 'string'],
+                ],
+                'required' => ['object', 'data', 'has_more', 'url'],
+                'description' => 'Only present with expand[]=payments.',
+            ],
+            'status_transitions' => [
+                'type' => 'object',
+                'properties' => [
+                    'finalized_at' => [
+                        'type' => ['integer', 'null'],
+                        'format' => 'unix-time',
+                    ],
+                    'paid_at' => [
+                        'type' => ['integer', 'null'],
+                        'format' => 'unix-time',
+                    ],
+                    'voided_at' => [
+                        'type' => ['integer', 'null'],
+                        'format' => 'unix-time',
+                    ],
+                    'marked_uncollectible_at' => [
+                        'type' => ['integer', 'null'],
+                        'format' => 'unix-time',
+                    ],
+                ],
+            ],
+            'hosted_invoice_url' => [
+                'type' => ['string', 'null'],
+            ],
+            'invoice_pdf' => [
+                'type' => ['string', 'null'],
+            ],
+            'metadata' => ['$ref' => '#/components/schemas/Metadata'],
+            'created' => [
+                'type' => ['integer', 'null'],
+                'format' => 'unix-time',
+            ],
+            'payment_request' => [
+                '$ref' => '#/components/schemas/PaymentRequest',
+                'description' => 'Only on invoice.payment_requested events.',
+            ],
+        ],
+        'required' => ['id', 'object', 'status', 'currency', 'amount_due', 'amount_remaining'],
+    ],
+    'PaymentRequest' => [
+        'type' => 'object',
+        'properties' => [
+            'attempt' => ['type' => 'integer', 'description' => '1, 2, 3, ... per invoice.'],
+            'phase' => [
+                'type' => 'string',
+                'enum' => ['grace', 'dunning', 'incomplete'],
+            ],
+            'requested_at' => ['type' => 'integer', 'format' => 'unix-time'],
+            'next_request_at' => [
+                'type' => ['integer', 'null'],
+                'format' => 'unix-time',
+            ],
+            'deadline_at' => [
+                'type' => ['integer', 'null'],
+                'format' => 'unix-time',
+            ],
+            'retryable' => [
+                'type' => 'boolean',
+                'description' => 'False after a hard decline was reported.',
+            ],
+            'last_payment_error' => [
+                'type' => ['object', 'null'],
+                'properties' => [
+                    'code' => [
+                        'type' => ['string', 'null'],
+                    ],
+                    'message' => [
+                        'type' => ['string', 'null'],
+                    ],
+                ],
+            ],
+            'amount_due' => ['type' => 'integer'],
+            'amount_remaining' => ['type' => 'integer'],
+            'currency' => [
+                'type' => 'string',
+                'description' => 'Lowercase ISO 4217 code.',
+                'minLength' => 3,
+                'maxLength' => 3,
+                'example' => 'usd',
+            ],
+            'dedupe_key' => ['type' => 'string', 'example' => 'in_01hx...:2'],
+        ],
+        'description' => 'Extension carried by invoice.payment_requested events (data.object.payment_request).',
+    ],
+    'InvoiceCreateParams' => [
+        'type' => 'object',
+        'properties' => [
+            'customer' => ['type' => 'string'],
+            'collection_method' => [
+                'type' => 'string',
+                'enum' => ['charge_automatically', 'send_invoice'],
+            ],
+            'auto_advance' => ['type' => 'boolean'],
+            'currency' => [
+                'type' => 'string',
+                'description' => 'Lowercase ISO 4217 code.',
+                'minLength' => 3,
+                'maxLength' => 3,
+                'example' => 'usd',
+            ],
+            'days_until_due' => ['type' => 'integer', 'minimum' => 1, 'maximum' => 3650],
+            'due_date' => ['type' => 'integer', 'format' => 'unix-time'],
+            'description' => ['type' => 'string', 'maxLength' => 1500],
+            'footer' => ['type' => 'string', 'maxLength' => 5000],
+            'statement_descriptor' => ['type' => 'string', 'maxLength' => 22],
+            'custom_fields' => [
+                'type' => 'array',
+                'items' => ['$ref' => '#/components/schemas/CustomField'],
+                'maxItems' => 4,
+            ],
+            'default_tax_rates' => [
+                'type' => 'array',
+                'items' => ['type' => 'string'],
+                'maxItems' => 10,
+                'description' => 'Tax rate ids (txr_).',
+            ],
+            'discounts' => [
+                'type' => 'array',
+                'items' => ['$ref' => '#/components/schemas/DiscountParam'],
+                'maxItems' => 20,
+            ],
+            'effective_at' => ['type' => 'integer', 'format' => 'unix-time'],
+            'automatically_finalizes_at' => [
+                'type' => 'integer',
+                'format' => 'unix-time',
+                'description' => 'Within 5 years.',
+            ],
+            'number' => ['type' => 'string', 'maxLength' => 26],
+            'metadata' => ['$ref' => '#/components/schemas/Metadata'],
+            'subscription' => ['type' => 'string'],
+            'pending_invoice_items_behavior' => [
+                'type' => 'string',
+                'enum' => ['include', 'exclude'],
+            ],
+        ],
+        'required' => ['customer'],
+    ],
+    'InvoiceUpdateParams' => [
+        'type' => 'object',
+        'properties' => [
+            'collection_method' => [
+                'type' => 'string',
+                'enum' => ['charge_automatically', 'send_invoice'],
+            ],
+            'auto_advance' => ['type' => 'boolean'],
+            'days_until_due' => ['type' => 'integer', 'minimum' => 1, 'maximum' => 3650],
+            'due_date' => ['type' => 'integer', 'format' => 'unix-time'],
+            'description' => ['type' => 'string', 'maxLength' => 1500],
+            'footer' => ['type' => 'string', 'maxLength' => 5000],
+            'statement_descriptor' => ['type' => 'string', 'maxLength' => 22],
+            'custom_fields' => [
+                'type' => 'array',
+                'items' => ['$ref' => '#/components/schemas/CustomField'],
+                'maxItems' => 4,
+            ],
+            'default_tax_rates' => [
+                'type' => 'array',
+                'items' => ['type' => 'string'],
+                'maxItems' => 10,
+                'description' => 'Tax rate ids (txr_).',
+            ],
+            'discounts' => [
+                'type' => 'array',
+                'items' => ['$ref' => '#/components/schemas/DiscountParam'],
+                'maxItems' => 20,
+            ],
+            'effective_at' => ['type' => 'integer', 'format' => 'unix-time'],
+            'automatically_finalizes_at' => [
+                'type' => 'integer',
+                'format' => 'unix-time',
+                'description' => 'Within 5 years.',
+            ],
+            'number' => ['type' => 'string', 'maxLength' => 26],
+            'metadata' => ['$ref' => '#/components/schemas/Metadata'],
+        ],
+        'description' => 'Draft invoices only.',
+    ],
+    'InvoiceFinalizeParams' => [
+        'type' => 'object',
+        'properties' => [
+            'auto_advance' => ['type' => 'boolean'],
+        ],
+    ],
+    'InvoicePayParams' => [
+        'type' => 'object',
+        'properties' => [
+            'payment_reference' => [
+                'type' => 'string',
+                'maxLength' => 255,
+                'description' => 'Your charge id. Required unless paid_out_of_band=true. Reporting the same reference twice is a no-op.',
+            ],
+            'amount' => [
+                'type' => 'integer',
+                'minimum' => 1,
+                'description' => 'Minor units; defaults to amount_remaining. A smaller amount is a partial payment.',
+            ],
+            'paid_at' => [
+                'type' => 'integer',
+                'format' => 'unix-time',
+                'description' => 'Between invoice finalization and now; defaults to now.',
+            ],
+            'paid_out_of_band' => ['type' => 'boolean'],
+        ],
+        'example' => ['payment_reference' => 'ch_9f2a', 'amount' => 2900],
+    ],
+    'InvoicePaymentFailedParams' => [
+        'type' => 'object',
+        'properties' => [
+            'failure_code' => [
+                'type' => 'string',
+                'maxLength' => 100,
+                'description' => 'Hard declines (lost_card, stolen_card, incorrect_number, pickup_card, revocation_of_authorization, ...) set payment_request.retryable=false.',
+            ],
+            'failure_message' => ['type' => 'string', 'maxLength' => 500],
+        ],
+    ],
+    'InvoiceLineUpdateParams' => [
+        'type' => 'object',
+        'properties' => [
+            'description' => ['type' => 'string', 'maxLength' => 5000],
+            'metadata' => ['$ref' => '#/components/schemas/Metadata'],
+            'period' => ['$ref' => '#/components/schemas/Period'],
+            'quantity' => ['type' => 'integer', 'minimum' => 0],
+            'amount' => ['type' => 'integer'],
+            'discountable' => ['type' => 'boolean'],
+            'tax_rates' => [
+                'type' => 'array',
+                'items' => ['type' => 'string'],
+                'maxItems' => 10,
+                'description' => 'Tax rate ids (txr_).',
+            ],
+            'discounts' => [
+                'type' => 'array',
+                'items' => ['$ref' => '#/components/schemas/DiscountParam'],
+                'maxItems' => 20,
+            ],
+        ],
+    ],
+    'InvoiceAddLinesParams' => [
+        'type' => 'object',
+        'properties' => [
+            'lines' => [
+                'type' => 'array',
+                'items' => [
+                    'type' => 'object',
+                    'properties' => [
+                        'description' => ['type' => 'string', 'maxLength' => 5000],
+                        'metadata' => ['$ref' => '#/components/schemas/Metadata'],
+                        'period' => ['$ref' => '#/components/schemas/Period'],
+                        'quantity' => ['type' => 'integer', 'minimum' => 0],
+                        'amount' => ['type' => 'integer'],
+                        'unit_amount' => ['type' => 'integer'],
+                        'price' => ['type' => 'string'],
+                        'discountable' => ['type' => 'boolean'],
+                        'tax_rates' => [
+                            'type' => 'array',
+                            'items' => ['type' => 'string'],
+                            'maxItems' => 10,
+                            'description' => 'Tax rate ids (txr_).',
+                        ],
+                        'discounts' => [
+                            'type' => 'array',
+                            'items' => ['$ref' => '#/components/schemas/DiscountParam'],
+                            'maxItems' => 20,
+                        ],
+                        'invoice_item' => [
+                            'type' => 'string',
+                            'description' => 'Attach a pending invoice item instead.',
+                        ],
+                    ],
+                ],
+                'minItems' => 1,
+            ],
+        ],
+        'required' => ['lines'],
+    ],
+    'InvoiceUpdateLinesParams' => [
+        'type' => 'object',
+        'properties' => [
+            'lines' => [
+                'type' => 'array',
+                'items' => [
+                    'type' => 'object',
+                    'properties' => [
+                        'id' => ['type' => 'string'],
+                        'description' => ['type' => 'string', 'maxLength' => 5000],
+                        'metadata' => ['$ref' => '#/components/schemas/Metadata'],
+                        'period' => ['$ref' => '#/components/schemas/Period'],
+                        'quantity' => ['type' => 'integer', 'minimum' => 0],
+                        'amount' => ['type' => 'integer'],
+                        'unit_amount' => ['type' => 'integer'],
+                        'price' => ['type' => 'string'],
+                        'discountable' => ['type' => 'boolean'],
+                        'tax_rates' => [
+                            'type' => 'array',
+                            'items' => ['type' => 'string'],
+                            'maxItems' => 10,
+                            'description' => 'Tax rate ids (txr_).',
+                        ],
+                        'discounts' => [
+                            'type' => 'array',
+                            'items' => ['$ref' => '#/components/schemas/DiscountParam'],
+                            'maxItems' => 20,
+                        ],
+                    ],
+                    'required' => ['id'],
+                ],
+                'minItems' => 1,
+            ],
+        ],
+        'required' => ['lines'],
+    ],
+    'InvoiceRemoveLinesParams' => [
+        'type' => 'object',
+        'properties' => [
+            'lines' => [
+                'type' => 'array',
+                'items' => [
+                    'type' => 'object',
+                    'properties' => [
+                        'id' => ['type' => 'string'],
+                        'behavior' => [
+                            'type' => 'string',
+                            'enum' => ['delete', 'unassign'],
+                            'description' => 'unassign returns the item to pending.',
+                        ],
+                    ],
+                    'required' => ['id'],
+                ],
+                'minItems' => 1,
+            ],
+        ],
+        'required' => ['lines'],
+    ],
+    'InvoicePreviewParams' => [
+        'type' => 'object',
+        'properties' => [
+            'customer' => ['type' => 'string'],
+            'subscription' => ['type' => 'string'],
+            'currency' => [
+                'type' => 'string',
+                'description' => 'Lowercase ISO 4217 code.',
+                'minLength' => 3,
+                'maxLength' => 3,
+                'example' => 'usd',
+            ],
+            'invoice_items' => [
+                'type' => 'array',
+                'items' => [
+                    'type' => 'object',
+                    'properties' => [
+                        'amount' => ['type' => 'integer'],
+                        'unit_amount' => ['type' => 'integer'],
+                        'quantity' => ['type' => 'integer'],
+                        'price' => ['type' => 'string'],
+                        'description' => ['type' => 'string'],
+                        'tax_rates' => [
+                            'type' => 'array',
+                            'items' => ['type' => 'string'],
+                        ],
+                        'period' => ['$ref' => '#/components/schemas/Period'],
+                    ],
+                ],
+                'maxItems' => 250,
+            ],
+            'subscription_details' => [
+                'type' => 'object',
+                'properties' => [
+                    'items' => [
+                        'type' => 'array',
+                        'items' => [
+                            'type' => 'object',
+                            'properties' => [
+                                'price' => ['type' => 'string'],
+                                'quantity' => ['type' => 'integer', 'minimum' => 1],
+                            ],
+                            'required' => ['price'],
+                        ],
+                        'maxItems' => 20,
+                    ],
+                ],
+            ],
+            'discounts' => [
+                'type' => 'array',
+                'items' => ['$ref' => '#/components/schemas/DiscountParam'],
+                'maxItems' => 20,
+            ],
+        ],
+        'description' => 'Pass customer or subscription. Nothing is stored and no event is emitted.',
+    ],
+    'InvoiceItem' => [
+        'type' => 'object',
+        'properties' => [
+            'id' => ['type' => 'string', 'example' => 'ii_01hx...'],
+            'object' => [
+                'type' => 'string',
+                'enum' => ['invoiceitem'],
+            ],
+            'livemode' => ['type' => 'boolean'],
+            'customer' => [
+                'oneOf' => [
+                    ['type' => 'string'],
+                    ['$ref' => '#/components/schemas/Customer'],
+                ],
+                'description' => 'Id, or the full Customer object when expanded.',
+            ],
+            'invoice' => [
+                'oneOf' => [
+                    ['type' => 'string'],
+                    ['$ref' => '#/components/schemas/Invoice'],
+                    ['type' => 'null'],
+                ],
+                'description' => 'Id, or the full Invoice object when expanded.',
+            ],
+            'subscription' => [
+                'type' => ['string', 'null'],
+            ],
+            'amount' => ['type' => 'integer'],
+            'currency' => [
+                'type' => 'string',
+                'description' => 'Lowercase ISO 4217 code.',
+                'minLength' => 3,
+                'maxLength' => 3,
+                'example' => 'usd',
+            ],
+            'date' => ['type' => 'integer', 'format' => 'unix-time'],
+            'description' => [
+                'type' => ['string', 'null'],
+            ],
+            'discountable' => ['type' => 'boolean'],
+            'discounts' => [
+                'type' => 'array',
+                'items' => ['type' => 'string'],
+            ],
+            'price' => [
+                'type' => ['string', 'null'],
+            ],
+            'quantity' => ['type' => 'integer'],
+            'unit_amount' => [
+                'type' => ['integer', 'null'],
+            ],
+            'proration' => ['type' => 'boolean'],
+            'tax_rates' => [
+                'type' => 'array',
+                'items' => ['type' => 'string'],
+            ],
+            'period' => ['$ref' => '#/components/schemas/Period'],
+            'metadata' => ['$ref' => '#/components/schemas/Metadata'],
+        ],
+        'required' => ['id', 'object', 'amount', 'currency'],
+    ],
+    'InvoiceItemCreateParams' => [
+        'type' => 'object',
+        'properties' => [
+            'customer' => ['type' => 'string'],
+            'price' => ['type' => 'string'],
+            'currency' => [
+                'type' => 'string',
+                'description' => 'Lowercase ISO 4217 code.',
+                'minLength' => 3,
+                'maxLength' => 3,
+                'example' => 'usd',
+            ],
+            'invoice' => [
+                'type' => 'string',
+                'description' => 'Add to this draft invoice instead of leaving the item pending.',
+            ],
+            'subscription' => ['type' => 'string'],
+            'discounts' => [
+                'type' => 'array',
+                'items' => ['$ref' => '#/components/schemas/DiscountParam'],
+                'maxItems' => 20,
+            ],
+            'amount' => ['type' => 'integer'],
+            'unit_amount' => ['type' => 'integer'],
+            'quantity' => ['type' => 'integer', 'minimum' => 0],
+            'description' => ['type' => 'string', 'maxLength' => 5000],
+            'discountable' => ['type' => 'boolean'],
+            'tax_rates' => [
+                'type' => 'array',
+                'items' => ['type' => 'string'],
+                'maxItems' => 10,
+                'description' => 'Tax rate ids (txr_).',
+            ],
+            'period' => ['$ref' => '#/components/schemas/Period'],
+            'metadata' => ['$ref' => '#/components/schemas/Metadata'],
+        ],
+        'required' => ['customer'],
+        'description' => 'Pass amount, price, or unit_amount + quantity.',
+    ],
+    'InvoiceItemUpdateParams' => [
+        'type' => 'object',
+        'properties' => [
+            'amount' => ['type' => 'integer'],
+            'unit_amount' => ['type' => 'integer'],
+            'quantity' => ['type' => 'integer', 'minimum' => 0],
+            'description' => ['type' => 'string', 'maxLength' => 5000],
+            'discountable' => ['type' => 'boolean'],
+            'tax_rates' => [
+                'type' => 'array',
+                'items' => ['type' => 'string'],
+                'maxItems' => 10,
+                'description' => 'Tax rate ids (txr_).',
+            ],
+            'period' => ['$ref' => '#/components/schemas/Period'],
+            'metadata' => ['$ref' => '#/components/schemas/Metadata'],
+        ],
+        'description' => 'Proration items cannot be edited.',
+    ],
+    'CreditNoteLineItem' => [
+        'type' => 'object',
+        'properties' => [
+            'id' => ['type' => 'string', 'example' => 'cnli_01hx...'],
+            'object' => [
+                'type' => 'string',
+                'enum' => ['credit_note_line_item'],
+            ],
+            'livemode' => ['type' => 'boolean'],
+            'type' => [
+                'type' => 'string',
+                'enum' => ['invoice_line_item', 'custom_line_item'],
+            ],
+            'invoice_line_item' => [
+                'type' => ['string', 'null'],
+            ],
+            'description' => [
+                'type' => ['string', 'null'],
+            ],
+            'quantity' => [
+                'type' => ['integer', 'null'],
+            ],
+            'unit_amount' => [
+                'type' => ['integer', 'null'],
+            ],
+            'amount' => ['type' => 'integer'],
+            'discount_amount' => ['type' => 'integer'],
+            'tax_rates' => [
+                'type' => 'array',
+                'items' => ['type' => 'string'],
+            ],
+            'taxes' => [
+                'type' => 'array',
+                'items' => ['$ref' => '#/components/schemas/TaxAmount'],
+            ],
+        ],
+    ],
+    'CreditNote' => [
+        'type' => 'object',
+        'properties' => [
+            'id' => ['type' => 'string', 'example' => 'cn_01hx...'],
+            'object' => [
+                'type' => 'string',
+                'enum' => ['credit_note'],
+            ],
+            'livemode' => ['type' => 'boolean'],
+            'number' => [
+                'type' => ['string', 'null'],
+            ],
+            'invoice' => [
+                'oneOf' => [
+                    ['type' => 'string'],
+                    ['$ref' => '#/components/schemas/Invoice'],
+                ],
+                'description' => 'Id, or the full Invoice object when expanded.',
+            ],
+            'customer' => [
+                'oneOf' => [
+                    ['type' => 'string'],
+                    ['$ref' => '#/components/schemas/Customer'],
+                ],
+                'description' => 'Id, or the full Customer object when expanded.',
+            ],
+            'customer_balance_transaction' => [
+                'type' => ['string', 'null'],
+            ],
+            'status' => [
+                'type' => 'string',
+                'enum' => ['issued', 'void'],
+            ],
+            'type' => [
+                'type' => 'string',
+                'enum' => ['pre_payment', 'post_payment'],
+            ],
+            'reason' => [
+                'type' => ['string', 'null'],
+                'enum' => [
+                    'duplicate',
+                    'fraudulent',
+                    'order_change',
+                    'product_unsatisfactory',
+                    null,
+                ],
+            ],
+            'memo' => [
+                'type' => ['string', 'null'],
+            ],
+            'currency' => [
+                'type' => 'string',
+                'description' => 'Lowercase ISO 4217 code.',
+                'minLength' => 3,
+                'maxLength' => 3,
+                'example' => 'usd',
+            ],
+            'subtotal' => ['type' => 'integer'],
+            'discount_amount' => ['type' => 'integer'],
+            'discount_amounts' => [
+                'type' => 'array',
+                'items' => ['type' => 'object'],
+            ],
+            'total_taxes' => [
+                'type' => 'array',
+                'items' => ['$ref' => '#/components/schemas/TaxAmount'],
+            ],
+            'total' => ['type' => 'integer'],
+            'amount' => ['type' => 'integer'],
+            'pre_payment_amount' => ['type' => 'integer'],
+            'post_payment_amount' => ['type' => 'integer'],
+            'credit_amount' => ['type' => 'integer'],
+            'out_of_band_amount' => ['type' => 'integer'],
+            'refunds' => [
+                'type' => 'array',
+                'items' => [
+                    'type' => 'object',
+                    'properties' => [
+                        'id' => ['type' => 'string'],
+                        'amount' => ['type' => 'integer'],
+                        'refund' => ['type' => 'string'],
+                    ],
+                ],
+                'description' => 'Refund references you recorded (no money moves).',
+            ],
+            'lines' => [
+                'type' => 'object',
+                'properties' => [
+                    'object' => [
+                        'type' => 'string',
+                        'enum' => ['list'],
+                    ],
+                    'data' => [
+                        'type' => 'array',
+                        'items' => ['$ref' => '#/components/schemas/CreditNoteLineItem'],
+                    ],
+                    'has_more' => ['type' => 'boolean'],
+                    'url' => ['type' => 'string'],
+                ],
+                'required' => ['object', 'data', 'has_more', 'url'],
+            ],
+            'effective_at' => [
+                'type' => ['integer', 'null'],
+                'format' => 'unix-time',
+            ],
+            'voided_at' => [
+                'type' => ['integer', 'null'],
+                'format' => 'unix-time',
+            ],
+            'pdf' => [
+                'type' => ['string', 'null'],
+            ],
+            'metadata' => ['$ref' => '#/components/schemas/Metadata'],
+            'created' => [
+                'type' => ['integer', 'null'],
+                'format' => 'unix-time',
+            ],
+        ],
+        'required' => ['id', 'object', 'invoice', 'status', 'total'],
+    ],
+    'CreditNoteCreateParams' => [
+        'type' => 'object',
+        'properties' => [
+            'invoice' => ['type' => 'string'],
+            'amount' => ['type' => 'integer', 'minimum' => 1],
+            'lines' => [
+                'type' => 'array',
+                'items' => [
+                    'type' => 'object',
+                    'properties' => [
+                        'type' => [
+                            'type' => 'string',
+                            'enum' => ['invoice_line_item', 'custom_line_item'],
+                        ],
+                        'invoice_line_item' => ['type' => 'string'],
+                        'quantity' => ['type' => 'integer', 'minimum' => 1],
+                        'amount' => ['type' => 'integer'],
+                        'description' => ['type' => 'string'],
+                        'unit_amount' => ['type' => 'integer', 'minimum' => 0],
+                        'tax_rates' => [
+                            'type' => 'array',
+                            'items' => ['type' => 'string'],
+                        ],
+                    ],
+                ],
+                'maxItems' => 250,
+            ],
+            'reason' => [
+                'type' => 'string',
+                'enum' => ['duplicate', 'fraudulent', 'order_change', 'product_unsatisfactory'],
+            ],
+            'memo' => ['type' => 'string', 'maxLength' => 5000],
+            'metadata' => ['$ref' => '#/components/schemas/Metadata'],
+            'effective_at' => ['type' => 'integer', 'format' => 'unix-time'],
+            'credit_amount' => [
+                'type' => 'integer',
+                'minimum' => 0,
+                'description' => 'Credited to the customer balance.',
+            ],
+            'refund_amount' => [
+                'type' => 'integer',
+                'minimum' => 0,
+                'description' => 'A refund you issued yourself; pair with refund_reference.',
+            ],
+            'refund_reference' => ['type' => 'string', 'maxLength' => 255],
+            'refunds' => [
+                'type' => 'array',
+                'items' => [
+                    'type' => 'object',
+                    'properties' => [
+                        'amount_refunded' => ['type' => 'integer', 'minimum' => 1],
+                        'refund' => ['type' => 'string', 'maxLength' => 255],
+                    ],
+                    'required' => ['amount_refunded', 'refund'],
+                ],
+                'maxItems' => 10,
+            ],
+            'out_of_band_amount' => ['type' => 'integer', 'minimum' => 0],
+            'email_type' => [
+                'type' => 'string',
+                'enum' => ['credit_note', 'none'],
+            ],
+        ],
+        'required' => ['invoice'],
+        'description' => 'Pass amount or lines. Also accepted as a query string by the preview endpoints.',
+    ],
+    'CreditNoteUpdateParams' => [
+        'type' => 'object',
+        'properties' => [
+            'memo' => ['type' => 'string', 'maxLength' => 5000],
+            'metadata' => ['$ref' => '#/components/schemas/Metadata'],
+        ],
+    ],
+    'SubscriptionItem' => [
+        'type' => 'object',
+        'properties' => [
+            'id' => ['type' => 'string', 'example' => 'si_01hx...'],
+            'object' => [
+                'type' => 'string',
+                'enum' => ['subscription_item'],
+            ],
+            'subscription' => ['type' => 'string'],
+            'price' => ['$ref' => '#/components/schemas/Price'],
+            'plan' => [
+                'type' => ['object', 'null'],
+                'description' => 'Legacy plan view of a recurring price.',
+            ],
+            'quantity' => [
+                'type' => ['integer', 'null'],
+            ],
+            'tax_rates' => [
+                'type' => 'array',
+                'items' => ['type' => 'string'],
+            ],
+            'discounts' => [
+                'type' => 'array',
+                'items' => ['type' => 'string'],
+            ],
+            'current_period_start' => [
+                'type' => ['integer', 'null'],
+                'format' => 'unix-time',
+            ],
+            'current_period_end' => [
+                'type' => ['integer', 'null'],
+                'format' => 'unix-time',
+            ],
+            'metadata' => ['$ref' => '#/components/schemas/Metadata'],
+            'created' => ['type' => 'integer', 'format' => 'unix-time'],
+        ],
+        'required' => ['id', 'object', 'subscription', 'price'],
+    ],
+    'Subscription' => [
+        'type' => 'object',
+        'properties' => [
+            'id' => ['type' => 'string', 'example' => 'sub_01hx...'],
+            'object' => [
+                'type' => 'string',
+                'enum' => ['subscription'],
+            ],
+            'livemode' => ['type' => 'boolean'],
+            'customer' => [
+                'oneOf' => [
+                    ['type' => 'string'],
+                    ['$ref' => '#/components/schemas/Customer'],
+                ],
+                'description' => 'Id, or the full Customer object when expanded.',
+            ],
+            'status' => [
+                'type' => 'string',
+                'enum' => [
+                    'incomplete',
+                    'incomplete_expired',
+                    'trialing',
+                    'active',
+                    'past_due',
+                    'unpaid',
+                    'canceled',
+                    'paused',
+                ],
+            ],
+            'collection_method' => [
+                'type' => 'string',
+                'enum' => ['charge_automatically', 'send_invoice'],
+            ],
+            'days_until_due' => [
+                'type' => ['integer', 'null'],
+            ],
+            'currency' => [
+                'type' => 'string',
+                'description' => 'Lowercase ISO 4217 code.',
+                'minLength' => 3,
+                'maxLength' => 3,
+                'example' => 'usd',
+            ],
+            'description' => [
+                'type' => ['string', 'null'],
+            ],
+            'default_payment_method' => [
+                'type' => ['string', 'null'],
+            ],
+            'default_tax_rates' => [
+                'type' => 'array',
+                'items' => ['type' => 'string'],
+            ],
+            'items' => [
+                'type' => 'object',
+                'properties' => [
+                    'object' => [
+                        'type' => 'string',
+                        'enum' => ['list'],
+                    ],
+                    'data' => [
+                        'type' => 'array',
+                        'items' => ['$ref' => '#/components/schemas/SubscriptionItem'],
+                    ],
+                    'has_more' => ['type' => 'boolean'],
+                    'url' => ['type' => 'string'],
+                ],
+                'required' => ['object', 'data', 'has_more', 'url'],
+            ],
+            'start_date' => ['type' => 'integer', 'format' => 'unix-time'],
+            'billing_cycle_anchor' => ['type' => 'integer', 'format' => 'unix-time'],
+            'billing_cycle_anchor_config' => [
+                'type' => ['object', 'null'],
+            ],
+            'current_period_start' => ['type' => 'integer', 'format' => 'unix-time'],
+            'current_period_end' => ['type' => 'integer', 'format' => 'unix-time'],
+            'trial_start' => [
+                'type' => ['integer', 'null'],
+                'format' => 'unix-time',
+            ],
+            'trial_end' => [
+                'type' => ['integer', 'null'],
+                'format' => 'unix-time',
+            ],
+            'trial_settings' => [
+                'type' => 'object',
+                'properties' => [
+                    'end_behavior' => [
+                        'type' => 'object',
+                        'properties' => [
+                            'missing_payment_method' => [
+                                'type' => 'string',
+                                'enum' => ['create_invoice', 'cancel', 'pause'],
+                            ],
+                            'billing_cycle_anchor' => ['type' => 'string'],
+                        ],
+                    ],
+                ],
+            ],
+            'cancel_at' => [
+                'type' => ['integer', 'null'],
+                'format' => 'unix-time',
+            ],
+            'cancel_at_period_end' => ['type' => 'boolean'],
+            'canceled_at' => [
+                'type' => ['integer', 'null'],
+                'format' => 'unix-time',
+            ],
+            'ended_at' => [
+                'type' => ['integer', 'null'],
+                'format' => 'unix-time',
+            ],
+            'cancellation_details' => [
+                'type' => 'object',
+                'properties' => [
+                    'reason' => [
+                        'type' => ['string', 'null'],
+                    ],
+                    'comment' => [
+                        'type' => ['string', 'null'],
+                    ],
+                    'feedback' => [
+                        'type' => ['string', 'null'],
+                        'enum' => [
+                            'customer_service',
+                            'low_quality',
+                            'missing_features',
+                            'other',
+                            'switched_service',
+                            'too_complex',
+                            'too_expensive',
+                            'unused',
+                            null,
+                        ],
+                    ],
+                ],
+            ],
+            'pause_collection' => [
+                'type' => ['object', 'null'],
+                'properties' => [
+                    'behavior' => [
+                        'type' => 'string',
+                        'enum' => ['keep_as_draft', 'mark_uncollectible', 'void'],
+                    ],
+                    'resumes_at' => [
+                        'type' => ['integer', 'null'],
+                        'format' => 'unix-time',
+                    ],
+                ],
+            ],
+            'discount' => [
+                'oneOf' => [
+                    ['$ref' => '#/components/schemas/Discount'],
+                    ['type' => 'null'],
+                ],
+            ],
+            'discounts' => [
+                'type' => 'array',
+                'items' => [
+                    'oneOf' => [
+                        ['type' => 'string'],
+                        ['$ref' => '#/components/schemas/Discount'],
+                    ],
+                ],
+                'description' => 'Discount ids, or Discount objects with expand[]=discounts.',
+            ],
+            'latest_invoice' => [
+                'oneOf' => [
+                    ['type' => 'string'],
+                    ['$ref' => '#/components/schemas/Invoice'],
+                    ['type' => 'null'],
+                ],
+                'description' => 'Id, or the full Invoice object when expanded.',
+            ],
+            'schedule' => [
+                'type' => ['string', 'null'],
+            ],
+            'test_clock' => [
+                'type' => ['string', 'null'],
+            ],
+            'billing_mode' => [
+                'type' => 'object',
+                'properties' => [
+                    'type' => ['type' => 'string'],
+                ],
+            ],
+            'automatic_tax' => [
+                'type' => 'object',
+                'properties' => [
+                    'enabled' => ['type' => 'boolean'],
+                ],
+            ],
+            'metadata' => ['$ref' => '#/components/schemas/Metadata'],
+            'created' => ['type' => 'integer', 'format' => 'unix-time'],
+        ],
+        'required' => [
+            'id',
+            'object',
+            'customer',
+            'status',
+            'items',
+            'current_period_start',
+            'current_period_end',
+        ],
+    ],
+    'SubscriptionCreateParams' => [
+        'type' => 'object',
+        'properties' => [
+            'customer' => ['type' => 'string'],
+            'items' => [
+                'type' => 'array',
+                'items' => [
+                    'type' => 'object',
+                    'properties' => [
+                        'price' => ['type' => 'string'],
+                        'quantity' => ['type' => 'integer', 'minimum' => 0],
+                        'metadata' => ['$ref' => '#/components/schemas/Metadata'],
+                        'tax_rates' => [
+                            'type' => 'array',
+                            'items' => ['type' => 'string'],
+                            'maxItems' => 5,
+                            'description' => 'Tax rate ids (txr_).',
+                        ],
+                        'discounts' => [
+                            'type' => 'array',
+                            'items' => ['$ref' => '#/components/schemas/DiscountParam'],
+                            'maxItems' => 20,
+                        ],
+                    ],
+                    'required' => ['price'],
+                ],
+                'minItems' => 1,
+                'maxItems' => 20,
+            ],
+            'collection_method' => [
+                'type' => 'string',
+                'enum' => ['charge_automatically', 'send_invoice'],
+            ],
+            'days_until_due' => [
+                'type' => 'integer',
+                'minimum' => 1,
+                'maximum' => 3650,
+                'description' => 'Required for send_invoice.',
+            ],
+            'payment_behavior' => [
+                'type' => 'string',
+                'enum' => ['default_incomplete', 'allow_incomplete'],
+                'description' => 'default_incomplete keeps the subscription incomplete until the first invoice is reported paid.',
+            ],
+            'proration_behavior' => [
+                'type' => 'string',
+                'enum' => ['create_prorations', 'none', 'always_invoice'],
+            ],
+            'cancel_at' => [
+                'oneOf' => [
+                    ['type' => 'integer', 'format' => 'unix-time'],
+                    [
+                        'type' => 'string',
+                        'enum' => ['min_period_end', 'max_period_end', 'max_billed_until'],
+                    ],
+                ],
+            ],
+            'cancel_at_period_end' => ['type' => 'boolean'],
+            'trial_end' => [
+                'oneOf' => [
+                    ['type' => 'integer', 'format' => 'unix-time'],
+                    [
+                        'type' => 'string',
+                        'enum' => ['now'],
+                    ],
+                ],
+            ],
+            'trial_settings' => [
+                'type' => 'object',
+                'properties' => [
+                    'end_behavior' => [
+                        'type' => 'object',
+                        'properties' => [
+                            'missing_payment_method' => [
+                                'type' => 'string',
+                                'enum' => ['create_invoice', 'cancel', 'pause'],
+                            ],
+                            'billing_cycle_anchor' => [
+                                'type' => 'string',
+                                'enum' => ['now', 'unchanged'],
+                            ],
+                        ],
+                    ],
+                ],
+            ],
+            'default_payment_method' => ['type' => 'string', 'maxLength' => 255],
+            'default_tax_rates' => [
+                'type' => 'array',
+                'items' => ['type' => 'string'],
+                'maxItems' => 5,
+                'description' => 'Tax rate ids (txr_).',
+            ],
+            'description' => ['type' => 'string', 'maxLength' => 500],
+            'coupon' => ['type' => 'string'],
+            'promotion_code' => ['type' => 'string'],
+            'discounts' => [
+                'type' => 'array',
+                'items' => ['$ref' => '#/components/schemas/DiscountParam'],
+                'maxItems' => 20,
+            ],
+            'pause_collection' => [
+                'type' => ['object', 'null'],
+                'properties' => [
+                    'behavior' => [
+                        'type' => 'string',
+                        'enum' => ['keep_as_draft', 'mark_uncollectible', 'void'],
+                    ],
+                    'resumes_at' => ['type' => 'integer', 'format' => 'unix-time'],
+                ],
+            ],
+            'metadata' => ['$ref' => '#/components/schemas/Metadata'],
+            'billing_cycle_anchor' => ['type' => 'integer', 'format' => 'unix-time'],
+            'billing_cycle_anchor_config' => [
+                'type' => 'object',
+                'properties' => [
+                    'day_of_month' => ['type' => 'integer', 'minimum' => 1, 'maximum' => 31],
+                    'month' => ['type' => 'integer', 'minimum' => 1, 'maximum' => 12],
+                    'hour' => ['type' => 'integer'],
+                    'minute' => ['type' => 'integer'],
+                    'second' => ['type' => 'integer'],
+                ],
+                'required' => ['day_of_month'],
+            ],
+            'backdate_start_date' => ['type' => 'integer', 'format' => 'unix-time'],
+            'trial_period_days' => ['type' => 'integer', 'minimum' => 0],
+            'add_invoice_items' => [
+                'type' => 'array',
+                'items' => [
+                    'type' => 'object',
+                    'properties' => [
+                        'price' => ['type' => 'string'],
+                        'quantity' => ['type' => 'integer', 'minimum' => 1],
+                    ],
+                    'required' => ['price'],
+                ],
+                'maxItems' => 20,
+            ],
+        ],
+        'required' => ['customer', 'items'],
+        'example' => [
+            'customer' => 'cus_01hx...',
+            'items' => [
+                ['price' => 'price_01hx...', 'quantity' => 1],
+            ],
+            'payment_behavior' => 'default_incomplete',
+        ],
+    ],
+    'SubscriptionUpdateParams' => [
+        'type' => 'object',
+        'properties' => [
+            'items' => [
+                'type' => 'array',
+                'items' => [
+                    'type' => 'object',
+                    'properties' => [
+                        'id' => [
+                            'type' => 'string',
+                            'description' => 'Existing item id; omit to add an item.',
+                        ],
+                        'deleted' => ['type' => 'boolean'],
+                        'clear_usage' => ['type' => 'boolean'],
+                        'price' => ['type' => 'string'],
+                        'quantity' => ['type' => 'integer', 'minimum' => 0],
+                        'metadata' => ['$ref' => '#/components/schemas/Metadata'],
+                        'tax_rates' => [
+                            'type' => 'array',
+                            'items' => ['type' => 'string'],
+                            'maxItems' => 5,
+                            'description' => 'Tax rate ids (txr_).',
+                        ],
+                        'discounts' => [
+                            'type' => 'array',
+                            'items' => ['$ref' => '#/components/schemas/DiscountParam'],
+                            'maxItems' => 20,
+                        ],
+                    ],
+                ],
+                'maxItems' => 20,
+            ],
+            'collection_method' => [
+                'type' => 'string',
+                'enum' => ['charge_automatically', 'send_invoice'],
+            ],
+            'days_until_due' => [
+                'type' => 'integer',
+                'minimum' => 1,
+                'maximum' => 3650,
+                'description' => 'Required for send_invoice.',
+            ],
+            'payment_behavior' => [
+                'type' => 'string',
+                'enum' => ['default_incomplete', 'allow_incomplete'],
+                'description' => 'default_incomplete keeps the subscription incomplete until the first invoice is reported paid.',
+            ],
+            'proration_behavior' => [
+                'type' => 'string',
+                'enum' => ['create_prorations', 'none', 'always_invoice'],
+            ],
+            'cancel_at' => [
+                'oneOf' => [
+                    ['type' => 'integer', 'format' => 'unix-time'],
+                    [
+                        'type' => 'string',
+                        'enum' => ['min_period_end', 'max_period_end', 'max_billed_until'],
+                    ],
+                ],
+            ],
+            'cancel_at_period_end' => ['type' => 'boolean'],
+            'trial_end' => [
+                'oneOf' => [
+                    ['type' => 'integer', 'format' => 'unix-time'],
+                    [
+                        'type' => 'string',
+                        'enum' => ['now'],
+                    ],
+                ],
+            ],
+            'trial_settings' => [
+                'type' => 'object',
+                'properties' => [
+                    'end_behavior' => [
+                        'type' => 'object',
+                        'properties' => [
+                            'missing_payment_method' => [
+                                'type' => 'string',
+                                'enum' => ['create_invoice', 'cancel', 'pause'],
+                            ],
+                            'billing_cycle_anchor' => [
+                                'type' => 'string',
+                                'enum' => ['now', 'unchanged'],
+                            ],
+                        ],
+                    ],
+                ],
+            ],
+            'default_payment_method' => ['type' => 'string', 'maxLength' => 255],
+            'default_tax_rates' => [
+                'type' => 'array',
+                'items' => ['type' => 'string'],
+                'maxItems' => 5,
+                'description' => 'Tax rate ids (txr_).',
+            ],
+            'description' => ['type' => 'string', 'maxLength' => 500],
+            'coupon' => ['type' => 'string'],
+            'promotion_code' => ['type' => 'string'],
+            'discounts' => [
+                'type' => 'array',
+                'items' => ['$ref' => '#/components/schemas/DiscountParam'],
+                'maxItems' => 20,
+            ],
+            'pause_collection' => [
+                'type' => ['object', 'null'],
+                'properties' => [
+                    'behavior' => [
+                        'type' => 'string',
+                        'enum' => ['keep_as_draft', 'mark_uncollectible', 'void'],
+                    ],
+                    'resumes_at' => ['type' => 'integer', 'format' => 'unix-time'],
+                ],
+            ],
+            'metadata' => ['$ref' => '#/components/schemas/Metadata'],
+            'billing_cycle_anchor' => [
+                'type' => 'string',
+                'enum' => ['now', 'unchanged'],
+            ],
+            'proration_date' => ['type' => 'integer', 'format' => 'unix-time'],
+            'cancellation_details' => [
+                'type' => 'object',
+                'properties' => [
+                    'comment' => ['type' => 'string', 'maxLength' => 5000],
+                    'feedback' => [
+                        'type' => 'string',
+                        'enum' => [
+                            'customer_service',
+                            'low_quality',
+                            'missing_features',
+                            'other',
+                            'switched_service',
+                            'too_complex',
+                            'too_expensive',
+                            'unused',
+                        ],
+                    ],
+                ],
+            ],
+        ],
+        'description' => 'Subscriptions managed by a schedule only accept metadata and description.',
+    ],
+    'SubscriptionCancelParams' => [
+        'type' => 'object',
+        'properties' => [
+            'invoice_now' => ['type' => 'boolean'],
+            'prorate' => ['type' => 'boolean'],
+            'cancellation_details' => [
+                'type' => 'object',
+                'properties' => [
+                    'comment' => ['type' => 'string', 'maxLength' => 5000],
+                    'feedback' => [
+                        'type' => 'string',
+                        'enum' => [
+                            'customer_service',
+                            'low_quality',
+                            'missing_features',
+                            'other',
+                            'switched_service',
+                            'too_complex',
+                            'too_expensive',
+                            'unused',
+                        ],
+                    ],
+                ],
+            ],
+        ],
+    ],
+    'SubscriptionResumeParams' => [
+        'type' => 'object',
+        'properties' => [
+            'billing_cycle_anchor' => [
+                'type' => 'string',
+                'enum' => ['now', 'unchanged'],
+            ],
+            'proration_behavior' => [
+                'type' => 'string',
+                'enum' => ['create_prorations', 'none', 'always_invoice'],
+            ],
+        ],
+    ],
+    'SubscriptionItemCreateParams' => [
+        'type' => 'object',
+        'properties' => [
+            'subscription' => ['type' => 'string'],
+            'price' => ['type' => 'string'],
+            'quantity' => ['type' => 'integer', 'minimum' => 0],
+            'metadata' => ['$ref' => '#/components/schemas/Metadata'],
+            'tax_rates' => [
+                'type' => 'array',
+                'items' => ['type' => 'string'],
+                'maxItems' => 5,
+                'description' => 'Tax rate ids (txr_).',
+            ],
+            'payment_behavior' => [
+                'type' => 'string',
+                'enum' => ['default_incomplete', 'allow_incomplete'],
+            ],
+            'proration_behavior' => [
+                'type' => 'string',
+                'enum' => ['create_prorations', 'none', 'always_invoice'],
+            ],
+            'proration_date' => ['type' => 'integer', 'format' => 'unix-time'],
+        ],
+        'required' => ['subscription', 'price'],
+    ],
+    'SubscriptionItemUpdateParams' => [
+        'type' => 'object',
+        'properties' => [
+            'price' => ['type' => 'string'],
+            'quantity' => ['type' => 'integer', 'minimum' => 0],
+            'metadata' => ['$ref' => '#/components/schemas/Metadata'],
+            'tax_rates' => [
+                'type' => 'array',
+                'items' => ['type' => 'string'],
+                'maxItems' => 5,
+                'description' => 'Tax rate ids (txr_).',
+            ],
+            'clear_usage' => ['type' => 'boolean'],
+            'payment_behavior' => [
+                'type' => 'string',
+                'enum' => ['default_incomplete', 'allow_incomplete'],
+            ],
+            'proration_behavior' => [
+                'type' => 'string',
+                'enum' => ['create_prorations', 'none', 'always_invoice'],
+            ],
+            'proration_date' => ['type' => 'integer', 'format' => 'unix-time'],
+        ],
+    ],
+    'SubscriptionItemDeleteParams' => [
+        'type' => 'object',
+        'properties' => [
+            'clear_usage' => ['type' => 'boolean'],
+            'proration_behavior' => [
+                'type' => 'string',
+                'enum' => ['create_prorations', 'none', 'always_invoice'],
+            ],
+            'proration_date' => ['type' => 'integer', 'format' => 'unix-time'],
+        ],
+    ],
+    'UsageRecord' => [
+        'type' => 'object',
+        'properties' => [
+            'id' => ['type' => 'string', 'example' => 'mbur_01hx...'],
+            'object' => [
+                'type' => 'string',
+                'enum' => ['usage_record'],
+            ],
+            'livemode' => ['type' => 'boolean'],
+            'subscription_item' => ['type' => 'string'],
+            'quantity' => ['type' => 'integer'],
+            'action' => [
+                'type' => 'string',
+                'enum' => ['increment', 'set'],
+            ],
+            'timestamp' => ['type' => 'integer', 'format' => 'unix-time'],
+        ],
+    ],
+    'UsageRecordCreateParams' => [
+        'type' => 'object',
+        'properties' => [
+            'quantity' => ['type' => 'integer', 'minimum' => 0],
+            'timestamp' => [
+                'oneOf' => [
+                    ['type' => 'integer', 'format' => 'unix-time'],
+                    [
+                        'type' => 'string',
+                        'enum' => ['now'],
+                    ],
+                ],
+            ],
+            'action' => [
+                'type' => 'string',
+                'enum' => ['increment', 'set'],
+            ],
+        ],
+        'required' => ['quantity'],
+    ],
+    'UsageRecordSummary' => [
+        'type' => 'object',
+        'properties' => [
+            'id' => ['type' => 'string', 'example' => 'sis_01hx...'],
+            'object' => [
+                'type' => 'string',
+                'enum' => ['usage_record_summary'],
+            ],
+            'invoice' => [
+                'type' => ['string', 'null'],
+            ],
+            'livemode' => ['type' => 'boolean'],
+            'period' => ['$ref' => '#/components/schemas/Period'],
+            'subscription_item' => ['type' => 'string'],
+            'total_usage' => ['type' => 'integer'],
+        ],
+    ],
+    'SubscriptionSchedulePhase' => [
+        'type' => 'object',
+        'properties' => [
+            'start_date' => ['type' => 'integer', 'format' => 'unix-time'],
+            'end_date' => ['type' => 'integer', 'format' => 'unix-time'],
+            'iterations' => ['type' => 'integer', 'minimum' => 1],
+            'duration' => [
+                'type' => 'object',
+                'properties' => [
+                    'interval' => [
+                        'type' => 'string',
+                        'enum' => ['day', 'week', 'month', 'year'],
+                    ],
+                    'interval_count' => ['type' => 'integer', 'minimum' => 1],
+                ],
+                'required' => ['interval'],
+            ],
+            'items' => [
+                'type' => 'array',
+                'items' => [
+                    'type' => 'object',
+                    'properties' => [
+                        'price' => ['type' => 'string'],
+                        'quantity' => ['type' => 'integer', 'minimum' => 0],
+                        'metadata' => ['$ref' => '#/components/schemas/Metadata'],
+                        'tax_rates' => [
+                            'type' => 'array',
+                            'items' => ['type' => 'string'],
+                            'maxItems' => 5,
+                            'description' => 'Tax rate ids (txr_).',
+                        ],
+                        'discounts' => [
+                            'type' => 'array',
+                            'items' => ['$ref' => '#/components/schemas/DiscountParam'],
+                            'maxItems' => 20,
+                        ],
+                    ],
+                    'required' => ['price'],
+                ],
+                'minItems' => 1,
+                'maxItems' => 20,
+            ],
+            'discounts' => [
+                'type' => 'array',
+                'items' => ['$ref' => '#/components/schemas/DiscountParam'],
+                'maxItems' => 20,
+            ],
+            'add_invoice_items' => [
+                'type' => 'array',
+                'items' => [
+                    'type' => 'object',
+                    'properties' => [
+                        'price' => ['type' => 'string'],
+                        'quantity' => ['type' => 'integer', 'minimum' => 1],
+                    ],
+                    'required' => ['price'],
+                ],
+                'maxItems' => 20,
+            ],
+            'billing_cycle_anchor' => [
+                'type' => 'string',
+                'enum' => ['automatic', 'phase_start'],
+            ],
+            'collection_method' => [
+                'type' => 'string',
+                'enum' => ['charge_automatically', 'send_invoice'],
+            ],
+            'default_payment_method' => ['type' => 'string'],
+            'default_tax_rates' => [
+                'type' => 'array',
+                'items' => ['type' => 'string'],
+                'maxItems' => 5,
+                'description' => 'Tax rate ids (txr_).',
+            ],
+            'description' => ['type' => 'string', 'maxLength' => 500],
+            'invoice_settings' => [
+                'type' => 'object',
+                'properties' => [
+                    'days_until_due' => ['type' => 'integer', 'minimum' => 1, 'maximum' => 3650],
+                ],
+            ],
+            'metadata' => ['$ref' => '#/components/schemas/Metadata'],
+            'proration_behavior' => [
+                'type' => 'string',
+                'enum' => ['create_prorations', 'none', 'always_invoice'],
+            ],
+            'trial_end' => ['type' => 'integer', 'format' => 'unix-time'],
+        ],
+        'required' => ['items'],
+    ],
+    'SubscriptionSchedule' => [
+        'type' => 'object',
+        'properties' => [
+            'id' => ['type' => 'string', 'example' => 'sub_sched_01hx...'],
+            'object' => [
+                'type' => 'string',
+                'enum' => ['subscription_schedule'],
+            ],
+            'livemode' => ['type' => 'boolean'],
+            'customer' => [
+                'oneOf' => [
+                    ['type' => 'string'],
+                    ['$ref' => '#/components/schemas/Customer'],
+                ],
+                'description' => 'Id, or the full Customer object when expanded.',
+            ],
+            'subscription' => [
+                'oneOf' => [
+                    ['type' => 'string'],
+                    ['$ref' => '#/components/schemas/Subscription'],
+                    ['type' => 'null'],
+                ],
+                'description' => 'Id, or the full Subscription object when expanded.',
+            ],
+            'status' => [
+                'type' => 'string',
+                'enum' => ['not_started', 'active', 'completed', 'released', 'canceled'],
+            ],
+            'end_behavior' => [
+                'type' => 'string',
+                'enum' => ['release', 'cancel'],
+            ],
+            'current_phase' => [
+                'type' => ['object', 'null'],
+                'properties' => [
+                    'start_date' => ['type' => 'integer', 'format' => 'unix-time'],
+                    'end_date' => ['type' => 'integer', 'format' => 'unix-time'],
+                ],
+            ],
+            'phases' => [
+                'type' => 'array',
+                'items' => ['$ref' => '#/components/schemas/SubscriptionSchedulePhase'],
+            ],
+            'default_settings' => [
+                'type' => 'object',
+                'properties' => [
+                    'billing_cycle_anchor' => [
+                        'type' => 'string',
+                        'enum' => ['automatic', 'phase_start'],
+                    ],
+                    'collection_method' => [
+                        'type' => 'string',
+                        'enum' => ['charge_automatically', 'send_invoice'],
+                    ],
+                    'default_payment_method' => ['type' => 'string'],
+                    'description' => ['type' => 'string', 'maxLength' => 500],
+                    'invoice_settings' => [
+                        'type' => 'object',
+                        'properties' => [
+                            'days_until_due' => ['type' => 'integer'],
+                        ],
+                    ],
+                ],
+            ],
+            'released_subscription' => [
+                'type' => ['string', 'null'],
+            ],
+            'created' => ['type' => 'integer', 'format' => 'unix-time'],
+            'canceled_at' => [
+                'type' => ['integer', 'null'],
+                'format' => 'unix-time',
+            ],
+            'completed_at' => [
+                'type' => ['integer', 'null'],
+                'format' => 'unix-time',
+            ],
+            'released_at' => [
+                'type' => ['integer', 'null'],
+                'format' => 'unix-time',
+            ],
+            'metadata' => ['$ref' => '#/components/schemas/Metadata'],
+            'test_clock' => [
+                'type' => ['string', 'null'],
+            ],
+        ],
+    ],
+    'SubscriptionScheduleCreateParams' => [
+        'type' => 'object',
+        'properties' => [
+            'customer' => ['type' => 'string'],
+            'from_subscription' => [
+                'type' => 'string',
+                'description' => 'Build the schedule from an existing subscription (no other parameters).',
+            ],
+            'start_date' => [
+                'oneOf' => [
+                    ['type' => 'integer', 'format' => 'unix-time'],
+                    [
+                        'type' => 'string',
+                        'enum' => ['now'],
+                    ],
+                ],
+            ],
+            'end_behavior' => [
+                'type' => 'string',
+                'enum' => ['release', 'cancel'],
+            ],
+            'phases' => [
+                'type' => 'array',
+                'items' => ['$ref' => '#/components/schemas/SubscriptionSchedulePhase'],
+                'minItems' => 1,
+                'maxItems' => 10,
+            ],
+            'default_settings' => [
+                'type' => 'object',
+                'properties' => [
+                    'billing_cycle_anchor' => [
+                        'type' => 'string',
+                        'enum' => ['automatic', 'phase_start'],
+                    ],
+                    'collection_method' => [
+                        'type' => 'string',
+                        'enum' => ['charge_automatically', 'send_invoice'],
+                    ],
+                    'default_payment_method' => ['type' => 'string'],
+                    'description' => ['type' => 'string', 'maxLength' => 500],
+                    'invoice_settings' => [
+                        'type' => 'object',
+                        'properties' => [
+                            'days_until_due' => ['type' => 'integer'],
+                        ],
+                    ],
+                ],
+            ],
+            'metadata' => ['$ref' => '#/components/schemas/Metadata'],
+        ],
+        'description' => 'Pass customer + phases, or from_subscription.',
+    ],
+    'SubscriptionScheduleUpdateParams' => [
+        'type' => 'object',
+        'properties' => [
+            'phases' => [
+                'type' => 'array',
+                'items' => ['$ref' => '#/components/schemas/SubscriptionSchedulePhase'],
+                'minItems' => 1,
+                'maxItems' => 10,
+            ],
+            'end_behavior' => [
+                'type' => 'string',
+                'enum' => ['release', 'cancel'],
+            ],
+            'default_settings' => [
+                'type' => 'object',
+                'properties' => [
+                    'billing_cycle_anchor' => [
+                        'type' => 'string',
+                        'enum' => ['automatic', 'phase_start'],
+                    ],
+                    'collection_method' => [
+                        'type' => 'string',
+                        'enum' => ['charge_automatically', 'send_invoice'],
+                    ],
+                    'default_payment_method' => ['type' => 'string'],
+                    'description' => ['type' => 'string', 'maxLength' => 500],
+                    'invoice_settings' => [
+                        'type' => 'object',
+                        'properties' => [
+                            'days_until_due' => ['type' => 'integer'],
+                        ],
+                    ],
+                ],
+            ],
+            'metadata' => ['$ref' => '#/components/schemas/Metadata'],
+            'proration_behavior' => [
+                'type' => 'string',
+                'enum' => ['create_prorations', 'none', 'always_invoice'],
+            ],
+        ],
+    ],
+    'SubscriptionScheduleReleaseParams' => [
+        'type' => 'object',
+        'properties' => [
+            'preserve_cancel_date' => ['type' => 'boolean'],
+        ],
+    ],
+    'SubscriptionScheduleCancelParams' => [
+        'type' => 'object',
+        'properties' => [
+            'invoice_now' => ['type' => 'boolean', 'default' => true],
+            'prorate' => ['type' => 'boolean', 'default' => true],
+        ],
+    ],
+    'BillingMeter' => [
+        'type' => 'object',
+        'properties' => [
+            'id' => ['type' => 'string', 'example' => 'mtr_01hx...'],
+            'object' => [
+                'type' => 'string',
+                'enum' => ['billing.meter'],
+            ],
+            'created' => ['type' => 'integer', 'format' => 'unix-time'],
+            'updated' => ['type' => 'integer', 'format' => 'unix-time'],
+            'display_name' => ['type' => 'string'],
+            'event_name' => ['type' => 'string'],
+            'default_aggregation' => [
+                'type' => 'object',
+                'properties' => [
+                    'formula' => [
+                        'type' => 'string',
+                        'enum' => ['sum', 'count', 'last'],
+                    ],
+                ],
+            ],
+            'customer_mapping' => [
+                'type' => 'object',
+                'properties' => [
+                    'type' => [
+                        'type' => 'string',
+                        'enum' => ['by_id'],
+                    ],
+                    'event_payload_key' => ['type' => 'string'],
+                ],
+            ],
+            'value_settings' => [
+                'type' => 'object',
+                'properties' => [
+                    'event_payload_key' => ['type' => 'string'],
+                ],
+            ],
+            'event_time_window' => [
+                'type' => ['string', 'null'],
+                'enum' => ['day', 'hour', null],
+            ],
+            'status' => [
+                'type' => 'string',
+                'enum' => ['active', 'inactive'],
+            ],
+            'status_transitions' => [
+                'type' => 'object',
+                'properties' => [
+                    'deactivated_at' => [
+                        'type' => ['integer', 'null'],
+                        'format' => 'unix-time',
+                    ],
+                ],
+            ],
+            'livemode' => ['type' => 'boolean'],
+        ],
+    ],
+    'BillingMeterCreateParams' => [
+        'type' => 'object',
+        'properties' => [
+            'display_name' => ['type' => 'string'],
+            'event_name' => ['type' => 'string'],
+            'default_aggregation' => [
+                'type' => 'object',
+                'properties' => [
+                    'formula' => [
+                        'type' => 'string',
+                        'enum' => ['sum', 'count', 'last'],
+                    ],
+                ],
+                'required' => ['formula'],
+            ],
+            'customer_mapping' => [
+                'type' => 'object',
+                'properties' => [
+                    'type' => [
+                        'type' => 'string',
+                        'enum' => ['by_id'],
+                    ],
+                    'event_payload_key' => ['type' => 'string'],
+                ],
+            ],
+            'value_settings' => [
+                'type' => 'object',
+                'properties' => [
+                    'event_payload_key' => ['type' => 'string'],
+                ],
+            ],
+            'event_time_window' => [
+                'type' => 'string',
+                'enum' => ['day', 'hour'],
+            ],
+        ],
+        'required' => ['display_name', 'event_name', 'default_aggregation'],
+    ],
+    'BillingMeterUpdateParams' => [
+        'type' => 'object',
+        'properties' => [
+            'display_name' => ['type' => 'string'],
+        ],
+    ],
+    'MeterEvent' => [
+        'type' => 'object',
+        'properties' => [
+            'object' => [
+                'type' => 'string',
+                'enum' => ['billing.meter_event'],
+            ],
+            'created' => ['type' => 'integer', 'format' => 'unix-time'],
+            'event_name' => ['type' => 'string'],
+            'identifier' => ['type' => 'string'],
+            'livemode' => ['type' => 'boolean'],
+            'payload' => [
+                'type' => 'object',
+                'additionalProperties' => ['type' => 'string'],
+            ],
+            'timestamp' => ['type' => 'integer', 'format' => 'unix-time'],
+        ],
+    ],
+    'MeterEventCreateParams' => [
+        'type' => 'object',
+        'properties' => [
+            'event_name' => ['type' => 'string', 'maxLength' => 100],
+            'payload' => [
+                'type' => 'object',
+                'additionalProperties' => ['type' => 'string'],
+                'description' => 'String values; carries the customer id under the meter\'s customer_mapping key and the value under value_settings.',
+                'example' => ['stripe_customer_id' => 'cus_01hx...', 'value' => '25'],
+            ],
+            'identifier' => [
+                'type' => 'string',
+                'maxLength' => 100,
+                'description' => 'Per-event idempotency key.',
+            ],
+            'timestamp' => [
+                'type' => 'integer',
+                'format' => 'unix-time',
+                'description' => 'Defaults to now.',
+            ],
+        ],
+        'required' => ['event_name', 'payload'],
+    ],
+    'MeterEventAdjustment' => [
+        'type' => 'object',
+        'properties' => [
+            'object' => [
+                'type' => 'string',
+                'enum' => ['billing.meter_event_adjustment'],
+            ],
+            'livemode' => ['type' => 'boolean'],
+            'status' => [
+                'type' => 'string',
+                'enum' => ['complete'],
+            ],
+            'event_name' => ['type' => 'string'],
+            'type' => [
+                'type' => 'string',
+                'enum' => ['cancel'],
+            ],
+            'cancel' => [
+                'type' => 'object',
+                'properties' => [
+                    'identifier' => ['type' => 'string'],
+                ],
+            ],
+        ],
+    ],
+    'MeterEventAdjustmentCreateParams' => [
+        'type' => 'object',
+        'properties' => [
+            'event_name' => ['type' => 'string', 'maxLength' => 100],
+            'type' => [
+                'type' => 'string',
+                'enum' => ['cancel'],
+            ],
+            'cancel' => [
+                'type' => 'object',
+                'properties' => [
+                    'identifier' => ['type' => 'string', 'maxLength' => 100],
+                ],
+                'required' => ['identifier'],
+            ],
+        ],
+        'required' => ['event_name', 'type', 'cancel'],
+    ],
+    'MeterEventSummary' => [
+        'type' => 'object',
+        'properties' => [
+            'id' => ['type' => 'string'],
+            'object' => [
+                'type' => 'string',
+                'enum' => ['billing.meter_event_summary'],
+            ],
+            'aggregated_value' => ['type' => 'number'],
+            'start_time' => ['type' => 'integer', 'format' => 'unix-time'],
+            'end_time' => ['type' => 'integer', 'format' => 'unix-time'],
+            'livemode' => ['type' => 'boolean'],
+            'meter' => ['type' => 'string'],
+        ],
+    ],
+    'Payment' => [
+        'type' => 'object',
+        'properties' => [
+            'id' => ['type' => 'string', 'example' => 'pay_01hx...'],
+            'object' => [
+                'type' => 'string',
+                'enum' => ['payment'],
+            ],
+            'livemode' => ['type' => 'boolean'],
+            'invoice' => [
+                'oneOf' => [
+                    ['type' => 'string'],
+                    ['$ref' => '#/components/schemas/Invoice'],
+                    ['type' => 'null'],
+                ],
+                'description' => 'Id, or the full Invoice object when expanded.',
+            ],
+            'customer' => [
+                'oneOf' => [
+                    ['type' => 'string'],
+                    ['$ref' => '#/components/schemas/Customer'],
+                    ['type' => 'null'],
+                ],
+                'description' => 'Id, or the full Customer object when expanded.',
+            ],
+            'provider' => ['type' => 'string', 'example' => 'external'],
+            'provider_reference' => [
+                'type' => ['string', 'null'],
+            ],
+            'amount' => ['type' => 'integer'],
+            'amount_received' => ['type' => 'integer'],
+            'refunded_amount' => ['type' => 'integer'],
+            'currency' => [
+                'type' => 'string',
+                'description' => 'Lowercase ISO 4217 code.',
+                'minLength' => 3,
+                'maxLength' => 3,
+                'example' => 'usd',
+            ],
+            'status' => [
+                'type' => 'string',
+                'enum' => ['pending', 'requires_action', 'succeeded', 'failed', 'canceled'],
+            ],
+            'redirect_url' => [
+                'type' => ['string', 'null'],
+                'description' => 'Send the customer here to pay (customer-present flow).',
+            ],
+            'failure_code' => [
+                'type' => ['string', 'null'],
+            ],
+            'failure_message' => [
+                'type' => ['string', 'null'],
+            ],
+            'metadata' => ['$ref' => '#/components/schemas/Metadata'],
+            'created' => ['type' => 'integer', 'format' => 'unix-time'],
+        ],
+        'required' => ['id', 'object', 'amount', 'currency', 'status'],
+    ],
+    'PaymentCreateParams' => [
+        'type' => 'object',
+        'properties' => [
+            'invoice' => ['type' => 'string'],
+            'provider' => [
+                'type' => 'string',
+                'description' => 'Configured provider driver; defaults to BILLING_PAYMENT_PROVIDER.',
+            ],
+            'return_url' => [
+                'type' => 'string',
+                'maxLength' => 2048,
+                'description' => 'https only in live mode.',
+            ],
+            'metadata' => ['$ref' => '#/components/schemas/Metadata'],
+        ],
+        'required' => ['invoice'],
+    ],
+    'Refund' => [
+        'type' => 'object',
+        'properties' => [
+            'id' => ['type' => 'string', 'example' => 're_01hx...'],
+            'object' => [
+                'type' => 'string',
+                'enum' => ['refund'],
+            ],
+            'livemode' => ['type' => 'boolean'],
+            'payment' => ['type' => 'string'],
+            'invoice' => [
+                'type' => ['string', 'null'],
+            ],
+            'customer' => [
+                'type' => ['string', 'null'],
+            ],
+            'amount' => ['type' => 'integer'],
+            'currency' => [
+                'type' => 'string',
+                'description' => 'Lowercase ISO 4217 code.',
+                'minLength' => 3,
+                'maxLength' => 3,
+                'example' => 'usd',
+            ],
+            'status' => [
+                'type' => 'string',
+                'enum' => ['pending', 'succeeded', 'failed', 'canceled'],
+            ],
+            'reference' => ['type' => 'string', 'description' => 'Your refund id at the processor.'],
+            'reason' => [
+                'type' => ['string', 'null'],
+                'enum' => ['duplicate', 'fraudulent', 'requested_by_customer', 'other', null],
+            ],
+            'metadata' => ['$ref' => '#/components/schemas/Metadata'],
+            'created' => ['type' => 'integer', 'format' => 'unix-time'],
+        ],
+        'description' => 'A refund you issued elsewhere and recorded here. No money moves.',
+    ],
+    'RefundCreateParams' => [
+        'type' => 'object',
+        'properties' => [
+            'reference' => ['type' => 'string'],
+            'amount' => [
+                'type' => 'integer',
+                'minimum' => 1,
+                'description' => 'Defaults to the unrefunded remainder.',
+            ],
+            'status' => [
+                'type' => 'string',
+                'enum' => ['pending', 'succeeded'],
+            ],
+            'reason' => [
+                'type' => 'string',
+                'enum' => ['duplicate', 'fraudulent', 'requested_by_customer', 'other'],
+            ],
+            'metadata' => ['$ref' => '#/components/schemas/Metadata'],
+        ],
+        'required' => ['reference'],
+    ],
+    'RefundUpdateParams' => [
+        'type' => 'object',
+        'properties' => [
+            'status' => [
+                'type' => 'string',
+                'enum' => ['succeeded', 'failed', 'canceled'],
+            ],
+        ],
+        'required' => ['status'],
+    ],
+    'BillingSettings' => [
+        'type' => 'object',
+        'properties' => [
+            'object' => [
+                'type' => 'string',
+                'enum' => ['billing_settings'],
+            ],
+            'livemode' => ['type' => 'boolean'],
+            'renewal_grace_hours' => ['type' => 'integer', 'minimum' => 0, 'maximum' => 168, 'default' => 24],
+            'payment_request_interval_hours' => ['type' => 'integer', 'minimum' => 1, 'maximum' => 48, 'default' => 6],
+            'dunning_retry_days' => [
+                'type' => 'array',
+                'items' => ['type' => 'integer', 'minimum' => 1, 'maximum' => 60],
+                'maxItems' => 8,
+                'default' => [1, 3, 5, 7],
+                'description' => 'Strictly ascending days after the grace window.',
+            ],
+            'dunning_max_days' => ['type' => 'integer', 'minimum' => 1, 'maximum' => 90, 'default' => 14],
+            'final_action' => [
+                'type' => 'string',
+                'enum' => ['cancel', 'unpaid', 'keep_past_due'],
+                'default' => 'cancel',
+            ],
+            'mark_uncollectible' => ['type' => 'boolean', 'default' => false],
+            'incomplete_expiry_hours' => ['type' => 'integer', 'minimum' => 1, 'maximum' => 72, 'default' => 23],
+            'invoice_prefix' => ['type' => 'string', 'maxLength' => 12, 'default' => 'INV'],
+            'customer_emails' => [
+                'type' => 'object',
+                'properties' => [
+                    'invoice.finalized' => ['type' => 'boolean'],
+                    'invoice.payment_failed' => ['type' => 'boolean'],
+                    'invoice.paid' => ['type' => 'boolean'],
+                    'credit_note.created' => ['type' => 'boolean'],
+                    'customer.subscription.trial_will_end' => ['type' => 'boolean'],
+                    'customer.subscription.deleted' => ['type' => 'boolean'],
+                    'invoice.payment_requested' => [
+                        'type' => ['boolean', 'null'],
+                        'description' => 'null = only send_invoice invoices, true = all, false = never.',
+                    ],
+                ],
+            ],
+        ],
+    ],
+    'BillingSettingsUpdateParams' => [
+        'type' => 'object',
+        'properties' => [
+            'renewal_grace_hours' => ['type' => 'integer', 'minimum' => 0, 'maximum' => 168, 'default' => 24],
+            'payment_request_interval_hours' => ['type' => 'integer', 'minimum' => 1, 'maximum' => 48, 'default' => 6],
+            'dunning_retry_days' => [
+                'type' => 'array',
+                'items' => ['type' => 'integer', 'minimum' => 1, 'maximum' => 60],
+                'maxItems' => 8,
+                'default' => [1, 3, 5, 7],
+                'description' => 'Strictly ascending days after the grace window.',
+            ],
+            'dunning_max_days' => ['type' => 'integer', 'minimum' => 1, 'maximum' => 90, 'default' => 14],
+            'final_action' => [
+                'type' => 'string',
+                'enum' => ['cancel', 'unpaid', 'keep_past_due'],
+                'default' => 'cancel',
+            ],
+            'mark_uncollectible' => ['type' => 'boolean', 'default' => false],
+            'incomplete_expiry_hours' => ['type' => 'integer', 'minimum' => 1, 'maximum' => 72, 'default' => 23],
+            'invoice_prefix' => ['type' => 'string', 'maxLength' => 12, 'default' => 'INV'],
+            'customer_emails' => [
+                'type' => 'object',
+                'properties' => [
+                    'invoice.finalized' => ['type' => 'boolean'],
+                    'invoice.payment_failed' => ['type' => 'boolean'],
+                    'invoice.paid' => ['type' => 'boolean'],
+                    'credit_note.created' => ['type' => 'boolean'],
+                    'customer.subscription.trial_will_end' => ['type' => 'boolean'],
+                    'customer.subscription.deleted' => ['type' => 'boolean'],
+                    'invoice.payment_requested' => [
+                        'type' => ['boolean', 'null'],
+                        'description' => 'null = only send_invoice invoices, true = all, false = never.',
+                    ],
+                ],
+            ],
+        ],
+        'description' => 'Only the fields you send change.',
+    ],
+    'Event' => [
+        'type' => 'object',
+        'properties' => [
+            'id' => ['type' => 'string', 'example' => 'evt_01hx...'],
+            'object' => [
+                'type' => 'string',
+                'enum' => ['event'],
+            ],
+            'api_version' => [
+                'type' => ['string', 'null'],
+            ],
+            'created' => ['type' => 'integer', 'format' => 'unix-time'],
+            'data' => [
+                'type' => 'object',
+                'properties' => [
+                    'object' => [
+                        'type' => 'object',
+                        'description' => 'The resource, serialized exactly as the API returns it (customer.* carries a Customer, invoice.* an Invoice, ...).',
+                    ],
+                    'previous_attributes' => [
+                        'type' => 'object',
+                        'description' => 'Old values of changed fields on *.updated events.',
+                    ],
+                ],
+                'required' => ['object'],
+            ],
+            'livemode' => ['type' => 'boolean'],
+            'pending_webhooks' => ['type' => 'integer'],
+            'request' => [
+                'type' => 'object',
+                'properties' => [
+                    'id' => [
+                        'type' => ['string', 'null'],
+                    ],
+                    'idempotency_key' => [
+                        'type' => ['string', 'null'],
+                    ],
+                ],
+            ],
+            'type' => ['type' => 'string', 'example' => 'invoice.payment_requested'],
+        ],
+        'required' => ['id', 'object', 'created', 'data', 'type'],
+    ],
+    'WebhookEndpoint' => [
+        'type' => 'object',
+        'properties' => [
+            'id' => ['type' => 'string', 'example' => 'we_01hx...'],
+            'object' => [
+                'type' => 'string',
+                'enum' => ['webhook_endpoint'],
+            ],
+            'created' => ['type' => 'integer', 'format' => 'unix-time'],
+            'description' => [
+                'type' => ['string', 'null'],
+            ],
+            'disabled_reason' => [
+                'type' => ['string', 'null'],
+                'enum' => ['manual', 'failing', null],
+            ],
+            'enabled_events' => [
+                'type' => 'array',
+                'items' => ['type' => 'string'],
+            ],
+            'livemode' => ['type' => 'boolean'],
+            'metadata' => ['$ref' => '#/components/schemas/Metadata'],
+            'previous_secret_expires_at' => [
+                'type' => ['integer', 'null'],
+                'format' => 'unix-time',
+            ],
+            'secret' => [
+                'type' => 'string',
+                'description' => 'whsec_... Only returned on create, rotate_secret and when the URL changes.',
+            ],
+            'status' => [
+                'type' => 'string',
+                'enum' => ['enabled', 'disabled'],
+            ],
+            'url' => ['type' => 'string'],
+        ],
+        'required' => ['id', 'object', 'enabled_events', 'status', 'url'],
+    ],
+    'WebhookEndpointCreateParams' => [
+        'type' => 'object',
+        'properties' => [
+            'url' => [
+                'type' => 'string',
+                'maxLength' => 2048,
+                'description' => 'Live mode: https, public host name, port 443, 8443 or 1024-65535.',
+            ],
+            'enabled_events' => [
+                'type' => 'array',
+                'items' => ['type' => 'string', 'example' => 'invoice.*'],
+                'minItems' => 1,
+                'maxItems' => 100,
+                'description' => 'Exact types, family.* or *.',
+            ],
+            'description' => ['type' => 'string', 'maxLength' => 5000],
+            'metadata' => ['$ref' => '#/components/schemas/Metadata'],
+        ],
+        'required' => ['url', 'enabled_events'],
+    ],
+    'WebhookEndpointUpdateParams' => [
+        'type' => 'object',
+        'properties' => [
+            'url' => [
+                'type' => 'string',
+                'maxLength' => 2048,
+                'description' => 'Live mode: https, public host name, port 443, 8443 or 1024-65535.',
+            ],
+            'enabled_events' => [
+                'type' => 'array',
+                'items' => ['type' => 'string', 'example' => 'invoice.*'],
+                'minItems' => 1,
+                'maxItems' => 100,
+                'description' => 'Exact types, family.* or *.',
+            ],
+            'description' => ['type' => 'string', 'maxLength' => 5000],
+            'metadata' => ['$ref' => '#/components/schemas/Metadata'],
+            'disabled' => ['type' => 'boolean', 'description' => 'Pause or resume delivery.'],
+        ],
+        'description' => 'Changing url generates (and returns) a new secret.',
+    ],
+    'RotateSecretParams' => [
+        'type' => 'object',
+        'properties' => [
+            'expire_current_secret_in_hours' => ['type' => 'integer', 'minimum' => 0, 'maximum' => 24, 'default' => 24],
+        ],
+    ],
+    'WebhookDelivery' => [
+        'type' => 'object',
+        'properties' => [
+            'id' => ['type' => 'string', 'example' => 'whd_01hx...'],
+            'object' => [
+                'type' => 'string',
+                'enum' => ['webhook_delivery'],
+            ],
+            'created' => ['type' => 'integer', 'format' => 'unix-time'],
+            'event' => ['type' => 'string'],
+            'webhook_endpoint' => ['type' => 'string'],
+            'livemode' => ['type' => 'boolean'],
+            'status' => [
+                'type' => 'string',
+                'enum' => ['pending', 'succeeded', 'failed'],
+            ],
+            'trigger' => ['type' => 'string', 'description' => 'auto, resend, test.'],
+            'attempt_count' => ['type' => 'integer'],
+            'error' => [
+                'type' => ['string', 'null'],
+            ],
+            'response_status' => [
+                'type' => ['integer', 'null'],
+            ],
+            'next_attempt_at' => [
+                'type' => ['integer', 'null'],
+                'format' => 'unix-time',
+            ],
+            'last_attempt_at' => [
+                'type' => ['integer', 'null'],
+                'format' => 'unix-time',
+            ],
+            'succeeded_at' => [
+                'type' => ['integer', 'null'],
+                'format' => 'unix-time',
+            ],
+            'abandoned_at' => [
+                'type' => ['integer', 'null'],
+                'format' => 'unix-time',
+            ],
+            'attempts' => [
+                'type' => 'array',
+                'items' => [
+                    'type' => 'object',
+                    'properties' => [
+                        'id' => ['type' => 'string'],
+                        'object' => [
+                            'type' => 'string',
+                            'enum' => ['webhook_delivery_attempt'],
+                        ],
+                        'attempt_number' => ['type' => 'integer'],
+                        'created' => ['type' => 'integer', 'format' => 'unix-time'],
+                        'request_url' => ['type' => 'string'],
+                        'resolved_ip' => [
+                            'type' => ['string', 'null'],
+                        ],
+                        'http_status' => [
+                            'type' => ['integer', 'null'],
+                        ],
+                        'error' => [
+                            'type' => ['string', 'null'],
+                        ],
+                        'response_body' => [
+                            'type' => ['string', 'null'],
+                        ],
+                        'duration_ms' => [
+                            'type' => ['integer', 'null'],
+                        ],
+                    ],
+                ],
+                'description' => 'Only present with expand[]=attempts.',
+            ],
+        ],
+    ],
+    'EventResendParams' => [
+        'type' => 'object',
+        'properties' => [
+            'webhook_endpoint' => ['type' => 'string'],
+        ],
+        'required' => ['webhook_endpoint'],
+    ],
+    'TestClock' => [
+        'type' => 'object',
+        'properties' => [
+            'id' => ['type' => 'string', 'example' => 'clock_01hx...'],
+            'object' => [
+                'type' => 'string',
+                'enum' => ['test_helpers.test_clock'],
+            ],
+            'created' => ['type' => 'integer', 'format' => 'unix-time'],
+            'deletes_after' => ['type' => 'integer', 'format' => 'unix-time'],
+            'frozen_time' => ['type' => 'integer', 'format' => 'unix-time'],
+            'livemode' => ['type' => 'boolean'],
+            'name' => [
+                'type' => ['string', 'null'],
+            ],
+            'status' => [
+                'type' => 'string',
+                'enum' => ['ready', 'advancing', 'internal_failure'],
+            ],
+            'status_details' => [
+                'type' => ['object', 'null'],
+                'properties' => [
+                    'advancing' => [
+                        'type' => 'object',
+                        'properties' => [
+                            'target_frozen_time' => ['type' => 'integer', 'format' => 'unix-time'],
+                        ],
+                    ],
+                ],
+            ],
+        ],
+        'required' => ['id', 'object', 'frozen_time', 'status'],
+    ],
+    'TestClockCreateParams' => [
+        'type' => 'object',
+        'properties' => [
+            'frozen_time' => ['type' => 'integer', 'format' => 'unix-time'],
+            'name' => ['type' => 'string', 'maxLength' => 256],
+        ],
+        'required' => ['frozen_time'],
+    ],
+    'TestClockAdvanceParams' => [
+        'type' => 'object',
+        'properties' => [
+            'frozen_time' => [
+                'type' => 'integer',
+                'format' => 'unix-time',
+                'description' => 'Must be later than the current frozen_time.',
+            ],
+        ],
+        'required' => ['frozen_time'],
+    ],
+    'CheckoutSessionLineItem' => [
+        'type' => 'object',
+        'properties' => [
+            'id' => ['type' => 'string', 'example' => 'li_01hx...'],
+            'object' => [
+                'type' => 'string',
+                'enum' => ['item'],
+            ],
+            'amount_subtotal' => ['type' => 'integer'],
+            'amount_discount' => ['type' => 'integer'],
+            'amount_tax' => ['type' => 'integer'],
+            'amount_total' => ['type' => 'integer'],
+            'currency' => [
+                'type' => 'string',
+                'description' => 'Lowercase ISO 4217 code.',
+                'minLength' => 3,
+                'maxLength' => 3,
+                'example' => 'usd',
+            ],
+            'description' => [
+                'type' => ['string', 'null'],
+            ],
+            'price' => [
+                'oneOf' => [
+                    ['type' => 'string'],
+                    ['$ref' => '#/components/schemas/Price'],
+                ],
+                'description' => 'Id, or the full Price object when expanded.',
+            ],
+            'quantity' => ['type' => 'integer'],
+        ],
+    ],
+    'CheckoutSession' => [
+        'type' => 'object',
+        'properties' => [
+            'id' => ['type' => 'string', 'example' => 'cs_01hx...'],
+            'object' => [
+                'type' => 'string',
+                'enum' => ['checkout.session'],
+            ],
+            'livemode' => ['type' => 'boolean'],
+            'mode' => [
+                'type' => 'string',
+                'enum' => ['subscription'],
+            ],
+            'status' => [
+                'type' => 'string',
+                'enum' => ['open', 'complete', 'expired'],
+            ],
+            'payment_status' => [
+                'type' => 'string',
+                'enum' => ['paid', 'unpaid', 'no_payment_required'],
+            ],
+            'ui_mode' => ['type' => 'string'],
+            'url' => [
+                'type' => ['string', 'null'],
+                'description' => 'Hosted page; send the customer here.',
+            ],
+            'success_url' => ['type' => 'string'],
+            'cancel_url' => [
+                'type' => ['string', 'null'],
+            ],
+            'client_reference_id' => [
+                'type' => ['string', 'null'],
+            ],
+            'customer' => [
+                'oneOf' => [
+                    ['type' => 'string'],
+                    ['$ref' => '#/components/schemas/Customer'],
+                    ['type' => 'null'],
+                ],
+                'description' => 'Id, or the full Customer object when expanded.',
+            ],
+            'customer_email' => [
+                'type' => ['string', 'null'],
+            ],
+            'customer_details' => [
+                'type' => ['object', 'null'],
+            ],
+            'subscription' => [
+                'oneOf' => [
+                    ['type' => 'string'],
+                    ['$ref' => '#/components/schemas/Subscription'],
+                    ['type' => 'null'],
+                ],
+                'description' => 'Id, or the full Subscription object when expanded.',
+            ],
+            'invoice' => [
+                'oneOf' => [
+                    ['type' => 'string'],
+                    ['$ref' => '#/components/schemas/Invoice'],
+                    ['type' => 'null'],
+                ],
+                'description' => 'Id, or the full Invoice object when expanded.',
+            ],
+            'currency' => [
+                'type' => ['string', 'null'],
+                'description' => 'Lowercase ISO 4217 code.',
+                'minLength' => 3,
+                'maxLength' => 3,
+                'example' => 'usd',
+            ],
+            'amount_subtotal' => [
+                'type' => ['integer', 'null'],
+            ],
+            'amount_total' => [
+                'type' => ['integer', 'null'],
+            ],
+            'total_details' => [
+                'type' => 'object',
+                'properties' => [
+                    'amount_discount' => ['type' => 'integer'],
+                    'amount_shipping' => ['type' => 'integer'],
+                    'amount_tax' => ['type' => 'integer'],
+                ],
+            ],
+            'discounts' => [
+                'type' => 'array',
+                'items' => ['type' => 'object'],
+            ],
+            'allow_promotion_codes' => [
+                'type' => ['boolean', 'null'],
+            ],
+            'payment_method_collection' => [
+                'type' => ['string', 'null'],
+            ],
+            'billing_address_collection' => [
+                'type' => ['string', 'null'],
+            ],
+            'automatic_tax' => ['type' => 'object'],
+            'locale' => [
+                'type' => ['string', 'null'],
+            ],
+            'expires_at' => ['type' => 'integer', 'format' => 'unix-time'],
+            'metadata' => ['$ref' => '#/components/schemas/Metadata'],
+            'created' => ['type' => 'integer', 'format' => 'unix-time'],
+            'line_items' => [
+                'type' => 'object',
+                'properties' => [
+                    'object' => [
+                        'type' => 'string',
+                        'enum' => ['list'],
+                    ],
+                    'data' => [
+                        'type' => 'array',
+                        'items' => ['$ref' => '#/components/schemas/CheckoutSessionLineItem'],
+                    ],
+                    'has_more' => ['type' => 'boolean'],
+                    'url' => ['type' => 'string'],
+                ],
+                'required' => ['object', 'data', 'has_more', 'url'],
+                'description' => 'Only present with expand[]=line_items.',
+            ],
+        ],
+        'required' => ['id', 'object', 'mode', 'status', 'url'],
+    ],
+    'CheckoutSessionCreateParams' => [
+        'type' => 'object',
+        'properties' => [
+            'mode' => [
+                'type' => 'string',
+                'enum' => ['subscription'],
+            ],
+            'ui_mode' => [
+                'type' => 'string',
+                'enum' => ['hosted_page', 'hosted'],
+            ],
+            'line_items' => [
+                'type' => 'array',
+                'items' => [
+                    'type' => 'object',
+                    'properties' => [
+                        'price' => ['type' => 'string'],
+                        'quantity' => ['type' => 'integer', 'minimum' => 1],
+                        'adjustable_quantity' => [
+                            'type' => 'object',
+                            'properties' => [
+                                'enabled' => ['type' => 'boolean'],
+                                'minimum' => ['type' => 'integer'],
+                                'maximum' => ['type' => 'integer'],
+                            ],
+                            'required' => ['enabled'],
+                        ],
+                    ],
+                    'required' => ['price'],
+                ],
+                'minItems' => 1,
+            ],
+            'success_url' => ['type' => 'string'],
+            'cancel_url' => ['type' => 'string'],
+            'customer' => ['type' => 'string'],
+            'customer_email' => ['type' => 'string', 'maxLength' => 800],
+            'client_reference_id' => ['type' => 'string', 'maxLength' => 200],
+            'allow_promotion_codes' => ['type' => 'boolean'],
+            'discounts' => [
+                'type' => 'array',
+                'items' => ['$ref' => '#/components/schemas/DiscountParam'],
+                'maxItems' => 1,
+            ],
+            'subscription_data' => [
+                'type' => 'object',
+                'properties' => [
+                    'trial_period_days' => ['type' => 'integer', 'minimum' => 1, 'maximum' => 730],
+                    'trial_end' => ['type' => 'integer', 'format' => 'unix-time'],
+                    'trial_settings' => [
+                        'type' => 'object',
+                        'properties' => [
+                            'end_behavior' => [
+                                'type' => 'object',
+                                'properties' => [
+                                    'missing_payment_method' => [
+                                        'type' => 'string',
+                                        'enum' => ['cancel', 'create_invoice', 'pause'],
+                                    ],
+                                ],
+                            ],
+                        ],
+                    ],
+                    'metadata' => ['$ref' => '#/components/schemas/Metadata'],
+                    'description' => ['type' => 'string', 'maxLength' => 500],
+                    'billing_cycle_anchor' => ['type' => 'integer', 'format' => 'unix-time'],
+                    'proration_behavior' => [
+                        'type' => 'string',
+                        'enum' => ['create_prorations', 'none'],
+                    ],
+                ],
+            ],
+            'payment_method_collection' => [
+                'type' => 'string',
+                'enum' => ['always', 'if_required'],
+            ],
+            'billing_address_collection' => [
+                'type' => 'string',
+                'enum' => ['auto', 'required'],
+            ],
+            'expires_at' => ['type' => 'integer', 'format' => 'unix-time'],
+            'locale' => ['type' => 'string', 'maxLength' => 20],
+            'metadata' => ['$ref' => '#/components/schemas/Metadata'],
+        ],
+        'required' => ['mode', 'line_items', 'success_url'],
+        'description' => 'Pass customer or customer_email.',
+    ],
+    'BillingPortalConfiguration' => [
+        'type' => 'object',
+        'properties' => [
+            'id' => ['type' => 'string', 'example' => 'bpc_01hx...'],
+            'object' => [
+                'type' => 'string',
+                'enum' => ['billing_portal.configuration'],
+            ],
+            'active' => ['type' => 'boolean'],
+            'application' => ['type' => 'null'],
+            'business_profile' => [
+                'type' => 'object',
+                'properties' => [
+                    'headline' => [
+                        'type' => ['string', 'null'],
+                    ],
+                    'privacy_policy_url' => [
+                        'type' => ['string', 'null'],
+                    ],
+                    'terms_of_service_url' => [
+                        'type' => ['string', 'null'],
+                    ],
+                ],
+            ],
+            'created' => ['type' => 'integer', 'format' => 'unix-time'],
+            'default_return_url' => [
+                'type' => ['string', 'null'],
+            ],
+            'features' => ['type' => 'object'],
+            'is_default' => ['type' => 'boolean'],
+            'livemode' => ['type' => 'boolean'],
+            'login_page' => [
+                'type' => 'object',
+                'properties' => [
+                    'enabled' => ['type' => 'boolean'],
+                    'url' => [
+                        'type' => ['string', 'null'],
+                    ],
+                ],
+            ],
+            'metadata' => ['$ref' => '#/components/schemas/Metadata'],
+            'name' => [
+                'type' => ['string', 'null'],
+            ],
+            'updated' => ['type' => 'integer', 'format' => 'unix-time'],
+        ],
+    ],
+    'BillingPortalConfigurationParams' => [
+        'type' => 'object',
+        'properties' => [
+            'name' => ['type' => 'string'],
+            'active' => ['type' => 'boolean'],
+            'default_return_url' => ['type' => 'string'],
+            'business_profile' => [
+                'type' => 'object',
+                'properties' => [
+                    'headline' => ['type' => 'string'],
+                    'privacy_policy_url' => ['type' => 'string'],
+                    'terms_of_service_url' => ['type' => 'string'],
+                ],
+            ],
+            'features' => [
+                'type' => 'object',
+                'properties' => [
+                    'customer_update' => [
+                        'type' => 'object',
+                        'properties' => [
+                            'enabled' => ['type' => 'boolean'],
+                            'allowed_updates' => [
+                                'type' => 'array',
+                                'items' => [
+                                    'type' => 'string',
+                                    'enum' => [
+                                        'address',
+                                        'email',
+                                        'name',
+                                        'phone',
+                                        'shipping',
+                                        'tax_id',
+                                    ],
+                                ],
+                            ],
+                        ],
+                    ],
+                    'invoice_history' => [
+                        'type' => 'object',
+                        'properties' => [
+                            'enabled' => ['type' => 'boolean'],
+                        ],
+                    ],
+                    'payment_method_update' => [
+                        'type' => 'object',
+                        'properties' => [
+                            'enabled' => ['type' => 'boolean'],
+                        ],
+                    ],
+                    'subscription_cancel' => [
+                        'type' => 'object',
+                        'properties' => [
+                            'enabled' => ['type' => 'boolean'],
+                            'mode' => [
+                                'type' => 'string',
+                                'enum' => ['at_period_end', 'immediately'],
+                            ],
+                            'proration_behavior' => [
+                                'type' => 'string',
+                                'enum' => ['create_prorations', 'none', 'always_invoice'],
+                            ],
+                            'cancellation_reason' => [
+                                'type' => 'object',
+                                'properties' => [
+                                    'enabled' => ['type' => 'boolean'],
+                                    'options' => [
+                                        'type' => 'array',
+                                        'items' => [
+                                            'type' => 'string',
+                                            'enum' => [
+                                                'customer_service',
+                                                'low_quality',
+                                                'missing_features',
+                                                'other',
+                                                'switched_service',
+                                                'too_complex',
+                                                'too_expensive',
+                                                'unused',
+                                            ],
+                                        ],
+                                    ],
+                                ],
+                            ],
+                        ],
+                    ],
+                    'subscription_update' => [
+                        'type' => 'object',
+                        'properties' => [
+                            'enabled' => ['type' => 'boolean'],
+                            'default_allowed_updates' => [
+                                'type' => 'array',
+                                'items' => [
+                                    'type' => 'string',
+                                    'enum' => ['price', 'quantity', 'promotion_code'],
+                                ],
+                            ],
+                            'products' => [
+                                'type' => 'array',
+                                'items' => [
+                                    'type' => 'object',
+                                    'properties' => [
+                                        'product' => ['type' => 'string'],
+                                        'prices' => [
+                                            'type' => 'array',
+                                            'items' => ['type' => 'string'],
+                                        ],
+                                        'adjustable_quantity' => [
+                                            'type' => 'object',
+                                            'properties' => [
+                                                'enabled' => ['type' => 'boolean'],
+                                                'minimum' => ['type' => 'integer'],
+                                                'maximum' => ['type' => 'integer'],
+                                            ],
+                                        ],
+                                    ],
+                                ],
+                            ],
+                            'proration_behavior' => [
+                                'type' => 'string',
+                                'enum' => ['create_prorations', 'none', 'always_invoice'],
+                            ],
+                            'billing_cycle_anchor' => [
+                                'type' => 'string',
+                                'enum' => ['now', 'unchanged'],
+                            ],
+                            'schedule_at_period_end' => [
+                                'type' => 'object',
+                                'properties' => [
+                                    'conditions' => [
+                                        'type' => 'array',
+                                        'items' => [
+                                            'type' => 'object',
+                                            'properties' => [
+                                                'type' => [
+                                                    'type' => 'string',
+                                                    'enum' => [
+                                                        'decreasing_item_amount',
+                                                        'shortening_interval',
+                                                    ],
+                                                ],
+                                            ],
+                                        ],
+                                    ],
+                                ],
+                            ],
+                            'trial_update_behavior' => [
+                                'type' => 'string',
+                                'enum' => ['continue_trial', 'end_trial'],
+                            ],
+                        ],
+                    ],
+                    'subscription_pause' => [
+                        'type' => 'object',
+                        'properties' => [
+                            'enabled' => ['type' => 'boolean'],
+                        ],
+                    ],
+                ],
+            ],
+            'metadata' => ['$ref' => '#/components/schemas/Metadata'],
+        ],
+    ],
+    'BillingPortalSession' => [
+        'type' => 'object',
+        'properties' => [
+            'id' => ['type' => 'string', 'example' => 'bps_01hx...'],
+            'object' => [
+                'type' => 'string',
+                'enum' => ['billing_portal.session'],
+            ],
+            'configuration' => [
+                'oneOf' => [
+                    ['type' => 'string'],
+                    ['$ref' => '#/components/schemas/BillingPortalConfiguration'],
+                ],
+                'description' => 'Id, or the full BillingPortalConfiguration object when expanded.',
+            ],
+            'created' => ['type' => 'integer', 'format' => 'unix-time'],
+            'customer' => ['type' => 'string'],
+            'flow' => [
+                'type' => ['object', 'null'],
+            ],
+            'livemode' => ['type' => 'boolean'],
+            'locale' => [
+                'type' => ['string', 'null'],
+            ],
+            'on_behalf_of' => ['type' => 'null'],
+            'return_url' => [
+                'type' => ['string', 'null'],
+            ],
+            'url' => [
+                'type' => 'string',
+                'description' => 'One-time portal link for the customer.',
+            ],
+        ],
+        'required' => ['id', 'object', 'customer', 'url'],
+    ],
+    'BillingPortalSessionCreateParams' => [
+        'type' => 'object',
+        'properties' => [
+            'customer' => ['type' => 'string'],
+            'configuration' => ['type' => 'string'],
+            'return_url' => ['type' => 'string'],
+            'locale' => ['type' => 'string'],
+            'flow_data' => [
+                'type' => 'object',
+                'properties' => [
+                    'type' => [
+                        'type' => 'string',
+                        'enum' => [
+                            'subscription_cancel',
+                            'subscription_update',
+                            'subscription_update_confirm',
+                            'customer_update',
+                        ],
+                    ],
+                    'after_completion' => [
+                        'type' => 'object',
+                        'properties' => [
+                            'type' => [
+                                'type' => 'string',
+                                'enum' => ['hosted_confirmation', 'portal_homepage', 'redirect'],
+                            ],
+                            'redirect' => [
+                                'type' => 'object',
+                                'properties' => [
+                                    'return_url' => ['type' => 'string'],
+                                ],
+                            ],
+                            'hosted_confirmation' => [
+                                'type' => 'object',
+                                'properties' => [
+                                    'custom_message' => ['type' => 'string'],
+                                ],
+                            ],
+                        ],
+                    ],
+                    'subscription_cancel' => [
+                        'type' => 'object',
+                        'properties' => [
+                            'subscription' => ['type' => 'string'],
+                        ],
+                    ],
+                    'subscription_update' => [
+                        'type' => 'object',
+                        'properties' => [
+                            'subscription' => ['type' => 'string'],
+                        ],
+                    ],
+                    'subscription_update_confirm' => [
+                        'type' => 'object',
+                        'properties' => [
+                            'subscription' => ['type' => 'string'],
+                            'items' => [
+                                'type' => 'array',
+                                'items' => [
+                                    'type' => 'object',
+                                    'properties' => [
+                                        'id' => ['type' => 'string'],
+                                        'price' => ['type' => 'string'],
+                                        'quantity' => ['type' => 'integer'],
+                                    ],
+                                    'required' => ['id'],
+                                ],
+                                'maxItems' => 1,
+                            ],
+                            'discounts' => [
+                                'type' => 'array',
+                                'items' => ['$ref' => '#/components/schemas/DiscountParam'],
+                            ],
+                        ],
+                    ],
+                ],
+            ],
+        ],
+        'required' => ['customer'],
+    ],
+];

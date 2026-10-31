@@ -46,8 +46,8 @@ class DunningService
     public function paymentFailed(Invoice $invoice): void
     {
         DB::transaction(function () use ($invoice): void {
-            $subscription = $this->lockPair($invoice->id, $invoice->subscription_id);
-            $invoice->refresh();
+            [$subscription, $locked] = $this->lockPair($invoice->id, $invoice->subscription_id);
+            $invoice->setRawAttributes($locked->getAttributes(), true);
 
             $invoice->update(['attempt_count' => $invoice->attempt_count + 1]);
             $this->events->record('invoice.payment_failed', $invoice);
@@ -74,8 +74,8 @@ class DunningService
     public function requestNow(Invoice $invoice): Invoice
     {
         DB::transaction(function () use ($invoice): void {
-            $subscription = $this->lockPair($invoice->id, $invoice->subscription_id);
-            $invoice->refresh();
+            [$subscription, $locked] = $this->lockPair($invoice->id, $invoice->subscription_id);
+            $invoice->setRawAttributes($locked->getAttributes(), true);
 
             if (! $invoice->isOpen() || $invoice->collection_method !== CollectionMethod::ChargeAutomatically) {
                 throw BillingException::invalid('Only open invoices with collection_method=charge_automatically can be requested for payment.');
@@ -121,8 +121,7 @@ class DunningService
     {
         return DB::transaction(function () use ($invoiceId): bool {
             $subscriptionId = Invoice::query()->whereKey($invoiceId)->value('subscription_id');
-            $subscription = $this->lockPair($invoiceId, $subscriptionId);
-            $invoice = Invoice::query()->find($invoiceId);
+            [$subscription, $invoice] = $this->lockPair($invoiceId, $subscriptionId);
 
             if (! $invoice?->isOpen() || $invoice->dunning_ended_at) {
                 return false;
@@ -378,12 +377,14 @@ class DunningService
 
     /**
      * Lock the subscription before its invoice everywhere (the engine does too) so two workers never deadlock.
+     * Use the rows returned here: a plain re-read in the same transaction can return a pre-lock snapshot on MySQL.
+     *
+     * @return array{0: ?Subscription, 1: ?Invoice}
      */
-    private function lockPair(string $invoiceId, ?string $subscriptionId): ?Subscription
+    private function lockPair(string $invoiceId, ?string $subscriptionId): array
     {
         $subscription = $subscriptionId ? Subscription::query()->lockForUpdate()->find($subscriptionId) : null;
-        Invoice::query()->lockForUpdate()->find($invoiceId);
 
-        return $subscription;
+        return [$subscription, Invoice::query()->lockForUpdate()->find($invoiceId)];
     }
 }

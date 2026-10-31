@@ -12,6 +12,7 @@ use App\Models\Account;
 use App\Models\Invoice;
 use App\Models\Payment;
 use App\Models\ProviderCallback;
+use App\Models\Subscription;
 use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -136,6 +137,14 @@ class PaymentService
     private function apply(Payment $payment, PaymentResult $result, bool $countAttempt = true): Payment
     {
         return DB::transaction(function () use ($payment, $result, $countAttempt): Payment {
+            // Subscription, invoice, then payment: the order the engine, dunning and recordPayment use.
+            $subscriptionId = Invoice::query()->whereKey($payment->invoice_id)->value('subscription_id');
+
+            if ($subscriptionId) {
+                Subscription::query()->lockForUpdate()->find($subscriptionId);
+            }
+
+            $invoice = Invoice::query()->lockForUpdate()->findOrFail($payment->invoice_id);
             $payment = Payment::query()->lockForUpdate()->findOrFail($payment->id);
 
             $revived = $payment->status === PaymentStatus::Canceled && $result->status === PaymentStatus::Succeeded;
@@ -161,8 +170,6 @@ class PaymentService
             if ($changed && $result->status !== PaymentStatus::Canceled) {
                 $this->events->record("payment.{$result->status->value}", $payment);
             }
-
-            $invoice = Invoice::query()->lockForUpdate()->findOrFail($payment->invoice_id);
 
             if ($result->status === PaymentStatus::Succeeded) {
                 if (in_array($invoice->status, [InvoiceStatus::Open, InvoiceStatus::Uncollectible], true)) {

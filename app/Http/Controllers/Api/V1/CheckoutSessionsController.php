@@ -67,7 +67,7 @@ class CheckoutSessionsController extends Controller
 
     public function lineItems(Request $request, CheckoutSession $session): JsonResponse
     {
-        Expand::parse($request, ['data.price'], list: true);
+        Expand::parse($request, ['price'], list: true);
         $items = $session->items()->with(Expand::has($request, 'price') ? ['price'] : [])->get();
 
         return response()->json([

@@ -49,7 +49,7 @@ class WebhookEndpointManager
 
         $rotated = $this->endpoints->rotateSecret($endpoint, $expireOldInHours);
         $this->audit->record('webhook_endpoint.secret_rotated', $endpoint, after: [
-            'old_secret_expires_at' => $endpoint->previous_secret_expires_at?->toIso8601String(),
+            'old_secret_expires_at' => $rotated->previous_secret_expires_at?->toIso8601String(),
         ]);
 
         return $rotated;

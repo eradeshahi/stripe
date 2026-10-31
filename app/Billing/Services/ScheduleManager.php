@@ -272,7 +272,13 @@ class ScheduleManager
 
         $reference = $schedule->phases->first();
         $currency = $reference && $first > 0 ? Price::query()->find($reference->items[0]['price'])?->currency : null;
-        $built = $this->phases->build($specs, $start, $first, $currency);
+        $anchor = $active ? Subscription::query()->find($schedule->subscription_id)?->billing_cycle_anchor : null;
+        $built = $this->phases->build($specs, $start, $first, $currency, $anchor);
+        $billedIn = Customer::withTrashed()->whereKey($schedule->customer_id)->value('currency');
+
+        if ($billedIn && $billedIn !== $built['currency']) {
+            throw BillingException::invalid("Customer is billed in {$billedIn}, not {$built['currency']}.", 'phases');
+        }
 
         $schedule->phases()->where('position', '>=', $first)->delete();
 

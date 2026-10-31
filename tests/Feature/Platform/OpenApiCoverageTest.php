@@ -28,4 +28,9 @@ class OpenApiCoverageTest extends TestCase
 
         $this->assertEqualsCanonicalizing($routes->values()->all(), $documented);
     }
+
+    public function test_openapi_spec_is_regenerated_from_the_code(): void
+    {
+        $this->artisan('docs:openapi --check')->assertExitCode(0);
+    }
 }

@@ -6,6 +6,7 @@ use App\Billing\Enums\SubscriptionStatus;
 use App\Billing\Support\BillingContext;
 use App\Http\Rules\Metadata;
 use App\Models\Customer;
+use App\Models\SubscriptionSchedule;
 use Illuminate\Support\Facades\DB;
 
 class CustomerService
@@ -67,6 +68,14 @@ class CustomerService
                 ->whereNotIn('status', array_map(fn (SubscriptionStatus $s) => $s->value, [SubscriptionStatus::Canceled, SubscriptionStatus::IncompleteExpired]))
                 ->get()
                 ->each(fn ($subscription) => $this->lifecycle->end($subscription, now()->toImmutable()));
+
+            SubscriptionSchedule::query()->where('customer_id', $customer->id)
+                ->whereIn('status', [SubscriptionSchedule::NOT_STARTED, SubscriptionSchedule::ACTIVE])->get()
+                ->each(function (SubscriptionSchedule $schedule): void {
+                    $previous = ['status' => $schedule->status];
+                    $schedule->update(['status' => SubscriptionSchedule::CANCELED, 'canceled_at' => now()]);
+                    $this->events->record('subscription_schedule.canceled', $schedule, $previous);
+                });
 
             $customer->delete();
             $this->events->record('customer.deleted', $customer);

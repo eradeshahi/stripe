@@ -53,6 +53,7 @@ class CheckoutTest extends TestCase
         $this->getJson("/v1/checkout/sessions/{$created['id']}?expand[]=line_items", $this->apiHeaders())
             ->assertOk()->assertJsonPath('line_items.data.0.quantity', 1)->assertJsonPath('url', $created['url']);
         $this->getJson("/v1/checkout/sessions/{$created['id']}/line_items", $this->apiHeaders())->assertOk()->assertJsonCount(1, 'data');
+        $this->getJson("/v1/checkout/sessions/{$created['id']}/line_items?expand[]=data.price", $this->apiHeaders())->assertOk()->assertJsonPath('data.0.price.object', 'price');
         $this->getJson('/v1/checkout/sessions?status=open', $this->apiHeaders())->assertOk()->assertJsonCount(1, 'data');
 
         $this->postJson("/v1/checkout/sessions/{$created['id']}/expire", [], $this->apiHeaders())

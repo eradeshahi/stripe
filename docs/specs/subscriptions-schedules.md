@@ -306,7 +306,8 @@ Order per subscription each minute (idempotent; guarded by row lock + `last_adva
   Status → `canceled`, `canceled_at=now`, `ended_at=now`, `cancel_at_period_end` unchanged, reason
   `cancellation_requested`. `prorate=true` adds credit lines for unused licensed time; `invoice_now=true` creates and
   finalizes a final invoice with unbilled metered usage + pending items (+ credits); negative → customer balance.
-  Without `invoice_now`, pending items are discarded unless they were already attached to an open invoice. Draft renewal
+  Without `invoice_now`, pending items are discarded unless they were already attached to an open invoice, or
+  `prorate=true`: then they (with the credit) stay as customer pending items for the customer's next invoice. Draft renewal
   invoices of this sub are deleted; open invoices stay open (merchant can void). If a schedule manages it, the schedule
   is canceled too (status `canceled`, event `subscription_schedule.canceled`).
 - `GET /v1/subscriptions/{id}`, `GET /v1/subscriptions` filters: `customer`, `price`, `status` (any status or `all`;

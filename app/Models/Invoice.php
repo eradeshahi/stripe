@@ -7,6 +7,7 @@ use App\Billing\Enums\CollectionMethod;
 use App\Billing\Enums\InvoiceStatus;
 use App\Billing\Support\BelongsToAccount;
 use App\Billing\Support\HasPrefixedId;
+use Carbon\CarbonImmutable;
 use Illuminate\Database\Eloquent\Attributes\Unguarded;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
@@ -63,6 +64,7 @@ class Invoice extends Model
             'voided_at' => 'immutable_datetime',
             'marked_uncollectible_at' => 'immutable_datetime',
             'sent_at' => 'immutable_datetime',
+            'hosted_link_renewed_at' => 'immutable_datetime',
             'default_tax_rates' => 'array',
             'discount_ids' => 'array',
             'custom_fields' => 'array',
@@ -115,6 +117,18 @@ class Invoice extends Model
     public function isPreview(): bool
     {
         return str_starts_with((string) $this->id, 'upcoming_in_');
+    }
+
+    /**
+     * The hosted link lasts 30 days past the due date (or its last renewal), at most 120 days past finalization or
+     * renewal, but never ends before the invoice is due. Sending or mailing the invoice again renews it.
+     */
+    public function hostedLinkExpiresAt(): CarbonImmutable
+    {
+        $anchor = $this->hosted_link_renewed_at ?? $this->finalized_at ?? CarbonImmutable::now();
+        $due = $this->due_date ?? $anchor;
+
+        return $due->max($anchor)->addDays(30)->min($anchor->addDays(120)->max($due));
     }
 
     public function hostedUrl(): ?string

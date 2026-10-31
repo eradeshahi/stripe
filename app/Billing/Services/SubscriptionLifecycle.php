@@ -3,10 +3,12 @@
 namespace App\Billing\Services;
 
 use App\Billing\Enums\BillingReason;
+use App\Billing\Enums\CollectionMethod;
 use App\Billing\Enums\InvoiceStatus;
 use App\Billing\Enums\SubscriptionStatus;
 use App\Models\BillingSettings;
 use App\Models\Subscription;
+use App\Models\SubscriptionSchedule;
 use Carbon\CarbonImmutable;
 
 /**
@@ -80,6 +82,28 @@ class SubscriptionLifecycle
         ] + $attributes);
 
         $this->stopCollection($subscription, $keepCollecting);
+        $this->endSchedule($subscription);
+    }
+
+    /** A managed subscription that ends outside its schedule (DELETE, dunning, customer deletion) cancels the schedule. */
+    public function endSchedule(Subscription $subscription): void
+    {
+        $schedule = $subscription->schedule_id
+            ? SubscriptionSchedule::query()->whereKey($subscription->schedule_id)->where('status', SubscriptionSchedule::ACTIVE)->first()
+            : null;
+
+        if (! $schedule) {
+            return;
+        }
+
+        $schedule->update(['status' => SubscriptionSchedule::CANCELED, 'canceled_at' => CarbonImmutable::now()]);
+
+        $dunning = ($subscription->cancellation_details['reason'] ?? null) === 'payment_failed';
+        $this->events->record(
+            $dunning ? 'subscription_schedule.aborted' : 'subscription_schedule.canceled',
+            $schedule->refresh(),
+            ['status' => SubscriptionSchedule::ACTIVE],
+        );
     }
 
     /**
@@ -99,14 +123,15 @@ class SubscriptionLifecycle
     }
 
     /**
-     * An open invoice counts as overdue once its grace window / due date has passed or a failed attempt was reported.
+     * An open invoice counts as overdue once its grace window / due date has passed or a failed automatic attempt
+     * was reported (a send_invoice invoice stays current until its due date).
      */
     public function hasOverdueInvoices(Subscription $subscription): bool
     {
         return $subscription->invoices()
             ->where('status', InvoiceStatus::Open)
             ->where(fn ($q) => $q->whereNotNull('dunning_started_at')
-                ->orWhere('attempt_count', '>', 0)
+                ->orWhere(fn ($q) => $q->where('attempt_count', '>', 0)->where('collection_method', CollectionMethod::ChargeAutomatically))
                 ->orWhere('grace_ends_at', '<=', now())
                 ->orWhere('due_date', '<', now()))
             ->exists();

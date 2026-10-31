@@ -12,6 +12,8 @@ hosted invoice, Checkout) go through a `PaymentProvider` driver whose signed cal
 Docs: [docs/integration-guide.md](docs/integration-guide.md) (merchant integration, step by step),
 [docs/api.md](docs/api.md) (API reference), [docs/openapi.yaml](docs/openapi.yaml) (OpenAPI 3.1 spec),
 [docs/webhooks.md](docs/webhooks.md) (events, signing, verification), [docs/PLAN.md](docs/PLAN.md) (architecture and rules).
+The OpenAPI file is generated: edit `resources/openapi/*.php` (descriptions, object schemas) or the code, then run
+`php artisan docs:openapi`; `--check` exits non-zero when the file is stale (the test suite runs it).
 
 ## Requirements
 
@@ -73,6 +75,9 @@ late on). Unhealthy means: no engine run for `BILLING_HEALTH_SCHEDULER_STALE_SEC
 `BILLING_HEALTH_MAX_QUEUE_BACKLOG` (1000), or due webhooks, renewals or payment requests waiting over 15 minutes. The
 command exits `1` when unhealthy and prints aggregate counts only, never tenant data; `GET /health` is public, so it
 returns just the overall status and a pass/fail flag per check. `GET /up` stays Laravel's plain liveness probe.
+The scheduler check reads a cache key that `billing:advance` writes, so with more than one server the cache store
+must be shared (`CACHE_STORE=database` or `redis`): with `file` each server only sees its own runs and reports a false
+stale scheduler, and `array` never persists between processes (`billing:health` prints a warning for it).
 
 ## Production deployment checklist
 

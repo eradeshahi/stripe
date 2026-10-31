@@ -392,6 +392,29 @@ class InvoiceService
         });
     }
 
+    /**
+     * Finalize a new subscription invoice as its pause_collection says (docs/specs/subscriptions-schedules.md 5.6):
+     * keep_as_draft leaves it a draft, mark_uncollectible and void close it, so it is never collected.
+     */
+    public function finalizeForSubscription(Subscription $subscription, Invoice $invoice): Invoice
+    {
+        $behavior = $subscription->pause_collection_behavior;
+
+        if ($behavior === 'keep_as_draft') {
+            $invoice->update(['auto_advance' => false, 'automatically_finalizes_at' => null]);
+
+            return $invoice;
+        }
+
+        $invoice = $this->finalize($invoice);
+
+        return match (true) {
+            $invoice->isOpen() && $behavior === 'mark_uncollectible' => $this->markUncollectible($invoice),
+            $invoice->isOpen() && $behavior === 'void' => $this->void($invoice),
+            default => $invoice,
+        };
+    }
+
     /** Finalizes drafts whose automatic finalization time has come. Run inside a billing context. */
     public function finalizeDue(): int
     {
@@ -414,7 +437,10 @@ class InvoiceService
     public function recordPayment(Invoice $invoice, array $report = []): Invoice
     {
         return DB::transaction(function () use ($invoice, $report): Invoice {
+            // Same lock order as DunningService (subscription, then invoice): settling recovers the subscription.
+            $subscription = $invoice->subscription_id ? Subscription::query()->lockForUpdate()->find($invoice->subscription_id) : null;
             $invoice = $this->lock($invoice);
+            $invoice->setRelation('subscription', $subscription);
             $payment = $report['payment'] ?? null;
             $outOfBand = (bool) ($report['out_of_band'] ?? false);
             $reference = $report['reference'] ?? ($payment ? ($payment->provider_reference ?? $payment->id) : null);
@@ -554,7 +580,7 @@ class InvoiceService
                 throw new BillingException("Invoice {$invoice->id} is {$invoice->status->value}; only open invoices can be sent.", errorCode: 'invoice_not_open');
             }
 
-            $invoice->update(['sent_at' => now()]);
+            $invoice->update(['sent_at' => now(), 'hosted_link_renewed_at' => now()]);
             $this->events->record('invoice.sent', $invoice);
 
             return $invoice;

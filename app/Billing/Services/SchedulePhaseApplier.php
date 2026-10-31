@@ -64,15 +64,13 @@ class SchedulePhaseApplier
             'default_tax_rates' => $effective['default_tax_rates'],
             'description' => $effective['description'],
             'add_invoice_items' => $phase->add_invoice_items,
+            'schedule_id' => $schedule->id,
         ], fn ($value) => $value !== null && $value !== []);
 
         $items = array_map(fn (array $item) => array_filter($item, fn ($v) => $v !== null && $v !== []), $phase->items);
         $customer = Customer::query()->findOrFail($schedule->customer_id);
-        $subscription = $this->subscriptions->create($customer, $items, $options);
 
-        $subscription->update(['schedule_id' => $schedule->id]);
-
-        return $subscription;
+        return $this->subscriptions->create($customer, $items, $options);
     }
 
     /**
@@ -246,7 +244,7 @@ class SchedulePhaseApplier
     {
         $open = in_array($subscription->status, [SubscriptionStatus::Active, SubscriptionStatus::Trialing], true);
 
-        if ($new->trial_end?->greaterThan($now) && $open && ! $new->trial_end->equalTo($subscription->trial_end)) {
+        if ($new->trial_end?->greaterThan($now) && $open && ! ($subscription->trial_end && $new->trial_end->equalTo($subscription->trial_end))) {
             return ['trial_end' => $new->trial_end->getTimestamp()];
         }
 

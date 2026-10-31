@@ -1,0 +1,1068 @@
+<?php
+
+// Per-route curation merged by `php artisan docs:openapi` over what it derives from routes and controllers.
+// Operation keys: summary, description (the scope sentence is appended), tag, operationId, path (path parameter
+// overrides), list (pagination parameters), query (ordered: a name keeps the derived parameter), expand (enum or
+// false), body (schema name, inline schema or false), body_required, response (200 schema), responses (by code,
+// null removes), extra (copied verbatim). undocumented_parameters: body fields never added to schemas automatically.
+
+return [
+    'controller_tags' => [
+        'BillingMetersController' => 'Billing meters',
+        'BillingPortalConfigurationsController' => 'Customer portal',
+        'BillingPortalSessionsController' => 'Customer portal',
+        'BillingSettingsController' => 'Billing settings',
+        'CheckoutSessionsController' => 'Checkout sessions',
+        'CouponsController' => 'Coupons',
+        'CreditNotesController' => 'Credit notes',
+        'CustomerBalanceTransactionsController' => 'Customers',
+        'CustomerTaxIdsController' => 'Customers',
+        'CustomersController' => 'Customers',
+        'DiscountsController' => 'Discounts',
+        'EventsController' => 'Events',
+        'InvoiceItemsController' => 'Invoice items',
+        'InvoiceLinesController' => 'Invoices',
+        'InvoicePaymentsController' => 'Invoice payments',
+        'InvoicesController' => 'Invoices',
+        'MeterEventSummariesController' => 'Billing meters',
+        'MeterEventsController' => 'Meter events',
+        'PaymentsController' => 'Payments',
+        'PricesController' => 'Prices',
+        'ProductsController' => 'Products',
+        'PromotionCodesController' => 'Promotion codes',
+        'RefundsController' => 'Refunds',
+        'SubscriptionItemsController' => 'Subscription items',
+        'SubscriptionSchedulesController' => 'Subscription schedules',
+        'SubscriptionsController' => 'Subscriptions',
+        'TaxRatesController' => 'Tax rates',
+        'TestClocksController' => 'Test clocks',
+        'UsageRecordsController' => 'Subscription items',
+        'WebhookDeliveriesController' => 'Webhook endpoints',
+        'WebhookEndpointsController' => 'Webhook endpoints',
+    ],
+    'path_parameters' => [
+        'clock' => 'Test clock id (clock_...).',
+        'configuration' => 'Portal configuration id (bpc_...).',
+        'coupon' => 'Coupon id.',
+        'customer' => 'Customer id (cus_...).',
+        'event' => 'Event id (evt_...).',
+        'invoice' => 'Invoice id (in_...).',
+        'item' => 'Invoice item id (ii_...).',
+        'line' => 'Invoice line item id (il_...).',
+        'meter' => 'Billing meter id (mtr_...).',
+        'note' => 'Credit note id (cn_...).',
+        'payment' => 'Payment id (pay_...).',
+        'price' => 'Price id (price_...).',
+        'product' => 'Product id (prod_... or a custom id).',
+        'promotionCode' => 'Promotion code id (promo_...).',
+        'refund' => 'Refund id (re_...).',
+        'session' => 'Checkout session id (cs_...).',
+        'subscription' => 'Subscription id (sub_...).',
+        'subscriptionItem' => 'Subscription item id (si_...).',
+        'subscriptionSchedule' => 'Subscription schedule id (sub_sched_...).',
+        'taxRate' => 'Tax rate id (txr_...).',
+        'taxid' => 'Tax ID id (txi_...).',
+        'transaction' => 'Balance transaction id (cbtxn_...).',
+        'webhookDelivery' => 'Webhook delivery id (whd_...).',
+        'webhookEndpoint' => 'Webhook endpoint id (we_...).',
+    ],
+    'resource_schemas' => [
+        'CheckoutSessionItemResource' => 'CheckoutSessionLineItem',
+        'CreditNoteLineResource' => 'CreditNoteLineItem',
+        'CustomerBalanceTransactionResource' => 'CustomerBalanceTransaction',
+    ],
+    'undocumented_parameters' => [],
+    'operations' => [
+        'DELETE /v1/coupons/{coupon}' => [
+            'summary' => 'Delete a coupon',
+            'description' => 'Existing discounts keep working.',
+            'response' => [
+                'allOf' => [
+                    ['$ref' => '#/components/schemas/DeletedObject'],
+                    [
+                        'type' => 'object',
+                        'properties' => [
+                            'object' => [
+                                'type' => 'string',
+                                'enum' => ['coupon'],
+                            ],
+                        ],
+                    ],
+                ],
+            ],
+        ],
+        'DELETE /v1/customers/{customer}' => ['summary' => 'Delete a customer'],
+        'DELETE /v1/customers/{customer}/discount' => [
+            'summary' => 'Remove the customer discount',
+            'description' => 'Emits `customer.discount.deleted`.',
+        ],
+        'DELETE /v1/customers/{customer}/tax_ids/{taxid}' => ['summary' => 'Delete a tax ID'],
+        'DELETE /v1/invoiceitems/{item}' => ['summary' => 'Delete an invoice item'],
+        'DELETE /v1/invoices/{invoice}' => ['summary' => 'Delete a draft invoice'],
+        'DELETE /v1/products/{product}' => [
+            'summary' => 'Delete a product',
+            'description' => 'Rejected while the product has prices; archive with `active=false` instead.',
+        ],
+        'DELETE /v1/subscription_items/{subscriptionItem}' => [
+            'summary' => 'Delete a subscription item',
+            'body' => 'SubscriptionItemDeleteParams',
+            'body_required' => false,
+        ],
+        'DELETE /v1/subscriptions/{subscription}' => [
+            'summary' => 'Cancel a subscription now',
+            'body' => 'SubscriptionCancelParams',
+            'body_required' => false,
+        ],
+        'DELETE /v1/subscriptions/{subscription}/discount' => ['summary' => 'Remove the subscription discount'],
+        'DELETE /v1/test_helpers/test_clocks/{clock}' => [
+            'summary' => 'Delete a test clock',
+            'description' => 'Also deletes the customers attached to it.
+
+Test mode only (live keys get `400`).',
+        ],
+        'DELETE /v1/webhook_endpoints/{webhookEndpoint}' => ['summary' => 'Delete a webhook endpoint'],
+        'GET /v1/billing/meters' => [
+            'summary' => 'List meters',
+            'query' => [
+                [
+                    'name' => 'status',
+                    'in' => 'query',
+                    'required' => false,
+                    'schema' => [
+                        'type' => 'string',
+                        'enum' => ['active', 'inactive'],
+                    ],
+                ],
+            ],
+        ],
+        'GET /v1/billing/meters/{meter}' => ['summary' => 'Retrieve a meter'],
+        'GET /v1/billing/meters/{meter}/event_summaries' => [
+            'summary' => 'List meter event summaries',
+            'query' => [
+                ['$ref' => '#/components/parameters/Limit'],
+                ['$ref' => '#/components/parameters/StartingAfter'],
+                ['$ref' => '#/components/parameters/EndingBefore'],
+                [
+                    'name' => 'customer',
+                    'in' => 'query',
+                    'required' => true,
+                    'schema' => ['type' => 'string'],
+                ],
+                [
+                    'name' => 'start_time',
+                    'in' => 'query',
+                    'required' => true,
+                    'schema' => [
+                        'type' => 'integer',
+                        'format' => 'unix-time',
+                        'description' => 'Aligned to the minute.',
+                    ],
+                ],
+                [
+                    'name' => 'end_time',
+                    'in' => 'query',
+                    'required' => true,
+                    'schema' => [
+                        'type' => 'integer',
+                        'format' => 'unix-time',
+                        'description' => 'Aligned to the minute.',
+                    ],
+                ],
+                [
+                    'name' => 'value_grouping_window',
+                    'in' => 'query',
+                    'required' => false,
+                    'schema' => [
+                        'type' => 'string',
+                        'enum' => ['hour', 'day'],
+                    ],
+                ],
+            ],
+            'response' => [
+                'allOf' => [
+                    ['$ref' => '#/components/schemas/ListObject'],
+                    [
+                        'type' => 'object',
+                        'properties' => [
+                            'data' => [
+                                'type' => 'array',
+                                'items' => ['$ref' => '#/components/schemas/MeterEventSummary'],
+                            ],
+                        ],
+                    ],
+                ],
+            ],
+        ],
+        'GET /v1/billing_portal/configurations' => [
+            'summary' => 'List portal configurations',
+            'query' => [
+                [
+                    'name' => 'active',
+                    'in' => 'query',
+                    'required' => false,
+                    'schema' => ['type' => 'boolean'],
+                ],
+                [
+                    'name' => 'is_default',
+                    'in' => 'query',
+                    'required' => false,
+                    'schema' => ['type' => 'boolean'],
+                ],
+            ],
+        ],
+        'GET /v1/billing_portal/configurations/{configuration}' => ['summary' => 'Retrieve a portal configuration'],
+        'GET /v1/billing_settings' => ['summary' => 'Retrieve billing settings'],
+        'GET /v1/checkout/sessions' => [
+            'summary' => 'List checkout sessions',
+            'query' => [
+                'customer',
+                'subscription',
+                [
+                    'name' => 'status',
+                    'in' => 'query',
+                    'required' => false,
+                    'schema' => [
+                        'type' => 'string',
+                        'enum' => ['open', 'complete', 'expired'],
+                    ],
+                ],
+                [
+                    'name' => 'payment_status',
+                    'in' => 'query',
+                    'required' => false,
+                    'schema' => [
+                        'type' => 'string',
+                        'enum' => ['paid', 'unpaid', 'no_payment_required'],
+                    ],
+                ],
+                'client_reference_id',
+            ],
+        ],
+        'GET /v1/checkout/sessions/{session}' => ['summary' => 'Retrieve a checkout session'],
+        'GET /v1/checkout/sessions/{session}/line_items' => ['summary' => 'List checkout session line items', 'list' => true],
+        'GET /v1/coupons' => ['summary' => 'List coupons'],
+        'GET /v1/coupons/{coupon}' => ['summary' => 'Retrieve a coupon'],
+        'GET /v1/credit_notes' => [
+            'summary' => 'List credit notes',
+            'query' => ['invoice', 'customer'],
+        ],
+        'GET /v1/credit_notes/preview' => [
+            'summary' => 'Preview a credit note',
+            'description' => 'Takes every CreditNoteCreateParams field as a query string. Nothing is stored.',
+            'query' => [
+                [
+                    'name' => 'invoice',
+                    'in' => 'query',
+                    'required' => true,
+                    'schema' => ['type' => 'string'],
+                ],
+                [
+                    'name' => 'amount',
+                    'in' => 'query',
+                    'required' => false,
+                    'schema' => ['type' => 'integer'],
+                ],
+            ],
+        ],
+        'GET /v1/credit_notes/preview/lines' => [
+            'summary' => 'Preview credit note lines',
+            'description' => 'Takes every CreditNoteCreateParams field as a query string.',
+            'list' => true,
+            'query' => [
+                [
+                    'name' => 'invoice',
+                    'in' => 'query',
+                    'required' => true,
+                    'schema' => ['type' => 'string'],
+                ],
+            ],
+        ],
+        'GET /v1/credit_notes/{note}' => ['summary' => 'Retrieve a credit note'],
+        'GET /v1/credit_notes/{note}/lines' => ['summary' => 'List credit note lines'],
+        'GET /v1/customers' => [
+            'summary' => 'List customers',
+            'query' => [
+                [
+                    'name' => 'email',
+                    'in' => 'query',
+                    'required' => false,
+                    'schema' => ['type' => 'string'],
+                    'description' => 'Case-insensitive exact match.',
+                ],
+                'external_id',
+                [
+                    'name' => 'test_clock',
+                    'in' => 'query',
+                    'required' => false,
+                    'schema' => ['type' => 'string'],
+                    'description' => 'Defaults to customers without a test clock.',
+                ],
+            ],
+        ],
+        'GET /v1/customers/search' => [
+            'summary' => 'Search customers',
+            'query' => [
+                [
+                    'name' => 'query',
+                    'in' => 'query',
+                    'required' => true,
+                    'schema' => ['type' => 'string', 'maxLength' => 1000],
+                    'description' => 'Search query: field:\'value\', ~ for substring, - negates, clauses joined by AND or OR (not both).',
+                ],
+                ['$ref' => '#/components/parameters/Limit'],
+                [
+                    'name' => 'page',
+                    'in' => 'query',
+                    'schema' => ['type' => 'string'],
+                    'description' => 'The next_page cursor of the previous result.',
+                ],
+            ],
+        ],
+        'GET /v1/customers/{customer}' => [
+            'summary' => 'Retrieve a customer',
+            'description' => 'A deleted customer returns `{id, object, deleted: true}`.',
+        ],
+        'GET /v1/customers/{customer}/balance_transactions' => ['summary' => 'List balance transactions'],
+        'GET /v1/customers/{customer}/balance_transactions/{transaction}' => ['summary' => 'Retrieve a balance transaction'],
+        'GET /v1/customers/{customer}/tax_ids' => ['summary' => 'List tax IDs'],
+        'GET /v1/customers/{customer}/tax_ids/{taxid}' => ['summary' => 'Retrieve a tax ID'],
+        'GET /v1/events' => [
+            'summary' => 'List events',
+            'description' => 'Events are kept for 30 days.',
+            'query' => [
+                [
+                    'name' => 'type',
+                    'in' => 'query',
+                    'required' => false,
+                    'schema' => ['type' => 'string'],
+                    'description' => 'Exact type or family.* wildcard.',
+                ],
+                [
+                    'name' => 'types[]',
+                    'in' => 'query',
+                    'required' => false,
+                    'schema' => [
+                        'type' => 'array',
+                        'items' => ['type' => 'string'],
+                        'maxItems' => 20,
+                    ],
+                    'description' => 'Exclusive with type.',
+                ],
+                [
+                    'name' => 'delivery_success',
+                    'in' => 'query',
+                    'required' => false,
+                    'schema' => ['type' => 'boolean'],
+                ],
+            ],
+        ],
+        'GET /v1/events/{event}' => ['summary' => 'Retrieve an event'],
+        'GET /v1/invoice_payments' => [
+            'summary' => 'List invoice payments',
+            'query' => [
+                'invoice',
+                'payment',
+                [
+                    'name' => 'status',
+                    'in' => 'query',
+                    'required' => false,
+                    'schema' => [
+                        'type' => 'string',
+                        'enum' => ['paid'],
+                    ],
+                ],
+            ],
+        ],
+        'GET /v1/invoice_payments/{payment}' => [
+            'summary' => 'Retrieve an invoice payment',
+            'path' => [
+                'payment' => [
+                    'name' => 'payment',
+                    'in' => 'path',
+                    'required' => true,
+                    'schema' => ['type' => 'string'],
+                    'description' => 'Invoice payment id (inpay_...).',
+                ],
+            ],
+        ],
+        'GET /v1/invoiceitems' => [
+            'summary' => 'List invoice items',
+            'query' => [
+                'customer',
+                'invoice',
+                [
+                    'name' => 'pending',
+                    'in' => 'query',
+                    'required' => false,
+                    'schema' => ['type' => 'boolean'],
+                    'description' => 'Only items not yet on an invoice.',
+                ],
+            ],
+        ],
+        'GET /v1/invoiceitems/{item}' => ['summary' => 'Retrieve an invoice item'],
+        'GET /v1/invoices' => [
+            'summary' => 'List invoices',
+            'query' => [
+                'customer',
+                'subscription',
+                [
+                    'name' => 'status',
+                    'in' => 'query',
+                    'required' => false,
+                    'schema' => [
+                        'type' => 'string',
+                        'enum' => ['draft', 'open', 'paid', 'void', 'uncollectible'],
+                    ],
+                ],
+                [
+                    'name' => 'collection_method',
+                    'in' => 'query',
+                    'required' => false,
+                    'schema' => [
+                        'type' => 'string',
+                        'enum' => ['charge_automatically', 'send_invoice'],
+                    ],
+                ],
+                [
+                    'name' => 'due_date',
+                    'in' => 'query',
+                    'style' => 'deepObject',
+                    'explode' => true,
+                    'description' => 'Timestamp (gte) or due_date[gt|gte|lt|lte].',
+                    'schema' => [
+                        'oneOf' => [
+                            ['type' => 'integer', 'format' => 'unix-time'],
+                            [
+                                'type' => 'object',
+                                'properties' => [
+                                    'gt' => ['type' => 'integer', 'format' => 'unix-time'],
+                                    'gte' => ['type' => 'integer', 'format' => 'unix-time'],
+                                    'lt' => ['type' => 'integer', 'format' => 'unix-time'],
+                                    'lte' => ['type' => 'integer', 'format' => 'unix-time'],
+                                ],
+                            ],
+                        ],
+                    ],
+                ],
+            ],
+        ],
+        'GET /v1/invoices/upcoming' => [
+            'summary' => 'Preview the upcoming invoice',
+            'description' => 'Accepts every InvoicePreviewParams field in bracket query form (`invoice_items[0][amount]=500`, `subscription_details[items][0][price]=price_...`). Nothing is stored.',
+            'query' => ['customer', 'subscription', 'currency'],
+        ],
+        'GET /v1/invoices/{invoice}' => ['summary' => 'Retrieve an invoice'],
+        'GET /v1/invoices/{invoice}/lines' => ['summary' => 'List invoice line items'],
+        'GET /v1/payments' => [
+            'summary' => 'List payments',
+            'query' => [
+                'invoice',
+                'customer',
+                'provider',
+                [
+                    'name' => 'status',
+                    'in' => 'query',
+                    'required' => false,
+                    'schema' => [
+                        'type' => 'string',
+                        'enum' => ['pending', 'requires_action', 'succeeded', 'failed', 'canceled'],
+                    ],
+                ],
+            ],
+        ],
+        'GET /v1/payments/{payment}' => ['summary' => 'Retrieve a payment'],
+        'GET /v1/payments/{payment}/refunds' => ['summary' => 'List refunds of a payment'],
+        'GET /v1/payments/{payment}/refunds/{refund}' => ['summary' => 'Retrieve a refund'],
+        'GET /v1/prices' => [
+            'summary' => 'List prices',
+            'query' => [
+                [
+                    'name' => 'active',
+                    'in' => 'query',
+                    'required' => false,
+                    'schema' => ['type' => 'boolean'],
+                ],
+                'currency',
+                'product',
+                [
+                    'name' => 'type',
+                    'in' => 'query',
+                    'required' => false,
+                    'schema' => [
+                        'type' => 'string',
+                        'enum' => ['one_time', 'recurring'],
+                    ],
+                ],
+                [
+                    'name' => 'lookup_keys[]',
+                    'in' => 'query',
+                    'required' => false,
+                    'schema' => [
+                        'type' => 'array',
+                        'items' => ['type' => 'string'],
+                        'maxItems' => 10,
+                    ],
+                ],
+                [
+                    'name' => 'recurring',
+                    'in' => 'query',
+                    'style' => 'deepObject',
+                    'explode' => true,
+                    'schema' => [
+                        'type' => 'object',
+                        'properties' => [
+                            'interval' => [
+                                'type' => 'string',
+                                'enum' => ['day', 'week', 'month', 'year'],
+                            ],
+                            'usage_type' => [
+                                'type' => 'string',
+                                'enum' => ['licensed', 'metered'],
+                            ],
+                        ],
+                    ],
+                ],
+            ],
+        ],
+        'GET /v1/prices/search' => [
+            'summary' => 'Search prices',
+            'query' => [
+                [
+                    'name' => 'query',
+                    'in' => 'query',
+                    'required' => true,
+                    'schema' => ['type' => 'string', 'maxLength' => 1000],
+                    'description' => 'Search query: field:\'value\', ~ for substring, - negates, clauses joined by AND or OR (not both). Fields: lookup_key, nickname, currency, product, type, active, metadata[\'k\'], created.',
+                ],
+                ['$ref' => '#/components/parameters/Limit'],
+                [
+                    'name' => 'page',
+                    'in' => 'query',
+                    'schema' => ['type' => 'string'],
+                    'description' => 'The next_page cursor of the previous result.',
+                ],
+            ],
+        ],
+        'GET /v1/prices/{price}' => ['summary' => 'Retrieve a price'],
+        'GET /v1/products' => [
+            'summary' => 'List products',
+            'query' => [
+                [
+                    'name' => 'active',
+                    'in' => 'query',
+                    'required' => false,
+                    'schema' => ['type' => 'boolean'],
+                ],
+                [
+                    'name' => 'ids[]',
+                    'in' => 'query',
+                    'required' => false,
+                    'schema' => [
+                        'type' => 'array',
+                        'items' => ['type' => 'string'],
+                        'maxItems' => 100,
+                    ],
+                    'description' => 'Only these product ids.',
+                ],
+                'url',
+            ],
+        ],
+        'GET /v1/products/search' => [
+            'summary' => 'Search products',
+            'query' => [
+                [
+                    'name' => 'query',
+                    'in' => 'query',
+                    'required' => true,
+                    'schema' => ['type' => 'string', 'maxLength' => 1000],
+                    'description' => 'Search query: field:\'value\', ~ for substring, - negates, clauses joined by AND or OR (not both). Fields: name, description, url, active, metadata[\'k\'], created.',
+                ],
+                ['$ref' => '#/components/parameters/Limit'],
+                [
+                    'name' => 'page',
+                    'in' => 'query',
+                    'schema' => ['type' => 'string'],
+                    'description' => 'The next_page cursor of the previous result.',
+                ],
+            ],
+        ],
+        'GET /v1/products/{product}' => ['summary' => 'Retrieve a product'],
+        'GET /v1/promotion_codes' => [
+            'summary' => 'List promotion codes',
+            'query' => [
+                [
+                    'name' => 'active',
+                    'in' => 'query',
+                    'required' => false,
+                    'schema' => ['type' => 'boolean'],
+                ],
+                'code',
+                'coupon',
+                'customer',
+            ],
+        ],
+        'GET /v1/promotion_codes/{promotionCode}' => ['summary' => 'Retrieve a promotion code'],
+        'GET /v1/subscription_items' => [
+            'summary' => 'List subscription items',
+            'query' => [
+                [
+                    'name' => 'subscription',
+                    'in' => 'query',
+                    'required' => true,
+                    'schema' => ['type' => 'string'],
+                ],
+            ],
+        ],
+        'GET /v1/subscription_items/{subscriptionItem}' => ['summary' => 'Retrieve a subscription item'],
+        'GET /v1/subscription_items/{subscriptionItem}/usage_record_summaries' => [
+            'summary' => 'List usage record summaries',
+            'description' => 'One summary per period, newest first (open period first, `invoice: null`).',
+            'list' => true,
+            'response' => [
+                'allOf' => [
+                    ['$ref' => '#/components/schemas/ListObject'],
+                    [
+                        'type' => 'object',
+                        'properties' => [
+                            'data' => [
+                                'type' => 'array',
+                                'items' => ['$ref' => '#/components/schemas/UsageRecordSummary'],
+                            ],
+                        ],
+                    ],
+                ],
+            ],
+        ],
+        'GET /v1/subscription_schedules' => [
+            'summary' => 'List subscription schedules',
+            'query' => [
+                'customer',
+                [
+                    'name' => 'scheduled',
+                    'in' => 'query',
+                    'required' => false,
+                    'schema' => ['type' => 'boolean'],
+                ],
+                [
+                    'name' => 'canceled_at',
+                    'in' => 'query',
+                    'style' => 'deepObject',
+                    'explode' => true,
+                    'description' => 'Timestamp or operators.',
+                    'schema' => [
+                        'oneOf' => [
+                            ['type' => 'integer', 'format' => 'unix-time'],
+                            [
+                                'type' => 'object',
+                                'properties' => [
+                                    'gt' => ['type' => 'integer', 'format' => 'unix-time'],
+                                    'gte' => ['type' => 'integer', 'format' => 'unix-time'],
+                                    'lt' => ['type' => 'integer', 'format' => 'unix-time'],
+                                    'lte' => ['type' => 'integer', 'format' => 'unix-time'],
+                                ],
+                            ],
+                        ],
+                    ],
+                ],
+                [
+                    'name' => 'completed_at',
+                    'in' => 'query',
+                    'style' => 'deepObject',
+                    'explode' => true,
+                    'description' => 'Timestamp or operators.',
+                    'schema' => [
+                        'oneOf' => [
+                            ['type' => 'integer', 'format' => 'unix-time'],
+                            [
+                                'type' => 'object',
+                                'properties' => [
+                                    'gt' => ['type' => 'integer', 'format' => 'unix-time'],
+                                    'gte' => ['type' => 'integer', 'format' => 'unix-time'],
+                                    'lt' => ['type' => 'integer', 'format' => 'unix-time'],
+                                    'lte' => ['type' => 'integer', 'format' => 'unix-time'],
+                                ],
+                            ],
+                        ],
+                    ],
+                ],
+                [
+                    'name' => 'released_at',
+                    'in' => 'query',
+                    'style' => 'deepObject',
+                    'explode' => true,
+                    'description' => 'Timestamp or operators.',
+                    'schema' => [
+                        'oneOf' => [
+                            ['type' => 'integer', 'format' => 'unix-time'],
+                            [
+                                'type' => 'object',
+                                'properties' => [
+                                    'gt' => ['type' => 'integer', 'format' => 'unix-time'],
+                                    'gte' => ['type' => 'integer', 'format' => 'unix-time'],
+                                    'lt' => ['type' => 'integer', 'format' => 'unix-time'],
+                                    'lte' => ['type' => 'integer', 'format' => 'unix-time'],
+                                ],
+                            ],
+                        ],
+                    ],
+                ],
+            ],
+        ],
+        'GET /v1/subscription_schedules/{subscriptionSchedule}' => ['summary' => 'Retrieve a subscription schedule'],
+        'GET /v1/subscriptions' => [
+            'summary' => 'List subscriptions',
+            'query' => [
+                'customer',
+                'price',
+                [
+                    'name' => 'status',
+                    'in' => 'query',
+                    'required' => false,
+                    'schema' => [
+                        'type' => 'string',
+                        'enum' => [
+                            'all',
+                            'ended',
+                            'incomplete',
+                            'incomplete_expired',
+                            'trialing',
+                            'active',
+                            'past_due',
+                            'unpaid',
+                            'canceled',
+                            'paused',
+                        ],
+                    ],
+                    'description' => 'Ended subscriptions are excluded unless asked for.',
+                ],
+                [
+                    'name' => 'collection_method',
+                    'in' => 'query',
+                    'required' => false,
+                    'schema' => [
+                        'type' => 'string',
+                        'enum' => ['charge_automatically', 'send_invoice'],
+                    ],
+                ],
+                [
+                    'name' => 'current_period_start',
+                    'in' => 'query',
+                    'style' => 'deepObject',
+                    'explode' => true,
+                    'description' => 'Timestamp or operators.',
+                    'schema' => [
+                        'oneOf' => [
+                            ['type' => 'integer', 'format' => 'unix-time'],
+                            [
+                                'type' => 'object',
+                                'properties' => [
+                                    'gt' => ['type' => 'integer', 'format' => 'unix-time'],
+                                    'gte' => ['type' => 'integer', 'format' => 'unix-time'],
+                                    'lt' => ['type' => 'integer', 'format' => 'unix-time'],
+                                    'lte' => ['type' => 'integer', 'format' => 'unix-time'],
+                                ],
+                            ],
+                        ],
+                    ],
+                ],
+                [
+                    'name' => 'current_period_end',
+                    'in' => 'query',
+                    'style' => 'deepObject',
+                    'explode' => true,
+                    'description' => 'Timestamp or operators.',
+                    'schema' => [
+                        'oneOf' => [
+                            ['type' => 'integer', 'format' => 'unix-time'],
+                            [
+                                'type' => 'object',
+                                'properties' => [
+                                    'gt' => ['type' => 'integer', 'format' => 'unix-time'],
+                                    'gte' => ['type' => 'integer', 'format' => 'unix-time'],
+                                    'lt' => ['type' => 'integer', 'format' => 'unix-time'],
+                                    'lte' => ['type' => 'integer', 'format' => 'unix-time'],
+                                ],
+                            ],
+                        ],
+                    ],
+                ],
+            ],
+        ],
+        'GET /v1/subscriptions/search' => [
+            'summary' => 'Search subscriptions',
+            'query' => [
+                [
+                    'name' => 'query',
+                    'in' => 'query',
+                    'required' => true,
+                    'schema' => ['type' => 'string', 'maxLength' => 1000],
+                    'description' => 'Search query: field:\'value\', ~ for substring, - negates, clauses joined by AND or OR (not both). Fields: status, customer, collection_method, currency, price, description (~), metadata[\'k\'], created (>, >=, <, <=). Example: status:\'past_due\' AND metadata[\'plan\']:\'gold\'.',
+                ],
+                ['$ref' => '#/components/parameters/Limit'],
+                [
+                    'name' => 'page',
+                    'in' => 'query',
+                    'schema' => ['type' => 'string'],
+                    'description' => 'The next_page cursor of the previous result.',
+                ],
+            ],
+        ],
+        'GET /v1/subscriptions/{subscription}' => ['summary' => 'Retrieve a subscription'],
+        'GET /v1/tax_rates' => [
+            'summary' => 'List tax rates',
+            'query' => [
+                [
+                    'name' => 'active',
+                    'in' => 'query',
+                    'required' => false,
+                    'schema' => ['type' => 'boolean'],
+                ],
+                [
+                    'name' => 'inclusive',
+                    'in' => 'query',
+                    'required' => false,
+                    'schema' => ['type' => 'boolean'],
+                ],
+            ],
+        ],
+        'GET /v1/tax_rates/{taxRate}' => ['summary' => 'Retrieve a tax rate'],
+        'GET /v1/test_helpers/test_clocks' => [
+            'summary' => 'List test clocks',
+            'description' => 'Test mode only (live keys get `400`).',
+        ],
+        'GET /v1/test_helpers/test_clocks/{clock}' => [
+            'summary' => 'Retrieve a test clock',
+            'description' => 'Test mode only (live keys get `400`).',
+        ],
+        'GET /v1/webhook_deliveries/{webhookDelivery}' => ['summary' => 'Retrieve a delivery'],
+        'GET /v1/webhook_endpoints' => ['summary' => 'List webhook endpoints'],
+        'GET /v1/webhook_endpoints/{webhookEndpoint}' => ['summary' => 'Retrieve a webhook endpoint'],
+        'GET /v1/webhook_endpoints/{webhookEndpoint}/deliveries' => [
+            'summary' => 'List deliveries',
+            'query' => [
+                [
+                    'name' => 'status',
+                    'in' => 'query',
+                    'required' => false,
+                    'schema' => [
+                        'type' => 'string',
+                        'enum' => ['pending', 'succeeded', 'failed'],
+                    ],
+                ],
+                'event',
+            ],
+        ],
+        'POST /v1/billing/meter_event_adjustments' => [
+            'summary' => 'Cancel a meter event',
+            'body' => 'MeterEventAdjustmentCreateParams',
+            'response' => ['$ref' => '#/components/schemas/MeterEventAdjustment'],
+        ],
+        'POST /v1/billing/meter_events' => ['summary' => 'Record a meter event', 'body' => 'MeterEventCreateParams'],
+        'POST /v1/billing/meters' => ['summary' => 'Create a meter', 'body' => 'BillingMeterCreateParams'],
+        'POST /v1/billing/meters/{meter}' => ['summary' => 'Update a meter', 'body' => 'BillingMeterUpdateParams'],
+        'POST /v1/billing/meters/{meter}/deactivate' => ['summary' => 'Deactivate a meter'],
+        'POST /v1/billing/meters/{meter}/reactivate' => ['summary' => 'Reactivate a meter'],
+        'POST /v1/billing_portal/configurations' => [
+            'summary' => 'Create a portal configuration',
+            'body' => 'BillingPortalConfigurationParams',
+        ],
+        'POST /v1/billing_portal/configurations/{configuration}' => [
+            'summary' => 'Update a portal configuration',
+            'body' => 'BillingPortalConfigurationParams',
+        ],
+        'POST /v1/billing_portal/sessions' => [
+            'summary' => 'Create a portal session',
+            'description' => 'Returns a one-time portal `url` for the customer.',
+            'expand' => ['configuration'],
+            'body' => 'BillingPortalSessionCreateParams',
+        ],
+        'POST /v1/billing_settings' => [
+            'summary' => 'Update billing settings',
+            'description' => 'Renewal grace window, payment request cadence, dunning schedule and final action for this account and mode.',
+            'body' => 'BillingSettingsUpdateParams',
+        ],
+        'POST /v1/checkout/sessions' => [
+            'summary' => 'Create a checkout session',
+            'description' => 'Only `mode=subscription` is supported. The response includes the hosted `url`.',
+            'body' => 'CheckoutSessionCreateParams',
+        ],
+        'POST /v1/checkout/sessions/{session}/expire' => ['summary' => 'Expire a checkout session'],
+        'POST /v1/coupons' => ['summary' => 'Create a coupon', 'body' => 'CouponCreateParams'],
+        'POST /v1/coupons/{coupon}' => ['summary' => 'Update a coupon', 'body' => 'CouponUpdateParams'],
+        'POST /v1/credit_notes' => ['summary' => 'Create a credit note', 'body' => 'CreditNoteCreateParams'],
+        'POST /v1/credit_notes/{note}' => ['summary' => 'Update a credit note', 'body' => 'CreditNoteUpdateParams'],
+        'POST /v1/credit_notes/{note}/void' => [
+            'summary' => 'Void a credit note',
+            'description' => 'Only for a credit note that reduced the amount due of a still open invoice (`credit_note_not_voidable` otherwise).',
+        ],
+        'POST /v1/customers' => ['summary' => 'Create a customer', 'body' => 'CustomerCreateParams'],
+        'POST /v1/customers/{customer}' => [
+            'summary' => 'Update a customer',
+            'description' => '`balance` cannot be updated here (use balance transactions); the currency cannot change once set.',
+            'body' => 'CustomerUpdateParams',
+        ],
+        'POST /v1/customers/{customer}/balance_transactions' => [
+            'summary' => 'Create a balance transaction',
+            'body' => 'BalanceTransactionCreateParams',
+        ],
+        'POST /v1/customers/{customer}/balance_transactions/{transaction}' => [
+            'summary' => 'Update a balance transaction',
+            'body' => 'BalanceTransactionUpdateParams',
+        ],
+        'POST /v1/customers/{customer}/tax_ids' => [
+            'summary' => 'Create a tax ID',
+            'description' => 'At most 5 per customer.',
+            'body' => 'TaxIdCreateParams',
+        ],
+        'POST /v1/events/{event}/resend' => [
+            'summary' => 'Resend an event to one endpoint',
+            'description' => 'Up to 30 days after the event.',
+            'body' => 'EventResendParams',
+        ],
+        'POST /v1/invoiceitems' => ['summary' => 'Create an invoice item', 'body' => 'InvoiceItemCreateParams'],
+        'POST /v1/invoiceitems/{item}' => ['summary' => 'Update an invoice item', 'body' => 'InvoiceItemUpdateParams'],
+        'POST /v1/invoices' => ['summary' => 'Create a draft invoice', 'body' => 'InvoiceCreateParams'],
+        'POST /v1/invoices/create_preview' => [
+            'summary' => 'Preview an invoice',
+            'description' => 'Same as GET /v1/invoices/upcoming with a request body. The preview has no `id`; nothing is stored.',
+            'body' => 'InvoicePreviewParams',
+            'body_required' => false,
+        ],
+        'POST /v1/invoices/{invoice}' => ['summary' => 'Update a draft invoice', 'body' => 'InvoiceUpdateParams'],
+        'POST /v1/invoices/{invoice}/add_lines' => ['summary' => 'Add lines to a draft invoice', 'body' => 'InvoiceAddLinesParams'],
+        'POST /v1/invoices/{invoice}/finalize' => [
+            'summary' => 'Finalize an invoice',
+            'description' => 'Draft to open: numbers the invoice and, for charge_automatically, emits `invoice.payment_requested`.',
+            'body' => 'InvoiceFinalizeParams',
+            'body_required' => false,
+        ],
+        'POST /v1/invoices/{invoice}/lines/{line}' => ['summary' => 'Update a draft invoice line', 'body' => 'InvoiceLineUpdateParams'],
+        'POST /v1/invoices/{invoice}/mark_uncollectible' => ['summary' => 'Mark an invoice uncollectible'],
+        'POST /v1/invoices/{invoice}/pay' => [
+            'summary' => 'Report a collected payment',
+            'description' => 'The platform never moves money: call this after **you** charged the customer. Marks the invoice `paid` (or partially paid when `amount` is smaller than `amount_remaining`), stops payment requests and returns a subscription to `active` when nothing else is overdue. Works on `open` and `uncollectible` invoices; `draft` is `invoice_not_open`, `paid` is `invoice_already_paid`, `void` is `invoice_not_payable`. Reporting a `payment_reference` already recorded on the invoice returns the invoice unchanged.',
+            'body' => 'InvoicePayParams',
+            'body_required' => false,
+        ],
+        'POST /v1/invoices/{invoice}/payment_failed' => [
+            'summary' => 'Report a failed charge attempt',
+            'description' => 'Counts as a failed attempt for dunning (emits `invoice.payment_failed`); the invoice stays open and requests continue on schedule.',
+            'body' => 'InvoicePaymentFailedParams',
+            'body_required' => false,
+        ],
+        'POST /v1/invoices/{invoice}/remove_lines' => [
+            'summary' => 'Remove lines from a draft invoice',
+            'body' => 'InvoiceRemoveLinesParams',
+        ],
+        'POST /v1/invoices/{invoice}/request_payment' => [
+            'summary' => 'Re-emit invoice.payment_requested now',
+            'description' => 'Open charge_automatically invoices only; the grace and dunning schedule is unchanged.',
+        ],
+        'POST /v1/invoices/{invoice}/send' => [
+            'summary' => 'Send an invoice to the customer',
+            'description' => 'Sets `sent_at` and emits `invoice.sent` so the customer can pay at the hosted link.',
+        ],
+        'POST /v1/invoices/{invoice}/update_lines' => [
+            'summary' => 'Update lines of a draft invoice',
+            'body' => 'InvoiceUpdateLinesParams',
+        ],
+        'POST /v1/invoices/{invoice}/void' => ['summary' => 'Void an invoice'],
+        'POST /v1/payments' => [
+            'summary' => 'Start a customer-present payment',
+            'description' => 'Asks the configured PaymentProvider for a payment page for an open invoice; send the customer to `redirect_url`. The provider settles it through its signed callback.',
+            'body' => 'PaymentCreateParams',
+        ],
+        'POST /v1/payments/{payment}/refunds' => [
+            'summary' => 'Record a refund',
+            'description' => 'Records a refund you issued at your processor; no money moves.',
+            'body' => 'RefundCreateParams',
+        ],
+        'POST /v1/payments/{payment}/refunds/{refund}' => ['summary' => 'Update a refund status', 'body' => 'RefundUpdateParams'],
+        'POST /v1/prices' => ['summary' => 'Create a price', 'body' => 'PriceCreateParams'],
+        'POST /v1/prices/{price}' => ['summary' => 'Update a price', 'body' => 'PriceUpdateParams'],
+        'POST /v1/products' => ['summary' => 'Create a product', 'body' => 'ProductCreateParams'],
+        'POST /v1/products/{product}' => ['summary' => 'Update a product', 'body' => 'ProductUpdateParams'],
+        'POST /v1/promotion_codes' => ['summary' => 'Create a promotion code', 'body' => 'PromotionCodeCreateParams'],
+        'POST /v1/promotion_codes/{promotionCode}' => ['summary' => 'Update a promotion code', 'body' => 'PromotionCodeUpdateParams'],
+        'POST /v1/subscription_items' => ['summary' => 'Add a subscription item', 'body' => 'SubscriptionItemCreateParams'],
+        'POST /v1/subscription_items/{subscriptionItem}' => [
+            'summary' => 'Update a subscription item',
+            'body' => 'SubscriptionItemUpdateParams',
+        ],
+        'POST /v1/subscription_items/{subscriptionItem}/usage_records' => [
+            'summary' => 'Create a usage record (legacy)',
+            'description' => 'For metered items not billed from a meter; meter-based items answer 400 and must use meter events.',
+            'body' => 'UsageRecordCreateParams',
+        ],
+        'POST /v1/subscription_schedules' => [
+            'summary' => 'Create a subscription schedule',
+            'body' => 'SubscriptionScheduleCreateParams',
+        ],
+        'POST /v1/subscription_schedules/{subscriptionSchedule}' => [
+            'summary' => 'Update a subscription schedule',
+            'description' => 'The current phase\'s start_date cannot change.',
+            'body' => 'SubscriptionScheduleUpdateParams',
+        ],
+        'POST /v1/subscription_schedules/{subscriptionSchedule}/cancel' => [
+            'summary' => 'Cancel a schedule and its subscription',
+            'body' => 'SubscriptionScheduleCancelParams',
+            'body_required' => false,
+        ],
+        'POST /v1/subscription_schedules/{subscriptionSchedule}/release' => [
+            'summary' => 'Release a schedule',
+            'description' => 'Detaches the subscription and keeps it running.',
+            'body' => 'SubscriptionScheduleReleaseParams',
+            'body_required' => false,
+        ],
+        'POST /v1/subscriptions' => [
+            'summary' => 'Create a subscription',
+            'description' => 'With `payment_behavior=default_incomplete` (default) the subscription is `incomplete` until its first invoice is reported paid (`POST /v1/invoices/{id}/pay`); unpaid after `incomplete_expiry_hours` it becomes `incomplete_expired`. With `allow_incomplete` it is `active` immediately.',
+            'body' => 'SubscriptionCreateParams',
+        ],
+        'POST /v1/subscriptions/{subscription}' => ['summary' => 'Update a subscription', 'body' => 'SubscriptionUpdateParams'],
+        'POST /v1/subscriptions/{subscription}/pause' => [
+            'summary' => 'Pause a subscription',
+            'description' => 'Active or trialing only (`409 subscription_not_pausable` otherwise). The engine stops rolling periods and invoicing until resume.',
+        ],
+        'POST /v1/subscriptions/{subscription}/resume' => [
+            'summary' => 'Resume a paused subscription',
+            'body' => 'SubscriptionResumeParams',
+            'body_required' => false,
+        ],
+        'POST /v1/tax_rates' => ['summary' => 'Create a tax rate', 'body' => 'TaxRateCreateParams'],
+        'POST /v1/tax_rates/{taxRate}' => [
+            'summary' => 'Update a tax rate',
+            'description' => '`percentage` and `inclusive` are fixed.',
+            'body' => 'TaxRateUpdateParams',
+        ],
+        'POST /v1/test_helpers/test_clocks' => [
+            'summary' => 'Create a test clock',
+            'description' => 'Test mode only (live keys get `400`).',
+            'body' => 'TestClockCreateParams',
+        ],
+        'POST /v1/test_helpers/test_clocks/{clock}/advance' => [
+            'summary' => 'Advance a test clock',
+            'description' => 'Moves frozen_time forward and replays the billing engine synchronously for the attached customers (renewals, payment requests, dunning), then emits `test_helpers.test_clock.advanced`.
+
+Test mode only (live keys get `400`).',
+            'body' => 'TestClockAdvanceParams',
+        ],
+        'POST /v1/webhook_deliveries/{webhookDelivery}/resend' => ['summary' => 'Resend a delivery'],
+        'POST /v1/webhook_endpoints' => [
+            'summary' => 'Create a webhook endpoint',
+            'description' => 'The response carries `secret` (whsec_...), shown only here, on rotate_secret and when the URL changes. At most 16 endpoints per account and mode.',
+            'body' => 'WebhookEndpointCreateParams',
+        ],
+        'POST /v1/webhook_endpoints/{webhookEndpoint}' => [
+            'summary' => 'Update a webhook endpoint',
+            'body' => 'WebhookEndpointUpdateParams',
+        ],
+        'POST /v1/webhook_endpoints/{webhookEndpoint}/rotate_secret' => [
+            'summary' => 'Rotate the signing secret',
+            'description' => 'Returns the new secret once. Until the old one expires every request carries both `v1` signatures.',
+            'body' => 'RotateSecretParams',
+            'body_required' => false,
+        ],
+        'POST /v1/webhook_endpoints/{webhookEndpoint}/test' => ['summary' => 'Send a test.webhook event'],
+    ],
+];

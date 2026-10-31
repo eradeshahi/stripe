@@ -69,8 +69,9 @@ class BillingEngine
         $this->guarded(fn () => app(ScheduleRunner::class)->advance());
 
         Subscription::query()
-            ->whereIn('status', SubscriptionStatus::billable())
-            ->where(fn ($q) => $q->where('current_period_end', '<=', now())->orWhere('cancel_at', '<=', now()))
+            ->where(fn ($q) => $q->whereIn('status', SubscriptionStatus::billable())
+                ->where(fn ($q) => $q->where('current_period_end', '<=', now())->orWhere('cancel_at', '<=', now())))
+            ->orWhere(fn ($q) => $q->where('status', SubscriptionStatus::Paused)->where('cancel_at', '<=', now()))
             ->pluck('id')
             ->each(fn (string $id) => $this->guarded(fn () => $this->advance($id)));
 
@@ -95,18 +96,21 @@ class BillingEngine
         [$continue, $invoice, $requested] = DB::transaction(function () use ($subscriptionId): array {
             $subscription = Subscription::query()->lockForUpdate()->find($subscriptionId);
 
-            if (! $subscription || ! in_array($subscription->status, SubscriptionStatus::billable(), true)) {
+            $paused = $subscription?->status === SubscriptionStatus::Paused;
+
+            if (! $subscription || (! $paused && ! in_array($subscription->status, SubscriptionStatus::billable(), true))) {
                 return [false, null, false];
             }
 
             $now = CarbonImmutable::now();
-            $endAt = $this->endsAt($subscription);
+            // A paused subscription does not roll, but its scheduled cancellation still happens.
+            $endAt = $paused ? $subscription->cancel_at : $this->endsAt($subscription);
 
             if ($endAt !== null && $endAt->lessThanOrEqualTo($now)) {
                 return $this->finish($subscription, $endAt);
             }
 
-            if ($subscription->current_period_end->greaterThan($now)) {
+            if ($paused || $subscription->current_period_end->greaterThan($now)) {
                 return [false, null, false];
             }
 
@@ -232,25 +236,13 @@ class BillingEngine
      */
     private function settle(Subscription $subscription, Invoice $invoice): Invoice
     {
-        $behavior = $subscription->pause_collection_behavior;
-
-        if ($subscription->status === SubscriptionStatus::Unpaid || $behavior === 'keep_as_draft') {
+        if ($subscription->status === SubscriptionStatus::Unpaid) {
             $invoice->update(['auto_advance' => false]);
 
             return $invoice;
         }
 
-        $invoice = $this->invoices->finalize($invoice);
-
-        if ($invoice->isOpen() && $behavior === 'mark_uncollectible') {
-            return $this->invoices->markUncollectible($invoice);
-        }
-
-        if ($invoice->isOpen() && $behavior === 'void') {
-            return $this->invoices->void($invoice);
-        }
-
-        return $invoice;
+        return $this->invoices->finalizeForSubscription($subscription, $invoice);
     }
 
     /** Starts collection for the new invoice; true when the provider should now try to charge it. */

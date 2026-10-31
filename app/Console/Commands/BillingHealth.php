@@ -14,10 +14,15 @@ class BillingHealth extends Command
     public function handle(HealthCheck $health): int
     {
         $report = $health->report();
+        $warnings = $this->warnings();
 
         if ($this->option('json')) {
-            $this->line((string) json_encode($report, JSON_PRETTY_PRINT));
+            $this->line((string) json_encode($warnings ? $report + ['warnings' => $warnings] : $report, JSON_PRETTY_PRINT));
         } else {
+            foreach ($warnings as $warning) {
+                $this->components->warn($warning);
+            }
+
             foreach ($report['checks'] as $name => $check) {
                 $details = collect($check)->except('ok')
                     ->map(fn ($value, $key) => $key.'='.(is_array($value) ? json_encode($value) : var_export($value, true)))
@@ -28,5 +33,15 @@ class BillingHealth extends Command
         }
 
         return $report['status'] === 'ok' ? self::SUCCESS : self::FAILURE;
+    }
+
+    /** @return list<string> */
+    private function warnings(): array
+    {
+        $store = config('cache.default');
+
+        return config("cache.stores.{$store}.driver") === 'array'
+            ? ["Cache store '{$store}' is per-process: the scheduler check cannot see billing:advance runs from other processes. Use a shared store (database or redis)."]
+            : [];
     }
 }

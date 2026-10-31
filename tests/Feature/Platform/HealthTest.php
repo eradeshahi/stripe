@@ -34,4 +34,11 @@ class HealthTest extends TestCase
             ->assertJsonPath('checks.dunning', false);
         $this->artisan('billing:health --json')->expectsOutputToContain('"overdue_renewals": 1')->assertExitCode(1);
     }
+
+    public function test_warns_without_failing_when_the_cache_store_is_per_process(): void
+    {
+        $this->artisan('billing:advance');
+
+        $this->artisan('billing:health')->expectsOutputToContain('per-process')->assertExitCode(0);
+    }
 }

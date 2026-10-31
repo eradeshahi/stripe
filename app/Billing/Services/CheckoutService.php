@@ -551,7 +551,13 @@ class CheckoutService
     {
         $data = $session->subscription_data ?? [];
         $discounts = $session->discounts ?? [];
-        $code = trim((string) ($input['promotion_code'] ?? ''));
+        $code = $input['promotion_code'] ?? '';
+
+        if (! is_string($code)) {
+            throw BillingException::invalid('This promotion code is invalid or has expired.', 'promotion_code');
+        }
+
+        $code = trim($code);
 
         if ($code !== '' && $session->allow_promotion_codes) {
             $promotion = PromotionCode::query()->active()

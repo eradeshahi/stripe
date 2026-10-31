@@ -295,7 +295,11 @@ class PortalController extends Controller
         return $this->context->runAs($auth['account'], (bool) $auth['session']->livemode, function () use ($auth, $callback) {
             $session = BillingPortalSession::query()->with('configuration')->findOrFail($auth['session']->id);
 
-            return $callback($session, $auth['account'], $session->configuration);
+            try {
+                return $callback($session, $auth['account'], $session->configuration);
+            } catch (BillingException $e) {
+                return $this->secure(response(View::make('portal.gone', ['title' => 'Not available', 'message' => $e->getMessage()]), $e->status));
+            }
         });
     }
 
@@ -314,6 +318,8 @@ class PortalController extends Controller
         $response->headers->set('X-Robots-Tag', 'noindex, nofollow');
         $response->headers->set('Cache-Control', 'no-store, private');
         $response->headers->set('Referrer-Policy', 'no-referrer');
+        $response->headers->set('X-Frame-Options', 'DENY');
+        $response->headers->set('Content-Security-Policy', "frame-ancestors 'none'");
 
         return $response;
     }

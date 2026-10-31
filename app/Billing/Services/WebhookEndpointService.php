@@ -86,15 +86,20 @@ class WebhookEndpointService
     {
         $keepOld = $expireCurrentInHours > 0;
 
-        $endpoint->update([
-            'previous_secret' => $keepOld ? $endpoint->secret : null,
-            'previous_secret_expires_at' => $keepOld ? now()->addHours($expireCurrentInHours) : null,
-            'secret' => WebhookSigner::generateSecret(),
-        ]);
-        $endpoint->revealSecret = true;
-        $this->audit->recordApi('webhook_endpoint.secret_rotated', $endpoint);
+        // Locked and re-read, so a concurrent rotation's secret becomes previous_secret instead of being lost.
+        return DB::transaction(function () use ($endpoint, $keepOld, $expireCurrentInHours): WebhookEndpoint {
+            $endpoint = WebhookEndpoint::query()->lockForUpdate()->findOrFail($endpoint->id);
 
-        return $endpoint;
+            $endpoint->update([
+                'previous_secret' => $keepOld ? $endpoint->secret : null,
+                'previous_secret_expires_at' => $keepOld ? now()->addHours($expireCurrentInHours) : null,
+                'secret' => WebhookSigner::generateSecret(),
+            ]);
+            $endpoint->revealSecret = true;
+            $this->audit->recordApi('webhook_endpoint.secret_rotated', $endpoint);
+
+            return $endpoint;
+        });
     }
 
     /** Disables for good reason (continuous failure) and tells the account's other endpoints. */

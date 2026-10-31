@@ -11,7 +11,6 @@ use App\Models\CreditNote;
 use App\Models\Invoice;
 use App\Models\TaxRate;
 use Barryvdh\DomPDF\Facade\Pdf;
-use Carbon\CarbonImmutable;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Response;
 use Illuminate\Support\Collection;
@@ -23,10 +22,6 @@ use Illuminate\Support\Facades\View;
  */
 class HostedInvoiceController extends Controller
 {
-    private const LIFETIME_DAYS = 30;
-
-    private const MAX_LIFETIME_DAYS = 120;
-
     public function __construct(private readonly BillingContext $context, private readonly PaymentService $payments) {}
 
     public function show(string $token): Response
@@ -98,21 +93,13 @@ class HostedInvoiceController extends Controller
 
         abort_unless($found && $account, 404);
 
-        if ($this->expired($found)) {
+        if (now()->greaterThan($found->hostedLinkExpiresAt())) {
             return $this->secure(response(View::make('hosted.gone', ['account' => $account]), 410));
         }
 
         return $this->context->runAs($account, (bool) $found->livemode, function () use ($found, $account, $callback) {
             return $callback(Invoice::query()->findOrFail($found->id), $account);
         });
-    }
-
-    private function expired(Invoice $invoice): bool
-    {
-        $finalized = $invoice->finalized_at ?? CarbonImmutable::now();
-        $base = $invoice->due_date ?? $finalized;
-
-        return now()->greaterThan($base->addDays(self::LIFETIME_DAYS)) || now()->greaterThan($finalized->addDays(self::MAX_LIFETIME_DAYS));
     }
 
     private function canPay(): bool
@@ -151,6 +138,8 @@ class HostedInvoiceController extends Controller
         $response->headers->set('X-Robots-Tag', 'noindex, nofollow');
         $response->headers->set('Cache-Control', 'no-store, private');
         $response->headers->set('Referrer-Policy', 'no-referrer');
+        $response->headers->set('X-Frame-Options', 'DENY');
+        $response->headers->set('Content-Security-Policy', "frame-ancestors 'none'");
 
         return $response;
     }

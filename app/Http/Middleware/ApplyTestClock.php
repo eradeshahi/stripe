@@ -9,6 +9,7 @@ use App\Models\Customer;
 use App\Models\Invoice;
 use App\Models\InvoiceItem;
 use App\Models\Subscription;
+use App\Models\SubscriptionSchedule;
 use App\Models\TestClock;
 use Closure;
 use Illuminate\Database\Eloquent\Model;
@@ -22,14 +23,16 @@ use Symfony\Component\HttpFoundation\Response;
  */
 class ApplyTestClock
 {
+    // Longest prefix first: sub_sched_ ids also start with sub_.
     private const OWNED = [
+        'sub_sched' => SubscriptionSchedule::class,
         'sub' => Subscription::class,
         'in' => Invoice::class,
         'ii' => InvoiceItem::class,
         'cn' => CreditNote::class,
     ];
 
-    private const REFERENCE_INPUTS = ['customer', 'subscription', 'invoice'];
+    private const REFERENCE_INPUTS = ['customer', 'subscription', 'invoice', 'from_subscription'];
 
     public function __construct(private readonly BillingContext $context, private readonly Clock $clock) {}
 
@@ -65,13 +68,11 @@ class ApplyTestClock
 
     private function clockOf(string $id): ?string
     {
-        $prefix = strstr($id, '_', true);
-
-        if ($prefix === 'cus') {
+        if (str_starts_with($id, 'cus_')) {
             return Customer::withTrashed()->whereKey($id)->value('test_clock_id');
         }
 
-        $model = self::OWNED[$prefix] ?? null;
+        $model = collect(self::OWNED)->first(fn (string $class, string $prefix) => str_starts_with($id, $prefix.'_'));
         $customerId = $model ? $model::query()->whereKey($id)->value('customer_id') : null;
 
         return $customerId ? Customer::withTrashed()->whereKey($customerId)->value('test_clock_id') : null;

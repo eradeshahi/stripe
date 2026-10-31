@@ -21,6 +21,7 @@ class ScheduleRunner
     public function __construct(
         private readonly SchedulePhaseApplier $applier,
         private readonly EventRecorder $events,
+        private readonly SubscriptionLifecycle $lifecycle,
     ) {}
 
     public function advance(): void
@@ -85,7 +86,7 @@ class ScheduleRunner
             $subscription = Subscription::query()->lockForUpdate()->findOrFail($schedule->subscription_id);
 
             if ($subscription->status->isTerminal()) {
-                $this->abort($schedule, $subscription);
+                $this->lifecycle->endSchedule($subscription);
 
                 return false;
             }
@@ -127,19 +128,6 @@ class ScheduleRunner
         $schedule->update(['status' => SubscriptionSchedule::COMPLETED, 'completed_at' => CarbonImmutable::now()]);
         $this->applier->detach($subscription);
         $this->events->record('subscription_schedule.completed', $schedule->refresh(), ['status' => SubscriptionSchedule::ACTIVE]);
-    }
-
-    /** The managed subscription ended outside the schedule (DELETE, dunning). */
-    private function abort(SubscriptionSchedule $schedule, Subscription $subscription): void
-    {
-        $schedule->update(['status' => SubscriptionSchedule::CANCELED, 'canceled_at' => CarbonImmutable::now()]);
-
-        $dunning = ($subscription->cancellation_details['reason'] ?? null) === 'payment_failed';
-        $this->events->record(
-            $dunning ? 'subscription_schedule.aborted' : 'subscription_schedule.canceled',
-            $schedule->refresh(),
-            ['status' => SubscriptionSchedule::ACTIVE],
-        );
     }
 
     private function guarded(callable $step): void

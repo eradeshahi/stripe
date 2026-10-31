@@ -153,6 +153,7 @@ class SubscriptionService
                 'description' => $options['description'] ?? null,
                 'metadata' => $options['metadata'] ?? null,
                 'incomplete_expires_at' => null,
+                'schedule_id' => $options['schedule_id'] ?? null,
             ] + $pause);
 
             $created = [];
@@ -290,7 +291,7 @@ class SubscriptionService
 
             if ($wantsInvoice && ! $paused) {
                 $subscription->unsetRelation('items')->load('items.price.product');
-                $invoice = $this->invoices->finalize($this->invoices->draftForSubscription(
+                $invoice = $this->invoices->finalizeForSubscription($subscription, $this->invoices->draftForSubscription(
                     $subscription,
                     BillingReason::SubscriptionUpdate,
                     advance: $draft['advance'] ?? null,
@@ -310,7 +311,7 @@ class SubscriptionService
 
     /**
      * @param  bool  $invoiceNow  bill unbilled usage and pending prorations in a final invoice
-     * @param  bool  $prorate  credit the unused part of the current period (lands in the final invoice, so needs invoice_now)
+     * @param  bool  $prorate  credit the unused part of the current period (on the final invoice, or the customer's next one)
      * @param  array{comment?: ?string, feedback?: ?string}|null  $details
      */
     public function cancel(Subscription $subscription, bool $atPeriodEnd = false, bool $invoiceNow = false, bool $prorate = false, ?array $details = null): Subscription
@@ -335,8 +336,13 @@ class SubscriptionService
                 $this->prorations->creditRemaining($subscription, $this->lines($subscription), $this->prorations->date($subscription, null));
             }
 
+            // A renewal draft waiting for late meter events was issued at the period boundary; it bills the ended period.
+            $subscription->invoices()->where('status', InvoiceStatus::Draft)->where('billing_reason', BillingReason::SubscriptionCycle)
+                ->where('auto_advance', true)->whereNotNull('automatically_finalizes_at')->get()
+                ->each(fn (Invoice $renewal) => $this->invoices->finalizeForSubscription($subscription, $renewal));
+
             if ($invoiceNow && $subscription->status !== SubscriptionStatus::Incomplete && $this->hasBillableFinalItems($subscription, $period, $now)) {
-                $invoice = $this->invoices->finalize($this->invoices->draftForSubscription(
+                $invoice = $this->invoices->finalizeForSubscription($subscription, $this->invoices->draftForSubscription(
                     $subscription,
                     BillingReason::SubscriptionUpdate,
                     arrears: $subscription->status === SubscriptionStatus::Trialing ? null : new Period($period->start, $now),
@@ -344,8 +350,16 @@ class SubscriptionService
                 $subscription->update(['latest_invoice_id' => $invoice->id]);
             }
 
-            InvoiceItem::query()->where('subscription_id', $subscription->id)->whereNull('invoice_id')->delete();
-            Invoice::query()->where('subscription_id', $subscription->id)->where('status', InvoiceStatus::Draft)->delete();
+            // Without invoice_now a prorated cancel leaves its pending prorations for the customer's next invoice.
+            $pending = InvoiceItem::query()->where('subscription_id', $subscription->id)->whereNull('invoice_id');
+            $prorate && $live ? $pending->update(['subscription_id' => null]) : $pending->delete();
+            Invoice::query()->where('subscription_id', $subscription->id)->where('status', InvoiceStatus::Draft)
+                ->when($invoice, fn ($q) => $q->whereKeyNot($invoice->id))->delete();
+
+            if ($subscription->latest_invoice_id && ! Invoice::query()->whereKey($subscription->latest_invoice_id)->exists()) {
+                $subscription->update(['latest_invoice_id' => $subscription->invoices()->latest()->value('id')]);
+            }
+
             $this->discounts->endForSubscription($subscription);
 
             $subscription->update([
@@ -412,11 +426,17 @@ class SubscriptionService
 
             $previous = Patch::previous($before, $this->snapshot($subscription));
             unset($previous['status']);
-            $this->lifecycle->transition($subscription, $trialing ? SubscriptionStatus::Trialing : SubscriptionStatus::Active, [], $previous);
+            // An invoice that went overdue while paused still counts: the subscription resumes past_due.
+            $status = match (true) {
+                $trialing => SubscriptionStatus::Trialing,
+                $this->lifecycle->hasOverdueInvoices($subscription) => SubscriptionStatus::PastDue,
+                default => SubscriptionStatus::Active,
+            };
+            $this->lifecycle->transition($subscription, $status, [], $previous);
             $this->events->record('customer.subscription.resumed', $subscription);
 
             if (! $trialing && ($anchorNow || $this->invoices->hasPendingItems($subscription))) {
-                $invoice = $this->invoices->finalize($this->invoices->draftForSubscription(
+                $invoice = $this->invoices->finalizeForSubscription($subscription, $this->invoices->draftForSubscription(
                     $subscription,
                     BillingReason::SubscriptionUpdate,
                     advance: $anchorNow ? $period : null,
@@ -674,7 +694,8 @@ class SubscriptionService
     private function replaceDiscounts(Subscription $subscription, array $params): void
     {
         $sources = $this->discountSources($params);
-        $clearing = ($params['discounts'] ?? 0) === null || ($params['coupon'] ?? 0) === null || ($params['promotion_code'] ?? 0) === null;
+        $clearing = collect(['discounts', 'coupon', 'promotion_code'])
+            ->contains(fn (string $key) => array_key_exists($key, $params) && in_array($params[$key], [null, '', []], true));
 
         if (! $sources && ! $clearing) {
             return;
