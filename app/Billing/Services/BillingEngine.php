@@ -66,6 +66,8 @@ class BillingEngine
         $this->resumePausedCollections();
         $this->notifyTrialsEnding();
         $this->notifyUpcomingInvoices();
+        $this->guarded(fn () => app(QuoteService::class)->expireDue());
+        $this->guarded(fn () => app(QuoteService::class)->notifyExpiring());
         $this->guarded(fn () => app(ScheduleRunner::class)->advance());
 
         Subscription::query()

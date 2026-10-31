@@ -33,6 +33,7 @@ final class EventCatalog
         'checkout.session.completed', 'checkout.session.expired', 'checkout.session.async_payment_succeeded',
         'checkout.session.async_payment_failed',
         'billing_portal.configuration.created', 'billing_portal.configuration.updated', 'billing_portal.session.created',
+        'quote.created', 'quote.finalized', 'quote.accepted', 'quote.canceled', 'quote.will_expire',
     ];
 
     /** Sent only to the endpoint it was requested for, regardless of enabled_events. */
