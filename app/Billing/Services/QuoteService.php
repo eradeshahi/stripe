@@ -4,14 +4,12 @@ namespace App\Billing\Services;
 
 use App\Billing\Enums\CollectionMethod;
 use App\Billing\Enums\CouponDuration;
-use App\Billing\Enums\InvoiceStatus;
 use App\Billing\Exceptions\BillingException;
 use App\Billing\Support\Amount;
 use App\Billing\Support\BillingContext;
 use App\Billing\Support\Patch;
 use App\Billing\Support\Sequences;
 use App\Http\Rules\Metadata;
-use App\Models\Account;
 use App\Models\BillingSettings;
 use App\Models\Customer;
 use App\Models\Discount;
@@ -21,10 +19,8 @@ use App\Models\PromotionCode;
 use App\Models\Quote;
 use App\Models\QuoteLineItem;
 use Carbon\CarbonImmutable;
-use Illuminate\Support\Arr;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Validator;
-use Illuminate\Support\Str;
 use Illuminate\Validation\Rule;
 use Throwable;
 
