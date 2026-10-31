@@ -4,6 +4,7 @@ namespace App\Billing\Services;
 
 use App\Billing\Support\BelongsToAccount;
 use App\Billing\Support\BillingContext;
+use App\Models\ActiveEntitlement;
 use App\Models\ApiKey;
 use App\Models\AuditLog;
 use App\Models\Event;
@@ -25,7 +26,7 @@ final class AuditLogger
     /** Derived or system-written rows; the user's own action is already recorded on the parent object. */
     private const IGNORED = [
         AuditLog::class, ApiKey::class, Event::class, IdempotencyKey::class, WebhookDelivery::class,
-        WebhookDeliveryAttempt::class,
+        WebhookDeliveryAttempt::class, ActiveEntitlement::class,
     ];
 
     private const SENSITIVE = ['secret', 'password', 'token', 'hash'];

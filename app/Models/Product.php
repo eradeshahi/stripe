@@ -31,6 +31,11 @@ class Product extends Model
         return $this->hasMany(Price::class);
     }
 
+    public function productFeatures(): HasMany
+    {
+        return $this->hasMany(ProductFeature::class);
+    }
+
     public function defaultPrice(): BelongsTo
     {
         return $this->belongsTo(Price::class, 'default_price_id');
