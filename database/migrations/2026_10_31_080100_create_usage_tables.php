@@ -42,7 +42,7 @@ return new class extends Migration
 
             $table->foreign('billing_meter_id')->references('id')->on('billing_meters');
             $table->foreign('customer_id')->references('id')->on('customers');
-            $table->unique(['account_id', 'livemode', 'billing_meter_id', 'identifier']);
+            $table->unique(['account_id', 'livemode', 'billing_meter_id', 'identifier'], 'meter_events_identifier_unique');
             $table->index(['billing_meter_id', 'customer_id', 'timestamp']);
         });
 

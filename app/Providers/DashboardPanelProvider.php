@@ -67,7 +67,7 @@ class DashboardPanelProvider extends PanelProvider
             ->id('dashboard')
             ->path('dashboard')
             ->login()
-            ->brandName(config('app.name'))
+            ->brandName(config('billing.brand'))
             ->colors(['primary' => Color::Indigo])
             ->navigationGroups(array_map(NavigationGroup::make(...), NavGroups::ORDER))
             ->discoverResources(in: app_path('Filament/Resources'), for: 'App\Filament\Resources')

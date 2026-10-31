@@ -4,6 +4,17 @@ return [
 
     'api_version' => '2026-10-30',
 
+    // Name shown in the dashboard.
+    'brand' => env('BILLING_BRAND') ?: env('APP_NAME', 'Billing'),
+
+    // billing:health and GET /health: unhealthy when the engine has not finished a run for this long, a queue
+    // holds more jobs than this, or due work (webhooks, renewals, payment requests) waits longer than lag_minutes.
+    'health' => [
+        'scheduler_stale_seconds' => (int) env('BILLING_HEALTH_SCHEDULER_STALE_SECONDS', 300),
+        'max_queue_backlog' => (int) env('BILLING_HEALTH_MAX_QUEUE_BACKLOG', 1000),
+        'lag_minutes' => 15,
+    ],
+
     'rate_limit' => [
         'test_per_second' => (int) env('BILLING_RATE_LIMIT_TEST', 100),
         'live_per_second' => (int) env('BILLING_RATE_LIMIT_LIVE', 100),

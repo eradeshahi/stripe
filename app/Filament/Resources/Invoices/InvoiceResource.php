@@ -123,9 +123,9 @@ class InvoiceResource extends Resource
                     ->state(fn (Invoice $r) => static::customerName($r))
                     ->description(fn (Invoice $r) => $r->customer_email ?? $r->customer?->email)
                     ->searchable(query: fn (Builder $query, string $search) => $query->where(fn (Builder $q) => $q
-                        ->where('customer_email', 'like', "%{$search}%")
-                        ->orWhere('customer_name', 'like', "%{$search}%")
-                        ->orWhereHas('customer', fn (Builder $c) => $c->where('email', 'like', "%{$search}%")->orWhere('name', 'like', "%{$search}%")))),
+                        ->whereLike('customer_email', "%{$search}%")
+                        ->orWhereLike('customer_name', "%{$search}%")
+                        ->orWhereHas('customer', fn (Builder $c) => $c->whereLike('email', "%{$search}%")->orWhereLike('name', "%{$search}%")))),
                 TextColumn::make('status')->badge()
                     ->state(fn (Invoice $r) => static::statusLabel($r))
                     ->color(fn (string $state) => static::statusColor($state)),

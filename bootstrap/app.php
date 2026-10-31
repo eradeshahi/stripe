@@ -2,6 +2,7 @@
 
 use App\Billing\Exceptions\ApiExceptionRenderer;
 use App\Billing\Exceptions\BillingException;
+use App\Http\Controllers\HealthController;
 use App\Http\Middleware\AssignRequestId;
 use App\Http\Middleware\AuthenticateApiKey;
 use App\Http\Middleware\EnforceKeyScope;
@@ -25,6 +26,8 @@ return Application::configure(basePath: dirname(__DIR__))
         then: function (): void {
             Route::middleware('api')->prefix('webhooks')->group(base_path('routes/webhooks.php'));
             Route::middleware('web')->group(base_path('routes/hosted.php'));
+            // No session, no auth: aggregate counts only.
+            Route::get('health', HealthController::class)->middleware('throttle:120,1');
         },
     )
     ->withMiddleware(function (Middleware $middleware): void {

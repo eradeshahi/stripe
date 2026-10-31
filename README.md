@@ -9,8 +9,9 @@ you when to charge (`invoice.payment_requested` webhook) and you report the resu
 (`POST /v1/invoices/{id}/pay` or `/payment_failed`). Customer-present payments (`collection_method=send_invoice`,
 hosted invoice, Checkout) go through a `PaymentProvider` driver whose signed callback reports the outcome.
 
-Docs: [docs/api.md](docs/api.md) (API reference), [docs/webhooks.md](docs/webhooks.md) (events, signing, verification),
-[docs/PLAN.md](docs/PLAN.md) (architecture and rules).
+Docs: [docs/integration-guide.md](docs/integration-guide.md) (merchant integration, step by step),
+[docs/api.md](docs/api.md) (API reference), [docs/openapi.yaml](docs/openapi.yaml) (OpenAPI 3.1 spec),
+[docs/webhooks.md](docs/webhooks.md) (events, signing, verification), [docs/PLAN.md](docs/PLAN.md) (architecture and rules).
 
 ## Requirements
 
@@ -55,8 +56,66 @@ The scheduler runs:
 | `billing:checkout:expire` | every minute | expire lapsed Checkout Sessions, prune old portal sessions |
 | `billing:prune` | hourly | delete idempotency keys older than 24h and old request logs |
 | `billing:webhooks:prune` | daily | prune old events and delivery attempts (30 days) |
+| `queue:prune-failed --hours=168` | daily | drop failed queue jobs older than 7 days |
+
+Every entry runs `withoutOverlapping` and `onOneServer`, so several servers can run the same cron safely as long as
+they share the cache store (`CACHE_STORE=database` or `redis`). Each `billing:advance` run logs its duration
+(`billing:advance finished`) to the default log channel.
 
 Without the scheduler and the queue worker nothing renews and no webhook is sent.
+
+### Health
+
+`php artisan billing:health` (`--json` for machine output) and `GET /health` (no auth, `503` when unhealthy) report
+the engine's last finished run, queue backlog and failed jobs (last 24h), pending and overdue webhook deliveries, and
+live-mode dunning counts (past_due subscriptions, invoices in dunning, payment requests and renewals the engine is
+late on). Unhealthy means: no engine run for `BILLING_HEALTH_SCHEDULER_STALE_SECONDS` (300), a queue above
+`BILLING_HEALTH_MAX_QUEUE_BACKLOG` (1000), or due webhooks, renewals or payment requests waiting over 15 minutes. The
+command exits `1` when unhealthy and prints aggregate counts only, never tenant data; `GET /health` is public, so it
+returns just the overall status and a pass/fail flag per check. `GET /up` stays Laravel's plain liveness probe.
+
+## Production deployment checklist
+
+- **Environment**: `APP_ENV=production`, `APP_DEBUG=false`, `APP_URL=https://...`, `LOG_LEVEL=info`, MySQL or
+  PostgreSQL, `QUEUE_CONNECTION=database` (or redis), `CACHE_STORE=database` (or redis) shared by all servers,
+  `SESSION_SECURE_COOKIE=true`. Set `BILLING_BRAND` (or `APP_NAME`) for the dashboard name. Fill every variable in
+  `.env.example` that applies to you; payment provider secrets must be set or callbacks are rejected.
+- **Deploy**: `composer install --no-dev -o`, `php artisan migrate --force`, `php artisan optimize`,
+  `php artisan filament:upgrade`, then `php artisan queue:restart` so workers pick up the new code.
+- **HTTPS** everywhere: terminate TLS in front of the app (and configure trusted proxies), redirect HTTP to HTTPS.
+  Hosted invoice, checkout and portal pages and provider callbacks must only be served over HTTPS.
+- **Cron** (one line per server; `onOneServer` keeps runs single):
+  `* * * * * cd /var/www/billing && php artisan schedule:run >> /dev/null 2>&1`
+- **Supervisor**: webhook delivery gets its own workers so a mail backlog never delays webhooks.
+
+  ```ini
+  [program:billing-webhooks]
+  command=php /var/www/billing/artisan queue:work --queue=webhooks --sleep=1 --tries=1 --max-time=3600
+  numprocs=2
+  autostart=true
+  autorestart=true
+  stopwaitsecs=60
+  user=www-data
+
+  [program:billing-default]
+  command=php /var/www/billing/artisan queue:work --queue=default --sleep=3 --max-time=3600
+  numprocs=1
+  autostart=true
+  autorestart=true
+  stopwaitsecs=60
+  user=www-data
+  ```
+
+  Webhook retries are scheduled in the database, not by the queue, so `--tries=1` is right for that queue. Failed
+  jobs land in `failed_jobs` (inspect with `queue:failed`, retry with `queue:retry`) and are pruned after 7 days.
+- **Monitoring**: point your uptime checker at `GET /health` and alert on `503`, or run `billing:health` from your
+  monitoring agent.
+- **Secrets and rotation**: `APP_KEY` encrypts sessions, cookies and encrypted columns. To rotate it, move the current
+  key to `APP_PREVIOUS_KEYS` (comma separated), set the new `APP_KEY`, deploy, and drop the old key once nothing needs
+  it. Never lose the key: encrypted data cannot be recovered without it. Payment callback secrets accept comma
+  separated values for an overlap window; webhook endpoint secrets rotate per endpoint
+  (`POST /v1/webhook_endpoints/{id}/rotate_secret`). Keep `.env` out of the repository and readable only by the app
+  user, or inject secrets from your platform's secret store.
 
 ## Dashboard
 
@@ -95,6 +154,9 @@ Everything lives in `config/billing.php`; these environment variables override i
 | `BILLING_WEBHOOK_QUEUE` | `webhooks` | queue used for webhook deliveries |
 | `BILLING_WEBHOOK_ALLOW_PRIVATE` | `false` | local development only (`APP_ENV=local`): let **test-mode** endpoints point at private/loopback hosts; refused in production |
 | `BILLING_WEBHOOK_EGRESS_IPS` | | comma separated IPs you tell customers to allowlist |
+| `BILLING_BRAND` | `APP_NAME` | name shown in the dashboard |
+| `BILLING_HEALTH_SCHEDULER_STALE_SECONDS` | 300 | `billing:health` fails when the engine has not finished a run for this long |
+| `BILLING_HEALTH_MAX_QUEUE_BACKLOG` | 1000 | `billing:health` fails when a queue holds more jobs |
 
 Renewal, grace and dunning values are per-account settings (`GET/POST /v1/billing_settings` or
 Settings in the dashboard) that default to the `collection` block of `config/billing.php`.
@@ -178,6 +240,23 @@ tolerance), secrets can be rotated with an overlap window, delivery re-checks th
 account and mode, destinations are resolved and blocked when private or reserved (SSRF), redirects are never followed,
 and live endpoints require HTTPS. Inbound payment callbacks are HMAC-signed with timestamp tolerance and replay
 protection. Details and verification snippets: [docs/webhooks.md](docs/webhooks.md).
+
+## Production database
+
+Tests only run on SQLite; production needs **MySQL 8.0+ (or MariaDB 10.5+)** or **PostgreSQL 13+**.
+
+- MySQL: InnoDB with `utf8mb4` and the default `DYNAMIC` row format (long index prefixes up to 3072 bytes), and keep
+  `strict => true` in `config/database.php` (`ONLY_FULL_GROUP_BY` is assumed). Keep the default case-insensitive
+  `utf8mb4_unicode_ci` collation; ids are lowercase ULIDs and searches lower-case both sides, so nothing depends on it.
+- Keep `config/app.php` on `UTC`: stored times are naive UTC datetimes.
+- The `2026_11_03_010000_production_database_portability` migration widens columns that SQLite never enforced and,
+  on MySQL/MariaDB, turns every `TIMESTAMP` column into `DATETIME` (TIMESTAMP ends in 2038). New migrations should use
+  `dateTime()` / `datetimes()` instead of `timestamp()` / `timestamps()`, and keep index names within 64 characters
+  (a test checks this). Lengths must cover the API's validation limits: MySQL and Postgres reject longer values.
+- `lockForUpdate()` row locks, `insertOrIgnore` (invoice number sequences, notification dedupe) and
+  `whereLike` searches are portable; Postgres matches case-insensitively via `ILIKE`.
+- MySQL rewrites JSON columns, so object keys in `metadata` and stored event payloads may come back reordered.
+- Queue workers use the `database` driver; on MySQL 8 and Postgres it claims jobs with `SKIP LOCKED`.
 
 ## Tests
 

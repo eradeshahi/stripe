@@ -61,7 +61,7 @@ class PromotionCodeResource extends Resource
                 ->helperText('Customer-facing code. Generated when empty.'),
             Select::make('customer')->label('Restrict to customer')->searchable()
                 ->getSearchResultsUsing(fn (string $search) => Customer::query()
-                    ->where(fn (Builder $q) => $q->where('name', 'like', "%{$search}%")->orWhere('email', 'like', "%{$search}%"))
+                    ->where(fn (Builder $q) => $q->whereLike('name', "%{$search}%")->orWhereLike('email', "%{$search}%"))
                     ->limit(50)->get()->mapWithKeys(fn (Customer $c) => [$c->id => ($c->email ?? $c->name ?? $c->id)])->all())
                 ->getOptionLabelUsing(fn ($value) => ($c = Customer::find($value))?->email ?? $c?->name ?? $value),
             DateTimePicker::make('expires_at')->minDate(now()),

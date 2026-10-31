@@ -75,7 +75,7 @@ class SubscriptionScheduleResource extends Resource
                 TextColumn::make('customer')->state(fn (SubscriptionSchedule $r) => $r->customer?->name ?: $r->customer?->email ?: $r->customer_id)
                     ->searchable(query: fn (Builder $query, string $search) => $query->whereHas(
                         'customer',
-                        fn (Builder $q) => $q->where('email', 'like', "%{$search}%")->orWhere('name', 'like', "%{$search}%"),
+                        fn (Builder $q) => $q->whereLike('email', "%{$search}%")->orWhereLike('name', "%{$search}%"),
                     )),
                 TextColumn::make('status')->badge()
                     ->formatStateUsing(fn ($state) => str_replace('_', ' ', $state))

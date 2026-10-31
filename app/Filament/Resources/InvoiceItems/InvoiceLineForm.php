@@ -24,7 +24,7 @@ final class InvoiceLineForm
             Select::make('price')->searchable()->required()
                 ->visible(fn (Get $get) => $get('kind') === 'price')
                 ->getSearchResultsUsing(fn (string $search) => self::prices($currency)
-                    ->whereHas('product', fn (Builder $q) => $q->where('name', 'like', "%{$search}%"))
+                    ->whereHas('product', fn (Builder $q) => $q->whereLike('name', "%{$search}%"))
                     ->limit(50)->get()->mapWithKeys(fn (Price $p) => [$p->id => self::priceLabel($p)])->all())
                 ->options(fn () => self::prices($currency)->limit(50)->get()->mapWithKeys(fn (Price $p) => [$p->id => self::priceLabel($p)])->all())
                 ->getOptionLabelUsing(fn ($value) => ($p = Price::query()->with('product')->find($value)) ? self::priceLabel($p) : $value),

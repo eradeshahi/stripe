@@ -103,7 +103,7 @@ class SubscriptionResource extends Resource
                     ->state(fn (Subscription $r) => static::describeCustomer($r))
                     ->searchable(query: fn (Builder $query, string $search) => $query->whereHas(
                         'customer',
-                        fn (Builder $q) => $q->where('email', 'like', "%{$search}%")->orWhere('name', 'like', "%{$search}%"),
+                        fn (Builder $q) => $q->whereLike('email', "%{$search}%")->orWhereLike('name', "%{$search}%"),
                     ))
                     ->wrap(),
                 TextColumn::make('status')->badge()

@@ -35,7 +35,7 @@ final class CreditNoteActions
                     ->visible(! $record instanceof Invoice)
                     ->getSearchResultsUsing(fn (string $search) => Invoice::query()
                         ->whereIn('status', self::CREDITABLE)
-                        ->where(fn (Builder $q) => $q->where('number', 'like', "%{$search}%")->orWhere('customer_email', 'like', "%{$search}%"))
+                        ->where(fn (Builder $q) => $q->whereLike('number', "%{$search}%")->orWhereLike('customer_email', "%{$search}%"))
                         ->limit(25)->get()
                         ->mapWithKeys(fn (Invoice $i) => [$i->id => self::label($i)])->all())
                     ->getOptionLabelUsing(fn (string $value) => ($i = Invoice::query()->find($value)) ? self::label($i) : $value),

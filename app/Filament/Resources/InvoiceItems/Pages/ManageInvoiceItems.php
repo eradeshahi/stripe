@@ -28,7 +28,7 @@ class ManageInvoiceItems extends ManageRecords
                 ->schema([
                     Select::make('customer')->searchable()->required()
                         ->getSearchResultsUsing(fn (string $search) => Customer::query()
-                            ->where(fn (Builder $q) => $q->where('name', 'like', "%{$search}%")->orWhere('email', 'like', "%{$search}%"))
+                            ->where(fn (Builder $q) => $q->whereLike('name', "%{$search}%")->orWhereLike('email', "%{$search}%"))
                             ->limit(50)->get()->mapWithKeys(fn (Customer $c) => [$c->id => $c->email ?? $c->name ?? $c->id])->all())
                         ->getOptionLabelUsing(fn ($value) => ($c = Customer::query()->find($value))?->email ?? $c?->name ?? $value),
                     Select::make('currency')->options(Currencies::options())->searchable()->placeholder('Customer or account default'),

@@ -48,7 +48,7 @@ final class SubscriptionForm
         return [
             Select::make('customer')->label('Customer')->required()->searchable()->visible($customer === null)
                 ->getSearchResultsUsing(fn (string $search) => Customer::query()
-                    ->where(fn (Builder $q) => $q->where('email', 'like', "%{$search}%")->orWhere('name', 'like', "%{$search}%"))
+                    ->where(fn (Builder $q) => $q->whereLike('email', "%{$search}%")->orWhereLike('name', "%{$search}%"))
                     ->limit(50)->get()->mapWithKeys(fn (Customer $c) => [$c->id => trim(($c->name ?? '').' '.($c->email ?? '')) ?: $c->id])->all())
                 ->getOptionLabelUsing(fn ($value) => ($c = Customer::query()->find($value)) ? (trim(($c->name ?? '').' '.($c->email ?? '')) ?: $c->id) : $value),
             Repeater::make('items')->required()->minItems(1)->maxItems(20)->defaultItems(1)->addActionLabel('Add item')->columns(2)

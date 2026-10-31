@@ -48,7 +48,7 @@ class InvoiceItemResource extends Resource
                 TextColumn::make('description')->placeholder('-')->description(fn (InvoiceItem $r) => $r->id)->searchable(['description', 'id']),
                 TextColumn::make('customer')->state(fn (InvoiceItem $r) => $r->customer?->email ?? $r->customer?->name ?? $r->customer_id)
                     ->searchable(query: fn (Builder $query, string $search) => $query->whereHas('customer', fn (Builder $c) => $c
-                        ->where('email', 'like', "%{$search}%")->orWhere('name', 'like', "%{$search}%"))),
+                        ->whereLike('email', "%{$search}%")->orWhereLike('name', "%{$search}%"))),
                 TextColumn::make('quantity')->alignEnd(),
                 TextColumn::make('unit_amount')->label('Unit amount')->alignEnd()
                     ->formatStateUsing(fn ($state, InvoiceItem $r) => Currencies::format($state, $r->currency)),
