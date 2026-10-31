@@ -50,7 +50,9 @@ final class CatalogSearch
         $limit = (int) $request->query('limit', 10);
         $offset = $request->query('page') === null ? 0 : (int) base64_decode((string) $request->query('page'), true);
 
-        self::apply($query->orderByDesc('id'), (string) $request->query('query'), $kind);
+        // Product ids may be custom, so only created_at gives newest first.
+        $query->when($kind === 'product', fn (Builder $q) => $q->orderByDesc('created_at'))->orderByDesc('id');
+        self::apply($query, (string) $request->query('query'), $kind);
 
         $rows = $query->offset(max(0, $offset))->limit($limit + 1)->get();
         $hasMore = $rows->count() > $limit;
@@ -106,7 +108,7 @@ final class CatalogSearch
             }
 
             if ($field === 'created') {
-                if ($isNull || ! is_numeric($value) || $operator === '~') {
+                if ($isNull || ! Timestamp::isValid($value) || $operator === '~') {
                     throw BillingException::invalid('created supports numeric comparisons only.', 'query');
                 }
 

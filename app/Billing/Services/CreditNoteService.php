@@ -266,11 +266,13 @@ class CreditNoteService
     /** Credits part of one invoice line, by quantity or by (pre-discount, pre-tax) amount. */
     private function invoiceLine(InvoiceLineItem $source, array $spec, int $creditedAmount, int $creditedQuantity, $done, string $param): CreditNoteLine
     {
-        if (isset($spec['quantity']) === isset($spec['amount']) || $source->amount === 0) {
+        $sourceAmount = $source->chargedAmount();
+
+        if (isset($spec['quantity']) === isset($spec['amount']) || $sourceAmount === 0) {
             throw BillingException::invalid('Credit an invoice line by exactly one of quantity and amount.', $param);
         }
 
-        $leftAmount = $source->amount - $creditedAmount;
+        $leftAmount = $sourceAmount - $creditedAmount;
 
         if (isset($spec['quantity'])) {
             $quantity = (int) $spec['quantity'];
@@ -279,21 +281,21 @@ class CreditNoteService
                 throw BillingException::invalid('The quantity exceeds what is left to credit on this invoice line.', "{$param}.quantity");
             }
 
-            $amount = $quantity === $source->quantity - $creditedQuantity ? $leftAmount : $this->scale($source->amount, $quantity, $source->quantity);
+            $amount = $quantity === $source->quantity - $creditedQuantity ? $leftAmount : $this->scale($sourceAmount, $quantity, $source->quantity);
         } else {
             $quantity = null;
             $amount = (int) $spec['amount'];
         }
 
-        $sameSign = $source->amount > 0 ? ($amount >= 1 && $amount <= $leftAmount) : ($amount <= -1 && $amount >= $leftAmount);
+        $sameSign = $sourceAmount > 0 ? ($amount >= 1 && $amount <= $leftAmount) : ($amount <= -1 && $amount >= $leftAmount);
 
         if (! $sameSign) {
             throw BillingException::invalid("The amount exceeds what is left to credit on this invoice line ({$leftAmount}).", "{$param}.amount");
         }
 
         $closing = $amount === $leftAmount;
-        $discount = $closing ? $source->discount_amount - $done->sum('discount_amount') : $this->scale($source->discount_amount, $amount, $source->amount);
-        $tax = $closing ? $source->tax_amount - $done->sum('tax_amount') : $this->scale($source->tax_amount, $amount, $source->amount);
+        $discount = $closing ? $source->discount_amount - $done->sum('discount_amount') : $this->scale($source->discount_amount, $amount, $sourceAmount);
+        $tax = $closing ? $source->tax_amount - $done->sum('tax_amount') : $this->scale($source->tax_amount, $amount, $sourceAmount);
 
         return new CreditNoteLine([
             'type' => 'invoice_line_item',
@@ -304,7 +306,7 @@ class CreditNoteService
             'amount' => $amount,
             'discount_amount' => $discount,
             'tax_rate_ids' => $source->tax_rate_ids,
-            'taxes' => array_map(fn (array $t) => ['amount' => $this->scale($t['amount'], $amount, $source->amount)] + $t, $source->taxes ?? []) ?: null,
+            'taxes' => array_map(fn (array $t) => ['amount' => $this->scale($t['amount'], $amount, $sourceAmount)] + $t, $source->taxes ?? []) ?: null,
             'tax_amount' => $tax,
         ]);
     }

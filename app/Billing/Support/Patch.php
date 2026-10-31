@@ -2,6 +2,8 @@
 
 namespace App\Billing\Support;
 
+use App\Http\Rules\Metadata;
+
 /**
  * Helpers for partial updates: Stripe-style metadata merging and `previous_attributes` diffs.
  */
@@ -30,7 +32,7 @@ final class Patch
             }
         }
 
-        return $merged;
+        return Metadata::capped($merged);
     }
 
     /**

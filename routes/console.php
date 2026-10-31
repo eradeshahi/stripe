@@ -9,8 +9,9 @@ Artisan::command('billing:advance', function (BillingEngine $engine) {
     $this->info('Billing advanced to '.now()->toIso8601String());
 })->purpose('Roll subscription periods, issue renewal invoices, retry payments and run dunning');
 
-Schedule::command('billing:advance')->everyMinute()->withoutOverlapping();
+// A short mutex expiry: a killed run must not block billing for the 24-hour default (the engine itself is row-locked).
+Schedule::command('billing:advance')->everyMinute()->withoutOverlapping(10);
 Schedule::command('billing:prune')->hourly();
-Schedule::command('billing:webhooks:dispatch-due')->everyMinute()->withoutOverlapping();
+Schedule::command('billing:webhooks:dispatch-due')->everyMinute()->withoutOverlapping(10);
 Schedule::command('billing:webhooks:prune')->daily();
-Schedule::command('billing:checkout:expire')->everyMinute()->withoutOverlapping();
+Schedule::command('billing:checkout:expire')->everyMinute()->withoutOverlapping(10);

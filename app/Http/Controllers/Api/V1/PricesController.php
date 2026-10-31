@@ -51,9 +51,9 @@ class PricesController extends Controller
         $query = Price::query()
             ->with(array_intersect(Expand::relations($request), ['product']))
             ->when($request->has('active'), fn ($q) => $q->where('active', $request->boolean('active')))
-            ->when($request->query('currency'), fn ($q, $currency) => $q->where('currency', strtolower((string) $currency)))
-            ->when($request->query('product'), fn ($q, $product) => $q->where('product_id', $product))
-            ->when($request->query('type'), fn ($q, $type) => $q->where('type', $type))
+            ->when(Page::filter($request, 'currency'), fn ($q, $currency) => $q->where('currency', strtolower($currency)))
+            ->when(Page::filter($request, 'product'), fn ($q, $product) => $q->where('product_id', $product))
+            ->when(Page::filter($request, 'type'), fn ($q, $type) => $q->where('type', $type))
             ->when($keys, fn ($q) => $q->whereIn('lookup_key', $keys))
             ->when($recurring['interval'] ?? null, fn ($q, $interval) => $q->where('recurring_interval', $interval))
             ->when($recurring['usage_type'] ?? null, fn ($q, $usage) => $q->where('usage_type', $usage));

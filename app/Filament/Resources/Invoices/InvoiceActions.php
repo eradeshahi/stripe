@@ -49,7 +49,15 @@ final class InvoiceActions
             ->modalDescription('The invoice is numbered, the customer balance is applied and the invoice can no longer be edited.')
             ->visible(fn (Invoice $record) => self::in($record, InvoiceStatus::Draft))
             ->action(fn (Invoice $record) => BillingActions::run(
-                'invoice.finalized', fn () => app(InvoiceService::class)->finalize($record), 'Invoice finalized', $record, self::WATCH,
+                'invoice.finalized',
+                function () use ($record) {
+                    // Same as POST /v1/invoices/{id}/finalize: payment is requested right away.
+                    $finalized = app(InvoiceService::class)->finalize($record);
+                    app(InvoiceService::class)->requestPayment($finalized);
+
+                    return $finalized;
+                },
+                'Invoice finalized', $record, self::WATCH,
             ));
     }
 

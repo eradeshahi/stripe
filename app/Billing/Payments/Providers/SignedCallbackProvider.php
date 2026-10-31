@@ -50,6 +50,10 @@ abstract class SignedCallbackProvider implements PaymentProvider
             throw BillingException::invalid('A callback needs a payment_id or reference.', 'payment_id');
         }
 
+        if (isset($body['amount']) && ! is_int($body['amount'])) {
+            throw BillingException::invalid('The amount must be an integer in the smallest currency unit.', 'amount');
+        }
+
         return new PaymentResult(
             status: $status,
             reference: $text('reference'),
@@ -57,7 +61,7 @@ abstract class SignedCallbackProvider implements PaymentProvider
             failureMessage: $text('failure_message'),
             paymentId: $text('payment_id'),
             callbackId: $text('callback_id'),
-            amount: isset($body['amount']) && is_int($body['amount']) ? $body['amount'] : null,
+            amount: $body['amount'] ?? null,
             currency: $text('currency'),
         );
     }

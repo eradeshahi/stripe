@@ -26,8 +26,8 @@ class TeamManager
         $id = $this->context->accountId();
 
         return User::query()
-            ->where('account_id', $id)
-            ->orWhereIn('id', DB::table('account_user')->where('account_id', $id)->select('user_id'))
+            ->where(fn (Builder $q) => $q->where('account_id', $id)
+                ->orWhereIn('id', DB::table('account_user')->where('account_id', $id)->select('user_id')))
             ->orderBy('name');
     }
 

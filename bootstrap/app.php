@@ -7,6 +7,7 @@ use App\Http\Middleware\AuthenticateApiKey;
 use App\Http\Middleware\EnforceKeyScope;
 use App\Http\Middleware\Idempotency;
 use App\Http\Middleware\RateLimitApiKey;
+use App\Http\Middleware\RejectMalformedInput;
 use Illuminate\Foundation\Application;
 use Illuminate\Foundation\Configuration\Exceptions;
 use Illuminate\Foundation\Configuration\Middleware;
@@ -27,7 +28,7 @@ return Application::configure(basePath: dirname(__DIR__))
         },
     )
     ->withMiddleware(function (Middleware $middleware): void {
-        $middleware->api(prepend: [AssignRequestId::class]);
+        $middleware->api(prepend: [AssignRequestId::class, RejectMalformedInput::class]);
 
         $middleware->alias([
             'billing.auth' => AuthenticateApiKey::class,

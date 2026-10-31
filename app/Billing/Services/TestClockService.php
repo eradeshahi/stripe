@@ -157,11 +157,16 @@ class TestClockService
         $customerIds = $clock->customers()->pluck('id');
         $settings = BillingSettings::current();
         $moments = [];
+        $upcomingDays = (int) config('billing.collection.upcoming_invoice_days', 7);
 
-        Subscription::query()->whereIn('customer_id', $customerIds)->get()->each(function (Subscription $subscription) use (&$moments, $settings): void {
+        Subscription::query()->whereIn('customer_id', $customerIds)->get()->each(function (Subscription $subscription) use (&$moments, $settings, $upcomingDays): void {
             if (in_array($subscription->status, SubscriptionStatus::billable(), true)) {
                 $moments[] = $subscription->current_period_end;
                 $moments[] = $subscription->cancel_at;
+
+                if ($upcomingDays >= 1 && ! $subscription->upcoming_invoice_sent_at?->greaterThanOrEqualTo($subscription->current_period_start)) {
+                    $moments[] = $subscription->current_period_end->subDays($upcomingDays);
+                }
 
                 if ($subscription->pause_collection_behavior) {
                     $moments[] = $subscription->pause_collection_resumes_at;
@@ -178,7 +183,7 @@ class TestClockService
         });
 
         Invoice::query()->whereIn('customer_id', $customerIds)->whereIn('status', [InvoiceStatus::Draft, InvoiceStatus::Open])->get()
-            ->each(function (Invoice $invoice) use (&$moments, $settings): void {
+            ->each(function (Invoice $invoice) use (&$moments, $settings, $clock): void {
                 if ($invoice->status === InvoiceStatus::Draft) {
                     $invoice->auto_advance && $moments[] = $invoice->automatically_finalizes_at;
 
@@ -187,6 +192,11 @@ class TestClockService
 
                 if ($invoice->dunning_ended_at) {
                     return;
+                }
+
+                // Finalized between advances (e.g. released from unpaid): collection starts at the clock's time.
+                if ($invoice->grace_ends_at === null) {
+                    $moments[] = $clock->frozen_time;
                 }
 
                 $moments[] = $invoice->next_payment_request_at;

@@ -98,8 +98,8 @@ class WebhookEndpointsController extends Controller
 
         $query = WebhookDelivery::query()
             ->where('webhook_endpoint_id', $webhookEndpoint->id)
-            ->when($request->query('status'), fn ($q, $status) => $q->where('status', (string) $status))
-            ->when($request->query('event'), fn ($q, $event) => $q->where('event_id', (string) $event));
+            ->when(Page::filter($request, 'status'), fn ($q, $status) => $q->where('status', $status))
+            ->when(Page::filter($request, 'event'), fn ($q, $event) => $q->where('event_id', $event));
 
         if (Expand::has($request, 'attempts')) {
             $query->with('deliveryAttempts');

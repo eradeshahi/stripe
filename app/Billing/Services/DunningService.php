@@ -169,7 +169,27 @@ class DunningService
                 if ($invoice?->isOpen() && $invoice->amount_paid <= 0) {
                     $this->invoices->void($invoice);
                 }
+
+                // A partially paid first invoice cannot be voided, but it is not dunned either.
+                $this->lifecycle->stopCollection($subscription);
             }));
+    }
+
+    /**
+     * Runs the collection of this subscription's invoices whose final action was due by $moment, so a
+     * catch-up applies a missed final action before renewing the period that ends at $moment.
+     */
+    public function finishDueBy(Subscription $subscription, CarbonImmutable $moment): void
+    {
+        $maxDays = BillingSettings::current()->dunning_max_days;
+
+        $subscription->invoices()
+            ->where('status', InvoiceStatus::Open)
+            ->whereNull('dunning_ended_at')
+            ->whereNotNull('grace_ends_at')
+            ->get()
+            ->filter(fn (Invoice $invoice) => ($invoice->dunning_started_at ?? $invoice->grace_ends_at)->addDays($maxDays)->lessThanOrEqualTo($moment))
+            ->each(fn (Invoice $invoice) => $this->process($invoice->id));
     }
 
     private function nextStep(Invoice $invoice, ?Subscription $subscription, BillingSettings $settings): ?string
@@ -190,6 +210,11 @@ class DunningService
             }
         } elseif ($subscription?->status !== SubscriptionStatus::Incomplete) {
             $due['escalate'] = $invoice->grace_ends_at;
+
+            // A grace request missed until grace ended is stale; escalation schedules the dunning ones.
+            if ($due['escalate']->lessThanOrEqualTo($now)) {
+                return 'escalate';
+            }
         }
 
         if ($invoice->next_payment_request_at !== null) {
@@ -245,7 +270,14 @@ class DunningService
     private function escalate(Invoice $invoice, ?Subscription $subscription, BillingSettings $settings): void
     {
         $since = $invoice->grace_ends_at;
-        $invoice->forceFill(['dunning_started_at' => $since]);
+        $skipped = 0;
+
+        // Grace requests missed until grace ended are not sent any more, but their attempt numbers stay used.
+        for ($at = $invoice->next_payment_request_at; $at !== null; $at = $this->nextRequestAfter($invoice, $at, $settings)) {
+            $skipped++;
+        }
+
+        $invoice->forceFill(['dunning_started_at' => $since, 'payment_request_count' => $invoice->payment_request_count + $skipped]);
         $this->schedule($invoice, $this->nextRequestAfter($invoice, $since, $settings));
 
         if ($subscription) {

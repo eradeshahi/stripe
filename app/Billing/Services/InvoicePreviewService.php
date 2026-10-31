@@ -56,7 +56,7 @@ class InvoicePreviewService
         $currency = strtolower($params['currency'] ?? $subscription?->currency ?? $customer->currency ?? ($newItems ? (Price::query()->find($newItems[0]['price'] ?? '')?->currency) : null) ?? config('billing.default_currency', 'usd'));
         $this->invoices->assertCurrency($customer, $currency);
 
-        [$lines, $reason, $period] = $this->baseLines($subscription, $newItems);
+        [$lines, $reason, $period, $billedAt] = $this->baseLines($subscription, $newItems);
 
         $lines = [
             ...$lines,
@@ -67,7 +67,7 @@ class InvoicePreviewService
         $defaultRates = $this->invoices->defaultTaxRates($subscription, $customer);
         $result = $this->calculator->compute(
             array_map(fn (array $line) => $this->invoices->calculatorLine(new InvoiceLineItem($line)), $lines),
-            $this->discountList($params, $customer, $subscription),
+            $this->discountList($params, $customer, $subscription, $billedAt),
             $currency,
             $defaultRates,
             $this->invoices->isTaxExempt($customer),
@@ -116,6 +116,7 @@ class InvoicePreviewService
             $models[] = new InvoiceLineItem($line + [
                 'id' => 'il_tmp_'.($i + 1),
                 'invoice_id' => $invoice->id,
+                'exempt_amount' => $result['lines'][$i]['exempt_amount'],
                 'discount_amount' => $result['lines'][$i]['discount_amount'],
                 'discount_amounts' => $result['lines'][$i]['discount_amounts'] ?: null,
                 'tax_amount' => $result['lines'][$i]['tax_amount'],
@@ -128,7 +129,7 @@ class InvoicePreviewService
 
     /**
      * @param  list<array{price: string, quantity?: int}>|null  $newItems
-     * @return array{list<array<string, mixed>>, BillingReason, ?Period}
+     * @return array{list<array<string, mixed>>, BillingReason, ?Period, ?CarbonImmutable} the last entry is when the invoice would be billed
      */
     private function baseLines(?Subscription $subscription, ?array $newItems): array
     {
@@ -165,11 +166,11 @@ class InvoicePreviewService
                 ];
             }
 
-            return [$lines, BillingReason::SubscriptionCreate, new Period($now, $end)];
+            return [$lines, BillingReason::SubscriptionCreate, new Period($now, $end), null];
         }
 
         if (! $subscription) {
-            return [[], BillingReason::Upcoming, null];
+            return [[], BillingReason::Upcoming, null, null];
         }
 
         if (! in_array($subscription->status, SubscriptionStatus::billable(), true)) {
@@ -183,9 +184,10 @@ class InvoicePreviewService
         $stub = $trialing && $advance ? $this->invoices->stubOf($subscription, $advance) : null;
 
         return [
-            $this->invoices->subscriptionLines($subscription, $advance, $trialing ? null : $current, fullPeriod: $stub),
+            $this->invoices->subscriptionLines($subscription, $advance, $trialing ? null : $current, fullPeriod: $stub, discountsAt: $current->end),
             BillingReason::Upcoming,
             $advance ?? $current,
+            $current->end,
         ];
     }
 
@@ -222,10 +224,10 @@ class InvoicePreviewService
     }
 
     /** @return iterable<Discount> */
-    private function discountList(array $params, Customer $customer, ?Subscription $subscription): iterable
+    private function discountList(array $params, Customer $customer, ?Subscription $subscription, ?CarbonImmutable $at): iterable
     {
         if (! array_key_exists('discounts', $params)) {
-            return $this->invoices->discountsFor(new Invoice(['customer_id' => $customer->id, 'subscription_id' => $subscription?->id]));
+            return $this->invoices->discountsFor(new Invoice(['customer_id' => $customer->id, 'subscription_id' => $subscription?->id]), $at);
         }
 
         $list = [];

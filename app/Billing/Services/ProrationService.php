@@ -2,6 +2,7 @@
 
 namespace App\Billing\Services;
 
+use App\Billing\Enums\CouponDuration;
 use App\Billing\Exceptions\BillingException;
 use App\Billing\Support\Period;
 use App\Billing\Support\PriceCalculator;
@@ -12,6 +13,7 @@ use App\Models\Price;
 use App\Models\Subscription;
 use App\Models\SubscriptionItem;
 use Carbon\CarbonImmutable;
+use Illuminate\Support\Collection;
 
 /**
  * Per-second proration lines for subscription changes. Lines are pending invoice items that the next
@@ -94,12 +96,18 @@ class ProrationService
      */
     public function stub(Subscription $subscription, array $lines, CarbonImmutable $at, Period $fullPeriod, Period $billed): void
     {
-        $amounts = $this->discountedAmounts($subscription, $lines);
+        ['amounts' => $amounts, 'applied' => $applied] = $this->discounted($subscription, $lines);
+        $billedAny = false;
 
         foreach ($lines as $key => $line) {
             if (! $line['price']->isMetered()) {
-                $this->line($subscription, $key, $line, $this->share($amounts[$key], $fullPeriod, $at), $at, $billed, credit: false);
+                $billedAny = $this->line($subscription, $key, $line, $this->share($amounts[$key], $fullPeriod, $at), $at, $billed, credit: false) || $billedAny;
             }
+        }
+
+        // The stub already carries the discount in its amount, so a once discount is used up here.
+        if ($billedAny) {
+            $applied->filter(fn (Discount $d) => $d->coupon->duration === CouponDuration::Once)->each(fn (Discount $d) => $this->discounts->end($d));
         }
     }
 
@@ -111,7 +119,17 @@ class ProrationService
      */
     public function discountedAmounts(Subscription $subscription, array $lines): array
     {
+        return $this->discounted($subscription, $lines)['amounts'];
+    }
+
+    /**
+     * @param  array<string, array{price: Price, quantity: int}>  $lines
+     * @return array{amounts: array<string, int>, applied: Collection<int, Discount>}
+     */
+    private function discounted(Subscription $subscription, array $lines): array
+    {
         $gross = [];
+        $applied = collect();
         $input = [];
 
         foreach ($lines as $key => $line) {
@@ -120,7 +138,7 @@ class ProrationService
         }
 
         if ($input === []) {
-            return $gross;
+            return ['amounts' => $gross, 'applied' => $applied];
         }
 
         $itemDiscounts = Discount::query()->with('coupon')->activeAt(now())
@@ -130,23 +148,26 @@ class ProrationService
             $own = $itemDiscounts->get($key);
 
             if ($own && $gross[$key] > 0) {
-                $applied = $this->discounts->allocateAll([$key => $row], $own, $subscription->currency)['lines'][$key];
-                $gross[$key] -= array_sum(array_column($applied, 'amount'));
+                $result = $this->discounts->allocateAll([$key => $row], $own, $subscription->currency);
+                $gross[$key] -= array_sum($result['totals']);
                 $input[$key]['amount'] = $gross[$key];
+                $applied = $applied->merge($own->whereIn('id', array_keys($result['totals'])));
             }
         }
 
         $shared = $this->invoices->discountsFor(new Invoice(['customer_id' => $subscription->customer_id, 'subscription_id' => $subscription->id]));
 
         if ($shared->isEmpty()) {
-            return $gross;
+            return ['amounts' => $gross, 'applied' => $applied];
         }
 
-        foreach ($this->discounts->allocateAll($input, $shared, $subscription->currency)['lines'] as $key => $applied) {
-            $gross[$key] -= array_sum(array_column($applied, 'amount'));
+        $result = $this->discounts->allocateAll($input, $shared, $subscription->currency);
+
+        foreach ($result['lines'] as $key => $entries) {
+            $gross[$key] -= array_sum(array_column($entries, 'amount'));
         }
 
-        return $gross;
+        return ['amounts' => $gross, 'applied' => $applied->merge($shared->whereIn('id', array_keys($result['totals'])))];
     }
 
     public function share(int $amount, Period $period, CarbonImmutable $at): int
@@ -157,10 +178,10 @@ class ProrationService
     }
 
     /** @param  array{price: Price, quantity: int}  $line */
-    private function line(Subscription $subscription, string $itemId, array $line, int $amount, CarbonImmutable $at, Period $period, bool $credit, array $metadata = []): void
+    private function line(Subscription $subscription, string $itemId, array $line, int $amount, CarbonImmutable $at, Period $period, bool $credit, array $metadata = []): bool
     {
         if ($amount === 0) {
-            return;
+            return false;
         }
 
         $name = $line['price']->product->name;
@@ -182,5 +203,7 @@ class ProrationService
             'period_end' => $period->end,
             'metadata' => $metadata ?: null,
         ]);
+
+        return true;
     }
 }

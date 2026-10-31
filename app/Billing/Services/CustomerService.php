@@ -4,6 +4,7 @@ namespace App\Billing\Services;
 
 use App\Billing\Enums\SubscriptionStatus;
 use App\Billing\Support\BillingContext;
+use App\Http\Rules\Metadata;
 use App\Models\Customer;
 use Illuminate\Support\Facades\DB;
 
@@ -89,10 +90,10 @@ class CustomerService
         }
 
         if (array_key_exists('metadata', $data)) {
-            $data['metadata'] = $data['metadata'] === null ? [] : array_map('strval', array_filter(
+            $data['metadata'] = $data['metadata'] === null ? [] : Metadata::capped(array_map('strval', array_filter(
                 array_merge($customer->metadata ?? [], $data['metadata']),
                 fn ($value) => $value !== null && $value !== '',
-            ));
+            )));
         }
 
         if (array_key_exists('preferred_locales', $data)) {

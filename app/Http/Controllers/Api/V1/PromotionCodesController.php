@@ -24,9 +24,9 @@ class PromotionCodesController extends Controller
 
         $query = PromotionCode::query()->with('coupon')
             ->when($request->query('active') !== null, fn ($q) => $q->active($request->boolean('active')))
-            ->when($request->query('code'), fn ($q, $code) => $q->where('code_normalized', strtolower((string) $code)))
-            ->when($request->query('coupon'), fn ($q, $coupon) => $q->where('coupon_id', Coupon::withTrashed()->where('public_id', $coupon)->value('id') ?? '-'))
-            ->when($request->query('customer'), fn ($q, $customer) => $q->where('customer_id', $customer));
+            ->when(Page::filter($request, 'code'), fn ($q, $code) => $q->where('code_normalized', strtolower($code)))
+            ->when(Page::filter($request, 'coupon'), fn ($q, $coupon) => $q->where('coupon_id', Coupon::withTrashed()->where('public_id', $coupon)->value('id') ?? '-'))
+            ->when(Page::filter($request, 'customer'), fn ($q, $customer) => $q->where('customer_id', $customer));
 
         return response()->json(Page::of($query, $request, PromotionCodeResource::class));
     }

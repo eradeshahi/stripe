@@ -3,6 +3,7 @@
 namespace Tests\Feature\Dashboard;
 
 use App\Billing\Enums\UserRole;
+use App\Billing\Services\InvoiceService;
 use App\Billing\Services\TestClockService;
 use App\Billing\Support\Clock;
 use App\Filament\Resources\TestClocks\Pages\ListTestClocks;
@@ -59,6 +60,7 @@ class TestClocksScreenTest extends TestCase
 
         $subscription = $this->clockedSubscription($clock);
         $periodEnd = $subscription->current_period_end;
+        app(InvoiceService::class)->markPaid($subscription->latestInvoice, outOfBand: true);
 
         Livewire::test(ListTestClocks::class)
             ->assertCanSeeTableRecords([$clock])

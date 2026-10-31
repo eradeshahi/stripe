@@ -10,6 +10,7 @@ use App\Billing\Services\InvoicePreviewService;
 use App\Billing\Services\InvoiceService;
 use App\Billing\Support\Expand;
 use App\Billing\Support\Page;
+use App\Billing\Support\Timestamp;
 use App\Http\Controllers\Api\V1\Concerns\ParsesInvoiceInput;
 use App\Http\Controllers\Api\V1\Concerns\RejectsUnknownParameters;
 use App\Http\Controllers\Controller;
@@ -60,7 +61,7 @@ class InvoicesController extends Controller
         }
 
         $query = Invoice::query()
-            ->with(Expand::has($request, 'customer') ? ['customer'] : [])
+            ->with(Expand::has($request, 'customer') ? ['lines', 'customer'] : ['lines'])
             ->when($request->query('customer'), fn ($q, $id) => $q->where('customer_id', $id))
             ->when($request->query('subscription'), fn ($q, $id) => $q->where('subscription_id', $id))
             ->when($status, fn ($q, $value) => $q->where('status', $value))
@@ -313,7 +314,7 @@ class InvoicesController extends Controller
         $operators = ['gt' => '>', 'gte' => '>=', 'lt' => '<', 'lte' => '<='];
 
         foreach (is_array($filter) ? $filter : ['gte' => $filter] as $op => $timestamp) {
-            if (! isset($operators[$op]) || ! is_numeric($timestamp)) {
+            if (! isset($operators[$op]) || ! Timestamp::isValid($timestamp)) {
                 throw BillingException::invalid('Invalid due_date filter.', 'due_date');
             }
 

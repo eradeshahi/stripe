@@ -96,7 +96,7 @@ final class SubscriptionSearch
             }
 
             if ($field === 'created') {
-                if ($isNull || ! is_numeric($value) || $operator === '~') {
+                if ($isNull || ! Timestamp::isValid($value) || $operator === '~') {
                     throw BillingException::invalid('created supports numeric comparisons only.', 'query');
                 }
 

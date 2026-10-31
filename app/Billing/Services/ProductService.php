@@ -3,6 +3,7 @@
 namespace App\Billing\Services;
 
 use App\Billing\Exceptions\BillingException;
+use App\Billing\Support\BillingContext;
 use App\Billing\Support\Patch;
 use App\Http\Resources\ProductResource;
 use App\Http\Rules\Metadata;
@@ -26,13 +27,13 @@ class ProductService
     public function create(array $input): Product
     {
         $data = Validator::make($input, $this->rules() + [
-            'id' => ['nullable', 'regex:/^[A-Za-z0-9_-]{1,40}$/', fn (string $a, mixed $id, Closure $fail) => Product::query()->whereKey($id)->exists() && $fail('A product with this id already exists.')],
+            'id' => ['nullable', 'regex:/^[A-Za-z0-9_-]{1,40}$/', fn (string $a, mixed $id, Closure $fail) => $this->ownsProductId($id) && $fail('A product with this id already exists.')],
             'name' => ['required', 'string', 'max:250'],
             'default_price_data' => ['nullable', 'array'],
         ])->validate();
 
         // The primary key is global: when another tenant already holds the requested id, fall back to a generated one
-        // instead of revealing that it is taken.
+        // instead of revealing that it is taken. The same account's other mode is rejected above.
         $id = isset($data['id']) && ! Product::withoutGlobalScopes()->whereKey($data['id'])->exists() ? $data['id'] : null;
 
         return DB::transaction(function () use ($data, $id): Product {
@@ -164,5 +165,11 @@ class ProductService
             'unit_label' => ['nullable', 'string', 'max:12'],
             'url' => ['nullable', 'string', 'url', 'max:2048'],
         ];
+    }
+
+    /** Taken in either mode of this account (both modes belong to the same merchant, so nothing leaks). */
+    private function ownsProductId(mixed $id): bool
+    {
+        return Product::withoutGlobalScopes()->whereKey($id)->where('account_id', app(BillingContext::class)->accountId())->exists();
     }
 }

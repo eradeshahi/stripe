@@ -76,6 +76,6 @@ final class ApiExceptionRenderer
                 ['type' => $type, 'code' => $code, 'message' => $message, 'param' => $param],
                 fn ($value) => $value !== null,
             ),
-        ], $status);
+        ], $status, options: JSON_INVALID_UTF8_SUBSTITUTE);
     }
 }

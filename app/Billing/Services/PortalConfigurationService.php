@@ -85,7 +85,7 @@ class PortalConfigurationService
         }
 
         $data = $this->validate($input);
-        $features = $this->features(self::defaultFeatures(), $data['features']);
+        $features = $this->features(self::defaultFeatures(), $data['features'] ?? []);
 
         return DB::transaction(function () use ($data, $features): BillingPortalConfiguration {
             $config = BillingPortalConfiguration::create([
@@ -151,6 +151,11 @@ class PortalConfigurationService
     private function validate(array $input): array
     {
         $enabled = ['enabled' => ['nullable', 'boolean']];
+        $unknown = is_array($input['features'] ?? null) ? array_key_first(array_diff_key($input['features'], self::defaultFeatures())) : null;
+
+        if ($unknown !== null) {
+            throw new BillingException("Received unknown parameter: features[{$unknown}]", param: "features[{$unknown}]", errorCode: 'parameter_unknown');
+        }
 
         $data = Validator::validate($input, [
             'name' => ['nullable', 'string', 'max:256'],

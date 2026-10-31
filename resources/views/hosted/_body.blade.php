@@ -37,7 +37,7 @@
                     @endif
                 </td>
                 <td align="right">{{ $line->quantity }}</td>
-                <td align="right">{{ $m($line->amount) }}</td>
+                <td align="right">{{ $m($line->chargedAmount()) }}</td>
             </tr>
         @endforeach
     </tbody>

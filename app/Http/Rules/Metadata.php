@@ -2,6 +2,7 @@
 
 namespace App\Http\Rules;
 
+use App\Billing\Exceptions\BillingException;
 use Closure;
 use Illuminate\Contracts\Validation\ValidationRule;
 
@@ -35,6 +36,21 @@ class Metadata implements ValidationRule
      */
     public static function normalize(?array $metadata): array
     {
-        return array_map('strval', array_filter($metadata ?? [], fn ($v) => $v !== null && $v !== ''));
+        return self::capped(array_map('strval', array_filter($metadata ?? [], fn ($v) => $v !== null && $v !== '')));
+    }
+
+    /**
+     * The 50-key limit applies to the stored object, so a merge on update may not grow past it.
+     *
+     * @param  array<string, string>  $metadata
+     * @return array<string, string>
+     */
+    public static function capped(array $metadata): array
+    {
+        if (count($metadata) > 50) {
+            throw BillingException::invalid('Metadata may have at most 50 keys.', 'metadata');
+        }
+
+        return $metadata;
     }
 }

@@ -197,7 +197,7 @@ class InvoiceResource extends Resource
                         'period' => $l->period_start && $l->period_end ? $l->period_start->format('M j, Y').' - '.$l->period_end->format('M j, Y') : '-',
                         'quantity' => $l->quantity,
                         'unit_amount' => $l->unit_amount !== null ? static::money($l->unit_amount, $r) : '-',
-                        'amount' => static::money($l->amount, $r),
+                        'amount' => static::money($l->chargedAmount(), $r),
                         'discount' => $l->discount_amount ? static::money(-$l->discount_amount, $r) : '-',
                         'tax' => $l->tax_amount ? static::money($l->tax_amount, $r) : '-',
                         'total' => static::money($l->total(), $r),

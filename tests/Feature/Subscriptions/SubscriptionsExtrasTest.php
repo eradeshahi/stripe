@@ -3,6 +3,7 @@
 namespace Tests\Feature\Subscriptions;
 
 use App\Billing\Services\BillingEngine;
+use App\Billing\Services\InvoiceService;
 use App\Models\Event;
 use App\Models\Subscription;
 use Carbon\CarbonImmutable;
@@ -37,6 +38,7 @@ class SubscriptionsExtrasTest extends TestCase
 
         $subscription = Subscription::query()->findOrFail($response->json('id'));
         $this->assertLessThan(3000, $subscription->latestInvoice->total);
+        app(InvoiceService::class)->markPaid($subscription->latestInvoice, outOfBand: true);
 
         $this->travelTo(CarbonImmutable::parse('2027-02-28 12:30:00'));
         app(BillingEngine::class)->run();

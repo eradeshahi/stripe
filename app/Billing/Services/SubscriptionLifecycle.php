@@ -115,7 +115,7 @@ class SubscriptionLifecycle
     /**
      * A canceled subscription gets no more payment requests; its unpaid invoices stay open for the merchant to void.
      */
-    private function stopCollection(Subscription $subscription, ?string $keepCollecting = null): void
+    public function stopCollection(Subscription $subscription, ?string $keepCollecting = null): void
     {
         $invoices = $subscription->invoices()->when($keepCollecting, fn ($q) => $q->whereKeyNot($keepCollecting));
 

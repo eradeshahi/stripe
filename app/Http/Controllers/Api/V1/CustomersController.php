@@ -35,9 +35,9 @@ class CustomersController extends Controller
         Expand::parse($request, ['test_clock', 'tax_ids'], list: true);
 
         $query = Customer::query()
-            ->when($request->query('test_clock'), fn ($q, $id) => $q->where('test_clock_id', $id), fn ($q) => $q->whereNull('test_clock_id'))
-            ->when($request->query('email'), fn ($q, $email) => $q->whereRaw('lower(email) = ?', [mb_strtolower((string) $email)]))
-            ->when($request->query('external_id'), fn ($q, $id) => $q->where('external_id', $id));
+            ->when(Page::filter($request, 'test_clock'), fn ($q, $id) => $q->where('test_clock_id', $id), fn ($q) => $q->whereNull('test_clock_id'))
+            ->when(Page::filter($request, 'email'), fn ($q, $email) => $q->whereRaw('lower(email) = ?', [mb_strtolower($email)]))
+            ->when(Page::filter($request, 'external_id'), fn ($q, $id) => $q->where('external_id', $id));
 
         return response()->json(Page::of($query, $request, CustomerResource::class));
     }

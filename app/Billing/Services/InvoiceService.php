@@ -26,6 +26,7 @@ use App\Models\Subscription;
 use App\Models\SubscriptionItem;
 use App\Models\TaxRate;
 use Carbon\CarbonImmutable;
+use Carbon\CarbonInterface;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
@@ -85,8 +86,9 @@ class InvoiceService
             $lines = $this->subscriptionLines($subscription, $advance, $arrears, $trial, $fullPeriod, $deferUsage);
 
             if ($deferUsage && $this->hasUsageLines($lines)) {
-                // Late meter events still count until the invoice is finalized (see refreshUsage()).
-                $invoice->update(['automatically_finalizes_at' => now()->addHour()]);
+                // Late meter events still count until the invoice is finalized (see refreshUsage()); the discounts
+                // active now are pinned so one expiring in the meantime still applies.
+                $invoice->update(['automatically_finalizes_at' => now()->addHour(), 'discount_ids' => $this->discountsFor($invoice)->pluck('id')->all()]);
             }
 
             $this->addLines($invoice, [
@@ -159,12 +161,12 @@ class InvoiceService
                 'metadata' => $data['metadata'] ?? null,
             ]);
 
-            if (array_key_exists('discounts', $data)) {
-                $this->setDiscounts($invoice, $data['discounts']);
-            }
-
             if ($include) {
                 $this->addLines($invoice, $this->pendingLines($customer->id, $subscription?->id, $currency));
+            }
+
+            if (array_key_exists('discounts', $data)) {
+                $this->setDiscounts($invoice, $data['discounts']);
             }
 
             $this->recalculate($invoice);
@@ -302,6 +304,7 @@ class InvoiceService
 
         foreach ($lines->values() as $i => $line) {
             $line->update([
+                'exempt_amount' => $result['lines'][$i]['exempt_amount'],
                 'discount_amount' => $result['lines'][$i]['discount_amount'],
                 'discount_amounts' => $result['lines'][$i]['discount_amounts'] ?: null,
                 'tax_amount' => $result['lines'][$i]['tax_amount'],
@@ -583,10 +586,7 @@ class InvoiceService
                 app(CustomerBalanceService::class)->apply($customer, -$applied, 'unapplied_from_invoice', $invoice->currency, ['invoice_id' => $invoice->id]);
             }
 
-            Payment::query()->where('invoice_id', $invoice->id)
-                ->whereIn('status', [PaymentStatus::Pending, PaymentStatus::RequiresAction])
-                ->get()
-                ->each(fn (Payment $payment) => $payment->update(['status' => PaymentStatus::Canceled]));
+            $this->cancelOpenPayments($invoice);
 
             $invoice->update([
                 'status' => InvoiceStatus::Void,
@@ -637,7 +637,7 @@ class InvoiceService
      *
      * @return list<array<string, mixed>>
      */
-    public function subscriptionLines(Subscription $subscription, ?Period $advance, ?Period $arrears, bool $trial = false, ?Period $fullPeriod = null, bool $keepEmptyUsage = false): array
+    public function subscriptionLines(Subscription $subscription, ?Period $advance, ?Period $arrears, bool $trial = false, ?Period $fullPeriod = null, bool $keepEmptyUsage = false, ?CarbonInterface $discountsAt = null): array
     {
         $subscription->loadMissing('items.price.product');
         $lines = [];
@@ -650,7 +650,7 @@ class InvoiceService
                 'price_id' => $price->id,
                 'product_id' => $price->product_id,
                 'discountable' => true,
-                'discount_ids' => $this->itemDiscountIds($item),
+                'discount_ids' => $this->itemDiscountIds($item, $discountsAt ?? now()),
                 'tax_rate_ids' => $item->tax_rates ?: null,
             ];
 
@@ -810,7 +810,7 @@ class InvoiceService
      *
      * @return Collection<int, Discount>
      */
-    public function discountsFor(Invoice $invoice): Collection
+    public function discountsFor(Invoice $invoice, ?CarbonInterface $at = null): Collection
     {
         if ($invoice->discount_ids !== null) {
             $found = Discount::query()->with('coupon')->whereIn('id', $invoice->discount_ids)->get()->keyBy('id');
@@ -818,7 +818,7 @@ class InvoiceService
             return collect($invoice->discount_ids)->map(fn (string $id) => $found[$id] ?? null)->filter()->values();
         }
 
-        $active = Discount::query()->with('coupon')->activeAt(now())->where('customer_id', $invoice->customer_id)
+        $active = Discount::query()->with('coupon')->activeAt($at ?? now())->where('customer_id', $invoice->customer_id)
             ->whereNull('subscription_item_id')->whereNull('invoice_id')->whereNull('invoice_item_id')->oldest('start')->get();
 
         // A subscription's own discount wins over the customer's.
@@ -923,7 +923,11 @@ class InvoiceService
             }
 
             $source = $this->discounts->resolve($spec['coupon'] ?? null, $spec['promotion_code'] ?? null);
-            $ids[] = $this->discounts->redeem($source, $invoice->customer, null, ['invoice_id' => $invoice->id, 'currency' => $invoice->currency])->id;
+            $ids[] = $this->discounts->redeem($source, $invoice->customer, null, [
+                'invoice_id' => $invoice->id,
+                'currency' => $invoice->currency,
+                'first_invoice_subtotal' => (int) $invoice->lines()->sum('amount'),
+            ])->id;
         }
 
         foreach (array_diff($previous, $ids) as $old) {
@@ -934,9 +938,9 @@ class InvoiceService
     }
 
     /** @return list<string> */
-    private function itemDiscountIds(SubscriptionItem $item): array
+    private function itemDiscountIds(SubscriptionItem $item, CarbonInterface $at): array
     {
-        return Discount::query()->activeAt(now())->where('subscription_item_id', $item->id)->pluck('id')->all();
+        return Discount::query()->activeAt($at)->where('subscription_item_id', $item->id)->pluck('id')->all();
     }
 
     private function sweepable(string $customerId, ?string $subscriptionId, ?string $currency): Builder
@@ -968,11 +972,21 @@ class InvoiceService
             'paid_at' => $paidAt ?? now(),
         ]);
 
+        // Paid another way: an open provider payment must not be able to collect a second time.
+        $this->cancelOpenPayments($invoice);
         $this->events->record('invoice.paid', $invoice);
 
         if ($invoice->subscription) {
             $this->lifecycle->recover($invoice->subscription);
         }
+    }
+
+    private function cancelOpenPayments(Invoice $invoice): void
+    {
+        Payment::query()->where('invoice_id', $invoice->id)
+            ->whereIn('status', [PaymentStatus::Pending, PaymentStatus::RequiresAction])
+            ->get()
+            ->each(fn (Payment $payment) => $payment->update(['status' => PaymentStatus::Canceled]));
     }
 
     private function consumeOnceDiscounts(Invoice $invoice): void

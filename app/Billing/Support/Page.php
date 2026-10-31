@@ -6,8 +6,10 @@ use App\Billing\Exceptions\BillingException;
 use Carbon\CarbonImmutable;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\SoftDeletingScope;
 use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\JsonResource;
+use Illuminate\Support\Str;
 
 /**
  * Stripe-style cursor pagination over prefixed ULID ids, newest first.
@@ -19,11 +21,11 @@ final class Page
      * @param  class-string<JsonResource>  $resource
      * @return array{object: string, data: list<array<string, mixed>>, has_more: bool, url: string}
      */
-    public static function of(Builder $query, Request $request, string $resource, ?string $url = null): array
+    public static function of(Builder $query, Request $request, string $resource, ?string $url = null, bool $byCreated = false): array
     {
         $limit = self::limit($request);
-        $after = self::cursor($request, 'starting_after');
-        $before = self::cursor($request, 'ending_before');
+        $after = self::cursor($query, $request, 'starting_after');
+        $before = self::cursor($query, $request, 'ending_before');
 
         if ($after !== null && $before !== null) {
             throw BillingException::invalid('You may pass only one of starting_after and ending_before.', 'starting_after');
@@ -33,12 +35,20 @@ final class Page
 
         $model = $query->getModel();
         $key = $model->qualifyColumn($model->getKeyName());
+        $created = $model->qualifyColumn('created_at');
+        $direction = $before !== null ? 'asc' : 'desc';
 
-        if ($before !== null) {
-            $query->where($key, '>', $before)->orderBy($key);
-        } else {
-            $query->when($after !== null, fn (Builder $q) => $q->where($key, '<', $after))->orderByDesc($key);
+        // Lists whose ids may be custom (not time-ordered ULIDs) seek on (created_at, id) instead of the id alone.
+        if ($cursor = $before ?? $after) {
+            $op = $before !== null ? '>' : '<';
+
+            $query->where(fn (Builder $q) => $byCreated
+                ? $q->where($created, $op, $cursor->getRawOriginal('created_at'))
+                    ->orWhere(fn (Builder $q) => $q->where($created, $cursor->getRawOriginal('created_at'))->where($key, $op, $cursor->getKey()))
+                : $q->where($key, $op, $cursor->getKey()));
         }
+
+        $query->when($byCreated, fn (Builder $q) => $q->orderBy($created, $direction))->orderBy($key, $direction);
 
         $rows = $query->limit($limit + 1)->get();
         $hasMore = $rows->count() > $limit;
@@ -67,7 +77,8 @@ final class Page
         return (int) $limit;
     }
 
-    private static function cursor(Request $request, string $name): ?string
+    /** The cursor must be an object of this list's type that the caller can see. */
+    private static function cursor(Builder $query, Request $request, string $name): ?Model
     {
         $value = $request->query($name);
 
@@ -79,7 +90,23 @@ final class Page
             throw BillingException::invalid("Invalid {$name}.", $name);
         }
 
-        return $value;
+        $model = $query->getModel();
+        $type = Str::snake(class_basename($model), ' ');
+
+        return $model->newQuery()->withoutGlobalScope(SoftDeletingScope::class)->whereKey($value)->first()
+            ?? throw new BillingException("No such {$type}: '{$value}'", param: $name, errorCode: 'resource_missing');
+    }
+
+    /** A scalar list filter: null when absent, a 400 when sent as an array. */
+    public static function filter(Request $request, string $name): ?string
+    {
+        $value = $request->query($name);
+
+        if ($value !== null && ! is_string($value)) {
+            throw BillingException::invalid("Invalid {$name}: it must be a string.", $name);
+        }
+
+        return $value === '' ? null : $value;
     }
 
     /** `created` accepts a timestamp or {gt,gte,lt,lte}. */
@@ -95,7 +122,7 @@ final class Page
         $operators = ['gt' => '>', 'gte' => '>=', 'lt' => '<', 'lte' => '<='];
 
         foreach (is_array($created) ? $created : ['gte' => $created] as $op => $timestamp) {
-            if (! isset($operators[$op]) || ! is_numeric($timestamp)) {
+            if (! isset($operators[$op]) || ! Timestamp::isValid($timestamp)) {
                 throw BillingException::invalid('Invalid created filter.', 'created');
             }
 

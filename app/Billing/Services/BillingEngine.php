@@ -110,6 +110,13 @@ class BillingEngine
                 return [false, null, false];
             }
 
+            $this->dunning->finishDueBy($subscription, $subscription->current_period_end);
+            $subscription->refresh();
+
+            if (! in_array($subscription->status, SubscriptionStatus::billable(), true)) {
+                return [false, null, false];
+            }
+
             return $this->roll($subscription);
         });
 

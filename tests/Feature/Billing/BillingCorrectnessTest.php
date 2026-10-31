@@ -76,6 +76,7 @@ class BillingCorrectnessTest extends TestCase
 
         $this->tick('+7 days');
         $this->assertSame((int) round(10000 * 23 / 30), $this->latestCycleInvoice($subscription)->total);
+        app(InvoiceService::class)->markPaid($this->latestCycleInvoice($subscription), outOfBand: true);
 
         $this->tick('+1 month');
         $this->assertSame(10000, $this->latestCycleInvoice($subscription)->total);

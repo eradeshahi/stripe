@@ -19,7 +19,7 @@ class InvoiceCalculator
      * @param  iterable<Discount>  $invoiceDiscounts
      * @param  list<string>  $defaultTaxRates
      * @return array{
-     *     lines: list<array{discount_amount: int, discount_amounts: list<array{discount: string, amount: int}>, tax_amount: int, taxes: list<array<string, mixed>>}>,
+     *     lines: list<array{exempt_amount: int, discount_amount: int, discount_amounts: list<array{discount: string, amount: int}>, tax_amount: int, taxes: list<array<string, mixed>>}>,
      *     subtotal: int, subtotal_excluding_tax: int, discount_total: int, discount_amounts: list<array{amount: int, discount: string}>,
      *     taxes: list<array<string, mixed>>, tax: int, total: int, total_excluding_tax: int
      * }
@@ -76,10 +76,13 @@ class InvoiceCalculator
             $taxExempt,
         );
 
-        $subtotal = array_sum(array_column($lines, 'amount'));
+        // A tax-exempt customer is not charged the inclusive tax, so it comes off the subtotal too.
+        $exempt = array_map(fn (array $row, int $i) => $net[$i] - $row['amount'], $tax['lines'], array_keys($tax['lines']));
+        $subtotal = array_sum(array_column($lines, 'amount')) - array_sum($exempt);
 
         return [
             'lines' => array_map(fn (array $row, int $i) => [
+                'exempt_amount' => $exempt[$i],
                 'discount_amount' => array_sum(array_column($applied[$i], 'amount')),
                 'discount_amounts' => $applied[$i],
                 'tax_amount' => $row['tax_exclusive'],

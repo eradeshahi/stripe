@@ -27,7 +27,7 @@ class UsageRecordsController extends Controller
     {
         $data = $request->validate([
             'quantity' => ['required', 'integer', 'min:0'],
-            'timestamp' => ['nullable', 'regex:/^(now|\d+)$/'],
+            'timestamp' => ['nullable', 'regex:/^(now|\d{1,11})$/'],
             'action' => ['nullable', 'in:increment,set'],
         ]);
 

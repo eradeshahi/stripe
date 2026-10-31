@@ -199,7 +199,8 @@ class PaymentService
             $result = PaymentResult::failed('provider_error', 'The payment provider could not process the request.');
         }
 
-        $reused = $result->reference && Payment::query()
+        // Unscoped: the (provider, provider_reference) unique index spans every account and mode.
+        $reused = $result->reference && Payment::withoutGlobalScopes()
             ->where('provider', $payment->provider)
             ->where('provider_reference', $result->reference)
             ->whereKeyNot($payment->id)

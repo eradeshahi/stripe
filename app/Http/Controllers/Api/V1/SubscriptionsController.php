@@ -8,6 +8,7 @@ use App\Billing\Services\SubscriptionService;
 use App\Billing\Support\Expand;
 use App\Billing\Support\Page;
 use App\Billing\Support\SubscriptionSearch;
+use App\Billing\Support\Timestamp;
 use App\Http\Controllers\Api\V1\Concerns\HandlesCatalogRequests;
 use App\Http\Controllers\Api\V1\Concerns\ParsesSubscriptionInput;
 use App\Http\Controllers\Api\V1\Concerns\RejectsUnknownParameters;
@@ -61,7 +62,7 @@ class SubscriptionsController extends Controller
         $ended = [SubscriptionStatus::Canceled->value, SubscriptionStatus::IncompleteExpired->value];
 
         $query = Subscription::query()
-            ->with(['items.price', 'discounts.coupon'])
+            ->with(['items.price', 'discounts.coupon', 'customer'])
             ->when($request->query('customer'), fn (Builder $q, $customer) => $q->where('customer_id', $customer))
             ->when($request->query('price'), fn (Builder $q, $price) => $q->whereHas('items', fn ($i) => $i->where('price_id', $price)))
             ->when($request->query('collection_method'), fn (Builder $q, $method) => $q->where('collection_method', $method))
@@ -195,9 +196,9 @@ class SubscriptionsController extends Controller
             'billing_cycle_anchor_config.hour' => ['nullable', 'integer', 'between:0,23'],
             'billing_cycle_anchor_config.minute' => ['nullable', 'integer', 'between:0,59'],
             'billing_cycle_anchor_config.second' => ['nullable', 'integer', 'between:0,59'],
-            'cancel_at' => ['nullable', 'regex:/^(\d+|min_period_end|max_period_end|max_billed_until)$/'],
+            'cancel_at' => ['nullable', 'regex:/^(\d{1,11}|min_period_end|max_period_end|max_billed_until)$/'],
             'cancel_at_period_end' => ['nullable', 'boolean'],
-            'trial_end' => ['nullable', 'regex:/^(now|\d+)$/'],
+            'trial_end' => ['nullable', 'regex:/^(now|\d{1,11})$/'],
             'trial_period_days' => ['nullable', 'integer'],
             'add_invoice_items' => ['nullable', 'array', 'max:20'],
             'add_invoice_items.*.price' => ['required', 'string'],
@@ -222,12 +223,12 @@ class SubscriptionsController extends Controller
             'proration_behavior' => ['nullable', Rule::in(['create_prorations', 'none', 'always_invoice'])],
             'proration_date' => ['nullable', 'integer', 'min:1'],
             'billing_cycle_anchor' => ['nullable', Rule::in(['now', 'unchanged'])],
-            'cancel_at' => ['nullable', 'regex:/^(\d+|min_period_end|max_period_end|max_billed_until)$/'],
+            'cancel_at' => ['nullable', 'regex:/^(\d{1,11}|min_period_end|max_period_end|max_billed_until)$/'],
             'cancel_at_period_end' => ['nullable', 'boolean'],
             'cancellation_details' => ['nullable', 'array'],
             'cancellation_details.comment' => ['nullable', 'string', 'max:5000'],
             'cancellation_details.feedback' => ['nullable', Rule::in(self::FEEDBACK)],
-            'trial_end' => ['nullable', 'regex:/^(now|\d+)$/'],
+            'trial_end' => ['nullable', 'regex:/^(now|\d{1,11})$/'],
             ...$this->sharedRules(),
             ...$this->itemRules(),
         ];
@@ -284,7 +285,7 @@ class SubscriptionsController extends Controller
         $operators = ['gt' => '>', 'gte' => '>=', 'lt' => '<', 'lte' => '<='];
 
         foreach (is_array($filter) ? $filter : ['gte' => $filter] as $op => $timestamp) {
-            if (! isset($operators[$op]) || ! is_numeric($timestamp)) {
+            if (! isset($operators[$op]) || ! Timestamp::isValid($timestamp)) {
                 throw BillingException::invalid("Invalid {$column} filter.", $column);
             }
 

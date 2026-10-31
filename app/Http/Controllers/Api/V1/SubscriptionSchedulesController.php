@@ -6,6 +6,7 @@ use App\Billing\Exceptions\BillingException;
 use App\Billing\Services\ScheduleManager;
 use App\Billing\Support\Expand;
 use App\Billing\Support\Page;
+use App\Billing\Support\Timestamp;
 use App\Http\Controllers\Api\V1\Concerns\HandlesCatalogRequests;
 use App\Http\Controllers\Api\V1\Concerns\ParsesSubscriptionInput;
 use App\Http\Controllers\Api\V1\Concerns\RejectsUnknownParameters;
@@ -71,7 +72,7 @@ class SubscriptionSchedulesController extends Controller
 
         $data = validator($input, [
             'customer' => ['required', 'string'],
-            'start_date' => ['nullable', 'regex:/^(now|\d+)$/'],
+            'start_date' => ['nullable', 'regex:/^(now|\d{1,11})$/'],
             'phases' => ['required', 'array', 'min:1', 'max:10'],
             ...$this->commonRules(),
         ])->validate();
@@ -199,7 +200,7 @@ class SubscriptionSchedulesController extends Controller
         $operators = ['gt' => '>', 'gte' => '>=', 'lt' => '<', 'lte' => '<='];
 
         foreach (is_array($filter) ? $filter : ['gte' => $filter] as $op => $timestamp) {
-            if (! isset($operators[$op]) || ! is_numeric($timestamp)) {
+            if (! isset($operators[$op]) || ! Timestamp::isValid($timestamp)) {
                 throw BillingException::invalid("Invalid {$column} filter.", $column);
             }
 

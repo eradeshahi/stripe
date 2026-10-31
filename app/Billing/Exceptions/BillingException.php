@@ -68,6 +68,6 @@ class BillingException extends RuntimeException
                 'message' => $this->getMessage(),
                 'param' => $this->param,
             ], fn ($value) => $value !== null),
-        ], $this->status, $this->headers);
+        ], $this->status, $this->headers, JSON_INVALID_UTF8_SUBSTITUTE);
     }
 }

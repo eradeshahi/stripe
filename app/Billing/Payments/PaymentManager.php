@@ -65,12 +65,8 @@ class PaymentManager extends Manager
             return $config;
         }
 
-        if ($test !== []) {
-            return $test + $config;
-        }
-
         return $this->container->isProduction()
-            ? ['endpoint' => null, 'token' => null, 'webhook_secret' => null] + $config
-            : $config;
+            ? $test + ['endpoint' => null, 'token' => null, 'webhook_secret' => null] + $config
+            : $test + $config;
     }
 }

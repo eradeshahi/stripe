@@ -38,7 +38,7 @@ class ProductsController extends Controller
             ->when($request->query('ids'), fn ($q, $ids) => $q->whereKey(array_slice((array) $ids, 0, 100)))
             ->when($request->query('url'), fn ($q, $url) => $q->where('url', $url));
 
-        return response()->json(Page::of($query, $request, ProductResource::class));
+        return response()->json(Page::of($query, $request, ProductResource::class, byCreated: true));
     }
 
     public function search(Request $request): JsonResponse

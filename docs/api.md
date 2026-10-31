@@ -540,6 +540,7 @@ test-mode secret can only settle test payments.
 ```
 
 `status` is `succeeded|failed|canceled|requires_action`; `payment_id` or `reference` identifies the payment.
+`amount`, when sent, must be an integer in the smallest currency unit (a string or decimal is rejected with 400).
 A processed `callback_id` (or, when absent, a hash of timestamp and body) can never be applied twice: the replay gets
 `409 callback_replayed`. Success returns `{"received": true}`; the invoice is marked paid and a
 `payment.succeeded` / `payment.failed` event is recorded.

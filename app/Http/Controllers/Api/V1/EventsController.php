@@ -14,6 +14,7 @@ use App\Models\WebhookEndpoint;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
 
 class EventsController extends Controller
 {
@@ -21,8 +22,9 @@ class EventsController extends Controller
 
     public function index(Request $request): JsonResponse
     {
+        // Not indexable on purpose: the retention range must not pull the planner off the (account_id, livemode, id) page index.
         $query = Event::query()
-            ->where('created_at', '>=', now()->subDays((int) config('billing.webhooks.event_retention_days')));
+            ->where(DB::raw('coalesce(created_at, created_at)'), '>=', now()->subDays((int) config('billing.webhooks.event_retention_days')));
 
         $type = $request->query('type');
         $types = $request->query('types');

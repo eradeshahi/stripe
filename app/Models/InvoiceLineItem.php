@@ -21,6 +21,7 @@ class InvoiceLineItem extends Model
             'quantity' => 'integer',
             'unit_amount' => 'integer',
             'amount' => 'integer',
+            'exempt_amount' => 'integer',
             'discount_amount' => 'integer',
             'tax_amount' => 'integer',
             'proration' => 'boolean',
@@ -40,9 +41,15 @@ class InvoiceLineItem extends Model
         return $this->belongsTo(Invoice::class);
     }
 
+    /** The line amount a tax-exempt customer is charged: inclusive tax is taken off. */
+    public function chargedAmount(): int
+    {
+        return $this->amount - (int) $this->exempt_amount;
+    }
+
     /** What the customer owes for this line: price, less discounts, plus exclusive tax. */
     public function total(): int
     {
-        return $this->amount - $this->discount_amount + $this->tax_amount;
+        return $this->chargedAmount() - $this->discount_amount + $this->tax_amount;
     }
 }

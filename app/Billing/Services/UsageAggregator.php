@@ -90,23 +90,24 @@ class UsageAggregator
         return $buckets;
     }
 
-    /** Legacy usage records: "increment" adds up, a later "set" replaces the running total. */
+    /** Legacy usage records (sum): "increment" adds up, "set" overwrites only the usage at its own timestamp. */
     public function legacyQuantity(SubscriptionItem $item, CarbonImmutable $start, CarbonImmutable $end): int
     {
-        $total = 0;
+        $byTimestamp = [];
 
         $records = $item->usageRecords()
             ->where('timestamp', '>=', $start)
             ->where('timestamp', '<', $end)
             ->orderBy('timestamp')
             ->orderBy('id')
-            ->get(['quantity', 'action']);
+            ->get(['quantity', 'action', 'timestamp']);
 
         foreach ($records as $record) {
-            $total = $record->action === 'set' ? $record->quantity : $total + $record->quantity;
+            $at = $record->timestamp->getTimestamp();
+            $byTimestamp[$at] = $record->action === 'set' ? $record->quantity : ($byTimestamp[$at] ?? 0) + $record->quantity;
         }
 
-        return $total;
+        return array_sum($byTimestamp);
     }
 
     public function decimal(mixed $value): string

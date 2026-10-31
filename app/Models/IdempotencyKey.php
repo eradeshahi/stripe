@@ -13,6 +13,6 @@ class IdempotencyKey extends Model
 
     protected function casts(): array
     {
-        return ['livemode' => 'boolean', 'response_status' => 'integer'];
+        return ['livemode' => 'boolean', 'response_status' => 'integer', 'response_body' => 'encrypted'];
     }
 }

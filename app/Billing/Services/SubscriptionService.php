@@ -250,7 +250,9 @@ class SubscriptionService
             $anchorNow = $this->wantsAnchorNow($params, $inTrial);
             $newStatus = null;
             $draft = null;
-            $reset = ($anchorNow || $intervalChanged) && ! $inTrial && ! $paused;
+            // Moving from all-zero-amount to paid resets the anchor and invoices now (see docs/specs/subscriptions-schedules.md 5.2).
+            $freeToPaid = isset($params['items']) && $this->isFree($oldLines) && ! $this->isFree($newLines);
+            $reset = ($anchorNow || $intervalChanged || $freeToPaid) && ! $inTrial && ! $paused;
 
             if (array_key_exists('trial_end', $params)) {
                 [$trialAttributes, $newStatus, $draft] = $this->updateTrial($subscription, $params['trial_end'], $now, $behavior, $oldLines, $at, $oldPeriod);
@@ -1331,6 +1333,12 @@ class SubscriptionService
     private function licensedTotal(Subscription $subscription): int
     {
         return $subscription->items->sum(fn (SubscriptionItem $i) => $i->price->isMetered() ? 0 : $i->price->amountForQuantity((int) $i->quantity));
+    }
+
+    /** @param  array<string, array{price: Price, quantity: int}>  $lines */
+    private function isFree(array $lines): bool
+    {
+        return collect($lines)->every(fn (array $l) => $l['price']->amountForQuantity($l['price']->isMetered() ? 1 : $l['quantity']) === 0);
     }
 
     /** @return array<string, array{price: Price, quantity: int}> */

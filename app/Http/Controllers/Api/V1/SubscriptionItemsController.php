@@ -35,7 +35,7 @@ class SubscriptionItemsController extends Controller
     {
         Expand::parse($request, self::EXPANDABLE, list: true);
 
-        $subscription = $this->subscription((string) $request->query('subscription'));
+        $subscription = $this->subscription((string) Page::filter($request, 'subscription'));
         $query = SubscriptionItem::query()->with('price')->where('subscription_id', $subscription->id);
 
         return response()->json(Page::of($query, $request, SubscriptionItemResource::class));
