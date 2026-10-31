@@ -3722,6 +3722,99 @@ return [
         ],
         'description' => 'Only the fields you send change.',
     ],
+    'Feature' => [
+        'type' => 'object',
+        'properties' => [
+            'id' => ['type' => 'string', 'example' => 'feat_01hx...'],
+            'object' => [
+                'type' => 'string',
+                'enum' => ['entitlements.feature'],
+            ],
+            'active' => ['type' => 'boolean'],
+            'livemode' => ['type' => 'boolean'],
+            'lookup_key' => ['type' => 'string', 'maxLength' => 80],
+            'metadata' => ['type' => 'object', 'additionalProperties' => ['type' => 'string']],
+            'name' => ['type' => 'string', 'maxLength' => 80],
+        ],
+    ],
+    'FeatureCreateParams' => [
+        'type' => 'object',
+        'properties' => [
+            'name' => ['type' => 'string', 'maxLength' => 80],
+            'lookup_key' => ['type' => 'string', 'maxLength' => 80],
+            'metadata' => ['type' => 'object', 'additionalProperties' => ['type' => 'string']],
+        ],
+        'required' => ['name', 'lookup_key'],
+    ],
+    'FeatureUpdateParams' => [
+        'type' => 'object',
+        'properties' => [
+            'name' => ['type' => 'string', 'maxLength' => 80],
+            'active' => ['type' => 'boolean'],
+            'metadata' => ['type' => 'object', 'additionalProperties' => ['type' => 'string']],
+        ],
+    ],
+    'ProductFeature' => [
+        'type' => 'object',
+        'properties' => [
+            'id' => ['type' => 'string', 'example' => 'prodft_01hx...'],
+            'object' => [
+                'type' => 'string',
+                'enum' => ['product_feature'],
+            ],
+            'entitlement_feature' => ['$ref' => '#/components/schemas/Feature'],
+            'livemode' => ['type' => 'boolean'],
+        ],
+    ],
+    'ProductFeatureCreateParams' => [
+        'type' => 'object',
+        'properties' => [
+            'entitlement_feature' => ['type' => 'string', 'description' => 'Id of an active feature (feat_...).'],
+        ],
+        'required' => ['entitlement_feature'],
+    ],
+    'ActiveEntitlement' => [
+        'type' => 'object',
+        'properties' => [
+            'id' => ['type' => 'string', 'example' => 'ent_01hx...'],
+            'object' => [
+                'type' => 'string',
+                'enum' => ['entitlements.active_entitlement'],
+            ],
+            'feature' => [
+                'description' => 'Feature id, or the Feature object when expanded.',
+                'oneOf' => [['type' => 'string'], ['$ref' => '#/components/schemas/Feature']],
+            ],
+            'livemode' => ['type' => 'boolean'],
+            'lookup_key' => ['type' => 'string'],
+        ],
+    ],
+    'ActiveEntitlementSummary' => [
+        'description' => 'The `data.object` of `entitlements.active_entitlement_summary.updated`: the customer\'s complete set of features after the change (`data.previous_attributes.entitlements` holds the set before).',
+        'type' => 'object',
+        'properties' => [
+            'object' => [
+                'type' => 'string',
+                'enum' => ['entitlements.active_entitlement_summary'],
+            ],
+            'customer' => ['type' => 'string'],
+            'entitlements' => [
+                'allOf' => [
+                    ['$ref' => '#/components/schemas/ListObject'],
+                    [
+                        'type' => 'object',
+                        'properties' => [
+                            'data' => [
+                                'type' => 'array',
+                                'items' => ['$ref' => '#/components/schemas/ActiveEntitlement'],
+                            ],
+                        ],
+                    ],
+                ],
+            ],
+            'livemode' => ['type' => 'boolean'],
+        ],
+    ],
     'Event' => [
         'type' => 'object',
         'properties' => [
