@@ -93,7 +93,8 @@ Code: `app/Billing/Services/EventRecorder.php`, `app/Billing/Jobs/DeliverWebhook
 - **Metered renewals** wait one hour for late meter events, so their grace window starts at finalization, not at
   `current_period_end`; after scheduler downtime that start is late too.
 - **A `/payment_failed` report during grace** makes the subscription `past_due` at once (documented, by design).
-- **Restricted keys** can read related objects through `expand[]` without that resource's own scope.
+- **Restricted keys** need read scope on every resource they `expand[]` (403 otherwise). Objects Stripe always embeds
+  (a subscription item's price, a discount's coupon) are returned with the parent, as in Stripe.
 - Out of scope for v1: Stripe Tax, `pending_if_incomplete`, multi-currency balances, `currency_options`, billing
   thresholds and credit grants.
 
