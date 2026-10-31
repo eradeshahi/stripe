@@ -440,6 +440,13 @@ class InvoiceService
                 return;
             }
 
+            // Like the engine's settle(): an unpaid subscription's renewal is held until recover() releases it.
+            if ($subscription?->status === SubscriptionStatus::Unpaid && $invoice->billing_reason === BillingReason::SubscriptionCycle) {
+                $invoice->update(['auto_advance' => false]);
+
+                return;
+            }
+
             // A pause_collection set during the deferred window still applies to the subscription's draft.
             $subscription ? $this->finalizeForSubscription($subscription, $invoice) : $this->finalize($invoice);
         });

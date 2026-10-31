@@ -3,6 +3,7 @@
 namespace Tests\Feature\Usage;
 
 use App\Billing\Enums\InvoiceStatus;
+use App\Billing\Enums\SubscriptionStatus;
 use App\Billing\Services\BillingEngine;
 use App\Billing\Services\UsageAggregator;
 use App\Models\BillingMeter;
@@ -102,6 +103,22 @@ class UsageBillingTest extends TestCase
         app(BillingEngine::class)->run();
 
         $this->assertSame(InvoiceStatus::Draft, $draft->fresh()->status);
+    }
+
+    public function test_deferred_renewal_of_an_unpaid_subscription_is_held_as_a_draft(): void
+    {
+        $subscription = $this->meteredItem($this->meter())->subscription;
+
+        $this->travelTo($subscription->current_period_end->addMinute());
+        app(BillingEngine::class)->run();
+        $draft = Invoice::query()->where('subscription_id', $subscription->id)->where('status', InvoiceStatus::Draft)->sole();
+        $subscription->fresh()->update(['status' => SubscriptionStatus::Unpaid]);
+        $this->travel(2)->hours();
+        app(BillingEngine::class)->run();
+
+        $draft->refresh();
+        $this->assertSame(InvoiceStatus::Draft, $draft->status);
+        $this->assertFalse((bool) $draft->auto_advance);
     }
 
     public function test_identifier_dedupes_and_timestamp_window_is_enforced(): void
