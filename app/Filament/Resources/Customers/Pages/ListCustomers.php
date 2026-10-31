@@ -7,6 +7,8 @@ use App\Billing\Services\CustomerService;
 use App\Billing\Support\CustomerSearch;
 use App\Filament\Resources\Customers\CustomerForm;
 use App\Filament\Resources\Customers\CustomerResource;
+use App\Filament\Exports\CustomerExporter;
+use App\Filament\Support\ExportActions;
 use App\Filament\Support\ServiceCall;
 use Filament\Actions\Action;
 use Filament\Resources\Pages\ListRecords;
@@ -21,6 +23,7 @@ class ListCustomers extends ListRecords
     protected function getHeaderActions(): array
     {
         return [
+            ExportActions::csv(CustomerExporter::class),
             Action::make('create')->label('New customer')->icon('heroicon-o-plus')
                 ->visible(fn () => Gate::allows('billing.write'))
                 ->modalHeading('Create customer')->modalWidth('3xl')

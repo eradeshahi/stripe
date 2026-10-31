@@ -2,8 +2,10 @@
 
 namespace App\Filament\Resources\CreditNotes\Pages;
 
+use App\Filament\Exports\CreditNoteExporter;
 use App\Filament\Resources\CreditNotes\CreditNoteActions;
 use App\Filament\Resources\CreditNotes\CreditNoteResource;
+use App\Filament\Support\ExportActions;
 use Filament\Resources\Pages\ListRecords;
 use Filament\Schemas\Components\Tabs\Tab;
 use Illuminate\Database\Eloquent\Builder;
@@ -23,6 +25,6 @@ class ListCreditNotes extends ListRecords
 
     protected function getHeaderActions(): array
     {
-        return [CreditNoteActions::create()];
+        return [ExportActions::csv(CreditNoteExporter::class), CreditNoteActions::create()];
     }
 }

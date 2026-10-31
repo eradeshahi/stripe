@@ -13,6 +13,8 @@ final class NavGroups
 
     public const BILLING = 'Billing';
 
+    public const REPORTS = 'Reports';
+
     public const DEVELOPERS = 'Developers';
 
     public const SETTINGS = 'Settings';
@@ -22,6 +24,7 @@ final class NavGroups
         self::CUSTOMERS,
         self::CATALOG,
         self::BILLING,
+        self::REPORTS,
         self::DEVELOPERS,
         self::SETTINGS,
     ];

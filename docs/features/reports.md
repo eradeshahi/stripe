@@ -1,0 +1,125 @@
+# Reports and exports
+
+Three pieces, all read-only over billing data: a **Reports** page in the dashboard, **report runs** in the API
+(Stripe's `reporting.report_run`, simplified) and **CSV exports** on the dashboard list pages.
+
+Months are UTC calendar months, an interval's ends are inclusive, amounts are integer minor units in one currency
+per row and include tax. Everything is scoped to the active account and mode like the rest of the platform.
+
+Code: `app/Billing/Services/ReportingService.php` (numbers), `ReportRunService.php` (report runs),
+`app/Filament/Pages/Reports.php` + `app/Filament/Widgets/Reports/` (page), `app/Filament/Exports/` +
+`app/Billing/Exports/` (exports). Tests: `tests/Feature/Reports`.
+
+## How the numbers are defined
+
+| Figure | Definition |
+|---|---|
+| Revenue, gross | Sum of the invoice payment ledger (`invoice_payments`, so partial payments and out-of-band payments count) by `paid_at` month and currency. |
+| Refunds | `refunds` with status `succeeded`, by the month they were recorded. A refund whose `reference` is also named by an issued credit note's refund list counts once, through the credit note. |
+| Credit notes | `post_payment_amount` of issued credit notes (customer balance credit, refunds and out-of-band returns), by `effective_at`. Pre-payment credit notes reduce `amount_due` before payment, so they never reach the ledger. |
+| Revenue, net | gross - refunds - credit notes. |
+| Top customers | The same net revenue, grouped by customer, one currency, top 10. |
+| MRR movements | Replayed from subscription events with `MetricsService` (same MRR rules and the same per-customer classification as the overview): `new` (first time a customer has MRR), `reactivation` (MRR again after churning), `expansion` / `contraction` (MRR goes up / down while it stays above zero), `churn` (MRR falls to zero). Contraction and churn are positive numbers; `net_new = new + expansion + reactivation - contraction - churn`; `mrr` is the month-end level. |
+| Subscriptions by status | Month-end count per status, replayed from subscription events. |
+| Failed payments | `failed_attempts`: `invoice.payment_failed` events in the month. `invoices`: invoices that entered dunning that month (`dunning_started_at`), with their outcome: `recovered` (paid), `uncollectible`, `canceled` (the subscription was canceled for `payment_failed`), `in_progress` (still in dunning), `unpaid` (dunning ended and the invoice is still open, or voided). `recovery_rate` = recovered / (invoices - in_progress), `null` while nothing is resolved. |
+| AR aging | Unchanged, on the Overview page; the Reports page has an "AR aging" button that links there. |
+
+History comes from events, so it is as accurate as the events: like the overview's MRR trend it ignores customer-level
+discounts that no event snapshot lists.
+
+## Dashboard: Reports
+
+Navigation group **Reports** > Reports (`/dashboard/reports`). Open to every role, read-only. Filters: from, until
+(default: the last 12 months) and currency (shown when the account has more than one; one currency at a time).
+Charts are Filament chart widgets: revenue by month (gross and net), MRR movements (stacked), subscriptions by status
+(stacked), failed payments and recovery (stats) and a top-customers table.
+
+## API: report runs
+
+Scope `report_runs` (restricted keys). Object `reporting.report_run`, ids `frr_...`.
+
+| Endpoint | |
+|---|---|
+| `POST /v1/reporting/report_runs` | `report_type` (required) and `parameters`. Returns the run, usually `pending`. |
+| `GET /v1/reporting/report_runs/{id}` | Retrieve. |
+| `GET /v1/reporting/report_runs` | List, newest first (`limit`, `starting_after`, `ending_before`, `created`). |
+| `GET /files/report_runs/{id}` | The CSV (not under `/v1`). Needs the signed link of `result.url` or an API key of the run's account and mode (with `report_runs:read` when restricted). |
+
+`parameters` (all optional, unknown keys are rejected with 400):
+
+- `interval_start`, `interval_end`: unix timestamps, end after start. Monthly reports default to the 11 months before
+  the month of `interval_end`; itemized reports to the beginning. `interval_end` defaults to now. Itemized reports
+  filter on the record's creation time.
+- `currency`: three letters. Without it itemized reports list every currency and monthly reports one row per month and currency.
+- `columns`: a subset of the type's columns, in the order wanted. Default: all.
+
+The response shows the effective parameters (defaults filled in).
+
+| `report_type` | Rows | Columns |
+|---|---|---|
+| `revenue.monthly` | month x currency | `month, currency, invoices_paid, gross, refunds, credit_notes, net` |
+| `mrr.monthly` | month x currency | `month, currency, new, expansion, contraction, churn, reactivation, net_new, mrr` |
+| `invoices.itemized` | one per invoice | `invoice, number, customer, customer_email, subscription, status, billing_reason, collection_method, currency, subtotal, discount, tax, total, amount_paid, amount_remaining, created, due_date, paid_at` |
+| `payments.itemized` | one per payment | `payment, invoice, customer, provider, provider_reference, status, currency, amount, refunded, failure_code, created` |
+| `subscriptions.itemized` | one per subscription | `subscription, customer, status, currency, collection_method, mrr, start_date, current_period_start, current_period_end, trial_end, cancel_at_period_end, canceled_at, ended_at, created` |
+| `customers.itemized` | one per customer (deleted ones excluded) | `customer, name, email, external_id, currency, balance, delinquent, tax_exempt, country, created` |
+
+CSV format: UTF-8, header row, money as a decimal in the major unit (`12.50`, `1250` for zero-decimal currencies) next
+to a `currency` column, dates as ISO 8601 UTC (`2026-02-05T12:00:00Z`), booleans as `true`/`false`. Text that starts
+with `=`, `+`, `-` or `@` and is not a number is prefixed with a single quote so a spreadsheet does not run it as a formula.
+
+### Lifecycle
+
+`POST` stores the run as `pending` and queues `GenerateReportRun`. The job restores the account and mode from the
+run row (never from the request), writes the CSV to the `reports` disk (`storage/app/reports/{account_id}/{id}.csv`)
+and sets `succeeded` with `succeeded_at`, or `failed` with a generic `error` (the cause is reported to the log).
+With `QUEUE_CONNECTION=sync` the run is already `succeeded` in the POST response. A job that is killed or times out
+is marked `failed` by its `failed()` hook. Generating twice is a no-op.
+
+Events (webhooks, `/v1/events`): `reporting.report_run.succeeded` and `reporting.report_run.failed`, carrying the run.
+
+`result` (a Stripe `file` object): `id`, `object`, `created`, `expires_at`, `filename`, `purpose`
+(`finance_report_run`), `size`, `title`, `type` (`csv`) and `url`. The `url` is a signed temporary route valid for
+**one hour**; every retrieval of the run issues a fresh one. A link that is expired or altered gets
+`403 invalid_signature`; without a link, a missing key is `401`, a key of another account or mode (or without the
+scope) `403`.
+
+### Differences from Stripe
+
+- Own report types (the table above) instead of Stripe's `balance.*` / `payout_reconciliation.*` types; no
+  `reporting_category`, `timezone`, `connected_account` or `payout` parameters (UTC only).
+- `POST` returns 200 like Stripe. `result.expires_at` is when the signed `url` stops working (Stripe's is the file's
+  retention), and the file is served by this application, not a separate file host.
+- Report files are not deleted automatically; remove old ones from `storage/app/reports` as needed.
+
+## Dashboard: CSV exports
+
+An **Export CSV** button on the Customers, Invoices, Payments, Subscriptions and Credit notes lists (Filament
+`ExportAction`, CSV only, no column picker). It exports what the table shows (tab, filters, search) for the current
+account and mode, as a queued job; Filament then sends a database notification with the download link.
+
+- **Roles**: every role that can see the list (viewer and up). Exporting shows nothing a viewer cannot already page
+  through, and the viewer role is read-only by design. To make exports admin-only, guard `ExportActions::csv()` with
+  `->visible(fn () => Gate::allows('billing.write'))`.
+- **Tenancy**: Filament's export row is bound to `TenantExport` (`exports.account_id` and `livemode`, filled from the
+  billing context at creation). The queued jobs (`TenantPrepareCsvExport`, `TenantExportCsv`) re-establish that
+  context before reading, because a queue worker has none; without a context the tenant scope returns no rows, and a
+  row without an account throws. A test runs the job on a bare context.
+- **Download**: `ExportPolicy` allows only the user who made the export, and only while they are still a member of its
+  account.
+- **Columns** are in `app/Filament/Exports`, with the same CSV format as report runs (decimals, ISO dates, formula
+  quoting). Files go to the `local` disk under `filament_exports/{id}/`; Filament's `Export` model is prunable
+  (`php artisan model:prune --model="Filament\Actions\Exports\Models\Export"`).
+- Setup: the Filament migrations for `exports`, `imports`, `failed_import_rows` and the `notifications` table are in
+  `database/migrations/2026_11_18_*`; the panel has database notifications enabled. Needs a running queue worker
+  like the rest of the platform (`QUEUE_CONNECTION=database`).
+
+## Limits
+
+- **Event-based history is only as old as the events.** MRR movements, subscriptions by status and failed attempts are
+  replayed from events, and `billing:webhooks:prune` deletes events after `billing.webhooks.event_retention_days`
+  (30). Beyond that window those figures are incomplete (the overview's MRR trend has the same limit). Revenue, top
+  customers, dunning outcomes and the itemized reports read tables and are not affected. A longer window, or
+  monthly snapshot rows written by the scheduler, is the fix when long history matters.
+- Reports read live rows with PHP-side grouping (streamed with cursors), which is fine for the volumes a
+  single account has but is not an analytics store.

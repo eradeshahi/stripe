@@ -68,6 +68,7 @@ class DashboardPanelProvider extends PanelProvider
             ->path('dashboard')
             ->login()
             ->profile()
+            ->databaseNotifications()
             ->brandName(config('billing.brand'))
             ->colors(['primary' => Color::Indigo])
             ->navigationGroups(array_map(NavigationGroup::make(...), NavGroups::ORDER))

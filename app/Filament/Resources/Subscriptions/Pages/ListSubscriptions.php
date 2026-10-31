@@ -3,8 +3,10 @@
 namespace App\Filament\Resources\Subscriptions\Pages;
 
 use App\Billing\Enums\SubscriptionStatus;
+use App\Filament\Exports\SubscriptionExporter;
 use App\Filament\Resources\Subscriptions\SubscriptionForm;
 use App\Filament\Resources\Subscriptions\SubscriptionResource;
+use App\Filament\Support\ExportActions;
 use App\Models\Subscription;
 use Filament\Resources\Pages\ListRecords;
 use Filament\Schemas\Components\Tabs\Tab;
@@ -16,7 +18,7 @@ class ListSubscriptions extends ListRecords
 
     protected function getHeaderActions(): array
     {
-        return [SubscriptionForm::action()];
+        return [ExportActions::csv(SubscriptionExporter::class), SubscriptionForm::action()];
     }
 
     public function getTabs(): array
