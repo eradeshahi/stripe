@@ -142,35 +142,40 @@ class DunningService
         });
     }
 
-    /**
-     * Subscriptions whose first invoice stayed unpaid expire, and that invoice is voided.
-     */
-    public function expireIncompleteSubscriptions(): void
+    /** @return Collection<int, string> incomplete subscriptions whose expiry is due */
+    public function expirableIncompleteIds(): Collection
     {
         $cutoff = CarbonImmutable::now()->subHours(BillingSettings::current()->incomplete_expiry_hours);
 
-        Subscription::query()
+        return Subscription::query()
             ->where('status', SubscriptionStatus::Incomplete)
             ->where('created_at', '<=', $cutoff)
-            ->pluck('id')
-            ->each(fn (string $id) => DB::transaction(function () use ($id): void {
-                $subscription = Subscription::query()->lockForUpdate()->find($id);
+            ->pluck('id');
+    }
 
-                if ($subscription?->status !== SubscriptionStatus::Incomplete) {
-                    return;
-                }
+    /**
+     * The subscription's first invoice stayed unpaid: it expires, and that invoice is voided.
+     */
+    public function expireIncomplete(string $id): void
+    {
+        DB::transaction(function () use ($id): void {
+            $subscription = Subscription::query()->lockForUpdate()->find($id);
 
-                $this->lifecycle->transition($subscription, SubscriptionStatus::IncompleteExpired, ['ended_at' => now()]);
+            if ($subscription?->status !== SubscriptionStatus::Incomplete) {
+                return;
+            }
 
-                $invoice = $subscription->latestInvoice;
+            $this->lifecycle->transition($subscription, SubscriptionStatus::IncompleteExpired, ['ended_at' => now()]);
 
-                if ($invoice?->isOpen() && $invoice->amount_paid <= 0) {
-                    $this->invoices->void($invoice);
-                }
+            $invoice = $subscription->latestInvoice;
 
-                // A partially paid first invoice cannot be voided, but it is not dunned either.
-                $this->lifecycle->stopCollection($subscription);
-            }));
+            if ($invoice?->isOpen() && $invoice->amount_paid <= 0) {
+                $this->invoices->void($invoice);
+            }
+
+            // A partially paid first invoice cannot be voided, but it is not dunned either.
+            $this->lifecycle->stopCollection($subscription);
+        });
     }
 
     /**

@@ -62,7 +62,7 @@ class BillingEngine
 
     private function runForContext(): void
     {
-        $this->dunning->expireIncompleteSubscriptions();
+        $this->dunning->expirableIncompleteIds()->each(fn (string $id) => $this->guarded(fn () => $this->dunning->expireIncomplete($id)));
         $this->resumePausedCollections();
         $this->notifyTrialsEnding();
         $this->notifyUpcomingInvoices();
@@ -75,7 +75,7 @@ class BillingEngine
             ->pluck('id')
             ->each(fn (string $id) => $this->guarded(fn () => $this->advance($id)));
 
-        $this->guarded(fn () => $this->invoices->finalizeDue());
+        $this->invoices->dueDraftIds()->each(fn (string $id) => $this->guarded(fn () => $this->invoices->finalizeDueDraft($id)));
 
         $this->dunning->dueInvoiceIds()->each(fn (string $id) => $this->guarded(function () use ($id): void {
             if ($this->dunning->process($id)) {
@@ -190,7 +190,7 @@ class BillingEngine
             deferUsage: $metered,
         );
 
-        // A draft with automatically_finalizes_at waits for late meter events; finalizeDue() settles it.
+        // A draft with automatically_finalizes_at waits for late meter events; finalizeDueDraft() settles it.
         $invoice = $draft->automatically_finalizes_at !== null ? $draft : $this->settle($subscription, $draft);
 
         $this->events->amend($renewed, ['latest_invoice' => $invoice->id], ['latest_invoice' => $subscription->latest_invoice_id]);

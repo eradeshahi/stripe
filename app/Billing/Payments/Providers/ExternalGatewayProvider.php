@@ -49,7 +49,10 @@ class ExternalGatewayProvider extends SignedCallbackProvider
                     'callback_url' => route('webhooks.payments', ['provider' => $this->name()]),
                 ]);
         } catch (ConnectionException $e) {
-            return PaymentResult::failed('provider_unavailable', $e->getMessage());
+            // The cURL message names the operator's endpoint: log it, never hand it to the tenant.
+            report($e);
+
+            return PaymentResult::failed('provider_unavailable', 'The payment service could not be reached.');
         }
 
         if ($response->failed()) {

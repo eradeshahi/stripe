@@ -24,6 +24,14 @@ class TestClock extends Model
         ];
     }
 
+    /** An advance runs synchronously within one request; one still 'advancing' after this long was killed. */
+    public const ADVANCE_TIMEOUT_MINUTES = 15;
+
+    public function advanceInterrupted(): bool
+    {
+        return $this->status === 'advancing' && $this->updated_at?->lessThanOrEqualTo(now()->subMinutes(self::ADVANCE_TIMEOUT_MINUTES)) === true;
+    }
+
     public function customers(): HasMany
     {
         return $this->hasMany(Customer::class, 'test_clock_id')->withTrashed();

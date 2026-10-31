@@ -31,7 +31,8 @@ return Application::configure(basePath: dirname(__DIR__))
         },
     )
     ->withMiddleware(function (Middleware $middleware): void {
-        $middleware->api(prepend: [AssignRequestId::class, RejectMalformedInput::class]);
+        $middleware->prepend(AssignRequestId::class);
+        $middleware->api(prepend: [RejectMalformedInput::class]);
 
         $middleware->alias([
             'billing.auth' => AuthenticateApiKey::class,

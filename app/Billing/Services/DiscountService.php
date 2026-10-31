@@ -95,11 +95,14 @@ class DiscountService
         }
 
         $discount->loadMissing('coupon');
-        $discount->delete();
 
-        if ($discount->isOwnerLevel()) {
-            $this->events->record('customer.discount.deleted', $discount);
-        }
+        DB::transaction(function () use ($discount): void {
+            $discount->delete();
+
+            if ($discount->isOwnerLevel()) {
+                $this->events->record('customer.discount.deleted', $discount);
+            }
+        });
 
         return $discount;
     }

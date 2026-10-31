@@ -9,11 +9,18 @@ use Illuminate\Support\Str;
 use Symfony\Component\HttpFoundation\Response;
 use Throwable;
 
-/** Stamps Request-Id on every response and writes the request log once the response has been sent. */
+/**
+ * Stamps Request-Id on every API response and writes the request log once the response has been sent.
+ * Global, so 404/405/413 errors raised before routing are covered too.
+ */
 class AssignRequestId
 {
     public function handle(Request $request, Closure $next): Response
     {
+        if (! $request->is('v1', 'v1/*', 'webhooks/*')) {
+            return $next($request);
+        }
+
         $id = 'req_'.strtolower((string) Str::ulid());
         $request->attributes->set('billing.request_id', $id);
         $request->attributes->set('billing.started_at', hrtime(true));

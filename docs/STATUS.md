@@ -1,6 +1,6 @@
 # Project status
 
-For the product owner. Snapshot after round 5 (2026-10-31). Architecture and rules: [PLAN.md](PLAN.md).
+For the product owner. Snapshot after round 6 (2026-10-31). Architecture and rules: [PLAN.md](PLAN.md).
 Merchant integration: [integration-guide.md](integration-guide.md). API: [api.md](api.md), [openapi.yaml](openapi.yaml).
 
 ## What the platform does
@@ -37,7 +37,7 @@ described in the generated OpenAPI 3.1 spec, plus a Filament dashboard at `/dash
 invoice. Unpaid after 23h it becomes `incomplete_expired` and the invoice is voided. Partial payments keep it
 incomplete; voiding the first invoice does not activate it.
 Code: `app/Billing/Services/InvoiceService.php` (`recordPayment`, `void`), `app/Billing/Services/SubscriptionLifecycle.php`
-(`recover`), `app/Billing/Services/DunningService.php` (`expireIncompleteSubscriptions`),
+(`recover`), `app/Billing/Services/DunningService.php` (`expireIncomplete`),
 `app/Http/Controllers/Api/V1/InvoicesController.php` (`pay`, `paymentFailed`). Tests: `tests/Feature/Subscriptions`.
 
 **B. On renewal, wait about a day, then past_due, while sending charge requests.**
@@ -66,11 +66,11 @@ Code: `app/Billing/Services/EventRecorder.php`, `app/Billing/Jobs/DeliverWebhook
 
 ## How it was verified
 
-- **Automated suite** (round 5): 384 tests, 3020 assertions on SQLite (382 passed, 2 skipped); the same suite on
-  MySQL 8.4 (`phpunit.mysql.xml`): 384 tests, 380 passed, 4 skipped (SQLite-only query-plan checks), on a freshly
+- **Automated suite** (round 6): 403 tests, 3065 assertions on SQLite (401 passed, 2 skipped); the same suite on
+  MySQL 8.4 (`phpunit.mysql.xml`): 403 tests, 399 passed, 4 skipped (SQLite-only query-plan checks), on a freshly
   created `utf8mb4_unicode_ci` database. The OpenAPI spec is checked against the code (`docs:openapi --check`).
 - **Probe rounds**: each round, agents attacked one area at a time, wrote failing probe tests
-  (`tests/Feature/Probe`, 18 files, 94 tests kept as regression tests) and the bugs were fixed.
+  (`tests/Feature/Probe`, 22 files, 113 tests kept as regression tests) and the bugs were fixed.
 
 | Round | Probe areas | Probe tests | Bugs fixed |
 |---|---|---|---|
@@ -78,6 +78,7 @@ Code: `app/Billing/Services/EventRecorder.php`, `app/Billing/Jobs/DeliverWebhook
 | 3 | combos, concurrency, dashboard security, hosted pages, notifications/credit, schedules | 27 | 25, plus pause_collection on deferred drafts |
 | 4 | catalog/keys, checkout/portal, currencies, events/webhooks, fresh setup/docs | 32 | about 30 (4 of them documentation) |
 | 5 | leftovers and an adversarial review of A/B/C | - | 12 (overflow guard, 3 missing invoiceitem events, provider failures on the invoice, invoice list N+1, OpenAPI bounds, hosted link expiry on test-clock time, grace anchored at renewal, voiding the first invoice activated the subscription, webhook IP pinning without cURL, API key manager re-authorization) and 3 doc corrections |
+| 6 | metrics, crash robustness, API security, subscription update parity | 19 | 19 (MRR discount stacking, item and stacked discounts in MRR and its history, churn denominator, invoice-only currencies; per-object isolation of incomplete expiry and deferred drafts, atomic event writes, recoverable stuck test clocks; gateway endpoint leak, Request-Id on unrouted errors; resume re-billing a paid period, credits at pre-update discounts, keeping a discount by id, `add_invoice_items` on update, stale cancellation details, cancel deleting merchant items) |
 
 ## Known limitations and decisions for the owner
 
@@ -92,6 +93,10 @@ Code: `app/Billing/Services/EventRecorder.php`, `app/Billing/Jobs/DeliverWebhook
 - **Amount cap**: single amounts, invoice totals and customer balances above 10^15 minor units are refused (400).
 - **Metered renewals** wait one hour for late meter events, so their grace window starts at finalization, not at
   `current_period_end`; after scheduler downtime that start is late too.
+- **Test clocks** left `advancing` by a killed request can be advanced again (to at least the interrupted target)
+  or deleted after 15 minutes; until then they stay locked.
+- **Keeping discounts by id** (`discounts[][discount]=di_...`) works for subscription-level discounts only, not for
+  `items[].discounts[]`. MRR history replays subscription and item discounts but not customer-level ones.
 - **A `/payment_failed` report during grace** makes the subscription `past_due` at once (documented, by design).
 - **Restricted keys** need read scope on every resource they `expand[]` (403 otherwise). Objects Stripe always embeds
   (a subscription item's price, a discount's coupon) are returned with the parent, as in Stripe.

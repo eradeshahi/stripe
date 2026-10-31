@@ -328,7 +328,7 @@ Create: `customer` and `items[{price, quantity, metadata, tax_rates[]}]` (1-20) 
 
 Update takes the same fields except those that only apply on create, plus `proration_date`, `cancellation_details`,
 and `items[{id, price, quantity, deleted, clear_usage, ...}]` (existing items are addressed by `id`;
-`billing_cycle_anchor` is `now|unchanged`). Subscriptions managed by a schedule only accept `metadata` and
+`billing_cycle_anchor` is `now|unchanged`; `discounts[][discount]=di_...` keeps an existing discount). Subscriptions managed by a schedule only accept `metadata` and
 `description` here.
 
 **Activation.** With `default_incomplete` the subscription is `incomplete` until its first invoice is reported paid

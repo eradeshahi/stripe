@@ -236,6 +236,8 @@ class SubscriptionService
             $oldPeriod = new Period($subscription->current_period_start, $subscription->current_period_end);
             $oldInterval = $subscription->interval();
             $oldLines = $this->lines($subscription);
+            // The credit is for what was billed, so it uses the discounts in force before this update changes them.
+            $oldAmounts = $prorating ? $this->prorations->discountedAmounts($subscription, $oldLines) : null;
             $attributes = $this->plainAttributes($subscription, $params);
 
             if (array_key_exists('coupon', $params) || array_key_exists('promotion_code', $params) || array_key_exists('discounts', $params)) {
@@ -245,6 +247,8 @@ class SubscriptionService
             if (isset($params['items'])) {
                 $this->applyItems($subscription, $params['items']);
             }
+
+            $this->addInvoiceItems($subscription, $params['add_invoice_items'] ?? []);
 
             $newInterval = $subscription->interval();
             $intervalChanged = $newInterval[0] !== $oldInterval[0] || $newInterval[1] !== $oldInterval[1];
@@ -257,21 +261,21 @@ class SubscriptionService
             $reset = ($anchorNow || $intervalChanged || $freeToPaid) && ! $inTrial && ! $paused;
 
             if (array_key_exists('trial_end', $params)) {
-                [$trialAttributes, $newStatus, $draft] = $this->updateTrial($subscription, $params['trial_end'], $now, $behavior, $oldLines, $at, $oldPeriod);
+                [$trialAttributes, $newStatus, $draft] = $this->updateTrial($subscription, $params['trial_end'], $now, $behavior, $oldLines, $at, $oldPeriod, $oldAmounts);
                 $attributes = $trialAttributes + $attributes;
                 $reset = false;
             }
 
             if ($reset) {
                 if ($prorating) {
-                    $this->prorations->creditRemaining($subscription, $oldLines, $at);
+                    $this->prorations->creditRemaining($subscription, $oldLines, $at, amounts: $oldAmounts);
                 }
 
                 $next = new Period($now, $newInterval[0]->add($now, $newInterval[1]));
                 $attributes += ['billing_cycle_anchor' => $now, 'billing_cycle_anchor_config' => null, 'current_period_start' => $next->start, 'current_period_end' => $next->end];
                 $draft = ['advance' => $next, 'arrears' => $oldPeriod];
             } elseif ($prorating && ! isset($trialAttributes)) {
-                $this->prorations->changes($subscription, $oldLines, $newLines, $at);
+                $this->prorations->changes($subscription, $oldLines, $newLines, $at, oldAmounts: $oldAmounts);
             }
 
             $structural = isset($params['items']) || $reset || array_key_exists('trial_end', $params);
@@ -351,10 +355,11 @@ class SubscriptionService
                 $subscription->update(['latest_invoice_id' => $invoice->id]);
             }
 
-            // Without invoice_now a prorated cancel leaves its pending prorations for the customer's next invoice.
+            // Without invoice_now a prorated cancel leaves its pending prorations for the customer's next invoice;
+            // other pending items (merchant-created, add_invoice_items) are always left for it, as in Stripe.
             $keep = $prorate && $live;
             InvoiceItem::query()->where('subscription_id', $subscription->id)->whereNull('invoice_id')->get()->each(function (InvoiceItem $item) use ($keep, $subscription): void {
-                if ($keep) {
+                if ($keep || ! $item->proration) {
                     $item->update(['subscription_id' => null]);
                     $this->events->record('invoiceitem.updated', $item, ['subscription' => $subscription->id]);
 
@@ -421,20 +426,28 @@ class SubscriptionService
             [$interval, $count] = $subscription->interval();
             $trialing = $subscription->trial_end?->isFuture() ?? false;
             $before = $this->snapshot($subscription);
+            $oldPeriod = new Period($subscription->current_period_start, $subscription->current_period_end);
+            // Paused mid-way through a paid period (POST /pause): that period was invoiced in advance; a trial was not.
+            $billed = ! $trialing && $oldPeriod->end->greaterThan($now)
+                && ! ($subscription->trial_end?->greaterThanOrEqualTo($oldPeriod->end) ?? false);
 
             if ($trialing) {
                 $period = new Period($now, $subscription->trial_end);
             } elseif ($anchorNow) {
+                if ($billed && $prorate) {
+                    $this->prorations->creditRemaining($subscription, $this->lines($subscription), $now, period: $oldPeriod);
+                }
+
                 $subscription->billing_cycle_anchor = $now;
                 $subscription->billing_cycle_anchor_config = null;
                 $period = new Period($now, $interval->add($now, $count));
             } else {
-                $period = new Period($now, $subscription->nextPeriodEnd($now));
+                $period = new Period($billed ? $oldPeriod->start : $now, $subscription->nextPeriodEnd($now));
             }
 
             $subscription->update(['current_period_start' => $period->start, 'current_period_end' => $period->end, 'billing_cycle_anchor' => $subscription->billing_cycle_anchor, 'billing_cycle_anchor_config' => $subscription->billing_cycle_anchor_config]);
 
-            if (! $trialing && ! $anchorNow && $prorate) {
+            if (! $trialing && ! $anchorNow && $prorate && ! $billed) {
                 $this->prorations->stub($subscription, $this->lines($subscription), $now, new Period($interval->add($period->end, -$count), $period->end), $period);
             }
 
@@ -454,7 +467,7 @@ class SubscriptionService
                     $subscription,
                     BillingReason::SubscriptionUpdate,
                     advance: $anchorNow ? $period : null,
-                    arrears: $anchorNow ? null : $period,
+                    arrears: $anchorNow || $billed ? null : $period,
                 ));
                 $subscription->update(['latest_invoice_id' => $invoice->id]);
             }
@@ -706,6 +719,10 @@ class SubscriptionService
         }
 
         foreach ((array) ($options['discounts'] ?? []) as $entry) {
+            if (! empty($entry['discount'])) {
+                continue;
+            }
+
             $sources[] = [$entry['coupon'] ?? null, $entry['promotion_code'] ?? null];
         }
 
@@ -716,18 +733,24 @@ class SubscriptionService
     private function replaceDiscounts(Subscription $subscription, array $params): void
     {
         $sources = $this->discountSources($params);
+        // discounts[][discount]=di_... keeps that existing discount instead of redeeming its coupon again.
+        $keep = array_values(array_filter(array_column((array) ($params['discounts'] ?? []), 'discount')));
         $clearing = collect(['discounts', 'coupon', 'promotion_code'])
             ->contains(fn (string $key) => array_key_exists($key, $params) && in_array($params[$key], [null, '', []], true));
 
-        if (! $sources && ! $clearing) {
+        if (! $sources && ! $keep && ! $clearing) {
             return;
         }
 
         $current = $subscription->discounts()->subscriptionLevel()->get();
 
+        if ($unknown = array_diff($keep, $current->pluck('id')->all())) {
+            throw BillingException::invalid('No such discount on this subscription: '.reset($unknown), 'discounts');
+        }
+
         // Resolve first so an unknown coupon fails before anything is ended.
         $resolved = array_map(fn (array $s) => $this->discounts->resolve($s[0], $s[1]), $sources);
-        $current->each(fn ($discount) => $this->discounts->end($discount));
+        $current->reject(fn ($discount) => in_array($discount->id, $keep, true))->each(fn ($discount) => $this->discounts->end($discount));
 
         foreach ($resolved as $source) {
             $this->discounts->redeem($source, $subscription->customer, $subscription, ['currency' => $subscription->currency, 'first_invoice_subtotal' => $this->licensedTotal($subscription)]);
@@ -888,7 +911,7 @@ class SubscriptionService
      * @param  array<string, array{price: Price, quantity: int}>  $oldLines
      * @return array{0: array<string, mixed>, 1: ?SubscriptionStatus, 2: ?array<string, mixed>} attributes, new status, invoice draft spec
      */
-    private function updateTrial(Subscription $subscription, mixed $value, CarbonImmutable $now, ProrationBehavior $behavior, array $oldLines, CarbonImmutable $at, Period $oldPeriod): array
+    private function updateTrial(Subscription $subscription, mixed $value, CarbonImmutable $now, ProrationBehavior $behavior, array $oldLines, CarbonImmutable $at, Period $oldPeriod, ?array $oldAmounts = null): array
     {
         $status = $subscription->status;
 
@@ -932,7 +955,7 @@ class SubscriptionService
         }
 
         if ($behavior !== ProrationBehavior::None) {
-            $this->prorations->creditRemaining($subscription, $oldLines, $at);
+            $this->prorations->creditRemaining($subscription, $oldLines, $at, amounts: $oldAmounts);
         }
 
         return [
@@ -962,8 +985,9 @@ class SubscriptionService
             throw BillingException::invalid('cancel_at and cancel_at_period_end cannot be combined.', 'cancel_at');
         }
 
-        $clear = ['cancel_at' => null, 'cancel_at_period_end' => false, 'canceled_at' => null];
         $details = $this->cancellationDetails($params);
+        $clear = ['cancel_at' => null, 'cancel_at_period_end' => false, 'canceled_at' => null]
+            + $this->cancellationDetails($params, canceling: false);
         $this->purgeCancelCredits($subscription);
 
         if ($hasEnd && $params['cancel_at_period_end']) {
@@ -1014,12 +1038,16 @@ class SubscriptionService
     }
 
     /** @param  array<string, mixed>  $params */
-    private function cancellationDetails(array $params): array
+    private function cancellationDetails(array $params, bool $canceling = true): array
     {
         $details = $params['cancellation_details'] ?? null;
 
+        if (! $canceling && ! $details) {
+            return ['cancellation_details' => null];
+        }
+
         return [
-            'cancellation_details' => ['reason' => 'cancellation_requested', 'comment' => $details['comment'] ?? null, 'feedback' => $details['feedback'] ?? null],
+            'cancellation_details' => ['reason' => $canceling ? 'cancellation_requested' : null, 'comment' => $details['comment'] ?? null, 'feedback' => $details['feedback'] ?? null],
         ];
     }
 
@@ -1120,7 +1148,7 @@ class SubscriptionService
         }
 
         if (array_key_exists('cancellation_details', $params) && ! array_key_exists('cancel_at_period_end', $params) && ! array_key_exists('cancel_at', $params)) {
-            $attributes += $this->cancellationDetails($params);
+            $attributes += $this->cancellationDetails($params, canceling: $subscription->cancel_at !== null);
         }
 
         return $attributes;

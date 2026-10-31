@@ -4,6 +4,7 @@ namespace Tests\Feature\Probe;
 
 use App\Billing\Support\DnsResolver;
 use App\Models\Event;
+use App\Models\InvoiceItem;
 use App\Models\WebhookDelivery;
 use Illuminate\Support\Facades\Http;
 use Tests\TestCase;
@@ -108,8 +109,10 @@ class EventsWebhooksProbeTest extends TestCase
     public function test_canceling_a_subscription_announces_the_drafts_and_pending_items_it_deletes(): void
     {
         [$subscription] = $this->chargeAutomaticallySubscription();
-        $customer = $this->getJson("/v1/subscriptions/{$subscription}", $this->apiHeaders())->json('customer');
-        $item = $this->postJson('/v1/invoiceitems', ['customer' => $customer, 'subscription' => $subscription, 'amount' => 300, 'currency' => 'usd'], $this->apiHeaders())->json('id');
+        $sub = $this->getJson("/v1/subscriptions/{$subscription}", $this->apiHeaders());
+        $customer = $sub->json('customer');
+        $this->postJson("/v1/subscriptions/{$subscription}", ['items' => [['id' => $sub->json('items.data.0.id'), 'quantity' => 2]]], $this->apiHeaders())->assertOk();
+        $item = InvoiceItem::query()->where('subscription_id', $subscription)->where('proration', true)->value('id');
         $draft = $this->postJson('/v1/invoices', ['customer' => $customer, 'subscription' => $subscription, 'pending_invoice_items_behavior' => 'exclude'], $this->apiHeaders())->json('id');
 
         $this->deleteJson("/v1/subscriptions/{$subscription}", [], $this->apiHeaders())->assertOk();

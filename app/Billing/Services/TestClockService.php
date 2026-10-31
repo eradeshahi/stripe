@@ -90,17 +90,22 @@ class TestClockService
             $this->replay($clock, $target);
         } catch (Throwable $e) {
             report($e);
-            $clock->update(['status' => 'internal_failure', 'advancing_to' => null]);
-            $this->events->record('test_helpers.test_clock.internal_failure', $clock);
 
-            return $clock;
+            return DB::transaction(function () use ($clock): TestClock {
+                $clock->update(['status' => 'internal_failure', 'advancing_to' => null]);
+                $this->events->record('test_helpers.test_clock.internal_failure', $clock);
+
+                return $clock;
+            });
         }
 
-        $clock->update(['status' => 'ready', 'frozen_time' => $target, 'advancing_to' => null]);
-        $this->events->record('test_helpers.test_clock.ready', $clock);
-        $this->events->record('test_helpers.test_clock.advanced', $clock);
+        return DB::transaction(function () use ($clock, $target): TestClock {
+            $clock->update(['status' => 'ready', 'frozen_time' => $target, 'advancing_to' => null]);
+            $this->events->record('test_helpers.test_clock.ready', $clock);
+            $this->events->record('test_helpers.test_clock.advanced', $clock);
 
-        return $clock;
+            return $clock;
+        });
     }
 
     private function begin(TestClock $clock, CarbonImmutable $target): TestClock
@@ -108,8 +113,15 @@ class TestClockService
         return DB::transaction(function () use ($clock, $target): TestClock {
             $clock = TestClock::query()->lockForUpdate()->findOrFail($clock->id);
 
-            if ($clock->status !== 'ready') {
+            $interrupted = $clock->advanceInterrupted();
+
+            if ($clock->status !== 'ready' && ! $interrupted) {
                 throw new BillingException("The test clock is {$clock->status} and cannot be advanced.", param: 'frozen_time', errorCode: 'test_clock_not_ready');
+            }
+
+            // The killed replay may have processed objects up to its own target; never go back behind it.
+            if ($interrupted && $clock->advancing_to && $target->lessThan($clock->advancing_to)) {
+                throw BillingException::invalid('frozen_time must be at least '.$clock->advancing_to->getTimestamp().', the target of the interrupted advance.', 'frozen_time');
             }
 
             if ($target->lessThanOrEqualTo($clock->frozen_time)) {

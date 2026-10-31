@@ -7314,7 +7314,21 @@ components:
         promotion_code: {type: string}
         discounts:
           type: array
-          items: {$ref: '#/components/schemas/DiscountParam'}
+          items:
+            type: object
+            properties:
+              coupon: {type: string}
+              promotion_code: {type: string}
+              discount: {type: string, description: An existing discount (di_) to keep.}
+          maxItems: 20
+        add_invoice_items:
+          type: array
+          items:
+            type: object
+            properties:
+              price: {type: string}
+              quantity: {type: integer, minimum: 1}
+            required: [price]
           maxItems: 20
         pause_collection:
           type: [object, 'null']

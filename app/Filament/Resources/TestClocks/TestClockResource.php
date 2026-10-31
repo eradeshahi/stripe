@@ -101,7 +101,7 @@ class TestClockResource extends Resource
     public static function advanceAction(): Action
     {
         return Action::make('advance')->icon(Heroicon::OutlinedForward)->color('primary')
-            ->visible(fn (TestClock $record) => $record->status === 'ready' && Gate::allows('developers.write'))
+            ->visible(fn (TestClock $record) => ($record->status === 'ready' || $record->advanceInterrupted()) && Gate::allows('developers.write'))
             ->modalHeading('Advance test clock')
             ->modalDescription('Replays renewals, grace windows, payment requests and dunning for the attached customers up to the chosen time.')
             ->modalWidth('md')
@@ -128,7 +128,7 @@ class TestClockResource extends Resource
     public static function deleteAction(): Action
     {
         return Action::make('delete')->icon(Heroicon::OutlinedTrash)->color('danger')
-            ->visible(fn (TestClock $record) => $record->status !== 'advancing' && Gate::allows('developers.write'))
+            ->visible(fn (TestClock $record) => ($record->status !== 'advancing' || $record->advanceInterrupted()) && Gate::allows('developers.write'))
             ->requiresConfirmation()
             ->modalDescription('The clock and every customer attached to it (with their subscriptions) are deleted.')
             ->action(function (TestClock $record, Action $action) {

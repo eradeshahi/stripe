@@ -272,7 +272,7 @@ debit   =  round(new_period_amount * frac)
 - `collection_method` switch: `charge_automatically`→`send_invoice` requires `days_until_due`; applies to future invoices;
   open invoices keep their original method.
 - `default_tax_rates`, `description`, `metadata` (merge semantics, empty value unsets key), `discounts` (non-empty array
-  replaces; `""` clears; `[]` or omitted leaves), `add_invoice_items` (replaces the pending add-on set for the next invoice).
+  replaces; `""` clears; `[]` or omitted leaves), `add_invoice_items` (adds pending items for the next invoice, or the one this update creates).
 - `payment_behavior` on update: `allow_incomplete` (default) or `default_incomplete` (**[decision]** means: the invoice
   from this update is finalized but `auto_advance=false`, no automatic `payment_requested`). `error_if_incomplete`,
   `pending_if_incomplete` → 400. Update never moves status to `incomplete`.
@@ -306,8 +306,9 @@ Order per subscription each minute (idempotent; guarded by row lock + `last_adva
   Status → `canceled`, `canceled_at=now`, `ended_at=now`, `cancel_at_period_end` unchanged, reason
   `cancellation_requested`. `prorate=true` adds credit lines for unused licensed time; `invoice_now=true` creates and
   finalizes a final invoice with unbilled metered usage + pending items (+ credits); negative → customer balance.
-  Without `invoice_now`, pending items are discarded unless they were already attached to an open invoice, or
-  `prorate=true`: then they (with the credit) stay as customer pending items for the customer's next invoice. Draft renewal
+  Without `invoice_now`, pending prorations are discarded unless `prorate=true`: then they (with the credit) stay as
+  customer pending items for the customer's next invoice. Other pending items (merchant-created, `add_invoice_items`)
+  always stay for the customer's next invoice. Draft renewal
   invoices of this sub are deleted; open invoices stay open (merchant can void). If a schedule manages it, the schedule
   is canceled too (status `canceled`, event `subscription_schedule.canceled`).
 - `GET /v1/subscriptions/{id}`, `GET /v1/subscriptions` filters: `customer`, `price`, `status` (any status or `all`;

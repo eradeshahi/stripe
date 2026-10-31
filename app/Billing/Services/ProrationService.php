@@ -48,11 +48,12 @@ class ProrationService
      *
      * @param  array<string, array{price: Price, quantity: int}>  $before  keyed by subscription item id
      * @param  array<string, array{price: Price, quantity: int}>  $after
+     * @param  array<string, int>|null  $oldAmounts  what $before was billed at, when discounts changed since
      */
-    public function changes(Subscription $subscription, array $before, array $after, CarbonImmutable $at, ?Period $period = null, array $metadata = []): void
+    public function changes(Subscription $subscription, array $before, array $after, CarbonImmutable $at, ?Period $period = null, array $metadata = [], ?array $oldAmounts = null): void
     {
         $period ??= new Period($subscription->current_period_start, $subscription->current_period_end);
-        $old = $this->discountedAmounts($subscription, $before);
+        $old = $oldAmounts ?? $this->discountedAmounts($subscription, $before);
         $new = $this->discountedAmounts($subscription, $after);
 
         foreach ($before as $key => $line) {
@@ -77,9 +78,9 @@ class ProrationService
      *
      * @param  array<string, array{price: Price, quantity: int}>  $lines
      */
-    public function creditRemaining(Subscription $subscription, array $lines, CarbonImmutable $at, array $metadata = [], ?Period $period = null): void
+    public function creditRemaining(Subscription $subscription, array $lines, CarbonImmutable $at, array $metadata = [], ?Period $period = null, ?array $amounts = null): void
     {
-        $this->changes($subscription, $lines, [], $at, $period, $metadata);
+        $this->changes($subscription, $lines, [], $at, $period, $metadata, $amounts);
     }
 
     /** @return array<string, array{price: Price, quantity: int, tax_rates: ?array}> keyed by subscription item id */

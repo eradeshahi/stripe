@@ -24,7 +24,7 @@ use Illuminate\Support\Collection;
  * MRR counts active and past_due subscriptions only, normalizes licensed items to a month, excludes metered
  * items and tax, and subtracts discounts that recur (forever, or repeating while still running). Current
  * figures read live subscription rows; history (trend, new/churned) is replayed from subscription events.
- * Replayed history only knows the subscription-level discount in each event snapshot.
+ * Replayed history knows the subscription and item discounts each event snapshot lists, not customer-level ones.
  */
 class MetricsService
 {
@@ -42,7 +42,10 @@ class MetricsService
     /** @var array<string, ?Price> */
     private array $prices = [];
 
-    /** @return list<string> currencies of subscriptions, busiest first */
+    /** @var array<string, ?Discount> */
+    private array $discountRows = [];
+
+    /** @return list<string> currencies of subscriptions (busiest first), then any other invoice currencies */
     public function currencies(): array
     {
         return Subscription::query()
@@ -50,7 +53,9 @@ class MetricsService
             ->groupBy('currency')
             ->orderByDesc('total')
             ->pluck('currency')
+            ->concat(Invoice::query()->distinct()->orderBy('currency')->pluck('currency'))
             ->map(fn ($currency) => strtolower((string) $currency))
+            ->unique()->values()
             ->all();
     }
 
@@ -72,7 +77,7 @@ class MetricsService
         [$mrr, $subscribers] = $this->liveMrr($currency, $now);
         $history = $this->replay($currency, $monthStart->getTimestamp());
 
-        $denominator = $history['start_active'] + $history['new'];
+        $denominator = $history['start_active'] + $history['new'] + $history['reactivated'];
         $renewals = $this->upcomingRenewals(7, $now)->where('currency', $currency)->get();
 
         return [
@@ -212,19 +217,32 @@ class MetricsService
         $customerDiscounts ??= Discount::query()->customerLevel()->activeAt($now)
             ->where('customer_id', $subscription->customer_id)->with('coupon')->get();
 
+        $running = $subscription->discounts->filter(fn (Discount $discount) => $discount->invoice_id === null
+            && $discount->invoice_item_id === null && $discount->start <= $now && ($discount->end === null || $discount->end > $now));
+
         $lines = $subscription->items
-            ->map(fn ($item) => $this->line($item->price, $item->quantity))
+            ->map(fn ($item) => $this->itemLine($this->line($item->price, $item->quantity), $this->specs($running->where('subscription_item_id', $item->id)), $subscription->currency))
             ->filter()->values()->all();
 
-        $discounts = $subscription->discounts
-            ->filter(fn (Discount $discount) => $discount->subscription_item_id === null && $discount->invoice_id === null
-                && $discount->invoice_item_id === null && $discount->start <= $now && ($discount->end === null || $discount->end > $now))
-            ->merge($customerDiscounts)
-            ->sortBy('start')
-            ->map(fn (Discount $discount) => $this->spec($discount->coupon))
-            ->filter()->values()->all();
+        // As on invoices, the subscription's own discounts win over the customer's.
+        $own = $running->whereNull('subscription_item_id');
 
-        return $this->mrrFrom($lines, $discounts, $subscription->currency);
+        return $this->mrrFrom($lines, $this->specs($own->isNotEmpty() ? $own : $customerDiscounts), $subscription->currency);
+    }
+
+    /**
+     * @param  Collection<int, Discount>  $discounts
+     * @return list<array{percent: ?float, amount: ?int, currency: ?string, products: list<string>}>
+     */
+    private function specs(Collection $discounts): array
+    {
+        return $discounts->sortBy('start')->map(fn (Discount $discount) => $this->spec($discount->coupon))->filter()->values()->all();
+    }
+
+    /** A line after its own item-level discounts. */
+    private function itemLine(?array $line, array $specs, string $currency): ?array
+    {
+        return $line && $specs !== [] ? $this->discounted([$line], $specs, $currency)[0] : $line;
     }
 
     /** @return array{0: int, 1: int} [mrr, active subscribers] */
@@ -344,19 +362,36 @@ class MetricsService
         }
 
         $lines = [];
+        $currency = strtolower((string) $snapshot['currency']);
 
         foreach ($snapshot['items']['data'] ?? [] as $item) {
             $price = $this->price((string) ($item['price']['id'] ?? ''));
-            $price && ($line = $this->line($price, $item['quantity'] ?? null)) && $lines[] = $line;
+            $line = $price ? $this->itemLine($this->line($price, $item['quantity'] ?? null), $this->snapshotSpecs($item['discounts'] ?? [], $at), $currency) : null;
+            $line && $lines[] = $line;
         }
 
-        $discount = $snapshot['discount'] ?? null;
-        $coupon = $discount['coupon'] ?? null;
-        $running = $discount && (($discount['end'] ?? null) === null || $discount['end'] > $at);
+        $ids = $snapshot['discounts'] ?? (isset($snapshot['discount']) ? [$snapshot['discount']] : []);
 
-        $specs = $coupon && $running ? array_filter([$this->specFromArray($coupon)]) : [];
+        return $this->mrrFrom($lines, $this->snapshotSpecs($ids, $at), $currency);
+    }
 
-        return $this->mrrFrom($lines, $specs, strtolower((string) $snapshot['currency']));
+    /**
+     * Discounts a snapshot lists (ids or expanded objects), read from their rows so stacking and applies_to count.
+     *
+     * @param  list<string|array<string, mixed>>  $ids
+     */
+    private function snapshotSpecs(array $ids, int $at): array
+    {
+        $ids = array_values(array_filter(array_map(fn ($id) => is_array($id) ? ($id['id'] ?? null) : $id, $ids), 'is_string'));
+        $missing = array_diff($ids, array_keys($this->discountRows));
+
+        if ($missing !== []) {
+            $this->discountRows += Discount::withTrashed()->with('coupon')->whereIn('id', $missing)->get()->keyBy('id')->all()
+                + array_fill_keys($missing, null);
+        }
+
+        return $this->specs(collect($ids)->map(fn (string $id) => $this->discountRows[$id])
+            ->filter(fn (?Discount $discount) => $discount && ($discount->end === null || $discount->end->getTimestamp() > $at)));
     }
 
     private function price(string $id): ?Price
@@ -399,22 +434,30 @@ class MetricsService
             : ['percent' => $coupon->percent_off, 'amount' => $coupon->amount_off, 'currency' => $coupon->currency, 'products' => $coupon->applies_to_products ?? []];
     }
 
-    /** @param  array<string, mixed>  $coupon */
-    private function specFromArray(array $coupon): ?array
-    {
-        return ($coupon['duration'] ?? 'once') === 'once'
-            ? null
-            : ['percent' => $coupon['percent_off'] ?? null, 'amount' => $coupon['amount_off'] ?? null, 'currency' => $coupon['currency'] ?? null, 'products' => []];
-    }
-
     /**
      * @param  list<array{amount: string, product: ?string, interval: RecurringInterval, count: int}>  $lines
      * @param  list<array{percent: ?float, amount: ?int, currency: ?string, products: list<string>}>  $discounts
      */
     private function mrrFrom(array $lines, array $discounts, string $currency): int
     {
+        $total = '0';
+
+        foreach ($this->discounted($lines, $discounts, $currency) as $line) {
+            $total = bcadd($total, $line['amount'], self::SCALE);
+        }
+
+        return PriceCalculator::round($total);
+    }
+
+    /**
+     * @param  list<array{amount: string, product: ?string, interval: RecurringInterval, count: int}>  $lines
+     * @param  list<array{percent: ?float, amount: ?int, currency: ?string, products: list<string>}>  $discounts
+     * @return list<array{amount: string, product: ?string, interval: RecurringInterval, count: int}>
+     */
+    private function discounted(array $lines, array $discounts, string $currency): array
+    {
         if ($lines === []) {
-            return 0;
+            return [];
         }
 
         foreach ($discounts as $discount) {
@@ -438,12 +481,6 @@ class MetricsService
             }
         }
 
-        $total = '0';
-
-        foreach ($lines as $line) {
-            $total = bcadd($total, $line['amount'], self::SCALE);
-        }
-
-        return PriceCalculator::round($total);
+        return $lines;
     }
 }

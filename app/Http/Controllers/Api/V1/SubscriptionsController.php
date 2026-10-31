@@ -41,7 +41,7 @@ class SubscriptionsController extends Controller
     private const UPDATE_FIELDS = [
         'items', 'collection_method', 'days_until_due', 'payment_behavior', 'proration_behavior', 'proration_date', 'billing_cycle_anchor',
         'cancel_at', 'cancel_at_period_end', 'cancellation_details', 'trial_end', 'trial_settings', 'default_payment_method',
-        'default_tax_rates', 'description', 'coupon', 'promotion_code', 'discounts', 'pause_collection', 'metadata',
+        'default_tax_rates', 'description', 'coupon', 'promotion_code', 'discounts', 'add_invoice_items', 'pause_collection', 'metadata',
     ];
 
     private const IGNORED = ['off_session', 'currency', 'payment_settings', 'automatic_tax', 'expand'];
@@ -200,9 +200,6 @@ class SubscriptionsController extends Controller
             'cancel_at_period_end' => ['nullable', 'boolean'],
             'trial_end' => ['nullable', 'regex:/^(now|\d{1,11})$/'],
             'trial_period_days' => ['nullable', 'integer'],
-            'add_invoice_items' => ['nullable', 'array', 'max:20'],
-            'add_invoice_items.*.price' => ['required', 'string'],
-            'add_invoice_items.*.quantity' => ['nullable', 'integer', 'min:1', 'max:999999999'],
             ...$this->sharedRules(),
             ...$this->itemRules(),
         ];
@@ -229,6 +226,7 @@ class SubscriptionsController extends Controller
             'cancellation_details.comment' => ['nullable', 'string', 'max:5000'],
             'cancellation_details.feedback' => ['nullable', Rule::in(self::FEEDBACK)],
             'trial_end' => ['nullable', 'regex:/^(now|\d{1,11})$/'],
+            'discounts.*.discount' => ['nullable', 'string'],
             ...$this->sharedRules(),
             ...$this->itemRules(),
         ];
@@ -247,6 +245,9 @@ class SubscriptionsController extends Controller
             'discounts' => ['nullable', 'array', 'max:20'],
             'discounts.*.coupon' => ['nullable', 'string'],
             'discounts.*.promotion_code' => ['nullable', 'string'],
+            'add_invoice_items' => ['nullable', 'array', 'max:20'],
+            'add_invoice_items.*.price' => ['required', 'string'],
+            'add_invoice_items.*.quantity' => ['nullable', 'integer', 'min:1', 'max:999999999'],
             'pause_collection' => ['nullable', 'array'],
             'pause_collection.behavior' => ['nullable', Rule::in(['keep_as_draft', 'mark_uncollectible', 'void'])],
             'pause_collection.resumes_at' => ['nullable', 'integer', 'min:1', 'max:99999999999'],

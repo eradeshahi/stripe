@@ -416,23 +416,33 @@ class InvoiceService
         };
     }
 
-    /** Finalizes drafts whose automatic finalization time has come. Run inside a billing context. */
-    public function finalizeDue(): int
+    /** @return Collection<int, string> drafts whose automatic finalization time has come */
+    public function dueDraftIds(): Collection
     {
-        $due = Invoice::query()
+        return Invoice::query()
             ->where('status', InvoiceStatus::Draft)
             ->where('auto_advance', true)
             ->where('automatically_finalizes_at', '<=', now())
             ->pluck('id');
+    }
 
-        $due->each(function (string $id): void {
-            $invoice = Invoice::query()->findOrFail($id);
+    /** Finalizes one due draft, atomically with its pause_collection outcome. Run inside a billing context. */
+    public function finalizeDueDraft(string $id): void
+    {
+        DB::transaction(function () use ($id): void {
+            $subscriptionId = Invoice::query()->whereKey($id)->value('subscription_id');
+            // Same lock order as the engine's renewal: subscription, then invoice.
+            $subscription = $subscriptionId ? Subscription::query()->lockForUpdate()->find($subscriptionId) : null;
+            $invoice = Invoice::query()->lockForUpdate()->find($id);
+
+            if ($invoice?->status !== InvoiceStatus::Draft || ! $invoice->auto_advance
+                || $invoice->automatically_finalizes_at === null || $invoice->automatically_finalizes_at->isFuture()) {
+                return;
+            }
 
             // A pause_collection set during the deferred window still applies to the subscription's draft.
-            $invoice->subscription ? $this->finalizeForSubscription($invoice->subscription, $invoice) : $this->finalize($invoice);
+            $subscription ? $this->finalizeForSubscription($subscription, $invoice) : $this->finalize($invoice);
         });
-
-        return $due->count();
     }
 
     /**
