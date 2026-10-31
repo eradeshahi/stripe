@@ -93,7 +93,7 @@ class UsageBillingTest extends TestCase
         $first = $this->send($meter, $customer, 5, ['identifier' => 'evt-1']);
         $second = $this->send($meter, $customer, 7, ['identifier' => 'evt-1']);
 
-        $this->assertSame($first, $second);
+        $this->assertEquals($first, $second); // MySQL JSON columns may reorder payload keys
         $this->assertSame(1, MeterEvent::query()->count());
 
         $headers = $this->apiHeaders();

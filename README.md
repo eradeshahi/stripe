@@ -82,7 +82,7 @@ returns just the overall status and a pass/fail flag per check. `GET /up` stays 
   `.env.example` that applies to you; payment provider secrets must be set or callbacks are rejected.
 - **Deploy**: `composer install --no-dev -o`, `php artisan migrate --force`, `php artisan optimize`,
   `php artisan filament:upgrade`, then `php artisan queue:restart` so workers pick up the new code.
-- **HTTPS** everywhere: terminate TLS in front of the app (and configure trusted proxies), redirect HTTP to HTTPS.
+- **HTTPS** everywhere: terminate TLS in front of the app (set `TRUSTED_PROXIES` to the proxy addresses), redirect HTTP to HTTPS.
   Hosted invoice, checkout and portal pages and provider callbacks must only be served over HTTPS.
 - **Cron** (one line per server; `onOneServer` keeps runs single):
   `* * * * * cd /var/www/billing && php artisan schedule:run >> /dev/null 2>&1`
@@ -155,6 +155,7 @@ Everything lives in `config/billing.php`; these environment variables override i
 | `BILLING_WEBHOOK_ALLOW_PRIVATE` | `false` | local development only (`APP_ENV=local`): let **test-mode** endpoints point at private/loopback hosts; refused in production |
 | `BILLING_WEBHOOK_EGRESS_IPS` | | comma separated IPs you tell customers to allowlist |
 | `BILLING_BRAND` | `APP_NAME` | name shown in the dashboard |
+| `TRUSTED_PROXIES` | | proxy IPs/CIDRs in front of the app (comma separated, or `*`); needed for real client IPs and HTTPS detection |
 | `BILLING_HEALTH_SCHEDULER_STALE_SECONDS` | 300 | `billing:health` fails when the engine has not finished a run for this long |
 | `BILLING_HEALTH_MAX_QUEUE_BACKLOG` | 1000 | `billing:health` fails when a queue holds more jobs |
 
@@ -257,6 +258,12 @@ Tests only run on SQLite; production needs **MySQL 8.0+ (or MariaDB 10.5+)** or 
   `whereLike` searches are portable; Postgres matches case-insensitively via `ILIKE`.
 - MySQL rewrites JSON columns, so object keys in `metadata` and stored event payloads may come back reordered.
 - Queue workers use the `database` driver; on MySQL 8 and Postgres it claims jobs with `SKIP LOCKED`.
+
+
+To run the suite against MySQL (the default suite uses in-memory SQLite), create an empty `billing_test` database and run
+`php vendor/bin/phpunit -c phpunit.mysql.xml` (override `DB_HOST`, `DB_PORT`, `DB_USERNAME`, `DB_PASSWORD` in the environment;
+defaults 127.0.0.1:3407, root, no password). Verified on MySQL 8.4: all migrations and the full suite pass; four
+SQLite query-plan checks are skipped.
 
 ## Tests
 

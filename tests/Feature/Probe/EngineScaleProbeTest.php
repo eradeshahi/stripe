@@ -12,6 +12,10 @@ class EngineScaleProbeTest extends TestCase
     /** Per-renewal lookups must not scan the whole tenant partition (SQLite/Postgres do not index FKs). */
     public function test_engine_hot_lookups_use_an_index_on_the_foreign_key(): void
     {
+        if (DB::getDriverName() !== 'sqlite') {
+            $this->markTestSkipped('Inspects SQLite query plans and catalog tables.');
+        }
+
         foreach ([
             'subscription_items' => 'subscription_id',
             'invoice_line_items' => 'invoice_id',
@@ -27,12 +31,20 @@ class EngineScaleProbeTest extends TestCase
     /** billing:webhooks:prune cascades into deliveries and attempts once per deleted row. */
     public function test_event_prune_cascade_lookups_are_indexed(): void
     {
+        if (DB::getDriverName() !== 'sqlite') {
+            $this->markTestSkipped('Inspects SQLite query plans and catalog tables.');
+        }
+
         $this->assertStringContainsString('event_id=?', $this->plan('select * from "webhook_deliveries" where "event_id" = ?', ['evt']));
         $this->assertStringContainsString('webhook_delivery_id=?', $this->plan('select * from "webhook_delivery_attempts" where "webhook_delivery_id" = ?', ['whd']));
     }
 
     public function test_list_pages_do_not_sort_the_whole_tenant_partition(): void
     {
+        if (DB::getDriverName() !== 'sqlite') {
+            $this->markTestSkipped('Inspects SQLite query plans and catalog tables.');
+        }
+
         foreach (['/v1/events' => 'events', '/v1/invoices' => 'invoices'] as $uri => $table) {
             $queries = [];
             DB::listen(function ($q) use (&$queries, $table) {

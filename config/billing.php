@@ -7,6 +7,10 @@ return [
     // Name shown in the dashboard.
     'brand' => env('BILLING_BRAND') ?: env('APP_NAME', 'Billing'),
 
+    // Load balancer / TLS terminator addresses (comma separated, or * to trust the direct peer). Needed for the
+    // real client IP (provider callback IP allowlist, request logs) and HTTPS detection behind a proxy.
+    'trusted_proxies' => env('TRUSTED_PROXIES'),
+
     // billing:health and GET /health: unhealthy when the engine has not finished a run for this long, a queue
     // holds more jobs than this, or due work (webhooks, renewals, payment requests) waits longer than lag_minutes.
     'health' => [

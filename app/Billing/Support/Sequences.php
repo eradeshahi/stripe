@@ -13,8 +13,9 @@ final class Sequences
         $key = ['account_id' => $context->account()->getKey(), 'livemode' => $context->livemode(), 'name' => $name];
 
         return DB::transaction(function () use ($key): int {
-            DB::table('sequences')->insertOrIgnore($key + ['value' => 0]);
-            DB::table('sequences')->where($key)->increment('value');
+            // One atomic statement: a separate insert-then-increment can deadlock on MySQL when two
+            // transactions create the same first counter row.
+            DB::table('sequences')->upsert([$key + ['value' => 1]], array_keys($key), ['value' => DB::raw('sequences.value + 1')]);
 
             return (int) DB::table('sequences')->where($key)->value('value');
         });
