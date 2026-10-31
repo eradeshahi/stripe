@@ -6,6 +6,7 @@ use App\Filament\Concerns\AuthorizesByRole;
 use App\Filament\Resources\Customers\Pages\ListCustomers;
 use App\Filament\Resources\Customers\Pages\ViewCustomer;
 use App\Filament\Resources\Customers\RelationManagers\BalanceTransactionsRelationManager;
+use App\Filament\Resources\Customers\RelationManagers\EntitlementsRelationManager;
 use App\Filament\Resources\Customers\RelationManagers\InvoicesRelationManager;
 use App\Filament\Resources\Customers\RelationManagers\SubscriptionsRelationManager;
 use App\Filament\Support\Currencies;
@@ -133,6 +134,7 @@ class CustomerResource extends Resource
             SubscriptionsRelationManager::class,
             InvoicesRelationManager::class,
             BalanceTransactionsRelationManager::class,
+            EntitlementsRelationManager::class,
         ];
     }
 

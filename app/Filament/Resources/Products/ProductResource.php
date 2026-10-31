@@ -6,6 +6,7 @@ use App\Filament\Concerns\AuthorizesByRole;
 use App\Filament\Resources\Products\Pages\CreateProduct;
 use App\Filament\Resources\Products\Pages\ListProducts;
 use App\Filament\Resources\Products\Pages\ViewProduct;
+use App\Filament\Resources\Products\RelationManagers\FeaturesRelationManager;
 use App\Filament\Resources\Products\RelationManagers\PricesRelationManager;
 use App\Filament\Support\NavGroups;
 use App\Models\Product;
@@ -86,7 +87,7 @@ class ProductResource extends Resource
 
     public static function getRelations(): array
     {
-        return [PricesRelationManager::class];
+        return [PricesRelationManager::class, FeaturesRelationManager::class];
     }
 
     public static function getPages(): array
