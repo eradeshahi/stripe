@@ -57,7 +57,7 @@ class TestClockService
     {
         $this->assertTestMode();
 
-        $clock = TestClock::query()->find($id) ?? throw BillingException::missing("No such test clock: '{$id}'", 'test_clock');
+        $clock = TestClock::query()->find($id) ?? throw BillingException::noSuch("No such test clock: '{$id}'", 'test_clock');
 
         if ($clock->customers()->count() >= self::MAX_CUSTOMERS) {
             throw new BillingException('A test clock can have at most '.self::MAX_CUSTOMERS.' customers.', param: 'test_clock', errorCode: 'test_clock_limit_exceeded');
@@ -193,6 +193,12 @@ class TestClockService
             if ($subscription->status === SubscriptionStatus::Incomplete) {
                 $moments[] = $subscription->created_at->toImmutable()->addHours($settings->incomplete_expiry_hours);
             }
+
+            // Paused: frozen, except for a scheduled resume or cancellation.
+            if ($subscription->status === SubscriptionStatus::Paused) {
+                $moments[] = $subscription->pause_resumes_at;
+                $moments[] = $subscription->cancel_at;
+            }
         });
 
         SubscriptionSchedule::query()->whereIn('customer_id', $customerIds)
@@ -209,7 +215,7 @@ class TestClockService
                     return;
                 }
 
-                if ($invoice->dunning_ended_at) {
+                if ($invoice->dunning_ended_at || $invoice->collection_paused_at) {
                     return;
                 }
 

@@ -91,6 +91,11 @@ class ScheduleRunner
                 return false;
             }
 
+            // A paused subscription is frozen: its phases wait until it is resumed.
+            if ($subscription->status === SubscriptionStatus::Paused) {
+                return false;
+            }
+
             $schedule->load('phases');
             $current = $schedule->currentPhase();
 

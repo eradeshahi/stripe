@@ -63,6 +63,7 @@ class SubscriptionsController extends Controller
 
         $query = Subscription::query()
             ->with(['items.price', 'discounts.coupon', 'customer'])
+            ->when(Expand::has($request, 'latest_invoice'), fn (Builder $q) => $q->with('latestInvoice.lines'))
             ->when($request->query('customer'), fn (Builder $q, $customer) => $q->where('customer_id', $customer))
             ->when($request->query('price'), fn (Builder $q, $price) => $q->whereHas('items', fn ($i) => $i->where('price_id', $price)))
             ->when($request->query('collection_method'), fn (Builder $q, $method) => $q->where('collection_method', $method))
@@ -88,7 +89,7 @@ class SubscriptionsController extends Controller
         $input = $this->input($request);
 
         $data = validator($input, $this->createRules($input))->validate();
-        $customer = Customer::query()->find($data['customer']) ?? throw BillingException::missing("No such customer: '{$data['customer']}'", 'customer');
+        $customer = Customer::query()->find($data['customer']) ?? throw BillingException::noSuch("No such customer: '{$data['customer']}'", 'customer');
 
         $options = collect($data)->except(['customer', 'items'])->all();
         $options['metadata'] = Metadata::normalize($data['metadata'] ?? null);
@@ -150,13 +151,18 @@ class SubscriptionsController extends Controller
 
     public function pause(Request $request, Subscription $subscription): JsonResponse
     {
-        $this->rejectUnknown($request, [], ['expand']);
+        $this->rejectUnknown($request, ['proration_behavior', 'resumes_at'], ['expand']);
+
+        $data = validator($this->input($request), [
+            'proration_behavior' => ['nullable', Rule::in(['create_prorations', 'none'])],
+            'resumes_at' => ['nullable', 'integer', 'min:1', 'max:99999999999'],
+        ])->validate();
 
         if ($subscription->schedule_id) {
             throw new BillingException("The subscription is managed by the subscription schedule {$subscription->schedule_id}; update the schedule instead.", errorCode: 'subscription_managed_by_schedule');
         }
 
-        return $this->respond($request, fn () => $this->subscriptions->pause($subscription));
+        return $this->respond($request, fn () => $this->subscriptions->pause($subscription, array_filter($data, fn ($v) => $v !== null)));
     }
 
     public function search(Request $request): JsonResponse

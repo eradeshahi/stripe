@@ -51,6 +51,8 @@ class SubscriptionResource extends JsonResource
             'cancellation_details' => $this->cancellation_details
                 ?? ['reason' => null, 'comment' => null, 'feedback' => null],
             'pause_collection' => $this->pauseCollection(),
+            'paused_at' => $this->paused_at?->getTimestamp(),
+            'pause_resumes_at' => $this->pause_resumes_at?->getTimestamp(),
             'discount' => $discount ? DiscountResource::make($discount)->resolve($request) : null,
             'discounts' => Expand::has($request, 'discounts')
                 ? DiscountResource::collection($discounts)->resolve($request)

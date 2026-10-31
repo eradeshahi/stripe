@@ -14,6 +14,7 @@ use App\Models\Account;
 use App\Models\Invoice;
 use App\Models\Subscription;
 use Carbon\CarbonImmutable;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use Throwable;
 
@@ -28,6 +29,9 @@ class BillingEngine
 
     private const TRIAL_WILL_END_DAYS = 3;
 
+    /** @var array{int, int}|null */
+    private ?array $shard = null;
+
     public function __construct(
         private readonly InvoiceService $invoices,
         private readonly PaymentService $payments,
@@ -40,7 +44,22 @@ class BillingEngine
         private readonly Clock $clock,
     ) {}
 
-    public function run(): void
+    /**
+     * @param  array{int, int}|null  $shard  [index, count]: several processes may split one pass; an id belongs to
+     *                                       exactly one shard and every step is row-locked, so shards never collide
+     */
+    public function run(?array $shard = null): void
+    {
+        $this->shard = $shard;
+
+        try {
+            $this->runAccounts();
+        } finally {
+            $this->shard = null;
+        }
+    }
+
+    private function runAccounts(): void
     {
         Account::query()->each(function (Account $account): void {
             foreach ([false, true] as $livemode) {
@@ -62,26 +81,39 @@ class BillingEngine
 
     private function runForContext(): void
     {
-        $this->dunning->expirableIncompleteIds()->each(fn (string $id) => $this->guarded(fn () => $this->dunning->expireIncomplete($id)));
+        $this->dunning->expirableIncompleteIds()->filter($this->inShard(...))->each(fn (string $id) => $this->guarded(fn () => $this->dunning->expireIncomplete($id)));
         $this->resumePausedCollections();
+        $this->resumeScheduledPauses();
         $this->notifyTrialsEnding();
         $this->notifyUpcomingInvoices();
-        $this->guarded(fn () => app(ScheduleRunner::class)->advance());
+        // Schedules are a small, order-sensitive set: the first shard owns them.
+        ($this->shard[0] ?? 0) === 0 && $this->guarded(fn () => app(ScheduleRunner::class)->advance());
 
-        Subscription::query()
-            ->where(fn ($q) => $q->whereIn('status', SubscriptionStatus::billable())
-                ->where(fn ($q) => $q->where('current_period_end', '<=', now())->orWhere('cancel_at', '<=', now())))
-            ->orWhere(fn ($q) => $q->where('status', SubscriptionStatus::Paused)->where('cancel_at', '<=', now()))
-            ->pluck('id')
+        $this->dueSubscriptionIds()->filter($this->inShard(...))
             ->each(fn (string $id) => $this->guarded(fn () => $this->advance($id)));
 
-        $this->invoices->dueDraftIds()->each(fn (string $id) => $this->guarded(fn () => $this->invoices->finalizeDueDraft($id)));
+        $this->invoices->dueDraftIds()->filter($this->inShard(...))->each(fn (string $id) => $this->guarded(fn () => $this->invoices->finalizeDueDraft($id)));
 
-        $this->dunning->dueInvoiceIds()->each(fn (string $id) => $this->guarded(function () use ($id): void {
+        $this->dunning->dueInvoiceIds()->filter($this->inShard(...))->each(fn (string $id) => $this->guarded(function () use ($id): void {
             if ($this->dunning->process($id)) {
                 $this->attemptOffSession($id);
             }
         }));
+    }
+
+    /**
+     * One index range per condition: a single query with the ORs scans the whole tenant partition.
+     *
+     * @return Collection<int, string>
+     */
+    private function dueSubscriptionIds(): Collection
+    {
+        $billable = fn () => Subscription::query()->whereIn('status', SubscriptionStatus::billable());
+
+        return $billable()->where('current_period_end', '<=', now())->pluck('id')
+            ->merge($billable()->where('cancel_at', '<=', now())->pluck('id'))
+            ->merge(Subscription::query()->where('status', SubscriptionStatus::Paused)->where('cancel_at', '<=', now())->pluck('id'))
+            ->unique()->values();
     }
 
     public function advance(string $subscriptionId): void
@@ -153,7 +185,8 @@ class BillingEngine
             }
 
             if ($behavior === 'pause') {
-                $this->lifecycle->transition($subscription, SubscriptionStatus::Paused);
+                $this->lifecycle->transition($subscription, SubscriptionStatus::Paused, ['paused_at' => $ended->end, 'pause_proration_behavior' => 'none']);
+                $this->lifecycle->syncCollectionFreeze($subscription);
                 $this->events->record('customer.subscription.paused', $subscription);
 
                 return [false, null, false];
@@ -207,7 +240,9 @@ class BillingEngine
     private function finish(Subscription $subscription, CarbonImmutable $endAt): array
     {
         $subscription->load('items.price.product');
-        $ended = new Period($subscription->current_period_start, $endAt->max($subscription->current_period_start));
+        // Usage after a pause is not billed: a paused subscription's period ended when it was paused.
+        $billedUntil = $subscription->status === SubscriptionStatus::Paused && $subscription->paused_at ? $endAt->min($subscription->paused_at) : $endAt;
+        $ended = new Period($subscription->current_period_start, $billedUntil->max($subscription->current_period_start));
         $wasTrialing = $subscription->status === SubscriptionStatus::Trialing;
 
         $this->lifecycle->end($subscription, $endAt);
@@ -267,7 +302,7 @@ class BillingEngine
         Subscription::query()
             ->whereNotNull('pause_collection_behavior')
             ->where('pause_collection_resumes_at', '<=', now())
-            ->pluck('id')
+            ->pluck('id')->filter($this->inShard(...))
             ->each(fn (string $id) => $this->guarded(fn () => DB::transaction(function () use ($id): void {
                 $subscription = Subscription::query()->lockForUpdate()->find($id);
 
@@ -284,8 +319,19 @@ class BillingEngine
                         'resumes_at' => $subscription->pause_collection_resumes_at?->getTimestamp(),
                     ]],
                 );
+                $this->lifecycle->syncCollectionFreeze($subscription);
                 $this->lifecycle->releaseHeldInvoices($subscription);
             })));
+    }
+
+    /** POST /pause with resumes_at: the subscription resumes on its own, starting a new period at that moment. */
+    private function resumeScheduledPauses(): void
+    {
+        Subscription::query()
+            ->where('status', SubscriptionStatus::Paused)
+            ->where('pause_resumes_at', '<=', now())
+            ->pluck('id')->filter($this->inShard(...))
+            ->each(fn (string $id) => $this->guarded(fn () => app(SubscriptionService::class)->resumeScheduled($id)));
     }
 
     private function notifyTrialsEnding(): void
@@ -294,7 +340,7 @@ class BillingEngine
             ->where('status', SubscriptionStatus::Trialing)
             ->whereNull('trial_will_end_sent_at')
             ->where('trial_end', '<=', now()->addDays(self::TRIAL_WILL_END_DAYS))
-            ->pluck('id')
+            ->pluck('id')->filter($this->inShard(...))
             ->each(fn (string $id) => $this->guarded(fn () => DB::transaction(function () use ($id): void {
                 $subscription = Subscription::query()->lockForUpdate()->find($id);
 
@@ -327,7 +373,7 @@ class BillingEngine
             ->where('current_period_end', '<=', now()->addDays($days))
             ->where('current_period_end', '>', now())
             ->where(fn ($q) => $q->whereNull('upcoming_invoice_sent_at')->orWhereColumn('upcoming_invoice_sent_at', '<', 'current_period_start'))
-            ->pluck('id')
+            ->pluck('id')->filter($this->inShard(...))
             ->each(fn (string $id) => $this->guarded(fn () => DB::transaction(function () use ($id, $days): void {
                 $subscription = Subscription::query()->lockForUpdate()->find($id);
 
@@ -364,6 +410,11 @@ class BillingEngine
                 $this->payments->collectOffSession($invoice);
             }
         });
+    }
+
+    private function inShard(string $id): bool
+    {
+        return $this->shard === null || crc32($id) % $this->shard[1] === $this->shard[0];
     }
 
     private function guarded(callable $step): void

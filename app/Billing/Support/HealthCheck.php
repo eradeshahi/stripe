@@ -90,7 +90,7 @@ class HealthCheck
 
     private function dunning(): array
     {
-        $open = Invoice::withoutGlobalScopes()->where('livemode', true)->where('status', InvoiceStatus::Open)->whereNull('dunning_ended_at');
+        $open = Invoice::withoutGlobalScopes()->where('livemode', true)->where('status', InvoiceStatus::Open)->whereNull('dunning_ended_at')->whereNull('collection_paused_at');
 
         $overdueInvoices = (clone $open)->where('next_payment_request_at', '<=', $this->lagCutoff())->count();
         $overdueRenewals = Subscription::withoutGlobalScopes()->where('livemode', true)

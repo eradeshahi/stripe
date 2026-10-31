@@ -39,6 +39,8 @@ class Subscription extends Model
             'default_tax_rates' => 'array',
             'cancellation_details' => 'array',
             'pause_collection_resumes_at' => 'immutable_datetime',
+            'paused_at' => 'immutable_datetime',
+            'pause_resumes_at' => 'immutable_datetime',
             'trial_settings' => 'array',
             'billing_cycle_anchor_config' => 'array',
             'incomplete_expires_at' => 'immutable_datetime',
@@ -119,6 +121,12 @@ class Subscription extends Model
     public function isCollectionPaused(): bool
     {
         return $this->pause_collection_behavior !== null;
+    }
+
+    /** Paused (full freeze) or pause_collection set: no payment requests or dunning on its open invoices. */
+    public function isCollectionFrozen(): bool
+    {
+        return $this->status === SubscriptionStatus::Paused || $this->isCollectionPaused();
     }
 
     /** @return array{behavior: string, resumes_at: ?int}|null */

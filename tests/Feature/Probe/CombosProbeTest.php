@@ -41,16 +41,19 @@ class CombosProbeTest extends TestCase
         return $subscription->refresh();
     }
 
-    public function test_resuming_a_paused_subscription_whose_renewal_went_overdue_is_past_due(): void
+    public function test_a_renewal_in_grace_when_paused_keeps_its_remaining_grace_after_resume(): void
     {
         $subscription = $this->paidSubscription();
         $this->tick('+1 month +1 hour'); // renewal invoice open, grace running
         app(SubscriptionService::class)->pause($subscription);
-        $this->tick('+1 month +3 days'); // grace ended while paused: invoice.overdue was emitted
+        $this->tick('+1 month +3 days'); // grace would have ended, but collection is frozen
 
         $resumed = app(SubscriptionService::class)->resume($subscription, ['billing_cycle_anchor' => 'unchanged', 'proration_behavior' => 'none']);
 
-        $this->assertSame(SubscriptionStatus::PastDue, $resumed->status);
+        $this->assertSame(SubscriptionStatus::Active, $resumed->status);
+        $this->assertFalse(Event::query()->where('type', 'invoice.overdue')->exists());
+        $renewal = Invoice::query()->where('billing_reason', BillingReason::SubscriptionCycle)->firstOrFail();
+        $this->assertEquals($this->start->modify('+1 month +3 days +23 hours'), $renewal->grace_ends_at);
     }
 
     public function test_proration_invoice_created_while_collection_is_paused_with_void_is_not_collected(): void

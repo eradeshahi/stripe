@@ -109,6 +109,42 @@ class SubscriptionLifecycle
     }
 
     /**
+     * Pause (status paused or pause_collection): open invoices stop collection until syncCollectionFreeze() thaws them.
+     * Unfreezing shifts each invoice's grace/dunning timeline by the time it was frozen, so paused time never counts.
+     */
+    public function syncCollectionFreeze(Subscription $subscription): void
+    {
+        if (! $subscription->isCollectionFrozen() || $subscription->status->isTerminal()) {
+            $this->thawCollection($subscription);
+
+            return;
+        }
+
+        $subscription->invoices()->where('status', InvoiceStatus::Open)->whereNull('dunning_ended_at')->whereNull('collection_paused_at')
+            ->update(['collection_paused_at' => now()]);
+    }
+
+    public function thawCollection(Subscription $subscription): void
+    {
+        $now = CarbonImmutable::now();
+
+        $subscription->invoices()->where('status', InvoiceStatus::Open)->whereNotNull('collection_paused_at')->get()
+            ->each(function ($invoice) use ($now): void {
+                $seconds = max(0, (int) $invoice->collection_paused_at->diffInSeconds($now, false));
+                $shift = fn (?CarbonImmutable $at) => $at?->addSeconds($seconds);
+
+                $invoice->update([
+                    'collection_paused_at' => null,
+                    'grace_ends_at' => $shift($invoice->grace_ends_at),
+                    'dunning_started_at' => $shift($invoice->dunning_started_at),
+                    'next_payment_request_at' => $shift($invoice->next_payment_request_at),
+                    'next_payment_attempt' => $shift($invoice->next_payment_attempt),
+                    'due_date' => $shift($invoice->due_date),
+                ]);
+            });
+    }
+
+    /**
      * @param  ?string  $keepCollecting  a final invoice (cancel with invoice_now) that must still be collected
      */
     public function end(Subscription $subscription, CarbonImmutable $at, array $attributes = [], ?string $keepCollecting = null): void
@@ -180,7 +216,7 @@ class SubscriptionLifecycle
     {
         return $subscription->invoices()
             ->where('status', InvoiceStatus::Open)
-            ->where(fn ($q) => $q->whereNull('held_at')->orWhereNotNull('dunning_started_at'))
+            ->where(fn ($q) => $q->where(fn ($q) => $q->whereNull('held_at')->whereNull('collection_paused_at'))->orWhereNotNull('dunning_started_at'))
             ->where(fn ($q) => $q->whereNotNull('dunning_started_at')
                 ->orWhere(fn ($q) => $q->where('attempt_count', '>', 0)->where('collection_method', CollectionMethod::ChargeAutomatically))
                 ->orWhere('grace_ends_at', '<=', now())

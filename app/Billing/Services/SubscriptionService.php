@@ -14,11 +14,15 @@ use App\Billing\Support\Period;
 use App\Http\Resources\SubscriptionResource;
 use App\Models\BillingSettings;
 use App\Models\Customer;
+use App\Models\Discount;
 use App\Models\Invoice;
 use App\Models\InvoiceItem;
+use App\Models\InvoiceLineItem;
 use App\Models\Price;
 use App\Models\Subscription;
 use App\Models\SubscriptionItem;
+use App\Models\SubscriptionSchedule;
+use App\Models\SubscriptionSchedulePhase;
 use App\Models\TaxRate;
 use App\Models\UsageRecord;
 use Carbon\CarbonImmutable;
@@ -293,6 +297,7 @@ class SubscriptionService
             }
 
             if (array_key_exists('pause_collection_behavior', $attributes)) {
+                $this->lifecycle->syncCollectionFreeze($subscription);
                 $this->lifecycle->releaseHeldInvoices($subscription);
             }
 
@@ -340,6 +345,9 @@ class SubscriptionService
             $now = CarbonImmutable::now();
             $period = new Period($subscription->current_period_start, $subscription->current_period_end);
             $live = in_array($subscription->status, [SubscriptionStatus::Active, SubscriptionStatus::PastDue, SubscriptionStatus::Unpaid], true);
+            $paused = $subscription->status === SubscriptionStatus::Paused;
+            // A paused subscription was credited at pause and bills no usage after it.
+            $until = $paused ? $now->min($subscription->paused_at ?? $now)->max($period->start) : $now;
 
             if ($prorate && $live) {
                 $this->prorations->creditRemaining($subscription, $this->lines($subscription), $this->prorations->date($subscription, null));
@@ -350,18 +358,18 @@ class SubscriptionService
                 ->where('auto_advance', true)->whereNotNull('automatically_finalizes_at')->get()
                 ->each(fn (Invoice $renewal) => $this->invoices->finalizeForSubscription($subscription, $renewal));
 
-            if ($invoiceNow && $subscription->status !== SubscriptionStatus::Incomplete && $this->hasBillableFinalItems($subscription, $period, $now)) {
+            if ($invoiceNow && $subscription->status !== SubscriptionStatus::Incomplete && $this->hasBillableFinalItems($subscription, $period, $until)) {
                 $invoice = $this->invoices->finalizeForSubscription($subscription, $this->invoices->draftForSubscription(
                     $subscription,
                     BillingReason::SubscriptionUpdate,
-                    arrears: $subscription->status === SubscriptionStatus::Trialing ? null : new Period($period->start, $now),
+                    arrears: $subscription->status === SubscriptionStatus::Trialing ? null : new Period($period->start, $until),
                 ));
                 $subscription->update(['latest_invoice_id' => $invoice->id]);
             }
 
             // Without invoice_now a prorated cancel leaves its pending prorations for the customer's next invoice;
             // other pending items (merchant-created, add_invoice_items) are always left for it, as in Stripe.
-            $keep = $prorate && $live;
+            $keep = $prorate && ($live || $paused);
             InvoiceItem::query()->where('subscription_id', $subscription->id)->whereNull('invoice_id')->get()->each(function (InvoiceItem $item) use ($keep, $subscription): void {
                 if ($keep || ! $item->proration) {
                     $item->update(['subscription_id' => null]);
@@ -410,6 +418,10 @@ class SubscriptionService
     }
 
     /**
+     * Ends a pause. billing_cycle_anchor=now (default): a new period starts at this moment and is invoiced at once,
+     * minus the pause credit. unchanged: the anchor stays and the stub up to the next boundary is prorated. A trial
+     * paused midway gets its remaining trial time back. Frozen open invoices resume collection, shifted by the pause.
+     *
      * @param  array{billing_cycle_anchor?: string, proration_behavior?: string}  $params
      */
     public function resume(Subscription $subscription, array $params = []): Subscription
@@ -428,38 +440,63 @@ class SubscriptionService
             $anchorNow = ($params['billing_cycle_anchor'] ?? 'now') === 'now';
             $prorate = ($params['proration_behavior'] ?? 'create_prorations') !== 'none';
             [$interval, $count] = $subscription->interval();
-            $trialing = $subscription->trial_end?->isFuture() ?? false;
             $before = $this->snapshot($subscription);
             $oldPeriod = new Period($subscription->current_period_start, $subscription->current_period_end);
-            // Paused mid-way through a paid period (POST /pause): that period was invoiced in advance; a trial was not.
-            $billed = ! $trialing && $oldPeriod->end->greaterThan($now)
-                && ! ($subscription->trial_end?->greaterThanOrEqualTo($oldPeriod->end) ?? false);
+            $pausedSince = $subscription->paused_at?->min($now);
+            $pausedAt = ($subscription->paused_at ?? $oldPeriod->end)->max($oldPeriod->start)->min($now);
+            $trialLeft = $subscription->trial_end?->greaterThan($pausedAt) ? (int) $pausedAt->diffInSeconds($subscription->trial_end) : 0;
+            // The paused period was invoiced in advance unless it was a trial.
+            $billed = ! ($subscription->trial_end?->greaterThanOrEqualTo($oldPeriod->end) ?? false);
+            $attributes = ['paused_at' => null, 'pause_resumes_at' => null, 'pause_proration_behavior' => null, 'upcoming_invoice_sent_at' => null];
+            $stubFrom = null;
 
-            if ($trialing) {
-                $period = new Period($now, $subscription->trial_end);
-            } elseif ($anchorNow) {
-                if ($billed && $prorate) {
-                    $this->prorations->creditRemaining($subscription, $this->lines($subscription), $now, period: $oldPeriod);
+            if ($trialLeft > 0) {
+                $period = new Period($now, $now->addSeconds($trialLeft));
+                $attributes += ['trial_end' => $period->end, 'trial_will_end_sent_at' => null];
+
+                if ($subscription->billing_cycle_anchor->equalTo($subscription->trial_end)) {
+                    $attributes['billing_cycle_anchor'] = $period->end;
                 }
-
-                $subscription->billing_cycle_anchor = $now;
-                $subscription->billing_cycle_anchor_config = null;
+            } elseif ($anchorNow) {
                 $period = new Period($now, $interval->add($now, $count));
+                $attributes += ['billing_cycle_anchor' => $now, 'billing_cycle_anchor_config' => null];
             } else {
-                $period = new Period($billed ? $oldPeriod->start : $now, $subscription->nextPeriodEnd($now));
+                $period = new Period($now, $subscription->nextPeriodEnd($now));
+                // Without a pause credit the paused period stays paid up to its end, so only time after it is charged.
+                $covered = $billed && $subscription->pause_proration_behavior !== 'create_prorations' ? $oldPeriod->end->max($now) : $now;
+                $stubFrom = $prorate && $covered->lessThan($period->end) ? $covered : null;
             }
 
-            $subscription->update(['current_period_start' => $period->start, 'current_period_end' => $period->end, 'billing_cycle_anchor' => $subscription->billing_cycle_anchor, 'billing_cycle_anchor_config' => $subscription->billing_cycle_anchor_config]);
+            $subscription->update(['current_period_start' => $period->start, 'current_period_end' => $period->end] + $attributes);
 
-            if (! $trialing && ! $anchorNow && $prorate && ! $billed) {
-                $this->prorations->stub($subscription, $this->lines($subscription), $now, new Period($interval->add($period->end, -$count), $period->end), $period);
+            // Repeating coupons do not run down while paused.
+            if ($pausedSince) {
+                $seconds = (int) $pausedSince->diffInSeconds($now);
+                Discount::query()->where('subscription_id', $subscription->id)->where('end', '>', $pausedSince)->get()
+                    ->each(fn (Discount $discount) => $discount->update(['end' => $discount->end->addSeconds($seconds)]));
+            }
+
+            if ($stubFrom) {
+                $this->prorations->stub($subscription, $this->lines($subscription), $stubFrom, new Period($interval->add($period->end, -$count), $period->end), $period);
+            }
+
+            if ($pausedSince && $subscription->schedule_id) {
+                $this->shiftSchedule($subscription, $pausedSince, (int) $pausedSince->diffInSeconds($now));
+            }
+
+            // A scheduled cancellation follows the new period (cancel_at_period_end) or is re-credited against it (cancel_at).
+            $rate = $trialLeft === 0 && ! $anchorNow ? new Period($interval->add($period->end, -$count), $period->end) : $period;
+            $subscription->update($this->rescheduleCancellation($subscription, $prorate && $trialLeft === 0, $this->lines($subscription), $rate));
+
+            if (! $subscription->isCollectionPaused()) {
+                $this->lifecycle->thawCollection($subscription);
             }
 
             $previous = Patch::previous($before, $this->snapshot($subscription));
             unset($previous['status']);
-            // An invoice that went overdue while paused still counts: the subscription resumes past_due (or unpaid).
+            // An invoice already overdue before the pause still counts: the subscription resumes past_due (or unpaid).
             $status = match (true) {
-                $trialing => SubscriptionStatus::Trialing,
+                $trialLeft > 0 => SubscriptionStatus::Trialing,
                 $this->lifecycle->hasOverdueInvoices($subscription) => $this->lifecycle->overdueStatus($subscription),
                 default => SubscriptionStatus::Active,
             };
@@ -471,13 +508,16 @@ class SubscriptionService
                 $this->lifecycle->holdCollection($subscription);
             }
 
-            if (! $trialing && ($anchorNow || $this->invoices->hasPendingItems($subscription))) {
-                $draft = $this->invoices->draftForSubscription(
-                    $subscription,
-                    BillingReason::SubscriptionUpdate,
-                    advance: $anchorNow ? $period : null,
-                    arrears: $anchorNow || $billed ? null : $period,
-                );
+            if ($trialLeft > 0) {
+                return;
+            }
+
+            // Metered usage is billed up to the pause; usage reported while paused is never billed.
+            $arrears = $billed && $pausedAt->greaterThan($oldPeriod->start) ? new Period($oldPeriod->start, $pausedAt) : null;
+            $usage = $arrears && $subscription->items->contains(fn (SubscriptionItem $i) => $i->price->isMetered() && $i->usageBetween($arrears->start, $arrears->end) > 0);
+
+            if ($anchorNow || $usage || $this->invoices->hasPendingItems($subscription)) {
+                $draft = $this->invoices->draftForSubscription($subscription, BillingReason::SubscriptionUpdate, advance: $anchorNow ? $period : null, arrears: $arrears);
                 $invoice = $unpaid ? $this->invoices->hold($draft) : $this->invoices->finalizeForSubscription($subscription, $draft);
                 $subscription->update(['latest_invoice_id' => $invoice->id]);
             }
@@ -488,20 +528,133 @@ class SubscriptionService
         return $subscription->refresh();
     }
 
-    public function pause(Subscription $subscription): Subscription
+    /** Phases still running at the pause move by the paused time, so none of their time is lost. */
+    private function shiftSchedule(Subscription $subscription, CarbonImmutable $since, int $seconds): void
     {
-        DB::transaction(function () use ($subscription): void {
+        $schedule = SubscriptionSchedule::query()->whereKey($subscription->schedule_id)->where('status', SubscriptionSchedule::ACTIVE)->first();
+
+        if (! $schedule) {
+            return;
+        }
+
+        $current = $schedule->currentPhase();
+        $previous = $current ? ['current_phase' => ['start_date' => $current->start_date->getTimestamp(), 'end_date' => $current->end_date->getTimestamp()]] : [];
+
+        $schedule->phases->filter(fn (SubscriptionSchedulePhase $phase) => $phase->end_date->greaterThan($since))
+            ->each(fn (SubscriptionSchedulePhase $phase) => $phase->update([
+                'start_date' => $phase->start_date->greaterThan($since) ? $phase->start_date->addSeconds($seconds) : $phase->start_date,
+                'end_date' => $phase->end_date->addSeconds($seconds),
+            ]));
+
+        $schedule->unsetRelation('phases');
+        app(SchedulePhaseApplier::class)->syncCancelDate($schedule, $subscription);
+        $this->events->record('subscription_schedule.updated', $schedule->refresh(), $previous);
+    }
+
+    /** The engine's scheduled resume (pause resumes_at). */
+    public function resumeScheduled(string $id): void
+    {
+        $subscription = Subscription::query()->find($id);
+
+        if ($subscription?->status === SubscriptionStatus::Paused && $subscription->pause_resumes_at?->lessThanOrEqualTo(now())) {
+            $this->resume($subscription);
+        }
+    }
+
+    /**
+     * Full freeze until resume(): no renewals, invoices, schedule steps, trial or upcoming notices, and no collection
+     * on its open invoices. The unused rest of the paid period becomes a pending credit for the first invoice after
+     * resume (proration_behavior=none skips it).
+     *
+     * @param  array{proration_behavior?: string, resumes_at?: int|string}  $params
+     */
+    public function pause(Subscription $subscription, array $params = []): Subscription
+    {
+        DB::transaction(function () use ($subscription, $params): void {
             $subscription = Subscription::query()->lockForUpdate()->findOrFail($subscription->id);
 
             if (! in_array($subscription->status, [SubscriptionStatus::Active, SubscriptionStatus::Trialing], true)) {
                 throw new BillingException("Only active or trialing subscriptions can be paused; this one is {$subscription->status->value}.", status: 409, errorCode: 'subscription_not_pausable');
             }
 
-            $this->lifecycle->transition($subscription, SubscriptionStatus::Paused);
+            $now = CarbonImmutable::now();
+            $behavior = $params['proration_behavior'] ?? 'create_prorations';
+
+            if (! in_array($behavior, ['create_prorations', 'none'], true)) {
+                throw BillingException::invalid('proration_behavior must be create_prorations or none.', 'proration_behavior');
+            }
+
+            $resumesAt = isset($params['resumes_at']) ? CarbonImmutable::createFromTimestampUTC((int) $params['resumes_at']) : null;
+
+            if ($resumesAt && $resumesAt->lessThanOrEqualTo($now)) {
+                throw BillingException::invalid('resumes_at must be in the future.', 'resumes_at');
+            }
+
+            if ($behavior === 'create_prorations' && ($credit = $this->pauseCreditLines($subscription, $now)) !== null) {
+                // The pause credit covers everything after now, including a cancel_at credit's span; resume recomputes that one.
+                $this->purgeCancelCredits($subscription);
+                $this->prorations->creditRemaining($subscription, $credit['lines'], $now, ['source' => 'pause'], $credit['period']);
+            }
+
+            $this->lifecycle->transition($subscription, SubscriptionStatus::Paused, [
+                'paused_at' => $now, 'pause_resumes_at' => $resumesAt, 'pause_proration_behavior' => $behavior,
+            ]);
+            $this->lifecycle->syncCollectionFreeze($subscription);
             $this->events->record('customer.subscription.paused', $subscription);
         });
 
         return $subscription->refresh();
+    }
+
+    /** What pausing now would credit (minor units, positive), for the dashboard's confirmation. */
+    public function pauseCredit(Subscription $subscription): int
+    {
+        $now = CarbonImmutable::now();
+        $credit = $this->pauseCreditLines($subscription, $now);
+
+        if ($credit === null) {
+            return 0;
+        }
+
+        $amounts = $this->prorations->discountedAmounts($subscription, $credit['lines']);
+
+        return (int) collect(array_keys($credit['lines']))->sum(fn (string $key) => $this->prorations->share($amounts[$key], $credit['period'], $now));
+    }
+
+    /**
+     * Licensed lines whose current period was actually invoiced (a positive line or pending proration ending at the
+     * period end), and the period whose per-second rate applies (the full interval for a stub period).
+     *
+     * @return array{lines: array<string, array<string, mixed>>, period: Period}|null
+     */
+    private function pauseCreditLines(Subscription $subscription, CarbonImmutable $now): ?array
+    {
+        $end = $subscription->current_period_end;
+
+        if ($subscription->status !== SubscriptionStatus::Active || $end->lessThanOrEqualTo($now)
+            || ($subscription->trial_end?->greaterThanOrEqualTo($end) ?? false)) {
+            return null;
+        }
+
+        $subscription->loadMissing('items.price.product');
+        $itemIds = $subscription->items->reject(fn (SubscriptionItem $i) => $i->price->isMetered())->pluck('id');
+        $notVoid = fn ($q) => $q->where('subscription_id', $subscription->id)->where('status', '!=', InvoiceStatus::Void);
+
+        $billed = InvoiceLineItem::query()->whereIn('subscription_item_id', $itemIds)->where('period_end', $end)->where('amount', '>', 0)
+            ->whereHas('invoice', $notVoid)->pluck('subscription_item_id')
+            ->merge(InvoiceItem::query()->where('subscription_id', $subscription->id)->whereIn('subscription_item_id', $itemIds)
+                ->where('period_end', $end)->where('amount', '>', 0)
+                ->where(fn ($q) => $q->whereNull('invoice_id')->orWhereHas('invoice', $notVoid))->pluck('subscription_item_id'));
+
+        $lines = array_intersect_key($this->lines($subscription), array_flip($billed->unique()->all()));
+
+        if ($lines === []) {
+            return null;
+        }
+
+        $current = new Period($subscription->current_period_start, $end);
+
+        return ['lines' => $lines, 'period' => $this->invoices->stubOf($subscription, $current) ?? $current];
     }
 
     /**
@@ -573,6 +726,10 @@ class SubscriptionService
 
         if (! $item->price->isMetered()) {
             throw BillingException::invalid('Usage can only be reported for metered prices.');
+        }
+
+        if ($subscription->status === SubscriptionStatus::Paused) {
+            throw BillingException::state('The subscription is paused; usage is not accepted until it is resumed.');
         }
 
         if (! in_array($subscription->status, SubscriptionStatus::billable(), true)) {
@@ -796,7 +953,7 @@ class SubscriptionService
             $item = null;
 
             if (isset($change['id'])) {
-                $item = $items->firstWhere('id', $change['id']) ?? throw BillingException::missing("No such subscription item: '{$change['id']}'", 'items');
+                $item = $items->firstWhere('id', $change['id']) ?? throw BillingException::noSuch("No such subscription item: '{$change['id']}'", 'items');
             }
 
             if ($item && ($change['deleted'] ?? false)) {
@@ -1002,7 +1159,8 @@ class SubscriptionService
 
         if ($hasEnd && $params['cancel_at_period_end']) {
             return [
-                'cancel_at' => $period->end,
+                // A paused subscription's period may have ended during the pause: it then ends now, not in the past.
+                'cancel_at' => $subscription->status === SubscriptionStatus::Paused ? $period->end->max($now) : $period->end,
                 'cancel_at_period_end' => true,
                 'canceled_at' => $subscription->canceled_at ?? $now,
             ] + $details;
@@ -1371,7 +1529,7 @@ class SubscriptionService
 
     private function findPrice(string $id, string $param): Price
     {
-        $price = Price::query()->with('product')->find($id) ?? throw BillingException::missing("No such price: '{$id}'", $param);
+        $price = Price::query()->with('product')->find($id) ?? throw BillingException::noSuch("No such price: '{$id}'", $param);
         $price->assertUsable();
 
         if ($param === 'items' && ! $price->isRecurring()) {
@@ -1390,7 +1548,7 @@ class SubscriptionService
         $resolved = [];
 
         foreach ($ids as $id) {
-            $rate = TaxRate::query()->find($id) ?? throw BillingException::missing("No such tax rate: '{$id}'", 'tax_rates');
+            $rate = TaxRate::query()->find($id) ?? throw BillingException::noSuch("No such tax rate: '{$id}'", 'tax_rates');
             $rate->assertUsable();
             $resolved[] = $rate->id;
         }

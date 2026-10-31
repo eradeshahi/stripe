@@ -75,7 +75,7 @@ class SubUpdateParityProbeTest extends TestCase
             ->assertJsonPath('cancellation_details.feedback', null);
     }
 
-    public function test_resume_with_unchanged_anchor_does_not_bill_the_already_invoiced_period_again(): void
+    public function test_resume_with_unchanged_anchor_bills_only_the_stub_after_the_pause_credit(): void
     {
         $subscription = $this->makeSubscription(); // 1000 for Jan 1 - Feb 1
         $this->postJson("/v1/subscriptions/{$subscription->id}/pause", [], $this->apiHeaders())->assertOk();
@@ -84,7 +84,7 @@ class SubUpdateParityProbeTest extends TestCase
         $this->postJson("/v1/subscriptions/{$subscription->id}/resume", ['billing_cycle_anchor' => 'unchanged'], $this->apiHeaders())
             ->assertOk()->assertJsonPath('current_period_end', CarbonImmutable::parse('2027-02-01')->timestamp);
 
-        $this->assertSame(1000, $this->billed($subscription));
+        $this->assertSame(839, $this->billed($subscription)); // 1000 - 1000 pause credit + 26/31 stub
     }
 
     public function test_canceling_now_keeps_a_merchant_created_pending_invoice_item(): void

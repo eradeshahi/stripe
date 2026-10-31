@@ -10,6 +10,7 @@ use App\Models\Customer;
 use App\Models\Event;
 use App\Models\Invoice;
 use App\Models\Subscription;
+use App\Models\TestClock;
 use App\Models\WebhookDelivery;
 use Carbon\CarbonImmutable;
 use Illuminate\Support\Facades\Http;
@@ -76,7 +77,7 @@ class TestClocksTest extends TestCase
         $this->getJson('/v1/customers', $headers)->assertJsonCount(0, 'data');
         $this->getJson("/v1/customers?test_clock={$clock}", $headers)->assertJsonCount(1, 'data');
 
-        $this->postJson('/v1/customers', ['test_clock' => 'clock_missing'], $headers)->assertStatus(404);
+        $this->postJson('/v1/customers', ['test_clock' => 'clock_missing'], $headers)->assertStatus(400)->assertJsonPath('error.code', 'resource_missing')->assertJsonPath('error.param', 'test_clock');
         foreach (range(1, 2) as $_) {
             $this->postJson('/v1/customers', ['test_clock' => $clock], $headers)->assertOk();
         }
@@ -163,7 +164,7 @@ class TestClocksTest extends TestCase
         $this->postJson($url, ['frozen_time' => $this->frozen('+3 months')], $headers)->assertStatus(400)->assertJsonPath('error.param', 'frozen_time');
 
         $this->postJson($url, ['frozen_time' => $this->frozen('+1 day')], $headers)->assertOk();
-        \App\Models\TestClock::query()->whereKey($clock)->update(['status' => 'advancing']);
+        TestClock::query()->whereKey($clock)->update(['status' => 'advancing']);
         $this->postJson($url, ['frozen_time' => $this->frozen('+2 days')], $headers)->assertStatus(400)->assertJsonPath('error.code', 'test_clock_not_ready');
     }
 }

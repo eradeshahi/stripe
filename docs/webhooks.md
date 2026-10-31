@@ -156,7 +156,7 @@ Events extend the object with extra keys only where noted. Subscribe with an exa
 | `customer.subscription.created` | A subscription is created, including `incomplete` ones awaiting their first payment. | subscription |
 | `customer.subscription.updated` | Any change: status (`active`, `past_due`, `unpaid`, ...), items, period roll on renewal, cancellation scheduled. Check `previous_attributes`. | subscription |
 | `customer.subscription.deleted` | The subscription ended: canceled now, canceled at period end, or canceled by dunning. An `incomplete` subscription that expires sends `customer.subscription.updated` (status `incomplete_expired`) instead. | subscription |
-| `customer.subscription.paused` / `resumed` | Payment collection was paused or resumed. | subscription |
+| `customer.subscription.paused` / `resumed` | The subscription was paused (status `paused`: full freeze, no events for it until resumed) or resumed (a new period starts; the resume invoice follows with the usual `invoice.*` events). Not emitted for `pause_collection`, which sends `customer.subscription.updated`. | subscription |
 | `customer.subscription.trial_will_end` | Once, three days before `trial_end` (immediately if the trial is shorter). Use it to ask for a payment method. | subscription |
 | `subscription_schedule.created` / `updated` | A schedule is created or changed. | subscription_schedule |
 | `subscription_schedule.released` / `canceled` / `completed` | A schedule was released (subscription continues on its own), canceled, or ran through its last phase. | subscription_schedule |

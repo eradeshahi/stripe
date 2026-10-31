@@ -99,6 +99,11 @@ class CustomerNotifier
             return null;
         }
 
+        // A paused subscription is frozen: its customer is not asked to pay until it resumes.
+        if ($invoice->collection_paused_at || $invoice->subscription?->status === SubscriptionStatus::Paused) {
+            return null;
+        }
+
         if ($event->type === 'invoice.payment_requested' && ! $this->wantsPaymentRequest($event, $invoice, $settings)) {
             return null;
         }

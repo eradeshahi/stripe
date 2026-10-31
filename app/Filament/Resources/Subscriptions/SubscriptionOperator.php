@@ -11,6 +11,7 @@ use App\Billing\Services\SubscriptionService;
 use App\Models\Customer;
 use App\Models\Event;
 use App\Models\Invoice;
+use App\Models\InvoiceItem;
 use App\Models\Subscription;
 use App\Models\SubscriptionSchedule;
 use Carbon\CarbonInterface;
@@ -197,13 +198,32 @@ final class SubscriptionOperator
         });
     }
 
-    public function pause(Subscription $subscription): bool
+    public function pause(Subscription $subscription, bool $credit = true, ?CarbonInterface $resumesAt = null): bool
     {
-        return $this->mutate('paused', $subscription, 'Subscription paused', function (Subscription $s) {
+        return $this->mutate('paused', $subscription, 'Subscription paused', function (Subscription $s) use ($credit, $resumesAt) {
             $this->assertNotManagedBySchedule($s);
 
-            return $this->subscriptions->pause($s);
+            return $this->subscriptions->pause($s, array_filter([
+                'proration_behavior' => $credit ? 'create_prorations' : 'none',
+                'resumes_at' => $resumesAt?->getTimestamp(),
+            ]));
         });
+    }
+
+    /** The credit pausing now would create (minor units). */
+    public function pauseCredit(Subscription $subscription): int
+    {
+        return $this->subscriptions->pauseCredit($subscription);
+    }
+
+    /** @return array{amount: int, credit: int} the licensed price of a new period and the pending pause credit */
+    public function resumePreview(Subscription $subscription): array
+    {
+        return [
+            'amount' => (int) $subscription->items->sum(fn ($item) => $item->price->isMetered() ? 0 : $item->price->amountForQuantity((int) $item->quantity)),
+            'credit' => (int) -InvoiceItem::query()->where('subscription_id', $subscription->id)->whereNull('invoice_id')
+                ->where('proration', true)->where('amount', '<', 0)->sum('amount'),
+        ];
     }
 
     public function resumePaused(Subscription $subscription): bool

@@ -236,6 +236,7 @@ class ViewSubscription extends ViewRecord
     {
         return Action::make('pauseCollection')->label('Pause payment collection')->icon(Heroicon::OutlinedPause)->color('warning')
             ->visible(fn () => $this->can(fn (Subscription $s) => in_array($s->status, self::LIVE, true) && ! $s->isCollectionPaused()))
+            ->modalDescription('Periods keep renewing, but nothing is collected: new invoices follow the behavior below, and open invoices get no payment requests or dunning until collection resumes (the paused time does not count toward their grace or dunning).')
             ->schema([
                 Select::make('behavior')->label('Invoices created while paused')->required()->default('keep_as_draft')
                     ->options(['keep_as_draft' => 'Keep as draft', 'mark_uncollectible' => 'Mark uncollectible', 'void' => 'Void']),
@@ -258,14 +259,38 @@ class ViewSubscription extends ViewRecord
     private function pauseAction(): Action
     {
         return Action::make('pause')->label('Pause subscription')->icon(Heroicon::OutlinedPause)->requiresConfirmation()
-            ->modalDescription('Stops renewals and invoicing until the subscription is resumed.')
+            ->modalDescription(function (): string {
+                $credit = $this->operator()->pauseCredit($this->record);
+
+                return 'Freezes the subscription until it is resumed: no renewals, invoices, payment requests or dunning (also on its open invoices). '
+                    .($credit > 0
+                        ? 'The unused time until '.$this->record->current_period_end->format('j M Y H:i').' is credited ('.Money::format($credit, $this->record->currency).') and deducted from the first invoice after resume. '
+                        : 'Nothing is credited: the current period was not paid in advance. ')
+                    .'On resume a new billing period starts at that moment.';
+            })
             ->visible(fn () => $this->can(fn (Subscription $s) => in_array($s->status, [SubscriptionStatus::Active, SubscriptionStatus::Trialing], true) && ! $s->schedule_id))
-            ->action(fn () => $this->done($this->operator()->pause($this->record)));
+            ->schema([
+                Toggle::make('credit')->label('Credit the unused time of the current period')->default(true),
+                DateTimePicker::make('resumes_at')->label('Resume automatically')->minDate(now()->addMinute())->helperText('Optional.'),
+            ])
+            ->action(fn (array $data) => $this->done($this->operator()->pause(
+                $this->record,
+                (bool) ($data['credit'] ?? true),
+                filled($data['resumes_at'] ?? null) ? CarbonImmutable::parse($data['resumes_at']) : null,
+            )));
     }
 
     private function resumeAction(): Action
     {
         return Action::make('resume')->label('Resume subscription')->icon(Heroicon::OutlinedPlay)->requiresConfirmation()
+            ->modalDescription(function (): string {
+                ['amount' => $amount, 'credit' => $credit] = $this->operator()->resumePreview($this->record);
+                $money = fn (int $value) => Money::format($value, $this->record->currency);
+
+                return 'A new billing period starts now and an invoice for it is created immediately: '.$money($amount)
+                    .($credit > 0 ? ' minus the pause credit of '.$money($credit) : '')
+                    .' (before discounts and tax). Open invoices that were frozen resume collection; the paused time does not count toward their grace or dunning.';
+            })
             ->visible(fn () => $this->can(fn (Subscription $s) => $s->status === SubscriptionStatus::Paused))
             ->action(fn () => $this->done($this->operator()->resumePaused($this->record)));
     }

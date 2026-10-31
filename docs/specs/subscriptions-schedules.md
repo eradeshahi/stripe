@@ -98,9 +98,17 @@ Terminal: `canceled`, `incomplete_expired`.
 | `paused` | `trialing`/`active` | `POST /resume` | updated, resumed |
 
 Notes
-- `paused` (status) is distinct from `pause_collection`. A `paused` subscription does not roll periods or create
-  invoices until resumed. Reached via trial end (above) or optional `POST /v1/subscriptions/{id}/pause` **[decision]**
-  (P2; same as Stripe's newer pause endpoint, body `{}`; only from `active`/`trialing`).
+- `paused` (status) is distinct from `pause_collection`. **[owner decision]** A `paused` subscription is frozen until
+  resumed: no period rolls, invoices, `invoice.upcoming`, `trial_will_end` or schedule phase steps, and its open
+  invoices stop collection (`invoices.collection_paused_at`; no requests, escalation, dunning, final action or customer
+  emails). Reached via trial end (above, no credit) or `POST /v1/subscriptions/{id}/pause` (only from
+  `active`/`trialing`; params `proration_behavior` create_prorations|none, `resumes_at`). Pausing credits the unused
+  rest of an invoiced period (pending proration, `metadata.source=pause`, full-interval rate for stub periods) for the
+  first invoice after resume. Legacy usage records are rejected while paused; meter events are accepted but never
+  billed for the paused time (metered usage up to `paused_at` goes on the resume invoice). A `cancel_at` still ends a
+  paused subscription; a DELETE keeps the pause credit only with `prorate=true`. Resume moves subscription- and
+  item-level repeating coupon ends and the schedule's unfinished phases by the paused time, re-anchors
+  `cancel_at_period_end` to the new period and recomputes a `cancel_at` credit (the pause credit replaced it).
 - `unpaid` **[decision]**: periods keep rolling but each new invoice is finalized with `auto_advance=false` and no
   `payment_requested` webhooks; the merchant can still report payment for any of them.
 - A subscription in `incomplete` accepts only `metadata`, `description`, `default_payment_method` updates and DELETE;
@@ -252,8 +260,9 @@ debit   =  round(new_period_amount * frac)
 ### 5.6 `pause_collection`
 
 `pause_collection={behavior: keep_as_draft|mark_uncollectible|void, resumes_at?: ts}`. Status is unchanged. Rules:
-- Behavior applies to invoices **created while paused** (renewal and proration invoices, not already-open ones; existing
-  open invoices continue to be requested/dunned unless the merchant voids them).
+- Behavior applies to invoices **created while paused** (renewal and proration invoices). **[owner decision, differs
+  from Stripe]** Already-open invoices are frozen too (no requests or dunning, `request_payment` is `409`); when the
+  pause ends their grace/request/dunning times (and `send_invoice` due date) are shifted by the frozen time.
   - `keep_as_draft`: invoice stays `draft`, `auto_advance=false`. Merchant can finalize later (invoices API).
   - `mark_uncollectible`: customer balance is applied first; if fully covered → `paid`, else finalized then
     `uncollectible`.
@@ -315,9 +324,13 @@ Order per subscription each minute (idempotent; guarded by row lock + `last_adva
   `ended` = canceled + incomplete_expired; default excludes `canceled` and `incomplete_expired`), `collection_method`,
   `created[gt|gte|lt|lte]`, `current_period_end[…]`, `current_period_start[…]`, `test_clock`. Expand: `customer`,
   `latest_invoice`, `schedule`, `discounts`, `default_payment_method`, `items.data.price.product`.
-- `POST /v1/subscriptions/{id}/resume` (status `paused` only): params `billing_cycle_anchor` now|unchanged (default
-  `now`), `proration_behavior`. Creates a renewal invoice now for the new period → `trialing` if a trial remains, else
-  `active`; emits `customer.subscription.updated` + `customer.subscription.resumed`.
+- `POST /v1/subscriptions/{id}/resume` (status `paused` only; also run by the engine at `pause_resumes_at`): params
+  `billing_cycle_anchor` now|unchanged (default `now`), `proration_behavior`. `now`: anchor and period start at the
+  resume moment, period end = resume + interval, invoice created and requested at once (price − pause credit + usage up
+  to the pause). `unchanged`: period = resume → next anchor boundary, prorated stub charged from the resume (or from the
+  old period end when the pause gave no credit). Frozen invoices are thawed with their timeline shifted; status
+  `trialing` if the trial was paused midway (trial_end = resume + remaining trial), `past_due`/`unpaid` if an invoice is
+  already overdue, else `active`; emits `customer.subscription.updated` + `customer.subscription.resumed`.
 
 Events (type → data.object is the subscription; `previous_attributes` carries old values of changed top-level keys, and
 for hashes only the changed sub-keys, for arrays like `items` the whole old array):

@@ -72,16 +72,18 @@ pass `next_page` back as `page`.
 
 | Status | `type` | Typical `code` |
 |---|---|---|
-| 400 | `invalid_request_error` | `parameter_invalid`, `parameter_missing`, `parameter_unknown`, `resource_missing` (unknown referenced id) |
+| 400 | `invalid_request_error` | `parameter_invalid`, `parameter_missing`, `parameter_unknown`, `resource_missing` (unknown body/query reference) |
 | 400 | `idempotency_error` | `idempotency_key_mismatch`, `idempotency_key_invalid` |
 | 401 | `invalid_request_error` | `api_key_missing`, `api_key_invalid`, `api_key_expired` |
 | 403 | `invalid_request_error` | `api_key_permission_denied` |
-| 404 | `invalid_request_error` | `resource_missing`, `url_invalid` |
+| 404 | `invalid_request_error` | `resource_missing` (unknown id in the URL path), `url_invalid` |
 | 409 | `invalid_request_error` | `state_conflict` (object not in a state that allows the action), `idempotency_key_in_use` |
 | 429 | `invalid_request_error` | `rate_limit` (see `Retry-After`) |
 | 5xx | `api_error` | |
 
-Cross-account and cross-mode access always looks like `404 resource_missing`.
+An unknown, cross-account or cross-mode id in the URL path is `404 resource_missing`. The same id sent as a body or query
+parameter (`customer`, `price`, `coupon`, `subscription`, `test_clock`, ...) is `400 resource_missing` with `param` set and
+message `No such <object>: '<id>'`. Cross-account and unknown ids are indistinguishable in both cases.
 
 ### Idempotency
 
@@ -224,7 +226,7 @@ A discount is a coupon applied to a customer or subscription. Apply it with `cou
 |---|---|
 | `DELETE /v1/customers/{id}/discount` | Remove the customer discount (emits `customer.discount.deleted`). |
 | `GET /v1/subscriptions/search` | Search with `query` (required), `limit`, `page`. Fields: `status`, `customer`, `collection_method`, `currency`, `price`, `description` (`~` substring), `metadata['k']`, `created` (`>`, `>=`, `<`, `<=`); `-` negates, `null` matches empty, clauses joined by `AND` or `OR` (not both, max 10). Example: `status:'past_due' AND metadata['plan']:'gold'`. |
-| `POST /v1/subscriptions/{id}/pause` | Pause an `active` or `trialing` subscription (`409 subscription_not_pausable` otherwise): status becomes `paused`, `customer.subscription.paused` is emitted and the engine stops rolling periods or invoicing until `resume`. |
+| `POST /v1/subscriptions/{id}/pause` | Pause an `active` or `trialing` subscription (`409 subscription_not_pausable` otherwise): status becomes `paused` and `customer.subscription.paused` is emitted. Full freeze until `resume`: no period rolls, invoices, `invoice.upcoming`, `trial_will_end` or schedule phase changes, and no payment requests or dunning on its open invoices (`request_payment` answers `409`). Params: `proration_behavior` (`create_prorations` default: the unused rest of the paid period becomes a pending credit for the first invoice after resume; `none`: no credit), `resumes_at` (resume automatically). Usage records are rejected while paused; meter events are accepted but not billed. The response carries `paused_at` and `pause_resumes_at`. |
 | `DELETE /v1/subscriptions/{id}/discount` | Remove the subscription discount (scope `subscriptions` write). |
 
 ## Invoices
@@ -314,7 +316,7 @@ Scopes: `subscriptions`. Object `subscription` (`sub_`). Status: `incomplete`, `
 | `GET /v1/subscriptions/{id}` | Retrieve (same expansions). |
 | `POST /v1/subscriptions/{id}` | Update. |
 | `DELETE /v1/subscriptions/{id}` | Cancel now: `invoice_now`, `prorate`, `cancellation_details{comment, feedback}`. |
-| `POST /v1/subscriptions/{id}/resume` | Resume a paused subscription: `billing_cycle_anchor` (`now|unchanged`), `proration_behavior`. |
+| `POST /v1/subscriptions/{id}/resume` | Resume a paused subscription. `billing_cycle_anchor=now` (default): a new period starts now (anchor = now) and is invoiced at once, minus the pause credit, plus metered usage up to the pause. `unchanged`: the anchor stays and the stub to the next boundary is prorated (`proration_behavior=none` skips it). Frozen open invoices resume collection with their timeline shifted by the paused time; status `active` (or `past_due` if one is already overdue, `trialing` for a trial paused midway). |
 | `DELETE /v1/subscriptions/{id}/discount` | Remove the subscription discount. |
 
 Create: `customer` and `items[{price, quantity, metadata, tax_rates[]}]` (1-20) required, `collection_method`,
@@ -324,7 +326,7 @@ Create: `customer` and `items[{price, quantity, metadata, tax_rates[]}]` (1-20) 
 `backdate_start_date`, `cancel_at` (timestamp or `min_period_end|max_period_end`), `cancel_at_period_end`,
 `trial_end` (timestamp or `now`), `trial_period_days`, `trial_settings{end_behavior{missing_payment_method}}`,
 `default_tax_rates[]`, `description`, `coupon`, `promotion_code`, `discounts[]`, `add_invoice_items[{price, quantity}]`,
-`pause_collection{behavior (keep_as_draft|mark_uncollectible|void), resumes_at}`, `metadata`.
+`pause_collection{behavior (keep_as_draft|mark_uncollectible|void), resumes_at}` (periods keep renewing; already-open invoices get no requests or dunning while set, and their timeline is shifted by the paused time when it ends), `metadata`.
 
 Update takes the same fields except those that only apply on create, plus `proration_date`, `cancellation_details`,
 and `items[{id, price, quantity, deleted, clear_usage, ...}]` (existing items are addressed by `id`;

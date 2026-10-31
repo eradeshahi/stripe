@@ -58,7 +58,7 @@ class DunningService
 
             // A failed customer-present payment on a send_invoice invoice is not overdue yet; the due date decides.
             if (! $invoice->isOpen() || ! $automatic || ! $subscription || $subscription->status->isTerminal()
-                || $subscription->status === SubscriptionStatus::Incomplete
+                || $subscription->status === SubscriptionStatus::Incomplete || $this->frozen($invoice, $subscription)
                 || $invoice->dunning_started_at || $invoice->dunning_ended_at) {
                 return;
             }
@@ -81,6 +81,10 @@ class DunningService
 
             if (! $invoice->isOpen() || $invoice->collection_method !== CollectionMethod::ChargeAutomatically) {
                 throw BillingException::invalid('Only open invoices with collection_method=charge_automatically can be requested for payment.');
+            }
+
+            if ($this->frozen($invoice, $subscription)) {
+                throw BillingException::state('Collection of this invoice is paused with its subscription; resume the subscription (or unset pause_collection) first.');
             }
 
             if ($invoice->grace_ends_at === null) {
@@ -108,6 +112,7 @@ class DunningService
         return Invoice::query()
             ->where('status', InvoiceStatus::Open)
             ->whereNull('dunning_ended_at')
+            ->whereNull('collection_paused_at')
             ->where(fn ($q) => $q->whereNull('grace_ends_at')
                 ->orWhere('next_payment_request_at', '<=', $now)
                 ->orWhere(fn ($q) => $q->whereNull('dunning_started_at')->where('grace_ends_at', '<=', $now))
@@ -126,7 +131,7 @@ class DunningService
             $subscriptionId = Invoice::query()->whereKey($invoiceId)->value('subscription_id');
             [$subscription, $invoice] = $this->lockPair($invoiceId, $subscriptionId);
 
-            if (! $invoice?->isOpen() || $invoice->dunning_ended_at) {
+            if (! $invoice?->isOpen() || $invoice->dunning_ended_at || $this->frozen($invoice, $subscription)) {
                 return false;
             }
 
@@ -193,10 +198,27 @@ class DunningService
         $subscription->invoices()
             ->where('status', InvoiceStatus::Open)
             ->whereNull('dunning_ended_at')
+            ->whereNull('collection_paused_at')
             ->whereNotNull('grace_ends_at')
             ->get()
             ->filter(fn (Invoice $invoice) => ($invoice->dunning_started_at ?? $invoice->grace_ends_at)->addDays($maxDays)->lessThanOrEqualTo($moment))
             ->each(fn (Invoice $invoice) => $this->process($invoice->id));
+    }
+
+    /** A paused subscription's invoice does nothing; one that reaches collection meanwhile is frozen too. */
+    private function frozen(Invoice $invoice, ?Subscription $subscription): bool
+    {
+        if ($invoice->collection_paused_at !== null) {
+            return true;
+        }
+
+        if (! $subscription?->isCollectionFrozen() || $subscription->status->isTerminal()) {
+            return false;
+        }
+
+        $invoice->update(['collection_paused_at' => now()]);
+
+        return true;
     }
 
     private function nextStep(Invoice $invoice, ?Subscription $subscription, BillingSettings $settings): ?string

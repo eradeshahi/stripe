@@ -139,7 +139,7 @@ class CoreHeldProbeTest extends TestCase
         $this->assertSame(InvoiceStatus::Draft, $kept->refresh()->status);
     }
 
-    public function test_a_paused_subscription_does_not_bill_its_paused_periods_after_dunning_gives_up(): void
+    public function test_a_paused_subscription_bills_no_paused_periods_and_is_not_dunned_while_paused(): void
     {
         $this->postJson('/v1/billing_settings', ['final_action' => 'unpaid'], $this->apiHeaders())->assertOk();
         $subscription = $this->subscription();
@@ -150,6 +150,7 @@ class CoreHeldProbeTest extends TestCase
         $this->tick('+3 months +1 hour');
 
         $this->assertCount(1, $this->cycleInvoices($subscription));
-        $this->postJson("/v1/subscriptions/{$subscription->id}/resume", [], $this->apiHeaders())->assertOk()->assertJsonPath('status', 'unpaid');
+        $this->assertNull($this->cycleInvoices($subscription)->first()->dunning_ended_at);
+        $this->postJson("/v1/subscriptions/{$subscription->id}/resume", [], $this->apiHeaders())->assertOk()->assertJsonPath('status', 'active');
     }
 }

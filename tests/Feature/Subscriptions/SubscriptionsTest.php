@@ -115,7 +115,7 @@ class SubscriptionsTest extends TestCase
             ->assertOk()->assertJsonCount(1, 'items.data.0.discounts')->assertJsonPath('discount', null);
         $this->assertSame(2700, Invoice::query()->where('subscription_id', $item->json('id'))->value('total'));
 
-        $this->create(['coupon' => 'NOPE'])->assertStatus(404)->assertJsonPath('error.code', 'resource_missing');
+        $this->create(['coupon' => 'NOPE'])->assertStatus(400)->assertJsonPath('error.code', 'resource_missing');
         $this->create(['coupon' => 'TEN', 'promotion_code' => $promo])->assertStatus(400);
     }
 
@@ -302,7 +302,7 @@ class SubscriptionsTest extends TestCase
         $other = $this->createAccount('Other Co');
         $this->getJson("/v1/subscriptions/{$live}", $this->apiHeaders(account: $other))->assertStatus(404);
         $this->postJson('/v1/subscriptions', ['customer' => $customer->id, 'items' => [['price' => $price->id]]], $this->apiHeaders(account: $other))
-            ->assertStatus(404)->assertJsonPath('error.code', 'resource_missing');
+            ->assertStatus(400)->assertJsonPath('error.code', 'resource_missing')->assertJsonPath('error.param', 'customer');
         $this->getJson('/v1/subscriptions', $this->restrictedHeaders(['customers' => 'read']))->assertStatus(403);
     }
 }

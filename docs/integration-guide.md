@@ -249,7 +249,7 @@ Renewal timeline for a `charge_automatically` subscription (all values are per-a
    - `unpaid`: status `unpaid`; requests stop for all of its open invoices, the subscription keeps its periods but new
      renewal invoices stay drafts until the overdue invoice is paid, voided or marked uncollectible. Then they are
      finalized and requested again (once `pause_collection` ends, if it is set). A subscription paused with
-     `POST /pause` stays `paused` and resumes as `unpaid`.
+     `POST /pause` is frozen: none of these steps run until it is resumed.
    - `keep_past_due`: stays `past_due`.
    With `mark_uncollectible=true` the invoice is also marked `uncollectible` (`invoice.marked_uncollectible`); it can still be paid.
 5. A `/pay` report (or `/void` or `/mark_uncollectible` on the overdue invoice) at any point before cancellation returns

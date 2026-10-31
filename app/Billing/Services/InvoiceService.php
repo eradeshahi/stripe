@@ -118,7 +118,7 @@ class InvoiceService
         }
 
         $subscription = isset($data['subscription'])
-            ? Subscription::query()->find($data['subscription']) ?? throw BillingException::missing("No such subscription: '{$data['subscription']}'", 'subscription')
+            ? Subscription::query()->find($data['subscription']) ?? throw BillingException::noSuch("No such subscription: '{$data['subscription']}'", 'subscription')
             : null;
 
         if ($subscription && $subscription->customer_id !== $customer->id) {
@@ -777,7 +777,10 @@ class InvoiceService
     public function stubOf(Subscription $subscription, Period $billed): ?Period
     {
         [$interval, $count] = $subscription->interval();
-        $full = new Period($interval->add($billed->end, -$count), $billed->end);
+        $back = $interval->add($billed->end, -$count);
+        // A month-end anchor's boundary before Feb 28 is Jan 31, not Jan 28.
+        $boundary = $subscription->nextPeriodEnd($back->subSecond());
+        $full = new Period($boundary->lessThan($billed->end) ? $boundary : $back, $billed->end);
 
         return $billed->start->greaterThan($full->start) ? $full : null;
     }
@@ -986,7 +989,7 @@ class InvoiceService
         $found = TaxRate::query()->whereIn('id', $ids)->get();
 
         foreach ($ids as $id) {
-            $rate = $found->firstWhere('id', $id) ?? throw BillingException::missing("No such tax rate: '{$id}'", 'tax_rates');
+            $rate = $found->firstWhere('id', $id) ?? throw BillingException::noSuch("No such tax rate: '{$id}'", 'tax_rates');
             $rate->assertUsable();
         }
 
@@ -1010,7 +1013,7 @@ class InvoiceService
 
         foreach ($specs as $spec) {
             if (! empty($spec['discount'])) {
-                $ids[] = Discount::query()->find($spec['discount'])?->id ?? throw BillingException::missing("No such discount: '{$spec['discount']}'", 'discounts');
+                $ids[] = Discount::query()->find($spec['discount'])?->id ?? throw BillingException::noSuch("No such discount: '{$spec['discount']}'", 'discounts');
 
                 continue;
             }

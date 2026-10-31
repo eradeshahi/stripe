@@ -2498,6 +2498,16 @@ return [
                     ],
                 ],
             ],
+            'paused_at' => [
+                'type' => ['integer', 'null'],
+                'format' => 'unix-time',
+                'description' => 'When the subscription was paused (status paused); null otherwise.',
+            ],
+            'pause_resumes_at' => [
+                'type' => ['integer', 'null'],
+                'format' => 'unix-time',
+                'description' => 'Scheduled automatic resume of a paused subscription.',
+            ],
             'discount' => [
                 'oneOf' => [
                     ['$ref' => '#/components/schemas/Discount'],
@@ -2886,12 +2896,28 @@ return [
             ],
         ],
     ],
+    'SubscriptionPauseParams' => [
+        'type' => 'object',
+        'properties' => [
+            'proration_behavior' => [
+                'type' => 'string',
+                'enum' => ['create_prorations', 'none'],
+                'description' => '`create_prorations` (default) credits the unused rest of the paid period as a pending proration for the first invoice after resume; `none` skips the credit.',
+            ],
+            'resumes_at' => [
+                'type' => 'integer',
+                'format' => 'unix-time',
+                'description' => 'Resume automatically at this future moment (as `billing_cycle_anchor=now`).',
+            ],
+        ],
+    ],
     'SubscriptionResumeParams' => [
         'type' => 'object',
         'properties' => [
             'billing_cycle_anchor' => [
                 'type' => 'string',
                 'enum' => ['now', 'unchanged'],
+                'description' => '`now` (default): a new period starts at the resume moment and is invoiced at once. `unchanged`: the anchor is kept and the stub up to the next boundary is prorated.',
             ],
             'proration_behavior' => [
                 'type' => 'string',

@@ -194,7 +194,9 @@ class ProrationService
             'subscription_item_id' => SubscriptionItem::query()->whereKey($itemId)->exists() ? $itemId : null,
             'price_id' => $line['price']->id,
             'tax_rate_ids' => ($line['tax_rates'] ?? null) ?: null,
-            'description' => ($credit ? 'Unused time on ' : 'Remaining time on ')."{$line['quantity']} × {$name} after {$at->format('j M Y')}",
+            'description' => ($metadata['source'] ?? null) === 'pause'
+                ? "Unused time on {$line['quantity']} × {$name} while paused from {$at->format('j M Y')}"
+                : ($credit ? 'Unused time on ' : 'Remaining time on ')."{$line['quantity']} × {$name} after {$at->format('j M Y')}",
             'quantity' => 1,
             'unit_amount' => $amount,
             'amount' => $amount,
