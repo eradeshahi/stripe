@@ -4037,6 +4037,10 @@ return [
                 'enum' => ['paid', 'unpaid', 'no_payment_required'],
             ],
             'ui_mode' => ['type' => 'string'],
+            'payment_link' => [
+                'type' => ['string', 'null'],
+                'description' => 'Id of the payment link that created the session.',
+            ],
             'url' => [
                 'type' => ['string', 'null'],
                 'description' => 'Hosted page; send the customer here.',
@@ -4548,5 +4552,322 @@ return [
             ],
         ],
         'required' => ['customer'],
+    ],
+    'PaymentLink' => [
+        'type' => 'object',
+        'properties' => [
+            'id' => ['type' => 'string', 'example' => 'plink_01hx...'],
+            'object' => [
+                'type' => 'string',
+                'enum' => ['payment_link'],
+            ],
+            'active' => ['type' => 'boolean'],
+            'after_completion' => [
+                'type' => 'object',
+                'properties' => [
+                    'type' => [
+                        'type' => 'string',
+                        'enum' => ['redirect', 'hosted_confirmation'],
+                    ],
+                    'hosted_confirmation' => [
+                        'type' => ['object', 'null'],
+                        'properties' => ['custom_message' => ['type' => ['string', 'null']]],
+                    ],
+                    'redirect' => [
+                        'type' => ['object', 'null'],
+                        'properties' => ['url' => ['type' => 'string']],
+                    ],
+                ],
+            ],
+            'allow_promotion_codes' => ['type' => 'boolean'],
+            'automatic_tax' => ['type' => 'object'],
+            'billing_address_collection' => [
+                'type' => 'string',
+                'enum' => ['auto', 'required'],
+            ],
+            'currency' => [
+                'type' => ['string', 'null'],
+                'description' => 'Lowercase ISO 4217 code.',
+                'minLength' => 3,
+                'maxLength' => 3,
+                'example' => 'usd',
+            ],
+            'customer_creation' => [
+                'type' => 'string',
+                'enum' => ['always', 'if_required'],
+                'description' => 'Subscription checkouts always create a customer; kept for Stripe parity.',
+            ],
+            'livemode' => ['type' => 'boolean'],
+            'metadata' => ['$ref' => '#/components/schemas/Metadata'],
+            'payment_method_collection' => [
+                'type' => 'string',
+                'enum' => ['always', 'if_required'],
+            ],
+            'subscription_data' => [
+                'type' => 'object',
+                'properties' => [
+                    'description' => ['type' => ['string', 'null']],
+                    'metadata' => ['$ref' => '#/components/schemas/Metadata'],
+                    'trial_period_days' => ['type' => ['integer', 'null']],
+                    'trial_settings' => ['type' => ['object', 'null']],
+                ],
+            ],
+            'url' => [
+                'type' => 'string',
+                'description' => 'Public URL on APP_URL. Opening it creates a Checkout Session and redirects to its hosted page.',
+            ],
+            'line_items' => [
+                'type' => 'object',
+                'properties' => [
+                    'object' => ['type' => 'string', 'enum' => ['list']],
+                    'data' => [
+                        'type' => 'array',
+                        'items' => ['$ref' => '#/components/schemas/PaymentLinkItem'],
+                    ],
+                    'has_more' => ['type' => 'boolean'],
+                    'url' => ['type' => 'string'],
+                ],
+                'description' => 'Only present with expand[]=line_items.',
+            ],
+        ],
+        'required' => ['id', 'object', 'active', 'url'],
+    ],
+    'PaymentLinkItem' => [
+        'type' => 'object',
+        'properties' => [
+            'id' => ['type' => 'string', 'example' => 'li_01hx...'],
+            'object' => [
+                'type' => 'string',
+                'enum' => ['item'],
+            ],
+            'adjustable_quantity' => [
+                'type' => 'object',
+                'properties' => [
+                    'enabled' => ['type' => 'boolean'],
+                    'minimum' => ['type' => ['integer', 'null']],
+                    'maximum' => ['type' => ['integer', 'null']],
+                ],
+                'description' => 'Not part of the Stripe item object; shown here because payment links own it.',
+            ],
+            'amount_discount' => ['type' => 'integer'],
+            'amount_subtotal' => ['type' => 'integer'],
+            'amount_tax' => ['type' => 'integer'],
+            'amount_total' => ['type' => 'integer'],
+            'currency' => ['type' => ['string', 'null']],
+            'description' => ['type' => ['string', 'null']],
+            'price' => [
+                'oneOf' => [
+                    ['type' => 'string'],
+                    ['$ref' => '#/components/schemas/Price'],
+                ],
+                'description' => 'Id, or the full Price object when expanded.',
+            ],
+            'quantity' => ['type' => ['integer', 'null']],
+        ],
+    ],
+    'PaymentLinkCreateParams' => [
+        'type' => 'object',
+        'properties' => [
+            'line_items' => [
+                'type' => 'array',
+                'items' => [
+                    'type' => 'object',
+                    'properties' => [
+                        'price' => ['type' => 'string'],
+                        'quantity' => [
+                            'type' => 'integer',
+                            'minimum' => 1,
+                            'maximum' => 999999,
+                            'description' => 'Defaults to 1; omit for metered prices.',
+                        ],
+                        'adjustable_quantity' => [
+                            'type' => 'object',
+                            'properties' => [
+                                'enabled' => ['type' => 'boolean'],
+                                'minimum' => ['type' => 'integer', 'minimum' => 0, 'maximum' => 999, 'default' => 0],
+                                'maximum' => ['type' => 'integer', 'minimum' => 1, 'maximum' => 999, 'default' => 99],
+                            ],
+                            'required' => ['enabled'],
+                        ],
+                    ],
+                    'required' => ['price'],
+                ],
+                'minItems' => 1,
+                'maxItems' => 20,
+            ],
+            'active' => ['type' => 'boolean'],
+            'allow_promotion_codes' => ['type' => 'boolean'],
+            'after_completion' => [
+                'type' => 'object',
+                'properties' => [
+                    'type' => [
+                        'type' => 'string',
+                        'enum' => ['redirect', 'hosted_confirmation'],
+                    ],
+                    'redirect' => [
+                        'type' => 'object',
+                        'properties' => ['url' => ['type' => 'string', 'maxLength' => 2048]],
+                    ],
+                    'hosted_confirmation' => [
+                        'type' => 'object',
+                        'properties' => ['custom_message' => ['type' => 'string', 'maxLength' => 500]],
+                    ],
+                ],
+                'required' => ['type'],
+            ],
+            'customer_creation' => [
+                'type' => 'string',
+                'enum' => ['always', 'if_required'],
+            ],
+            'billing_address_collection' => [
+                'type' => 'string',
+                'enum' => ['auto', 'required'],
+            ],
+            'payment_method_collection' => [
+                'type' => 'string',
+                'enum' => ['always', 'if_required'],
+            ],
+            'subscription_data' => [
+                'type' => 'object',
+                'properties' => [
+                    'trial_period_days' => ['type' => 'integer', 'minimum' => 1, 'maximum' => 730],
+                    'description' => ['type' => 'string', 'maxLength' => 500],
+                    'metadata' => ['$ref' => '#/components/schemas/Metadata'],
+                    'trial_settings' => [
+                        'type' => 'object',
+                        'properties' => [
+                            'end_behavior' => [
+                                'type' => 'object',
+                                'properties' => [
+                                    'missing_payment_method' => [
+                                        'type' => 'string',
+                                        'enum' => ['cancel', 'create_invoice', 'pause'],
+                                    ],
+                                ],
+                            ],
+                        ],
+                    ],
+                ],
+            ],
+            'metadata' => ['$ref' => '#/components/schemas/Metadata'],
+        ],
+        'required' => ['line_items'],
+    ],
+    'PaymentLinkUpdateParams' => [
+        'type' => 'object',
+        'properties' => [
+            'line_items' => [
+                'type' => 'array',
+                'items' => [
+                    'type' => 'object',
+                    'properties' => [
+                        'id' => ['type' => 'string'],
+                        'quantity' => ['type' => 'integer', 'minimum' => 1, 'maximum' => 999999],
+                        'adjustable_quantity' => [
+                            'type' => 'object',
+                            'properties' => [
+                                'enabled' => ['type' => 'boolean'],
+                                'minimum' => ['type' => 'integer', 'minimum' => 0, 'maximum' => 999],
+                                'maximum' => ['type' => 'integer', 'minimum' => 1, 'maximum' => 999],
+                            ],
+                            'required' => ['enabled'],
+                        ],
+                    ],
+                    'required' => ['id'],
+                ],
+            ],
+            'active' => ['type' => 'boolean'],
+            'allow_promotion_codes' => ['type' => 'boolean'],
+            'after_completion' => [
+                'type' => 'object',
+                'properties' => [
+                    'type' => [
+                        'type' => 'string',
+                        'enum' => ['redirect', 'hosted_confirmation'],
+                    ],
+                    'redirect' => [
+                        'type' => 'object',
+                        'properties' => ['url' => ['type' => 'string', 'maxLength' => 2048]],
+                    ],
+                    'hosted_confirmation' => [
+                        'type' => 'object',
+                        'properties' => ['custom_message' => ['type' => 'string', 'maxLength' => 500]],
+                    ],
+                ],
+                'required' => ['type'],
+            ],
+            'customer_creation' => [
+                'type' => 'string',
+                'enum' => ['always', 'if_required'],
+            ],
+            'billing_address_collection' => [
+                'type' => 'string',
+                'enum' => ['auto', 'required'],
+            ],
+            'payment_method_collection' => [
+                'type' => 'string',
+                'enum' => ['always', 'if_required'],
+            ],
+            'subscription_data' => [
+                'type' => 'object',
+                'properties' => [
+                    'trial_period_days' => ['type' => 'integer', 'minimum' => 1, 'maximum' => 730],
+                    'description' => ['type' => 'string', 'maxLength' => 500],
+                    'metadata' => ['$ref' => '#/components/schemas/Metadata'],
+                ],
+            ],
+            'metadata' => ['$ref' => '#/components/schemas/Metadata'],
+        ],
+        'description' => 'Absent keys stay untouched; metadata merges (an empty value removes a key).',
+    ],
+    'PricingTable' => [
+        'type' => 'object',
+        'properties' => [
+            'id' => ['type' => 'string', 'example' => 'prctbl_01hx...'],
+            'object' => [
+                'type' => 'string',
+                'enum' => ['pricing_table'],
+            ],
+            'active' => ['type' => 'boolean'],
+            'allow_promotion_codes' => ['type' => 'boolean'],
+            'allowed_origins' => [
+                'type' => 'array',
+                'items' => ['type' => 'string'],
+                'description' => 'Websites allowed to frame the page (CSP frame-ancestors).',
+            ],
+            'columns' => [
+                'type' => 'array',
+                'maxItems' => 4,
+                'items' => [
+                    'type' => 'object',
+                    'properties' => [
+                        'product' => ['type' => 'string'],
+                        'highlighted' => ['type' => 'boolean'],
+                        'features' => [
+                            'type' => 'array',
+                            'items' => ['type' => 'string'],
+                        ],
+                        'button_text' => ['type' => ['string', 'null']],
+                        'prices' => [
+                            'type' => 'array',
+                            'items' => [
+                                'type' => 'object',
+                                'properties' => [
+                                    'price' => ['type' => 'string'],
+                                    'payment_link' => ['type' => 'string'],
+                                ],
+                            ],
+                        ],
+                    ],
+                ],
+            ],
+            'embed_code' => ['type' => 'string', 'description' => 'HTML snippet that embeds the table.'],
+            'livemode' => ['type' => 'boolean'],
+            'name' => ['type' => 'string'],
+            'public_token' => ['type' => 'string'],
+            'url' => ['type' => 'string'],
+            'created' => ['type' => 'integer', 'format' => 'unix-time'],
+        ],
+        'required' => ['id', 'object', 'name', 'url'],
     ],
 ];

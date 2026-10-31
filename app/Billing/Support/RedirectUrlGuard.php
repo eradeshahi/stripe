@@ -33,7 +33,10 @@ final class RedirectUrlGuard
 
         $allowed = array_values(array_filter(array_map('strtolower', (array) ($this->context->account()->settings['allowed_redirect_hosts'] ?? []))));
 
-        if ($allowed !== [] && ! $this->hostAllowed($host, $allowed)) {
+        // Our own hosted pages (payment link confirmation) are always a valid target.
+        $own = strtolower((string) parse_url((string) config('app.url'), PHP_URL_HOST));
+
+        if ($allowed !== [] && $host !== $own && ! $this->hostAllowed($host, $allowed)) {
             throw BillingException::invalid("The host of {$param} is not in this account's allowed redirect hosts.", $param);
         }
 

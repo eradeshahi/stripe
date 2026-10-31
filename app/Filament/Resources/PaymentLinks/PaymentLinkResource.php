@@ -1,0 +1,149 @@
+<?php
+
+namespace App\Filament\Resources\PaymentLinks;
+
+use App\Billing\Services\PaymentLinkService;
+use App\Filament\Concerns\AuthorizesByRole;
+use App\Filament\Resources\PaymentLinks\Pages\ManagePaymentLinks;
+use App\Filament\Resources\Products\PriceForm;
+use App\Filament\Support\NavGroups;
+use App\Filament\Support\ServiceCall;
+use App\Models\PaymentLink;
+use App\Models\Price;
+use BackedEnum;
+use Filament\Actions\Action;
+use Filament\Forms\Components\Repeater;
+use Filament\Forms\Components\Select;
+use Filament\Forms\Components\Textarea;
+use Filament\Forms\Components\TextInput;
+use Filament\Forms\Components\Toggle;
+use Filament\Resources\Resource;
+use Filament\Schemas\Components\Utilities\Get;
+use Filament\Support\Icons\Heroicon;
+use Filament\Tables\Columns\TextColumn;
+use Filament\Tables\Filters\TernaryFilter;
+use Filament\Tables\Table;
+use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Support\Facades\Gate;
+use UnitEnum;
+
+class PaymentLinkResource extends Resource
+{
+    use AuthorizesByRole;
+
+    protected static ?string $model = PaymentLink::class;
+
+    protected static string|BackedEnum|null $navigationIcon = Heroicon::OutlinedLink;
+
+    protected static string|UnitEnum|null $navigationGroup = NavGroups::CATALOG;
+
+    protected static ?int $navigationSort = 40;
+
+    protected static ?string $navigationLabel = 'Payment links';
+
+    /** @return list<mixed> */
+    public static function createForm(): array
+    {
+        $redirect = fn (Get $get) => $get('after_completion_type') === 'redirect';
+
+        return [
+            Repeater::make('line_items')->columnSpanFull()->minItems(1)->maxItems(20)->required()->columns(4)
+                ->default([[]])->addActionLabel('Add another price')
+                ->schema([
+                    Select::make('price')->required()->searchable()->columnSpan(2)->options(fn () => self::priceOptions()),
+                    TextInput::make('quantity')->numeric()->integer()->minValue(1)->default(1)->helperText('Empty for metered prices.'),
+                    Toggle::make('adjustable')->label('Customer can adjust quantity')->live()->inline(false),
+                    TextInput::make('minimum')->numeric()->integer()->minValue(0)->maxValue(999)->default(1)->visible(fn (Get $get) => (bool) $get('adjustable')),
+                    TextInput::make('maximum')->numeric()->integer()->minValue(1)->maxValue(999)->default(10)->visible(fn (Get $get) => (bool) $get('adjustable')),
+                ]),
+            TextInput::make('trial_period_days')->numeric()->integer()->minValue(1)->maxValue(730)->helperText('Free trial before the first charge.'),
+            Toggle::make('allow_promotion_codes')->label('Allow promotion codes')->inline(false),
+            Select::make('billing_address_collection')->options(['auto' => 'Only when needed', 'required' => 'Always collect'])->default('auto')->required(),
+            Select::make('after_completion_type')->label('After payment')->live()->required()->default('hosted_confirmation')
+                ->options(['hosted_confirmation' => 'Show a confirmation page', 'redirect' => 'Redirect to your website']),
+            TextInput::make('redirect_url')->label('Redirect URL')->url()->maxLength(2048)->visible($redirect)->required($redirect),
+            Textarea::make('custom_message')->label('Confirmation message')->maxLength(500)->rows(2)
+                ->visible(fn (Get $get) => $get('after_completion_type') !== 'redirect')->columnSpanFull(),
+        ];
+    }
+
+    /**
+     * @param  array<string, mixed>  $data
+     * @return array<string, mixed>
+     */
+    public static function createPayload(array $data): array
+    {
+        $meteredIds = Price::query()->whereIn('id', array_column($data['line_items'], 'price'))->get()->filter->isMetered()->pluck('id')->all();
+
+        $lines = array_map(fn (array $line) => array_filter([
+            'price' => $line['price'],
+            'quantity' => in_array($line['price'], $meteredIds, true) ? null : ($line['quantity'] ?? 1),
+            'adjustable_quantity' => ! empty($line['adjustable']) ? ['enabled' => true, 'minimum' => $line['minimum'] ?? 1, 'maximum' => $line['maximum'] ?? 10] : null,
+        ], fn ($v) => $v !== null), $data['line_items']);
+
+        return array_filter([
+            'line_items' => $lines,
+            'allow_promotion_codes' => ! empty($data['allow_promotion_codes']),
+            'billing_address_collection' => $data['billing_address_collection'] ?? 'auto',
+            'subscription_data' => filled($data['trial_period_days'] ?? null) ? ['trial_period_days' => (int) $data['trial_period_days']] : null,
+            'after_completion' => ($data['after_completion_type'] ?? '') === 'redirect'
+                ? ['type' => 'redirect', 'redirect' => ['url' => $data['redirect_url']]]
+                : ['type' => 'hosted_confirmation', 'hosted_confirmation' => ['custom_message' => filled($data['custom_message'] ?? null) ? $data['custom_message'] : null]],
+        ], fn ($v) => $v !== null);
+    }
+
+    public static function table(Table $table): Table
+    {
+        return $table
+            ->defaultSort('created_at', 'desc')
+            ->modifyQueryUsing(fn (Builder $query) => $query->with('items.price.product'))
+            ->columns([
+                TextColumn::make('url')->label('Link')->state(fn (PaymentLink $l) => $l->url())->copyable()->copyMessage('Link copied')->limit(60),
+                TextColumn::make('items')->label('Prices')->state(fn (PaymentLink $l) => $l->items->map(
+                    fn ($i) => ($i->price?->product?->name ?? '-').' '.($i->price ? PriceForm::describe($i->price) : '').($i->quantity > 1 ? " x {$i->quantity}" : '')
+                )->implode(', '))->wrap(),
+                TextColumn::make('active')->label('Status')->badge()->state(fn (PaymentLink $l) => $l->active ? 'Active' : 'Inactive')
+                    ->color(fn (string $state) => $state === 'Active' ? 'success' : 'gray'),
+                TextColumn::make('trial')->state(fn (PaymentLink $l) => ($d = $l->subscription_data['trial_period_days'] ?? null) ? "{$d}-day trial" : null)->placeholder('-'),
+                TextColumn::make('id')->label('ID')->copyable()->toggleable(isToggledHiddenByDefault: true),
+                TextColumn::make('created_at')->dateTime()->sortable(),
+            ])
+            ->filters([
+                TernaryFilter::make('active')->label('Status')->trueLabel('Active')->falseLabel('Inactive')->default(true)
+                    ->queries(
+                        true: fn (Builder $q) => $q->where('active', true),
+                        false: fn (Builder $q) => $q->where('active', false),
+                        blank: fn (Builder $q) => $q,
+                    ),
+            ])
+            ->recordActions([
+                Action::make('open')->icon(Heroicon::OutlinedArrowTopRightOnSquare)->color('gray')
+                    ->url(fn (PaymentLink $record) => $record->url(), shouldOpenInNewTab: true),
+                Action::make('deactivate')->icon(Heroicon::OutlinedPauseCircle)->color('gray')->requiresConfirmation()
+                    ->modalDescription('Visitors will see a "no longer available" page. Sessions already opened keep working.')
+                    ->visible(fn (PaymentLink $record) => Gate::allows('billing.write') && $record->active)
+                    ->action(fn (PaymentLink $record, Action $action) => ServiceCall::run(
+                        $action, fn () => app(PaymentLinkService::class)->update($record, ['active' => false]), 'Payment link deactivated',
+                    )),
+                Action::make('activate')->icon(Heroicon::OutlinedPlayCircle)->color('gray')
+                    ->visible(fn (PaymentLink $record) => Gate::allows('billing.write') && ! $record->active)
+                    ->action(fn (PaymentLink $record, Action $action) => ServiceCall::run(
+                        $action, fn () => app(PaymentLinkService::class)->update($record, ['active' => true]), 'Payment link activated',
+                    )),
+            ]);
+    }
+
+    public static function getPages(): array
+    {
+        return ['index' => ManagePaymentLinks::route('/')];
+    }
+
+    /** @return array<string, string> */
+    private static function priceOptions(): array
+    {
+        return Price::query()->with('product')->where('active', true)->where('type', 'recurring')
+            ->whereHas('product', fn (Builder $q) => $q->where('active', true))
+            ->latest('id')->limit(300)->get()
+            ->mapWithKeys(fn (Price $p) => [$p->id => $p->product->name.' - '.PriceForm::describe($p)])->all();
+    }
+}

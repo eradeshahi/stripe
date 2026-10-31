@@ -1,0 +1,367 @@
+<?php
+
+namespace App\Billing\Services;
+
+use App\Billing\Exceptions\BillingException;
+use App\Billing\Support\RedirectUrlGuard;
+use App\Http\Rules\Metadata;
+use App\Models\CheckoutSession;
+use App\Models\PaymentLink;
+use App\Models\PaymentLinkItem;
+use App\Models\Price;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Validator;
+use Illuminate\Validation\Rule;
+
+/**
+ * Payment links: a reusable, public URL that opens a fresh Checkout Session for a fixed set of prices. The session
+ * rules (one currency, one interval, quantities) are CheckoutService's; the link only stores the inputs.
+ */
+class PaymentLinkService
+{
+    private const MAX_ITEMS = 20;
+
+    private const FIELDS = [
+        'line_items', 'active', 'allow_promotion_codes', 'after_completion', 'customer_creation',
+        'billing_address_collection', 'payment_method_collection', 'subscription_data', 'metadata',
+    ];
+
+    public function __construct(
+        private readonly EventRecorder $events,
+        private readonly CheckoutService $checkout,
+        private readonly RedirectUrlGuard $redirects,
+    ) {}
+
+    /** @param  array<string, mixed>  $input */
+    public function create(array $input): PaymentLink
+    {
+        $input = $this->normalizeInput($input);
+        CouponService::rejectUnknownParameters($input, self::FIELDS);
+
+        $data = Validator::validate($input, ['line_items' => ['required', 'array', 'min:1', 'max:'.self::MAX_ITEMS], ...$this->rules()]);
+
+        $items = $this->normalizeItems($data['line_items']);
+        $this->checkout->validateLineItems($this->checkoutLines($items));
+
+        return DB::transaction(function () use ($data, $items): PaymentLink {
+            $link = PaymentLink::create([
+                'public_token' => PaymentLink::newToken(),
+                'active' => (bool) ($data['active'] ?? true),
+                'allow_promotion_codes' => (bool) ($data['allow_promotion_codes'] ?? false),
+                'after_completion' => $this->afterCompletion($data['after_completion'] ?? null),
+                'customer_creation' => $data['customer_creation'] ?? 'if_required',
+                'billing_address_collection' => $data['billing_address_collection'] ?? 'auto',
+                'payment_method_collection' => $data['payment_method_collection'] ?? 'always',
+                'subscription_data' => $this->subscriptionData($data['subscription_data'] ?? []) ?: null,
+                'metadata' => Metadata::normalize($data['metadata'] ?? null) ?: null,
+            ]);
+
+            foreach ($items as $position => $item) {
+                PaymentLinkItem::create($item + ['payment_link_id' => $link->id, 'position' => $position]);
+            }
+
+            $this->events->record('payment_link.created', $link->load('items'));
+
+            return $link;
+        });
+    }
+
+    /**
+     * Absent keys stay untouched; metadata merges; line_items may only change quantity and adjustable_quantity of
+     * existing items (by id), as in Stripe.
+     *
+     * @param  array<string, mixed>  $input
+     */
+    public function update(PaymentLink $link, array $input): PaymentLink
+    {
+        $input = $this->normalizeInput($input);
+        CouponService::rejectUnknownParameters($input, self::FIELDS);
+
+        $data = Validator::validate($input, [
+            'line_items' => ['nullable', 'array', 'max:'.self::MAX_ITEMS],
+            'line_items.*.id' => ['required', 'string'],
+            ...$this->rules(),
+        ]);
+
+        return DB::transaction(function () use ($link, $data): PaymentLink {
+            $link = PaymentLink::query()->lockForUpdate()->findOrFail($link->id);
+            $before = $this->snapshot($link);
+
+            foreach (['active', 'allow_promotion_codes'] as $field) {
+                if (isset($data[$field])) {
+                    $link->{$field} = (bool) $data[$field];
+                }
+            }
+
+            foreach (['customer_creation', 'billing_address_collection', 'payment_method_collection'] as $field) {
+                if (isset($data[$field])) {
+                    $link->{$field} = $data[$field];
+                }
+            }
+
+            if (isset($data['after_completion'])) {
+                $link->after_completion = $this->afterCompletion($data['after_completion']);
+            }
+
+            if (isset($data['metadata'])) {
+                $link->metadata = Metadata::normalize([...($link->metadata ?? []), ...$data['metadata']]) ?: null;
+            }
+
+            if (isset($data['subscription_data'])) {
+                $link->subscription_data = $this->mergeSubscriptionData($link->subscription_data ?? [], $data['subscription_data']) ?: null;
+            }
+
+            if (isset($data['line_items'])) {
+                $this->updateItems($link, $data['line_items']);
+            }
+
+            $link->save();
+            $this->events->record('payment_link.updated', $link->load('items'), $this->changed($before, $this->snapshot($link)));
+
+            return $link;
+        });
+    }
+
+    /**
+     * A new open Checkout Session for the link, pointing back at it. Run inside the link's billing context.
+     *
+     * @param  array{prefilled_email?: string, client_reference_id?: string}  $prefill
+     */
+    public function checkoutSession(PaymentLink $link, array $prefill = []): CheckoutSession
+    {
+        $items = $this->checkoutLines($link->items()->get()->map(fn (PaymentLinkItem $item) => [
+            'price_id' => $item->price_id, 'quantity' => $item->quantity, 'adjustable_quantity' => $item->adjustable_quantity,
+        ])->all());
+
+        $after = $link->after_completion;
+
+        return DB::transaction(function () use ($link, $prefill, $items, $after): CheckoutSession {
+            $session = $this->checkout->create(array_filter([
+                'mode' => 'subscription',
+                'line_items' => $items,
+                'success_url' => $after['type'] === 'redirect' ? $after['redirect']['url'] : $link->url().'/confirmation',
+                'cancel_url' => $link->url(),
+                'allow_promotion_codes' => $link->allow_promotion_codes,
+                'billing_address_collection' => $link->billing_address_collection,
+                'payment_method_collection' => $link->payment_method_collection,
+                'subscription_data' => $link->subscription_data ?: null,
+                'metadata' => $link->metadata ?: null,
+                'client_reference_id' => $prefill['client_reference_id'] ?? null,
+                'customer_email' => $prefill['prefilled_email'] ?? null,
+            ], fn ($v) => $v !== null));
+
+            $session->update(['payment_link_id' => $link->id]);
+
+            return $session;
+        });
+    }
+
+    /** @return array<string, mixed> */
+    private function rules(): array
+    {
+        return [
+            'line_items.*' => ['array'],
+            'line_items.*.price' => ['required_without:line_items.*.id', 'string'],
+            'line_items.*.quantity' => ['nullable', 'integer', 'min:1', 'max:999999'],
+            'line_items.*.adjustable_quantity' => ['nullable', 'array'],
+            'line_items.*.adjustable_quantity.enabled' => ['required_with:line_items.*.adjustable_quantity', 'boolean'],
+            'line_items.*.adjustable_quantity.minimum' => ['nullable', 'integer', 'min:0', 'max:999'],
+            'line_items.*.adjustable_quantity.maximum' => ['nullable', 'integer', 'min:1', 'max:999'],
+            'active' => ['nullable', 'boolean'],
+            'allow_promotion_codes' => ['nullable', 'boolean'],
+            'after_completion' => ['nullable', 'array'],
+            'after_completion.type' => ['required_with:after_completion', Rule::in(['redirect', 'hosted_confirmation'])],
+            'after_completion.redirect.url' => ['required_if:after_completion.type,redirect', 'string', 'max:2048'],
+            'after_completion.hosted_confirmation.custom_message' => ['nullable', 'string', 'max:500'],
+            'customer_creation' => ['nullable', Rule::in(['always', 'if_required'])],
+            'billing_address_collection' => ['nullable', Rule::in(['auto', 'required'])],
+            'payment_method_collection' => ['nullable', Rule::in(['always', 'if_required'])],
+            'subscription_data' => ['nullable', 'array'],
+            'subscription_data.trial_period_days' => ['nullable', 'integer', 'min:1', 'max:730'],
+            'subscription_data.description' => ['nullable', 'string', 'max:500'],
+            'subscription_data.metadata' => ['nullable', new Metadata],
+            'subscription_data.trial_settings.end_behavior.missing_payment_method' => ['nullable', Rule::in(['cancel', 'create_invoice', 'pause'])],
+            'metadata' => ['nullable', new Metadata],
+        ];
+    }
+
+    /**
+     * @param  list<array<string, mixed>>  $lines
+     * @return list<array{price_id: string, quantity: ?int, adjustable_quantity: ?array<string, mixed>}>
+     */
+    private function normalizeItems(array $lines): array
+    {
+        return array_map(function (array $line): array {
+            $price = Price::query()->find($line['price']);
+            $metered = $price?->isMetered() ?? false;
+            $adjustable = $this->adjustable($line['adjustable_quantity'] ?? null);
+
+            if ($metered && $adjustable) {
+                throw BillingException::invalid('adjustable_quantity cannot be set on metered prices.', 'line_items');
+            }
+
+            return [
+                'price_id' => $line['price'],
+                'quantity' => $metered ? ($line['quantity'] ?? null) : (int) ($line['quantity'] ?? 1),
+                'adjustable_quantity' => $adjustable,
+            ];
+        }, array_values($lines));
+    }
+
+    /**
+     * @param  array<string, mixed>|null  $adjustable
+     * @return array{enabled: true, minimum: int, maximum: int}|null
+     */
+    private function adjustable(?array $adjustable): ?array
+    {
+        if (! ($adjustable['enabled'] ?? false)) {
+            return null;
+        }
+
+        return ['enabled' => true, 'minimum' => (int) ($adjustable['minimum'] ?? 0), 'maximum' => (int) ($adjustable['maximum'] ?? 99)];
+    }
+
+    /** @param  list<array<string, mixed>>  $lines */
+    private function updateItems(PaymentLink $link, array $lines): void
+    {
+        $items = $link->items()->get()->keyBy('id');
+
+        foreach ($lines as $line) {
+            $item = $items[$line['id']] ?? throw BillingException::missing("No such line item: '{$line['id']}'", 'line_items');
+
+            if (isset($line['price']) && $line['price'] !== $item->price_id) {
+                throw BillingException::invalid('The price of a line item cannot be changed; create a new payment link.', 'line_items');
+            }
+
+            if (array_key_exists('adjustable_quantity', $line)) {
+                $adjustable = $this->adjustable($line['adjustable_quantity']);
+
+                if ($adjustable && $item->quantity === null) {
+                    throw BillingException::invalid('adjustable_quantity cannot be set on metered prices.', 'line_items');
+                }
+
+                $item->adjustable_quantity = $adjustable;
+            }
+
+            if (isset($line['quantity'])) {
+                if ($item->quantity === null) {
+                    throw BillingException::invalid('quantity cannot be set on metered prices.', 'line_items');
+                }
+
+                $item->quantity = (int) $line['quantity'];
+            }
+        }
+
+        $this->checkout->validateLineItems($this->checkoutLines($items->map(fn (PaymentLinkItem $item) => [
+            'price_id' => $item->price_id, 'quantity' => $item->quantity, 'adjustable_quantity' => $item->adjustable_quantity,
+        ])->values()->all()));
+
+        $items->each->save();
+    }
+
+    /**
+     * @param  list<array{price_id: string, quantity: ?int, adjustable_quantity: ?array<string, mixed>}>  $items
+     * @return list<array<string, mixed>>
+     */
+    private function checkoutLines(array $items): array
+    {
+        return array_map(fn (array $item) => array_filter([
+            'price' => $item['price_id'], 'quantity' => $item['quantity'], 'adjustable_quantity' => $item['adjustable_quantity'],
+        ], fn ($v) => $v !== null), $items);
+    }
+
+    /**
+     * @param  array<string, mixed>|null  $input
+     * @return array<string, mixed>
+     */
+    private function afterCompletion(?array $input): array
+    {
+        if (($input['type'] ?? 'hosted_confirmation') === 'redirect') {
+            return ['type' => 'redirect', 'redirect' => ['url' => $this->redirects->assert($input['redirect']['url'], 'after_completion[redirect][url]')]];
+        }
+
+        return ['type' => 'hosted_confirmation', 'hosted_confirmation' => ['custom_message' => $input['hosted_confirmation']['custom_message'] ?? null]];
+    }
+
+    /**
+     * @param  array<string, mixed>  $data
+     * @return array<string, mixed>
+     */
+    private function subscriptionData(array $data): array
+    {
+        $data['metadata'] = Metadata::normalize($data['metadata'] ?? null);
+
+        return array_filter($data, fn ($v) => $v !== null && $v !== [] && $v !== '');
+    }
+
+    /**
+     * @param  array<string, mixed>  $current
+     * @param  array<string, mixed>  $changes
+     * @return array<string, mixed>
+     */
+    private function mergeSubscriptionData(array $current, array $changes): array
+    {
+        $metadata = isset($changes['metadata']) ? Metadata::normalize([...($current['metadata'] ?? []), ...$changes['metadata']]) : ($current['metadata'] ?? []);
+        unset($changes['metadata']);
+
+        return $this->subscriptionData([...$current, ...$changes, 'metadata' => $metadata]);
+    }
+
+    /**
+     * Form bodies send booleans as strings and unset a value with an empty string.
+     *
+     * @param  array<string, mixed>  $input
+     * @return array<string, mixed>
+     */
+    private function normalizeInput(array $input): array
+    {
+        $input = $this->booleans($input);
+
+        if (is_array($input['subscription_data'] ?? null)) {
+            foreach (['trial_period_days', 'description'] as $key) {
+                if (($input['subscription_data'][$key] ?? null) === '') {
+                    $input['subscription_data'][$key] = null;
+                }
+            }
+        }
+
+        return $input;
+    }
+
+    /**
+     * @param  array<string, mixed>  $input
+     * @return array<string, mixed>
+     */
+    private function booleans(array $input): array
+    {
+        foreach ($input as $key => $value) {
+            if ($key === 'metadata') {
+                continue;
+            }
+
+            if (is_array($value)) {
+                $input[$key] = $this->booleans($value);
+            } elseif (in_array($key, ['active', 'allow_promotion_codes', 'enabled'], true) && in_array($value, ['true', 'false'], true)) {
+                $input[$key] = $value === 'true';
+            }
+        }
+
+        return $input;
+    }
+
+    /** @return array<string, mixed> */
+    private function snapshot(PaymentLink $link): array
+    {
+        return json_decode(json_encode($link->toResource()->resolve()), true);
+    }
+
+    /**
+     * @param  array<string, mixed>  $before
+     * @param  array<string, mixed>  $after
+     * @return array<string, mixed>
+     */
+    private function changed(array $before, array $after): array
+    {
+        return array_filter($before, fn ($value, $key) => ($after[$key] ?? null) !== $value, ARRAY_FILTER_USE_BOTH);
+    }
+}

@@ -32,6 +32,7 @@ final class EventCatalog
         'webhook_endpoint.disabled',
         'checkout.session.completed', 'checkout.session.expired', 'checkout.session.async_payment_succeeded',
         'checkout.session.async_payment_failed',
+        'payment_link.created', 'payment_link.updated',
         'billing_portal.configuration.created', 'billing_portal.configuration.updated', 'billing_portal.session.created',
     ];
 

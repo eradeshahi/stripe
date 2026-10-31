@@ -163,6 +163,16 @@ class CheckoutService
         });
     }
 
+    /**
+     * Applies the line item rules of create() without creating anything (payment links).
+     *
+     * @param  list<array<string, mixed>>  $lineItems
+     */
+    public function validateLineItems(array $lineItems): void
+    {
+        $this->resolveItems($lineItems);
+    }
+
     public function refresh(CheckoutSession $session): CheckoutSession
     {
         return $session->hasLapsed() ? $this->expire($session, lapsedOnly: true) : $session;

@@ -1,7 +1,9 @@
 <?php
 
 use App\Http\Controllers\HostedCheckoutController;
+use App\Http\Controllers\PaymentLinkController;
 use App\Http\Controllers\PortalController;
+use App\Http\Controllers\PricingTableController;
 use Illuminate\Support\Facades\Route;
 
 // Customer-facing pages. The URL secret (checkout) or the access cookie (portal) is the only credential; the
@@ -24,4 +26,11 @@ Route::middleware('throttle:60,1')->group(function (): void {
     Route::get('/portal/customer', [PortalController::class, 'customerForm']);
     Route::post('/portal/customer', [PortalController::class, 'customerUpdate']);
     Route::post('/portal/subscriptions/{subscription}/promotion_code', [PortalController::class, 'promotionCode'])->middleware('throttle:10,1,portal-promo');
+});
+
+// Payment links and embeddable pricing tables: the public token only selects the row; tenant context comes from it.
+Route::middleware('throttle:30,1,payment-links')->group(function (): void {
+    Route::get('/l/{token}', [PaymentLinkController::class, 'show']);
+    Route::get('/l/{token}/confirmation', [PaymentLinkController::class, 'confirmation']);
+    Route::get('/pricing-table/{token}', [PricingTableController::class, 'show']);
 });
