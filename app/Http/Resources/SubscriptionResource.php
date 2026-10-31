@@ -51,6 +51,10 @@ class SubscriptionResource extends JsonResource
             'cancellation_details' => $this->cancellation_details
                 ?? ['reason' => null, 'comment' => null, 'feedback' => null],
             'pause_collection' => $this->pauseCollection(),
+            'billing_thresholds' => $this->billing_thresholds ? [
+                'amount_gte' => $this->billing_thresholds['amount_gte'],
+                'reset_billing_cycle_anchor' => (bool) ($this->billing_thresholds['reset_billing_cycle_anchor'] ?? false),
+            ] : null,
             'discount' => $discount ? DiscountResource::make($discount)->resolve($request) : null,
             'discounts' => Expand::has($request, 'discounts')
                 ? DiscountResource::collection($discounts)->resolve($request)

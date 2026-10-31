@@ -152,6 +152,7 @@ class SubscriptionService
                 'default_tax_rates' => $taxRates ?: null,
                 'description' => $options['description'] ?? null,
                 'metadata' => $options['metadata'] ?? null,
+                'billing_thresholds' => BillingThresholdService::normalize($options['billing_thresholds'] ?? null),
                 'incomplete_expires_at' => null,
                 'schedule_id' => $options['schedule_id'] ?? null,
             ] + $pause);
@@ -1137,6 +1138,10 @@ class SubscriptionService
 
         if (array_key_exists('trial_settings', $params)) {
             $attributes['trial_settings'] = $this->trialSettings($params['trial_settings'], $subscription->trial_settings);
+        }
+
+        if (array_key_exists('billing_thresholds', $params)) {
+            $attributes['billing_thresholds'] = BillingThresholdService::normalize($params['billing_thresholds']);
         }
 
         if (array_key_exists('pause_collection', $params)) {

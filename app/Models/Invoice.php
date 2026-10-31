@@ -33,6 +33,7 @@ class Invoice extends Model
             'total_discount_amount' => 'integer',
             'total_discount_amounts' => 'array',
             'total_taxes' => 'array',
+            'total_pretax_credit_amounts' => 'array',
             'tax' => 'integer',
             'total' => 'integer',
             'total_excluding_tax' => 'integer',

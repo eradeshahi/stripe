@@ -26,6 +26,7 @@ final class EventCatalog
         'invoiceitem.created', 'invoiceitem.updated', 'invoiceitem.deleted',
         'credit_note.created', 'credit_note.updated', 'credit_note.voided',
         'billing.meter.created', 'billing.meter.updated', 'billing.meter.deactivated', 'billing.meter.reactivated',
+        'billing.credit_grant.created', 'billing.credit_grant.updated', 'billing.credit_balance_transaction.created',
         'payment.succeeded', 'payment.failed', 'payment.requires_action', 'payment.requires_refund', 'payment.refunded',
         'test_helpers.test_clock.created', 'test_helpers.test_clock.advancing', 'test_helpers.test_clock.ready',
         'test_helpers.test_clock.advanced', 'test_helpers.test_clock.deleted',

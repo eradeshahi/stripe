@@ -52,7 +52,12 @@ class MeterEventIngestor
         // A test clock customer's events are stamped and bounded in the clock's time, like its usage records.
         $customerId = $input['payload'][$meter->customer_key] ?? null;
 
-        return $this->clock->forCustomer(is_string($customerId) ? $customerId : null, fn () => $this->record($meter, $identifier, $input));
+        return $this->clock->forCustomer(is_string($customerId) ? $customerId : null, function () use ($meter, $identifier, $input): MeterEvent {
+            $event = $this->record($meter, $identifier, $input);
+            app(BillingThresholdService::class)->afterUsage($event->customer_id);
+
+            return $event;
+        });
     }
 
     /**

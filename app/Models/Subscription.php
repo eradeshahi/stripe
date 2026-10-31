@@ -41,6 +41,7 @@ class Subscription extends Model
             'pause_collection_resumes_at' => 'immutable_datetime',
             'trial_settings' => 'array',
             'billing_cycle_anchor_config' => 'array',
+            'billing_thresholds' => 'array',
             'incomplete_expires_at' => 'immutable_datetime',
             'trial_will_end_sent_at' => 'immutable_datetime',
             'upcoming_invoice_sent_at' => 'immutable_datetime',

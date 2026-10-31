@@ -75,6 +75,10 @@ class BillingEngine
             ->pluck('id')
             ->each(fn (string $id) => $this->guarded(fn () => $this->advance($id)));
 
+        $thresholds = app(BillingThresholdService::class);
+        $thresholds->candidateIds()->each(fn (string $id) => $this->guarded(fn () => $thresholds->check($id)));
+        $this->guarded(fn () => app(CreditGrantService::class)->sweepExpired());
+
         $this->invoices->dueDraftIds()->each(fn (string $id) => $this->guarded(fn () => $this->invoices->finalizeDueDraft($id)));
 
         $this->dunning->dueInvoiceIds()->each(fn (string $id) => $this->guarded(function () use ($id): void {

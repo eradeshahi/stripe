@@ -5,6 +5,7 @@ namespace App\Http\Controllers\Api\V1;
 use App\Billing\Enums\SubscriptionStatus;
 use App\Billing\Exceptions\BillingException;
 use App\Billing\Services\SubscriptionService;
+use App\Billing\Support\Amount;
 use App\Billing\Support\Expand;
 use App\Billing\Support\Page;
 use App\Billing\Support\SubscriptionSearch;
@@ -35,13 +36,13 @@ class SubscriptionsController extends Controller
         'customer', 'items', 'collection_method', 'days_until_due', 'payment_behavior', 'proration_behavior', 'billing_cycle_anchor', 'billing_cycle_anchor_config',
         'backdate_start_date', 'cancel_at', 'cancel_at_period_end', 'trial_end', 'trial_period_days', 'trial_settings',
         'default_payment_method', 'default_tax_rates', 'description', 'coupon', 'promotion_code', 'discounts', 'add_invoice_items',
-        'pause_collection', 'metadata',
+        'pause_collection', 'billing_thresholds', 'metadata',
     ];
 
     private const UPDATE_FIELDS = [
         'items', 'collection_method', 'days_until_due', 'payment_behavior', 'proration_behavior', 'proration_date', 'billing_cycle_anchor',
         'cancel_at', 'cancel_at_period_end', 'cancellation_details', 'trial_end', 'trial_settings', 'default_payment_method',
-        'default_tax_rates', 'description', 'coupon', 'promotion_code', 'discounts', 'add_invoice_items', 'pause_collection', 'metadata',
+        'default_tax_rates', 'description', 'coupon', 'promotion_code', 'discounts', 'add_invoice_items', 'pause_collection', 'billing_thresholds', 'metadata',
     ];
 
     private const IGNORED = ['off_session', 'currency', 'payment_settings', 'automatic_tax', 'expand'];
@@ -251,6 +252,9 @@ class SubscriptionsController extends Controller
             'pause_collection' => ['nullable', 'array'],
             'pause_collection.behavior' => ['nullable', Rule::in(['keep_as_draft', 'mark_uncollectible', 'void'])],
             'pause_collection.resumes_at' => ['nullable', 'integer', 'min:1', 'max:99999999999'],
+            'billing_thresholds' => ['nullable', 'array'],
+            'billing_thresholds.amount_gte' => ['required_with:billing_thresholds', 'integer', 'min:1', 'max:'.Amount::MAX],
+            'billing_thresholds.reset_billing_cycle_anchor' => ['nullable', 'boolean'],
             'trial_settings' => ['nullable', 'array'],
             'trial_settings.end_behavior' => ['nullable', 'array'],
             'trial_settings.end_behavior.missing_payment_method' => ['nullable', Rule::in(['create_invoice', 'cancel', 'pause'])],
