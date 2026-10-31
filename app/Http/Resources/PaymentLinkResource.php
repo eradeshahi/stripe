@@ -13,7 +13,7 @@ class PaymentLinkResource extends JsonResource
     {
         $after = $this->after_completion;
         $subscription = $this->subscription_data ?? [];
-        $items = $this->items()->with('price.product')->get();
+        $items = ($this->relationLoaded('items') ? $this->items : $this->items()->get())->loadMissing('price.product');
 
         return [
             'id' => $this->id,

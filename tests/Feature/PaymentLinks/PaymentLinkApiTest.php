@@ -41,7 +41,7 @@ class PaymentLinkApiTest extends TestCase
             ->json();
 
         $this->assertStringStartsWith('plink_', $created['id']);
-        $this->assertMatchesRegularExpression('~^https?://[^/]+/l/[A-Za-z0-9]{32}$~', $created['url']);
+        $this->assertMatchesRegularExpression('~^https?://[^/]+/l/[a-z0-9]{32}$~', $created['url']);
 
         $this->getJson("/v1/payment_links/{$created['id']}?expand[]=line_items", $this->apiHeaders())->assertOk()
             ->assertJsonPath('line_items.data.0.quantity', 2)

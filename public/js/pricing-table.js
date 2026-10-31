@@ -13,7 +13,7 @@
 
     var token = script.getAttribute('data-public-token');
 
-    if (!token || !/^[A-Za-z0-9]{32}$/.test(token)) {
+    if (!token || !/^[a-z0-9]{32}$/.test(token)) {
         console.error('pricing-table.js: data-public-token is missing or invalid.');
         return;
     }

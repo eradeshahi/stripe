@@ -31,13 +31,13 @@ class PaymentLink extends Model
 
     public static function newToken(): string
     {
-        return Str::random(32);
+        return Str::lower(Str::random(32));
     }
 
     /** Tenant context comes from the row: callers must re-establish it (BillingContext::runAs) before touching anything else. */
     public static function findByToken(string $token): ?self
     {
-        return preg_match('/^[A-Za-z0-9]{32}$/', $token) ? self::withoutGlobalScopes()->where('public_token', $token)->first() : null;
+        return preg_match('/^[a-z0-9]{32}$/', $token) ? self::withoutGlobalScopes()->where('public_token', $token)->first() : null;
     }
 
     public function items(): HasMany

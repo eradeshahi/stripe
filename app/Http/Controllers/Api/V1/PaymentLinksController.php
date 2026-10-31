@@ -25,7 +25,7 @@ class PaymentLinksController extends Controller
     {
         Expand::parse($request, self::EXPANDABLE, list: true);
 
-        $query = PaymentLink::query()
+        $query = PaymentLink::query()->with('items.price.product')
             ->when($request->query('active') !== null, fn ($q) => $q->where('active', $request->boolean('active')));
 
         return response()->json(Page::of($query, $request, PaymentLinkResource::class));

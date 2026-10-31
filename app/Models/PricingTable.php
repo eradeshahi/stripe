@@ -28,7 +28,7 @@ class PricingTable extends Model
 
     public static function findByToken(string $token): ?self
     {
-        return preg_match('/^[A-Za-z0-9]{32}$/', $token) ? self::withoutGlobalScopes()->where('public_token', $token)->first() : null;
+        return preg_match('/^[a-z0-9]{32}$/', $token) ? self::withoutGlobalScopes()->where('public_token', $token)->first() : null;
     }
 
     public function url(): string
