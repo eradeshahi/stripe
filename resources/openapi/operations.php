@@ -28,6 +28,7 @@ return [
         'MeterEventsController' => 'Meter events',
         'PaymentsController' => 'Payments',
         'PricesController' => 'Prices',
+        'QuotesController' => 'Quotes',
         'ProductsController' => 'Products',
         'PromotionCodesController' => 'Promotion codes',
         'RefundsController' => 'Refunds',
@@ -55,6 +56,7 @@ return [
         'price' => 'Price id (price_...).',
         'product' => 'Product id (prod_... or a custom id).',
         'promotionCode' => 'Promotion code id (promo_...).',
+        'quote' => 'Quote id (qt_...).',
         'refund' => 'Refund id (re_...).',
         'session' => 'Checkout session id (cs_...).',
         'subscription' => 'Subscription id (sub_...).',
@@ -70,6 +72,7 @@ return [
         'CheckoutSessionItemResource' => 'CheckoutSessionLineItem',
         'CreditNoteLineResource' => 'CreditNoteLineItem',
         'CustomerBalanceTransactionResource' => 'CustomerBalanceTransaction',
+        'QuoteLineItemResource' => 'QuoteLineItem',
     ],
     'undocumented_parameters' => [],
     'operations' => [
@@ -544,6 +547,55 @@ Test mode only (live keys get `400`).',
             ],
         ],
         'GET /v1/prices/{price}' => ['summary' => 'Retrieve a price'],
+        'GET /v1/quotes' => [
+            'summary' => 'List quotes',
+            'query' => [
+                'customer',
+                [
+                    'name' => 'status',
+                    'in' => 'query',
+                    'required' => false,
+                    'schema' => ['type' => 'string', 'enum' => ['draft', 'open', 'accepted', 'canceled']],
+                ],
+            ],
+        ],
+        'GET /v1/quotes/{quote}' => ['summary' => 'Retrieve a quote', 'description' => 'An open quote past `expires_at` is canceled when read.'],
+        'GET /v1/quotes/{quote}/computed_upfront_line_items' => [
+            'summary' => 'List the line items of the first invoice',
+            'description' => 'What the quote bills on acceptance: recurring lines count as zero while a trial or `effective_date` defers them.',
+            'response' => [
+                'allOf' => [
+                    ['$ref' => '#/components/schemas/ListObject'],
+                    ['type' => 'object', 'properties' => ['data' => ['type' => 'array', 'items' => ['$ref' => '#/components/schemas/QuoteLineItem']]]],
+                ],
+            ],
+        ],
+        'GET /v1/quotes/{quote}/line_items' => ['summary' => 'List quote line items', 'list' => true],
+        'GET /v1/quotes/{quote}/pdf' => [
+            'summary' => 'Download the quote PDF',
+            'description' => 'Finalized quotes only.',
+            'responses' => [
+                '200' => ['description' => 'The quote as a PDF.', 'content' => ['application/pdf' => ['schema' => ['type' => 'string', 'format' => 'binary']]]],
+            ],
+        ],
+        'POST /v1/quotes' => [
+            'summary' => 'Create a quote',
+            'description' => 'Creates a draft priced like the first invoice it would turn into. Nothing is billed or redeemed until it is accepted.',
+            'body' => 'QuoteCreateParams',
+        ],
+        'POST /v1/quotes/{quote}' => ['summary' => 'Update a draft quote', 'body' => 'QuoteUpdateParams'],
+        'POST /v1/quotes/{quote}/accept' => [
+            'summary' => 'Accept a quote',
+            'description' => 'Creates the subscription (one-time lines ride on its first invoice) or, without recurring lines, a finalized one-off invoice.',
+            'body' => false,
+        ],
+        'POST /v1/quotes/{quote}/cancel' => ['summary' => 'Cancel a draft or open quote', 'body' => false],
+        'POST /v1/quotes/{quote}/finalize' => [
+            'summary' => 'Finalize a quote',
+            'description' => 'Prices it again, assigns the number and opens it for the customer.',
+            'body' => 'QuoteFinalizeParams',
+            'body_required' => false,
+        ],
         'GET /v1/products' => [
             'summary' => 'List products',
             'query' => [

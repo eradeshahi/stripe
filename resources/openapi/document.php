@@ -60,6 +60,7 @@ Prose reference: docs/api.md; webhooks: docs/webhooks.md; merchant walkthrough: 
         ['name' => 'Webhook endpoints'],
         ['name' => 'Test clocks'],
         ['name' => 'Checkout sessions'],
+        ['name' => 'Quotes'],
         ['name' => 'Customer portal'],
     ],
     'components' => [

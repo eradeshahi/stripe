@@ -1,0 +1,80 @@
+<?php
+
+namespace Tests\Feature\Quotes;
+
+use App\Billing\Enums\UserRole;
+use App\Filament\Resources\Quotes\Pages\ListQuotes;
+use App\Filament\Resources\Quotes\Pages\ViewQuote;
+use App\Models\Quote;
+use App\Models\User;
+use Livewire\Livewire;
+use Tests\TestCase;
+
+class QuoteDashboardTest extends TestCase
+{
+    private function actAs(UserRole $role): void
+    {
+        $this->actingAs(User::create([
+            'name' => 'Tester', 'email' => $role->value.'@example.com', 'password' => 'secret-pass',
+            'account_id' => $this->billingAccount()->id, 'role' => $role,
+        ]));
+    }
+
+    public function test_admin_creates_edits_finalizes_shares_and_accepts_a_quote(): void
+    {
+        $customer = $this->makeCustomer();
+        $price = $this->makePrice(['unit_amount' => 1500]);
+        $this->actAs(UserRole::Admin);
+
+        $this->get('/dashboard/quotes')->assertOk();
+
+        Livewire::test(ListQuotes::class)
+            ->callAction('createQuote', [
+                'customer' => $customer->id, 'items' => [['price' => $price->id, 'quantity' => 2]], 'collection_method' => 'charge_automatically',
+                'expires_at' => now()->addDays(10)->toDateTimeString(), 'header' => 'Offer',
+            ])
+            ->assertHasNoActionErrors();
+
+        $quote = Quote::query()->firstOrFail();
+        $this->assertSame(['draft', 3000, 'Offer'], [$quote->status, $quote->amount_total, $quote->header]);
+        $this->assertDatabaseHas('audit_logs', ['action' => 'quote.created', 'object_id' => $quote->id]);
+
+        $view = Livewire::test(ViewQuote::class, ['record' => $quote->id]);
+        $view->callAction('edit', [
+            'customer' => $customer->id, 'items' => [['price' => $price->id, 'quantity' => 3]], 'collection_method' => 'charge_automatically',
+            'expires_at' => now()->addDays(10)->toDateTimeString(), 'header' => '',
+        ])->assertHasNoActionErrors();
+        $this->assertSame([4500, null], [$quote->fresh()->amount_total, $quote->fresh()->header]);
+
+        $view->assertActionHidden('link')->callAction('finalize');
+        $quote = $quote->fresh();
+        $this->assertSame(['open', 'QT-INV-0001'], [$quote->status, $quote->number]);
+
+        $this->get("/dashboard/quotes/{$quote->id}")->assertOk()->assertSee('QT-INV-0001');
+        Livewire::test(ViewQuote::class, ['record' => $quote->id])
+            ->assertActionVisible('link')->assertActionVisible('pdf')->assertActionHidden('edit')
+            ->callAction('link')->assertSee($quote->hostedUrl())
+            ->callAction('accept');
+
+        $quote = $quote->fresh();
+        $this->assertSame('accepted', $quote->status);
+        $this->assertNotNull($quote->subscription_id);
+        $this->assertDatabaseHas('audit_logs', ['action' => 'quote.accepted', 'object_id' => $quote->id]);
+    }
+
+    public function test_cancel_and_read_only_roles(): void
+    {
+        $customer = $this->makeCustomer();
+        $quote = Quote::create([
+            'customer_id' => $customer->id, 'currency' => 'usd', 'collection_method' => 'charge_automatically', 'expires_at' => now()->addDays(5),
+        ]);
+
+        $this->actAs(UserRole::Viewer);
+        Livewire::test(ListQuotes::class)->assertCanSeeTableRecords([$quote])->assertActionHidden('createQuote');
+        Livewire::test(ViewQuote::class, ['record' => $quote->id])->assertActionHidden('finalize')->assertActionHidden('cancel');
+
+        $this->actAs(UserRole::Admin);
+        Livewire::test(ViewQuote::class, ['record' => $quote->id])->callAction('cancel');
+        $this->assertSame('canceled', $quote->fresh()->status);
+    }
+}
