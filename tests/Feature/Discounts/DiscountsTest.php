@@ -85,7 +85,7 @@ class DiscountsTest extends TestCase
         $this->postJson('/v1/coupons', ['id' => 'SAME', 'percent_off' => 10], $this->apiHeaders(account: $other))->assertOk();
 
         $this->getJson('/v1/coupons/SAME', $this->apiHeaders(account: $other))->assertOk();
-        $this->postJson('/v1/promotion_codes', ['promotion' => ['type' => 'coupon', 'coupon' => 'NOPE']], $this->apiHeaders())->assertNotFound();
+        $this->postJson('/v1/promotion_codes', ['promotion' => ['type' => 'coupon', 'coupon' => 'NOPE']], $this->apiHeaders())->assertStatus(400)->assertJsonPath('error.code', 'resource_missing');
     }
 
     public function test_promotion_code_creation_uniqueness_and_activation_rules(): void

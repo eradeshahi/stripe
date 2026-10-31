@@ -89,7 +89,7 @@ class InvoiceLinesTest extends TestCase
         $this->assertSame($draft['id'], $this->getJson("/v1/invoiceitems/{$pending['id']}", $this->h())->json('invoice'));
 
         $this->postJson("/v1/invoices/{$draft['id']}/lines/il_missing", ['amount' => 1], $this->h())->assertStatus(404);
-        $this->postJson("/v1/invoices/{$draft['id']}/update_lines", ['lines' => [['id' => 'il_missing', 'amount' => 1]]], $this->h())->assertStatus(404);
+        $this->postJson("/v1/invoices/{$draft['id']}/update_lines", ['lines' => [['id' => 'il_missing', 'amount' => 1]]], $this->h())->assertStatus(400)->assertJsonPath('error.code', 'resource_missing');
         $this->postJson("/v1/invoices/{$draft['id']}/add_lines", ['lines' => [['amount' => 1, 'bogus' => 1]]], $this->h())->assertStatus(400);
         $this->postJson("/v1/invoices/{$draft['id']}/add_lines", ['lines' => []], $this->h())->assertStatus(400);
 

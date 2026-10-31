@@ -157,7 +157,7 @@ class CheckoutTest extends TestCase
 
         $other = $this->createAccount('Other');
         $foreign = $this->inMode(false, fn () => $this->makeCustomer(), $other);
-        $this->makeSession(['customer' => $foreign->id])->assertStatus(404);
+        $this->makeSession(['customer' => $foreign->id])->assertStatus(400)->assertJsonPath('error.code', 'resource_missing')->assertJsonPath('error.param', 'customer');
 
         $this->get('/c/pay/'.str_repeat('x', 48))->assertNotFound();
     }

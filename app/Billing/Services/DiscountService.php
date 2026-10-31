@@ -31,11 +31,11 @@ class DiscountService
 
         if ($promotionCode) {
             return PromotionCode::query()->with('coupon')->find($promotionCode)
-                ?? throw BillingException::missing("No such promotion code: '{$promotionCode}'", 'promotion_code');
+                ?? throw BillingException::noSuch("No such promotion code: '{$promotionCode}'", 'promotion_code');
         }
 
         return Coupon::findPublic($coupon)
-            ?? throw BillingException::missing("No such coupon: '{$coupon}'", 'coupon');
+            ?? throw BillingException::noSuch("No such coupon: '{$coupon}'", 'coupon');
     }
 
     /**
@@ -240,7 +240,7 @@ class DiscountService
     private function assertRedeemable(Coupon $coupon, ?PromotionCode $code, Customer $customer, ?Subscription $subscription, array $context): void
     {
         if ($coupon->trashed()) {
-            throw BillingException::missing("No such coupon: '{$coupon->public_id}'", 'coupon');
+            throw BillingException::noSuch("No such coupon: '{$coupon->public_id}'", 'coupon');
         }
 
         if ($coupon->isExpired()) {

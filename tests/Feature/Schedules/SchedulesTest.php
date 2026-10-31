@@ -216,7 +216,7 @@ class SchedulesTest extends TestCase
         $foreignPrice = $this->inMode(false, fn () => $this->makePrice(), $other);
 
         $this->getJson("/v1/subscription_schedules/{$id}", $this->apiHeaders(account: $other))->assertNotFound();
-        $this->create([['items' => [['price' => $foreignPrice->id]], 'iterations' => 1]])->assertNotFound();
+        $this->create([['items' => [['price' => $foreignPrice->id]], 'iterations' => 1]])->assertStatus(400)->assertJsonPath('error.code', 'resource_missing');
         $this->create([['items' => [['price' => $this->basic->id]], 'iterations' => 1, 'end_date' => $this->start->addMonth()->getTimestamp()]])
             ->assertStatus(400);
     }

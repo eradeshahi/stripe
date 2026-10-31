@@ -258,7 +258,7 @@ class CreditNoteService
                 continue;
             }
 
-            $source = $invoiceLines[$spec['invoice_line_item'] ?? ''] ?? throw BillingException::missing("No such invoice line item: '".($spec['invoice_line_item'] ?? '')."'", "lines.{$i}.invoice_line_item");
+            $source = $invoiceLines[$spec['invoice_line_item'] ?? ''] ?? throw BillingException::noSuch("No such invoice line item: '".($spec['invoice_line_item'] ?? '')."'", "lines.{$i}.invoice_line_item");
             $done = $previous->get($source->id, collect());
             $creditedAmount = $done->sum('amount') + ($pending[$source->id]['amount'] ?? 0);
             $creditedQuantity = $done->sum('quantity') + ($pending[$source->id]['quantity'] ?? 0);

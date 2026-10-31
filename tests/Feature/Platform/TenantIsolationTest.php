@@ -30,6 +30,26 @@ class TenantIsolationTest extends TestCase
         $this->getJson("/v1/customers/{$customer->id}", $this->apiHeaders())->assertOk()->assertJsonPath('id', $customer->id);
     }
 
+    public function test_body_references_to_unknown_and_foreign_ids_are_the_same_400(): void
+    {
+        $customer = $this->makeCustomer();
+        $other = $this->createAccount();
+        $headers = $this->apiHeaders(account: $other);
+
+        $foreign = $this->postJson('/v1/subscriptions', ['customer' => $customer->id, 'items' => [['price' => 'price_x']]], $headers);
+        $unknown = $this->postJson('/v1/subscriptions', ['customer' => 'cus_nope', 'items' => [['price' => 'price_x']]], $headers);
+
+        foreach ([[$foreign, $customer->id], [$unknown, 'cus_nope']] as [$response, $id]) {
+            $response->assertStatus(400)
+                ->assertJsonPath('error.type', 'invalid_request_error')
+                ->assertJsonPath('error.code', 'resource_missing')
+                ->assertJsonPath('error.param', 'customer')
+                ->assertJsonPath('error.message', "No such customer: '{$id}'");
+        }
+
+        $this->getJson('/v1/customers/cus_nope', $headers)->assertStatus(404)->assertJsonPath('error.code', 'resource_missing');
+    }
+
     public function test_test_key_cannot_read_live_data_and_vice_versa(): void
     {
         $live = $this->inMode(true, fn () => $this->makeCustomer(['name' => 'Live Larry']));

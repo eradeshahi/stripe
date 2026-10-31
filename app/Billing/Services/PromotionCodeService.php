@@ -48,7 +48,7 @@ class PromotionCodeService
             throw new BillingException('Missing required param: promotion[coupon].', param: 'promotion[coupon]', errorCode: 'parameter_missing');
         }
 
-        $coupon = Coupon::findPublic($couponId) ?? throw BillingException::missing("No such coupon: '{$couponId}'", 'promotion[coupon]');
+        $coupon = Coupon::findPublic($couponId) ?? throw BillingException::noSuch("No such coupon: '{$couponId}'", 'promotion[coupon]');
 
         if ($coupon->isExpired() || $coupon->isExhausted()) {
             throw new BillingException("Coupon '{$couponId}' is no longer valid.", param: 'promotion[coupon]', errorCode: $coupon->isExpired() ? 'coupon_expired' : 'coupon_redemption_limit');

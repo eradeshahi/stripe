@@ -342,7 +342,7 @@ class CheckoutService
 
     private function findCustomer(?string $id): ?Customer
     {
-        return $id === null ? null : (Customer::query()->find($id) ?? throw BillingException::missing("No such customer: '{$id}'", 'customer'));
+        return $id === null ? null : (Customer::query()->find($id) ?? throw BillingException::noSuch("No such customer: '{$id}'", 'customer'));
     }
 
     /**
@@ -400,7 +400,7 @@ class CheckoutService
         $recurring = [];
 
         foreach ($lineItems as $line) {
-            $price = Price::query()->with('product')->find($line['price']) ?? throw BillingException::missing("No such price: '{$line['price']}'", 'line_items');
+            $price = Price::query()->with('product')->find($line['price']) ?? throw BillingException::noSuch("No such price: '{$line['price']}'", 'line_items');
             $price->assertUsable();
 
             if ($price->isMetered() && isset($line['quantity'])) {

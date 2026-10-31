@@ -58,7 +58,7 @@ class PortalTest extends TestCase
         $this->makeSubscription($customer);
 
         $foreign = $this->inMode(false, fn () => $this->makeCustomer(), $this->createAccount('Other'));
-        $this->postJson('/v1/billing_portal/sessions', ['customer' => $foreign->id], $this->apiHeaders())->assertStatus(404);
+        $this->postJson('/v1/billing_portal/sessions', ['customer' => $foreign->id], $this->apiHeaders())->assertStatus(400)->assertJsonPath('error.code', 'resource_missing')->assertJsonPath('error.param', 'customer');
         $this->postJson('/v1/billing_portal/sessions', ['customer' => $customer->id, 'flow_data' => ['type' => 'subscription_cancel', 'subscription_cancel' => ['subscription' => 'sub_x']]], $this->apiHeaders())
             ->assertStatus(400)->assertJsonPath('error.code', 'portal_feature_disabled');
 

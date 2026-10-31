@@ -65,7 +65,7 @@ class SubscriptionSchedulesController extends Controller
             }
 
             $subscription = Subscription::query()->find((string) $input['from_subscription'])
-                ?? throw BillingException::missing("No such subscription: '{$input['from_subscription']}'", 'from_subscription');
+                ?? throw BillingException::noSuch("No such subscription: '{$input['from_subscription']}'", 'from_subscription');
 
             return $this->respond($request, fn () => $this->schedules->fromSubscription($subscription));
         }
@@ -78,7 +78,7 @@ class SubscriptionSchedulesController extends Controller
         ])->validate();
 
         $customer = Customer::query()->find($data['customer'])
-            ?? throw BillingException::missing("No such customer: '{$data['customer']}'", 'customer');
+            ?? throw BillingException::noSuch("No such customer: '{$data['customer']}'", 'customer');
 
         return $this->respond($request, fn () => $this->schedules->create($customer, $data));
     }

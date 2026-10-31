@@ -128,7 +128,7 @@ class SchedulePhases
         foreach ($items as $item) {
             $id = (string) ($item['price'] ?? '');
             $price = Price::query()->with('product')->find($id)
-                ?? throw BillingException::missing("No such price: '{$id}'", "phases[{$i}][items]");
+                ?? throw BillingException::noSuch("No such price: '{$id}'", "phases[{$i}][items]");
             $price->assertUsable();
 
             if (! $price->isRecurring()) {
@@ -244,7 +244,7 @@ class SchedulePhases
 
         foreach ($items as $item) {
             $id = (string) ($item['price'] ?? '');
-            $price = Price::query()->find($id) ?? throw BillingException::missing("No such price: '{$id}'", "phases[{$i}][add_invoice_items]");
+            $price = Price::query()->find($id) ?? throw BillingException::noSuch("No such price: '{$id}'", "phases[{$i}][add_invoice_items]");
 
             if ($price->currency !== $currency) {
                 throw BillingException::invalid('add_invoice_items prices must use the phase currency.', "phases[{$i}][add_invoice_items]");
@@ -285,7 +285,7 @@ class SchedulePhases
         $resolved = [];
 
         foreach ($ids as $id) {
-            $rate = TaxRate::query()->find($id) ?? throw BillingException::missing("No such tax rate: '{$id}'", 'tax_rates');
+            $rate = TaxRate::query()->find($id) ?? throw BillingException::noSuch("No such tax rate: '{$id}'", 'tax_rates');
             $resolved[] = $rate->id;
         }
 

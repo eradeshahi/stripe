@@ -243,11 +243,11 @@ class PortalConfigurationService
      */
     private function product(array $entry): array
     {
-        $product = Product::query()->find($entry['product']) ?? throw BillingException::missing("No such product: '{$entry['product']}'", 'features[subscription_update][products]');
+        $product = Product::query()->find($entry['product']) ?? throw BillingException::noSuch("No such product: '{$entry['product']}'", 'features[subscription_update][products]');
         $prices = array_values(array_unique($entry['prices']));
 
         foreach ($prices as $id) {
-            $price = Price::query()->find($id) ?? throw BillingException::missing("No such price: '{$id}'", 'features[subscription_update][products]');
+            $price = Price::query()->find($id) ?? throw BillingException::noSuch("No such price: '{$id}'", 'features[subscription_update][products]');
 
             if ($price->product_id !== $product->id || ! $price->isRecurring()) {
                 throw BillingException::invalid("Price {$id} must be a recurring price of product {$product->id}.", 'features[subscription_update][products]');

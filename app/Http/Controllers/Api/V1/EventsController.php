@@ -63,7 +63,7 @@ class EventsController extends Controller
         $data = $request->validate(['webhook_endpoint' => ['required', 'string']]);
 
         $endpoint = WebhookEndpoint::query()->find($data['webhook_endpoint'])
-            ?? throw BillingException::missing("No such webhook_endpoint: '{$data['webhook_endpoint']}'", 'webhook_endpoint');
+            ?? throw BillingException::noSuch("No such webhook_endpoint: '{$data['webhook_endpoint']}'", 'webhook_endpoint');
 
         return (new WebhookDeliveryResource($endpoints->resend($event, $endpoint)))->response()->setStatusCode(200);
     }

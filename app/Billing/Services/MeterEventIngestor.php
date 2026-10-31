@@ -116,10 +116,10 @@ class MeterEventIngestor
     public function cancel(string $eventName, string $identifier): void
     {
         $meter = BillingMeter::query()->where('event_name', $eventName)->first()
-            ?? throw BillingException::missing("No billing meter exists for event_name '{$eventName}'.", 'event_name');
+            ?? throw BillingException::noSuch("No billing meter exists for event_name '{$eventName}'.", 'event_name');
 
         $event = $this->find($meter, $identifier)
-            ?? throw BillingException::missing("No such meter event: '{$identifier}'.", 'cancel[identifier]');
+            ?? throw BillingException::noSuch("No such meter event: '{$identifier}'.", 'cancel[identifier]');
 
         $this->clock->forCustomer($event->customer_id, function () use ($event): void {
             if ($event->created_at->lessThan(now()->subHours(self::CANCEL_WINDOW_HOURS))) {

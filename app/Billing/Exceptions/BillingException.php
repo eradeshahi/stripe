@@ -39,6 +39,12 @@ class BillingException extends RuntimeException
         return new self($message, param: $param, status: 404, errorCode: 'resource_missing');
     }
 
+    /** An id sent in the body or query that does not resolve (unknown, other account or other mode): 400, like Stripe. */
+    public static function noSuch(string $message, ?string $param = null): self
+    {
+        return new self($message, param: $param, errorCode: 'resource_missing');
+    }
+
     public static function unauthenticated(string $message, string $code = 'api_key_invalid'): self
     {
         return new self($message, status: 401, errorCode: $code, headers: ['WWW-Authenticate' => 'Bearer']);
