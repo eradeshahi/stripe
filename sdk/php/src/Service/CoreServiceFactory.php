@@ -14,6 +14,7 @@ class CoreServiceFactory extends AbstractServiceFactory
         'subscriptions' => SubscriptionService::class,
         'subscriptionItems' => SubscriptionItemService::class,
         'subscriptionSchedules' => SubscriptionScheduleService::class,
+        'quotes' => QuoteService::class,
         'invoices' => InvoiceService::class,
         'invoicePayments' => InvoicePaymentService::class,
         'invoiceItems' => InvoiceItemService::class,

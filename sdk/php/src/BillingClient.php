@@ -29,6 +29,7 @@ use InvalidArgumentException;
  * @property-read Service\SubscriptionService $subscriptions
  * @property-read Service\SubscriptionItemService $subscriptionItems
  * @property-read Service\SubscriptionScheduleService $subscriptionSchedules
+ * @property-read Service\QuoteService $quotes
  * @property-read Service\InvoiceService $invoices
  * @property-read Service\InvoicePaymentService $invoicePayments
  * @property-read Service\InvoiceItemService $invoiceItems
@@ -148,6 +149,21 @@ class BillingClient
         }
 
         return $object;
+    }
+
+    /**
+     * Send a GET and return the raw body, for endpoints that answer with a file (such as a quote PDF).
+     *
+     * @param  array<string, mixed>  $params
+     * @param  array<string, mixed>  $opts
+     */
+    public function requestRaw(string $path, array $params = [], array $opts = []): string
+    {
+        if ($unknown = array_diff(array_keys($opts), self::REQUEST_OPTIONS)) {
+            throw new InvalidArgumentException('Unknown request option: '.implode(', ', $unknown).'.');
+        }
+
+        return $this->send('GET', $path, $params, $opts)->body;
     }
 
     /**

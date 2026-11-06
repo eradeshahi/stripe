@@ -190,6 +190,18 @@ final class RouteManifest
             ['POST', '/v1/products/prod_1/features', fn ($c) => $c->products->createFeature('prod_1', ['entitlement_feature' => 'feat_1'])],
             ['DELETE', '/v1/products/prod_1/features/prodft_1', fn ($c) => $c->products->deleteFeature('prod_1', 'prodft_1')],
 
+            // quotes
+            ['GET', '/v1/quotes', fn ($c) => $c->quotes->all()],
+            ['GET', '/v1/quotes/qt_1', fn ($c) => $c->quotes->retrieve('qt_1')],
+            ['POST', '/v1/quotes', fn ($c) => $c->quotes->create(['customer' => 'cus_1', 'line_items' => [['price' => 'price_1']]])],
+            ['POST', '/v1/quotes/qt_1', fn ($c) => $c->quotes->update('qt_1', ['description' => 'd'])],
+            ['POST', '/v1/quotes/qt_1/finalize', fn ($c) => $c->quotes->finalizeQuote('qt_1')],
+            ['POST', '/v1/quotes/qt_1/accept', fn ($c) => $c->quotes->accept('qt_1')],
+            ['POST', '/v1/quotes/qt_1/cancel', fn ($c) => $c->quotes->cancel('qt_1')],
+            ['GET', '/v1/quotes/qt_1/line_items', fn ($c) => $c->quotes->allLineItems('qt_1')],
+            ['GET', '/v1/quotes/qt_1/computed_upfront_line_items', fn ($c) => $c->quotes->allComputedUpfrontLineItems('qt_1')],
+            ['GET', '/v1/quotes/qt_1/pdf', fn ($c) => $c->quotes->pdf('qt_1')],
+
             // reporting
             ['GET', '/v1/reporting/report_runs', fn ($c) => $c->reporting->reportRuns->all()],
             ['GET', '/v1/reporting/report_runs/frr_1', fn ($c) => $c->reporting->reportRuns->retrieve('frr_1')],
