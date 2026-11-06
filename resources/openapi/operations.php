@@ -12,6 +12,7 @@ return [
         'BillingPortalConfigurationsController' => 'Customer portal',
         'BillingPortalSessionsController' => 'Customer portal',
         'BillingSettingsController' => 'Billing settings',
+        'ActiveEntitlementsController' => 'Entitlements',
         'CheckoutSessionsController' => 'Checkout sessions',
         'CouponsController' => 'Coupons',
         'CreditNotesController' => 'Credit notes',
@@ -19,6 +20,7 @@ return [
         'CustomerTaxIdsController' => 'Customers',
         'CustomersController' => 'Customers',
         'DiscountsController' => 'Discounts',
+        'EntitlementFeaturesController' => 'Entitlements',
         'EventsController' => 'Events',
         'InvoiceItemsController' => 'Invoice items',
         'InvoiceLinesController' => 'Invoices',
@@ -30,6 +32,7 @@ return [
         'PricesController' => 'Prices',
         'ProductsController' => 'Products',
         'PromotionCodesController' => 'Promotion codes',
+        'ProductFeaturesController' => 'Entitlements',
         'RefundsController' => 'Refunds',
         'SubscriptionItemsController' => 'Subscription items',
         'SubscriptionSchedulesController' => 'Subscription schedules',
@@ -45,7 +48,9 @@ return [
         'configuration' => 'Portal configuration id (bpc_...).',
         'coupon' => 'Coupon id.',
         'customer' => 'Customer id (cus_...).',
+        'activeEntitlement' => 'Active entitlement id (ent_...).',
         'event' => 'Event id (evt_...).',
+        'feature' => 'Feature id (feat_...).',
         'invoice' => 'Invoice id (in_...).',
         'item' => 'Invoice item id (ii_...).',
         'line' => 'Invoice line item id (il_...).',
@@ -54,6 +59,7 @@ return [
         'payment' => 'Payment id (pay_...).',
         'price' => 'Price id (price_...).',
         'product' => 'Product id (prod_... or a custom id).',
+        'productFeature' => 'Product feature id (prodft_...).',
         'promotionCode' => 'Promotion code id (promo_...).',
         'refund' => 'Refund id (re_...).',
         'session' => 'Checkout session id (cs_...).',
@@ -102,6 +108,24 @@ return [
         'DELETE /v1/products/{product}' => [
             'summary' => 'Delete a product',
             'description' => 'Rejected while the product has prices; archive with `active=false` instead.',
+        ],
+        'DELETE /v1/products/{product}/features/{productFeature}' => [
+            'summary' => 'Detach a feature from a product',
+            'description' => 'Customers lose the feature unless another subscription still grants it (`entitlements.active_entitlement_summary.updated`).',
+            'response' => [
+                'allOf' => [
+                    ['$ref' => '#/components/schemas/DeletedObject'],
+                    [
+                        'type' => 'object',
+                        'properties' => [
+                            'object' => [
+                                'type' => 'string',
+                                'enum' => ['product_feature'],
+                            ],
+                        ],
+                    ],
+                ],
+            ],
         ],
         'DELETE /v1/subscription_items/{subscriptionItem}' => [
             'summary' => 'Delete a subscription item',
@@ -326,6 +350,33 @@ Test mode only (live keys get `400`).',
         'GET /v1/customers/{customer}/balance_transactions/{transaction}' => ['summary' => 'Retrieve a balance transaction'],
         'GET /v1/customers/{customer}/tax_ids' => ['summary' => 'List tax IDs'],
         'GET /v1/customers/{customer}/tax_ids/{taxid}' => ['summary' => 'Retrieve a tax ID'],
+        'GET /v1/entitlements/active_entitlements' => [
+            'summary' => 'List a customer\'s active entitlements',
+            'description' => 'The features the customer has through subscriptions that are `active`, `trialing` or `past_due`.',
+            'query' => [
+                [
+                    'name' => 'customer',
+                    'in' => 'query',
+                    'required' => true,
+                    'schema' => ['type' => 'string'],
+                ],
+            ],
+        ],
+        'GET /v1/entitlements/active_entitlements/{activeEntitlement}' => ['summary' => 'Retrieve an active entitlement'],
+        'GET /v1/entitlements/features' => [
+            'summary' => 'List features',
+            'description' => 'Archived features are included unless `archived` is set.',
+            'query' => [
+                'lookup_key',
+                [
+                    'name' => 'archived',
+                    'in' => 'query',
+                    'required' => false,
+                    'schema' => ['type' => 'boolean'],
+                ],
+            ],
+        ],
+        'GET /v1/entitlements/features/{feature}' => ['summary' => 'Retrieve a feature'],
         'GET /v1/events' => [
             'summary' => 'List events',
             'description' => 'Events are kept for 30 days.',
@@ -587,6 +638,8 @@ Test mode only (live keys get `400`).',
             ],
         ],
         'GET /v1/products/{product}' => ['summary' => 'Retrieve a product'],
+        'GET /v1/products/{product}/features' => ['summary' => 'List the features of a product'],
+        'GET /v1/products/{product}/features/{productFeature}' => ['summary' => 'Retrieve a product feature'],
         'GET /v1/promotion_codes' => [
             'summary' => 'List promotion codes',
             'query' => [
@@ -914,6 +967,16 @@ Test mode only (live keys get `400`).',
             'description' => 'At most 5 per customer.',
             'body' => 'TaxIdCreateParams',
         ],
+        'POST /v1/entitlements/features' => [
+            'summary' => 'Create a feature',
+            'description' => '`lookup_key` is unique per account and mode and cannot be changed later.',
+            'body' => 'FeatureCreateParams',
+        ],
+        'POST /v1/entitlements/features/{feature}' => [
+            'summary' => 'Update a feature',
+            'description' => 'Archive with `active=false`: customers lose the feature right away and it cannot be attached to products.',
+            'body' => 'FeatureUpdateParams',
+        ],
         'POST /v1/events/{event}/resend' => [
             'summary' => 'Resend an event to one endpoint',
             'description' => 'Up to 30 days after the event.',
@@ -982,6 +1045,10 @@ Test mode only (live keys get `400`).',
         'POST /v1/prices/{price}' => ['summary' => 'Update a price', 'body' => 'PriceUpdateParams'],
         'POST /v1/products' => ['summary' => 'Create a product', 'body' => 'ProductCreateParams'],
         'POST /v1/products/{product}' => ['summary' => 'Update a product', 'body' => 'ProductUpdateParams'],
+        'POST /v1/products/{product}/features' => [
+            'summary' => 'Attach a feature to a product',
+            'body' => 'ProductFeatureCreateParams',
+        ],
         'POST /v1/promotion_codes' => ['summary' => 'Create a promotion code', 'body' => 'PromotionCodeCreateParams'],
         'POST /v1/promotion_codes/{promotionCode}' => ['summary' => 'Update a promotion code', 'body' => 'PromotionCodeUpdateParams'],
         'POST /v1/subscription_items' => ['summary' => 'Add a subscription item', 'body' => 'SubscriptionItemCreateParams'],

@@ -70,6 +70,7 @@ The scheduler runs:
 | `billing:prune` | hourly | delete idempotency keys older than 24h and old request logs |
 | `billing:webhooks:prune` | daily | prune old events and delivery attempts (30 days) |
 | `queue:prune-failed --hours=168` | daily | drop failed queue jobs older than 7 days |
+| `billing:sync-entitlements` | daily | repair customers' active entitlements (see `docs/features/entitlements.md`) |
 
 Every entry runs `withoutOverlapping` and `onOneServer`, so several servers can run the same cron safely as long as
 they share the cache store (`CACHE_STORE=database` or `redis`). Each `billing:advance` run logs its duration

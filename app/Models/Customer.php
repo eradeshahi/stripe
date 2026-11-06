@@ -76,6 +76,11 @@ class Customer extends Model
         return $this->hasMany(CustomerBalanceTransaction::class);
     }
 
+    public function activeEntitlements(): HasMany
+    {
+        return $this->hasMany(ActiveEntitlement::class);
+    }
+
     /** @return array{custom_fields: list<array{name: string, value: string}>|null, default_payment_method: ?string, footer: ?string, rendering_options: ?array<string, string>} */
     public function invoiceSettings(): array
     {

@@ -4,6 +4,7 @@ use App\Providers\AppServiceProvider;
 use App\Providers\CheckoutServiceProvider;
 use App\Providers\ClockServiceProvider;
 use App\Providers\DashboardPanelProvider;
+use App\Providers\EntitlementsServiceProvider;
 use App\Providers\NotificationsServiceProvider;
 use App\Providers\SecurityServiceProvider;
 
@@ -12,6 +13,7 @@ return [
     CheckoutServiceProvider::class,
     ClockServiceProvider::class,
     DashboardPanelProvider::class,
+    EntitlementsServiceProvider::class,
     NotificationsServiceProvider::class,
     SecurityServiceProvider::class,
 ];
