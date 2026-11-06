@@ -10,6 +10,7 @@ use App\Models\Customer;
 use App\Models\Invoice;
 use App\Models\InvoiceItem;
 use App\Models\Payment;
+use App\Models\Quote;
 use App\Models\Refund;
 use App\Models\Subscription;
 use App\Models\SubscriptionItem;
@@ -38,9 +39,10 @@ class ApplyTestClock
         'cs' => CheckoutSession::class,
         'pay' => Payment::class,
         're' => Refund::class,
+        'qt' => Quote::class,
     ];
 
-    private const REFERENCE_INPUTS = ['customer', 'subscription', 'invoice', 'from_subscription'];
+    private const REFERENCE_INPUTS = ['customer', 'subscription', 'invoice', 'from_subscription', 'from_quote.quote'];
 
     public function __construct(private readonly BillingContext $context, private readonly Clock $clock) {}
 

@@ -86,8 +86,12 @@ class BillingEngine
         $this->resumeScheduledPauses();
         $this->notifyTrialsEnding();
         $this->notifyUpcomingInvoices();
-        // Schedules are a small, order-sensitive set: the first shard owns them.
-        ($this->shard[0] ?? 0) === 0 && $this->guarded(fn () => app(ScheduleRunner::class)->advance());
+        // Schedules and quotes are small, order-sensitive sets: the first shard owns them.
+        if (($this->shard[0] ?? 0) === 0) {
+            $this->guarded(fn () => app(QuoteService::class)->expireDue());
+            $this->guarded(fn () => app(QuoteService::class)->notifyExpiring());
+            $this->guarded(fn () => app(ScheduleRunner::class)->advance());
+        }
 
         $this->dueSubscriptionIds()->filter($this->inShard(...))
             ->each(fn (string $id) => $this->guarded(fn () => $this->advance($id)));

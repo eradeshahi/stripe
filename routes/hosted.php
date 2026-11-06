@@ -1,6 +1,7 @@
 <?php
 
 use App\Http\Controllers\HostedCheckoutController;
+use App\Http\Controllers\HostedQuoteController;
 use App\Http\Controllers\PortalController;
 use Illuminate\Support\Facades\Route;
 
@@ -9,6 +10,10 @@ use Illuminate\Support\Facades\Route;
 Route::middleware('throttle:60,1')->group(function (): void {
     Route::get('/c/pay/{token}', [HostedCheckoutController::class, 'show']);
     Route::post('/c/pay/{token}', [HostedCheckoutController::class, 'submit']);
+
+    Route::get('/q/{token}', [HostedQuoteController::class, 'show']);
+    Route::post('/q/{token}/accept', [HostedQuoteController::class, 'accept']);
+    Route::get('/q/{token}/pdf', [HostedQuoteController::class, 'pdf']);
 
     Route::get('/p/{token}', [PortalController::class, 'open']);
     Route::get('/portal', [PortalController::class, 'home']);
