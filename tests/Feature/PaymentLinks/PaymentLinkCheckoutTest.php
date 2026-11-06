@@ -42,7 +42,8 @@ class PaymentLinkCheckoutTest extends TestCase
         ]);
 
         $response = $this->get($link->url())->assertRedirect()
-            ->assertHeader('Content-Security-Policy', "frame-ancestors 'none'");
+            ->assertHeader('Content-Security-Policy', "frame-ancestors 'none'")
+            ->assertCookieMissing(config('session.cookie'));
         $token = $this->token($response->headers->get('Location'));
         $this->assertStringContainsString('/c/pay/', $response->headers->get('Location'));
 

@@ -79,6 +79,7 @@ class PricingTableService
     public function delete(PricingTable $table): void
     {
         DB::transaction(function () use ($table): void {
+            $table = PricingTable::query()->lockForUpdate()->findOrFail($table->id);
             $this->deactivateRemoved($table->columns, []);
             $table->delete();
         });

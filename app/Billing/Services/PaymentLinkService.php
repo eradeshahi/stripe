@@ -39,7 +39,11 @@ class PaymentLinkService
         $input = $this->normalizeInput($input);
         CouponService::rejectUnknownParameters($input, self::FIELDS);
 
-        $data = Validator::validate($input, ['line_items' => ['required', 'array', 'min:1', 'max:'.self::MAX_ITEMS], ...$this->rules()]);
+        $data = Validator::validate($input, [
+            ...$this->rules(),
+            'line_items' => ['required', 'array', 'min:1', 'max:'.self::MAX_ITEMS],
+            'line_items.*.price' => ['required', 'string'],
+        ]);
 
         $items = $this->normalizeItems($data['line_items']);
         $this->checkout->validateLineItems($this->checkoutLines($items));

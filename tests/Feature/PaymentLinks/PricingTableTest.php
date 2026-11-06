@@ -123,7 +123,7 @@ class PricingTableTest extends TestCase
     {
         $table = $this->makeTable(['allowed_origins' => ['https://shop.example.com', 'https://*.example.org', 'http://localhost:3000']]);
 
-        $response = $this->get($table->url())->assertOk();
+        $response = $this->get($table->url())->assertOk()->assertCookieMissing(config('session.cookie'))->assertCookieMissing('XSRF-TOKEN');
         $csp = $response->headers->get('Content-Security-Policy');
         $this->assertStringContainsString("frame-ancestors 'self' https://shop.example.com https://*.example.org http://localhost:3000", $csp);
         $this->assertStringContainsString("default-src 'none'", $csp);

@@ -4,6 +4,7 @@ namespace Tests\Feature\PaymentLinks;
 
 use App\Billing\Enums\UserRole;
 use App\Billing\Services\PaymentLinkService;
+use App\Billing\Services\PricingTableService;
 use App\Filament\Resources\PaymentLinks\Pages\ManagePaymentLinks;
 use App\Filament\Resources\PricingTables\Pages\CreatePricingTable;
 use App\Filament\Resources\PricingTables\Pages\EditPricingTable;
@@ -83,6 +84,10 @@ class PaymentLinksDashboardTest extends TestCase
             ->assertTableActionHidden('deactivate', $link);
         $this->get('/dashboard/pricing-tables')->assertOk();
         $this->get('/dashboard/pricing-tables/create')->assertForbidden();
+
+        $table = app(PricingTableService::class)->create(['name' => 'T', 'columns' => [['product' => $link->items()->sole()->price->product_id, 'prices' => [$link->items()->sole()->price_id]]]]);
+        Livewire::test(ViewPricingTable::class, ['record' => $table->id])->assertActionHidden('edit')->assertActionHidden('delete');
+        $this->get("/dashboard/pricing-tables/{$table->id}/edit")->assertForbidden();
     }
 
     public function test_pricing_table_builder_preview_and_embed_code(): void

@@ -113,6 +113,9 @@ this page is read-only, shows only what the merchant put in the table (product n
 and the unguessable public token is enough. Whoever holds the token can see the table, not change anything, and cannot
 reach any other data; deactivating or deleting the table closes it.
 
+The payment link, confirmation and pricing table routes run without the session and CSRF middleware: a page view
+(often on a merchant's high-traffic site) stores no session row and sets no cookie.
+
 ### Framing (CSP)
 
 Every other hosted page (checkout, invoice, portal, payment link and its confirmation) sends

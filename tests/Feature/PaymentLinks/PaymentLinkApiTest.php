@@ -55,7 +55,9 @@ class PaymentLinkApiTest extends TestCase
 
         $this->create(['active' => false])->assertOk();
         $this->getJson('/v1/payment_links', $this->apiHeaders())->assertOk()->assertJsonCount(2, 'data');
-        $this->getJson('/v1/payment_links?active=true', $this->apiHeaders())->assertOk()->assertJsonCount(1, 'data')->assertJsonPath('data.0.id', $created['id']);
+        $this->getJson('/v1/payment_links?active=true&expand[]=data.line_items', $this->apiHeaders())->assertOk()->assertJsonCount(1, 'data')
+            ->assertJsonPath('data.0.id', $created['id'])
+            ->assertJsonPath('data.0.line_items.data.0.price', $price->id);
 
         $itemId = $this->getJson("/v1/payment_links/{$created['id']}/line_items", $this->apiHeaders())->json('data.0.id');
         $this->postJson("/v1/payment_links/{$created['id']}", [
@@ -95,6 +97,7 @@ class PaymentLinkApiTest extends TestCase
         $this->create(['line_items' => [['price' => $metered->id, 'adjustable_quantity' => ['enabled' => true]]]])->assertStatus(400);
         $this->create(['line_items' => [['price' => 'price_nope']]])->assertJsonPath('error.code', 'resource_missing');
         $this->create(['line_items' => []])->assertStatus(400);
+        $this->create(['line_items' => [['id' => 'li_x', 'quantity' => 1]]])->assertStatus(400)->assertJsonPath('error.param', 'line_items.0.price');
         $this->create(['after_completion' => ['type' => 'redirect', 'redirect' => ['url' => 'javascript:alert(1)']]])->assertStatus(400);
         $this->create(['after_completion' => ['type' => 'redirect']])->assertStatus(400);
         $this->create(['customer_creation' => 'sometimes'])->assertStatus(400);
