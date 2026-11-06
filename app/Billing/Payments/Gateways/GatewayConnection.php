@@ -2,6 +2,8 @@
 
 namespace App\Billing\Payments\Gateways;
 
+use SensitiveParameter;
+
 /**
  * What a driver instance is bound to: one merchant's connection (a PaymentGateway row, id pgw_...) or the
  * env-configured platform provider (id null). Credentials are decrypted here and must never be logged or returned.
@@ -12,7 +14,7 @@ final readonly class GatewayConnection
     public function __construct(
         public string $driver,
         public bool $livemode,
-        private array $credentials = [],
+        #[SensitiveParameter] private array $credentials = [],
         public ?string $id = null,
         public ?string $accountId = null,
     ) {}
