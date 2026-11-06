@@ -71,6 +71,8 @@ class Invoice extends Model
             'custom_fields' => 'array',
             'customer_address' => 'array',
             'last_payment_error' => 'array',
+            'automatic_tax_enabled' => 'boolean',
+            'last_finalization_error' => 'array',
             'metadata' => 'array',
         ];
     }

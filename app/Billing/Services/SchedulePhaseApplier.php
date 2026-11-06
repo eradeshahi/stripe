@@ -261,7 +261,7 @@ class SchedulePhaseApplier
     {
         foreach ($phase->add_invoice_items ?? [] as $entry) {
             $price = Price::query()->with('product')->findOrFail($entry['price']);
-            $amount = $price->amountForQuantity($entry['quantity']);
+            $amount = $price->amountForQuantity($entry['quantity'], $subscription->currency);
 
             $item = InvoiceItem::create([
                 'customer_id' => $subscription->customer_id,

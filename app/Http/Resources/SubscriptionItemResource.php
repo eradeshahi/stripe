@@ -15,6 +15,8 @@ class SubscriptionItemResource extends JsonResource
         $this->resource->loadMissing('price');
         $price = $this->price;
         $recurring = $price->isRecurring();
+        // The legacy plan shows the amount in the currency the subscription bills.
+        $billed = $price->billedIn($this->subscription?->currency);
 
         $priceRequest = $request;
 
@@ -31,8 +33,8 @@ class SubscriptionItemResource extends JsonResource
             'plan' => $recurring ? [
                 'id' => $price->id,
                 'object' => 'plan',
-                'amount' => $price->unit_amount,
-                'currency' => $price->currency,
+                'amount' => $billed->unit_amount,
+                'currency' => $billed->currency,
                 'interval' => $price->recurring_interval->value,
                 'interval_count' => $price->recurring_interval_count,
                 'usage_type' => $price->usage_type->value,

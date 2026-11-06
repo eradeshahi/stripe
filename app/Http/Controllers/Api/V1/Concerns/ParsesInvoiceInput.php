@@ -18,7 +18,9 @@ trait ParsesInvoiceInput
     {
         foreach ($fields as $field) {
             if (in_array($request->input($field), ['true', 'false'], true)) {
-                $request->merge([$field => $request->input($field) === 'true']);
+                $input = $request->all();
+                data_set($input, $field, $request->input($field) === 'true');
+                $request->merge($input);
             }
         }
     }

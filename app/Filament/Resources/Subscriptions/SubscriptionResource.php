@@ -86,7 +86,7 @@ class SubscriptionResource extends Resource
     public static function describeAmount(Subscription $subscription): string
     {
         $licensed = $subscription->items->reject(fn ($i) => $i->price->isMetered());
-        $total = $licensed->sum(fn ($i) => $i->price->amountForQuantity((int) $i->quantity));
+        $total = $licensed->sum(fn ($i) => $i->price->amountForQuantity((int) $i->quantity, $subscription->currency));
         [$interval, $count] = $subscription->items->isEmpty() ? [null, 1] : $subscription->interval();
         $every = $interval ? ($count > 1 ? " / {$count} {$interval->value}s" : " / {$interval->value}") : '';
 
@@ -159,7 +159,7 @@ class SubscriptionResource extends Resource
                     TextEntry::make('quantity')->placeholder('metered'),
                     TextEntry::make('amount')->state(fn ($record) => $record->price->isMetered()
                         ? 'usage based'
-                        : Money::format($record->price->amountForQuantity((int) $record->quantity), $record->price->currency)),
+                        : Money::format($record->price->amountForQuantity((int) $record->quantity, $record->subscription->currency), $record->subscription->currency)),
                 ]),
             ]),
             Grid::make(['default' => 1, 'xl' => 2])->schema([

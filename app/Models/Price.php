@@ -30,12 +30,70 @@ class Price extends Model
             'metadata' => 'array',
             'tiers' => 'array',
             'transform_quantity' => 'array',
+            'currency_options' => 'array',
         ];
     }
 
-    public function amountForQuantity(int $quantity): int
+    /** @param  ?string  $currency  the currency being billed; null = the price's own */
+    public function amountForQuantity(int $quantity, ?string $currency = null): int
     {
-        return PriceCalculator::amount($this, $quantity);
+        return PriceCalculator::amount($this->billedIn($currency), $quantity);
+    }
+
+    public function supportsCurrency(string $currency): bool
+    {
+        $currency = strtolower($currency);
+
+        return $currency === $this->currency || isset($this->currency_options[$currency]);
+    }
+
+    /** @return list<string> the default currency first */
+    public function currencies(): array
+    {
+        return [$this->currency, ...array_keys($this->currency_options ?? [])];
+    }
+
+    public function assertCurrency(string $currency, string $param): void
+    {
+        if (! $this->supportsCurrency($currency)) {
+            throw BillingException::invalid(
+                "The price {$this->id} has no amount in {$currency}; it supports ".implode(', ', $this->currencies()).'.',
+                $param,
+            );
+        }
+    }
+
+    public function taxBehaviorIn(?string $currency): string
+    {
+        return $this->billedIn($currency)->tax_behavior ?? 'unspecified';
+    }
+
+    /**
+     * An unsaved copy carrying the amounts of the currency option for $currency (the price itself when that is its
+     * default currency). Never save the result.
+     */
+    public function billedIn(?string $currency): static
+    {
+        $currency = $currency === null ? null : strtolower($currency);
+
+        if ($currency === null || $currency === $this->currency) {
+            return $this;
+        }
+
+        $this->assertCurrency($currency, 'currency');
+        $option = $this->currency_options[$currency];
+        $tiered = $this->billing_scheme === 'tiered';
+        $copy = clone $this;
+
+        $copy->setRawAttributes(array_merge($this->getAttributes(), [
+            'currency' => $currency,
+            'unit_amount' => $tiered ? null : ($option['unit_amount'] ?? null),
+            'unit_amount_decimal' => $tiered ? null : ($option['unit_amount_decimal'] ?? null),
+            'tiers' => $tiered ? json_encode($option['tiers'] ?? []) : null,
+            'tax_behavior' => $option['tax_behavior'] ?? 'unspecified',
+        ]), true);
+
+        return $copy;
     }
 
     /** Archived prices, and prices of archived products, cannot be put on anything new. */

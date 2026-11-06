@@ -68,11 +68,21 @@ class InvoicePreviewService
         ];
 
         $defaultRates = $this->invoices->defaultTaxRates($subscription, $customer);
+        $calculatorLines = array_map(fn (array $line) => $this->invoices->calculatorLine(new InvoiceLineItem($line)), $lines);
+        $automaticTax = (bool) ($params['automatic_tax']['enabled'] ?? $subscription?->automatic_tax_enabled ?? false);
+        $taxStatus = null;
+        $taxRates = $defaultRates;
+
+        if ($automaticTax) {
+            ['lines' => $calculatorLines, 'status' => $taxStatus] = app(AutomaticTaxService::class)->apply($calculatorLines, $customer, $currency);
+            $taxRates = [];
+        }
+
         $result = $this->calculator->compute(
-            array_map(fn (array $line) => $this->invoices->calculatorLine(new InvoiceLineItem($line)), $lines),
+            $calculatorLines,
             $this->discountList($params, $customer, $subscription, $billedAt),
             $currency,
-            $defaultRates,
+            $taxRates,
             $this->invoices->isTaxExempt($customer),
         );
 
@@ -105,6 +115,8 @@ class InvoicePreviewService
             'amount_paid' => 0,
             'amount_remaining' => $balance['amount_due'],
             'default_tax_rates' => $defaultRates ?: null,
+            'automatic_tax_enabled' => $automaticTax,
+            'automatic_tax_status' => $taxStatus,
             'auto_advance' => false,
             'attempted' => false,
             'attempt_count' => 0,
@@ -145,9 +157,7 @@ class InvoicePreviewService
                 $price = Price::query()->with('product')->find($item['price'] ?? '') ?? throw BillingException::missing("No such price: '".($item['price'] ?? '')."'", 'subscription_details.items');
                 $price->assertUsable();
 
-                if ($price->currency !== $currency) {
-                    throw BillingException::invalid("The price is in {$price->currency}, not {$currency}.", 'subscription_details.items');
-                }
+                $price->assertCurrency($currency, 'subscription_details.items');
 
                 if (! $price->isRecurring()) {
                     throw BillingException::invalid('Subscription items need recurring prices.', 'subscription_details.items');
@@ -160,7 +170,7 @@ class InvoicePreviewService
                 }
 
                 $quantity = (int) ($item['quantity'] ?? 1);
-                $amount = $price->amountForQuantity($quantity);
+                $amount = $price->amountForQuantity($quantity, $currency);
                 $lines[] = [
                     'price_id' => $price->id,
                     'product_id' => $price->product_id,
@@ -233,13 +243,11 @@ class InvoicePreviewService
         $price = isset($item['price']) ? Price::query()->with('product')->find($item['price']) ?? throw BillingException::missing("No such price: '{$item['price']}'", 'invoice_items') : null;
         $quantity = (int) ($item['quantity'] ?? 1);
 
-        if ($price && $price->currency !== $currency) {
-            throw BillingException::invalid("The price is in {$price->currency}, not {$currency}.", 'invoice_items');
-        }
+        $price?->assertCurrency($currency, 'invoice_items');
 
         $amount = match (true) {
             isset($item['amount']) => (int) $item['amount'],
-            $price !== null => $price->amountForQuantity($quantity),
+            $price !== null => $price->amountForQuantity($quantity, $currency),
             isset($item['unit_amount']) => Amount::mul((int) $item['unit_amount'], $quantity),
             default => throw BillingException::invalid('Each invoice item needs an amount, unit_amount or price.', 'invoice_items'),
         };

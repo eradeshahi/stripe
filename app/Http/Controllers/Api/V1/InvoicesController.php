@@ -35,10 +35,10 @@ class InvoicesController extends Controller
     private const FIELDS = [
         'customer', 'collection_method', 'auto_advance', 'currency', 'days_until_due', 'due_date', 'description', 'footer',
         'statement_descriptor', 'custom_fields', 'default_tax_rates', 'discounts', 'effective_at', 'automatically_finalizes_at',
-        'number', 'metadata', 'subscription', 'pending_invoice_items_behavior',
+        'number', 'metadata', 'subscription', 'pending_invoice_items_behavior', 'automatic_tax',
     ];
 
-    private const IGNORED = ['account_tax_ids', 'automatic_tax', 'payment_settings', 'default_payment_method', 'on_behalf_of', 'issuer', 'transfer_data', 'application_fee_amount', 'shipping_cost', 'shipping_details', 'rendering'];
+    private const IGNORED = ['account_tax_ids', 'payment_settings', 'default_payment_method', 'on_behalf_of', 'issuer', 'transfer_data', 'application_fee_amount', 'shipping_cost', 'shipping_details', 'rendering'];
 
     public function __construct(
         private readonly InvoiceService $invoices,
@@ -86,7 +86,7 @@ class InvoicesController extends Controller
     public function store(Request $request): JsonResponse
     {
         $this->rejectUnknown($request, self::FIELDS, self::IGNORED);
-        $this->castBooleans($request, ['auto_advance']);
+        $this->castBooleans($request, ['auto_advance', 'automatic_tax.enabled']);
 
         $data = $request->validate(['customer' => ['required', 'string', new TenantExists(Customer::class)]] + $this->rules() + [
             'subscription' => ['nullable', 'string', new TenantExists(Subscription::class)],
@@ -102,7 +102,7 @@ class InvoicesController extends Controller
     public function update(Request $request, string $invoice): JsonResponse
     {
         $this->rejectUnknown($request, array_diff(self::FIELDS, ['customer', 'currency', 'subscription', 'pending_invoice_items_behavior']), self::IGNORED);
-        $this->castBooleans($request, ['auto_advance']);
+        $this->castBooleans($request, ['auto_advance', 'automatic_tax.enabled']);
 
         $data = $request->validate($this->rules() + ['number' => ['nullable', 'string', 'max:26']]);
         $data = $this->prepare($request, $data);
@@ -201,6 +201,10 @@ class InvoicesController extends Controller
     {
         unset($input['expand']);
 
+        if (in_array($input['automatic_tax']['enabled'] ?? null, ['true', 'false'], true)) {
+            $input['automatic_tax']['enabled'] = $input['automatic_tax']['enabled'] === 'true';
+        }
+
         $validator = validator($input, [
             'customer' => ['nullable', 'string'],
             'subscription' => ['nullable', 'string'],
@@ -219,6 +223,8 @@ class InvoicesController extends Controller
             'subscription_details.items' => ['nullable', 'array', 'max:20'],
             'subscription_details.items.*.price' => ['required', 'string'],
             'subscription_details.items.*.quantity' => ['nullable', 'integer', 'min:1', 'max:999999999'],
+            'automatic_tax' => ['nullable', 'array'],
+            'automatic_tax.enabled' => ['required_with:automatic_tax', 'boolean'],
         ]);
 
         $data = $validator->validate();
@@ -260,6 +266,8 @@ class InvoicesController extends Controller
             'effective_at' => ['nullable', 'integer'],
             'automatically_finalizes_at' => ['nullable', 'integer'],
             'metadata' => ['nullable', new Metadata],
+            'automatic_tax' => ['nullable', 'array'],
+            'automatic_tax.enabled' => ['required_with:automatic_tax', 'boolean'],
         ];
     }
 

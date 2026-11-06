@@ -63,6 +63,7 @@ class BillingEngine
     private function runForContext(): void
     {
         $this->dunning->expirableIncompleteIds()->each(fn (string $id) => $this->guarded(fn () => $this->dunning->expireIncomplete($id)));
+        app(PendingUpdateService::class)->expireDue();
         $this->resumePausedCollections();
         $this->notifyTrialsEnding();
         $this->notifyUpcomingInvoices();

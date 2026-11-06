@@ -45,6 +45,9 @@ class Subscription extends Model
             'trial_will_end_sent_at' => 'immutable_datetime',
             'upcoming_invoice_sent_at' => 'immutable_datetime',
             'metadata' => 'array',
+            'automatic_tax_enabled' => 'boolean',
+            'pending_update' => 'array',
+            'pending_update_expires_at' => 'immutable_datetime',
         ];
     }
 
@@ -114,6 +117,20 @@ class Subscription extends Model
     {
         return $monthStart->setDate($monthStart->year, $monthStart->month, min($dayOfMonth, $monthStart->daysInMonth))
             ->setTime($this->billing_cycle_anchor->hour, $this->billing_cycle_anchor->minute, $this->billing_cycle_anchor->second);
+    }
+
+    /** @return array<string, mixed>|null the pending update as the API shows it (internal bookkeeping left out) */
+    public function pendingUpdateOutput(): ?array
+    {
+        $pending = $this->pending_update;
+
+        return $pending ? [
+            'billing_cycle_anchor' => null,
+            'expires_at' => $this->pending_update_expires_at?->getTimestamp(),
+            'subscription_items' => $pending['subscription_items'] ?? [],
+            'trial_end' => $pending['trial_end'] ?? null,
+            'trial_from_plan' => null,
+        ] : null;
     }
 
     public function isCollectionPaused(): bool

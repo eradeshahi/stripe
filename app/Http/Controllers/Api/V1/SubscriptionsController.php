@@ -35,16 +35,17 @@ class SubscriptionsController extends Controller
         'customer', 'items', 'collection_method', 'days_until_due', 'payment_behavior', 'proration_behavior', 'billing_cycle_anchor', 'billing_cycle_anchor_config',
         'backdate_start_date', 'cancel_at', 'cancel_at_period_end', 'trial_end', 'trial_period_days', 'trial_settings',
         'default_payment_method', 'default_tax_rates', 'description', 'coupon', 'promotion_code', 'discounts', 'add_invoice_items',
-        'pause_collection', 'metadata',
+        'pause_collection', 'metadata', 'currency', 'automatic_tax',
     ];
 
     private const UPDATE_FIELDS = [
         'items', 'collection_method', 'days_until_due', 'payment_behavior', 'proration_behavior', 'proration_date', 'billing_cycle_anchor',
         'cancel_at', 'cancel_at_period_end', 'cancellation_details', 'trial_end', 'trial_settings', 'default_payment_method',
         'default_tax_rates', 'description', 'coupon', 'promotion_code', 'discounts', 'add_invoice_items', 'pause_collection', 'metadata',
+        'automatic_tax',
     ];
 
-    private const IGNORED = ['off_session', 'currency', 'payment_settings', 'automatic_tax', 'expand'];
+    private const IGNORED = ['off_session', 'payment_settings', 'expand'];
 
     public function __construct(private readonly SubscriptionService $subscriptions) {}
 
@@ -105,7 +106,7 @@ class SubscriptionsController extends Controller
 
     public function update(Request $request, Subscription $subscription): JsonResponse
     {
-        $this->rejectUnknown($request, self::UPDATE_FIELDS, self::IGNORED);
+        $this->rejectUnknown($request, self::UPDATE_FIELDS, [...self::IGNORED, 'currency']);
 
         $data = validator($this->input($request), $this->updateRules())->validate();
 
@@ -200,6 +201,7 @@ class SubscriptionsController extends Controller
             'cancel_at_period_end' => ['nullable', 'boolean'],
             'trial_end' => ['nullable', 'regex:/^(now|\d{1,11})$/'],
             'trial_period_days' => ['nullable', 'integer'],
+            'currency' => ['nullable', 'string', 'alpha', 'size:3'],
             ...$this->sharedRules(),
             ...$this->itemRules(),
         ];
@@ -256,6 +258,8 @@ class SubscriptionsController extends Controller
             'trial_settings.end_behavior.missing_payment_method' => ['nullable', Rule::in(['create_invoice', 'cancel', 'pause'])],
             'trial_settings.end_behavior.billing_cycle_anchor' => ['nullable', Rule::in(['now', 'unchanged'])],
             'metadata' => ['nullable', new Metadata],
+            'automatic_tax' => ['nullable', 'array'],
+            'automatic_tax.enabled' => ['required_with:automatic_tax', 'boolean'],
         ];
     }
 

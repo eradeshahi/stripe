@@ -42,6 +42,26 @@ class PriceResource extends JsonResource
             'unit_amount' => $this->unit_amount,
             'unit_amount_decimal' => $tiered ? null : ($this->unit_amount_decimal ?? ($this->unit_amount === null ? null : (string) $this->unit_amount)),
             ...(Expand::has($request, 'tiers') ? ['tiers' => $this->tiers] : []),
+            ...(Expand::has($request, 'currency_options') ? ['currency_options' => $this->currencyOptionsOutput()] : []),
         ];
+    }
+
+    /** @return object|array<string, array<string, mixed>> */
+    private function currencyOptionsOutput(): object|array
+    {
+        $tiered = $this->billing_scheme === 'tiered';
+        $options = [];
+
+        foreach ($this->currency_options ?? [] as $currency => $option) {
+            $options[$currency] = [
+                'custom_unit_amount' => null,
+                'tax_behavior' => $option['tax_behavior'] ?? 'unspecified',
+                'unit_amount' => $tiered ? null : ($option['unit_amount'] ?? null),
+                'unit_amount_decimal' => $tiered ? null : ($option['unit_amount_decimal'] ?? null),
+                ...($tiered ? ['tiers' => $option['tiers'] ?? []] : []),
+            ];
+        }
+
+        return $options === [] ? (object) [] : $options;
     }
 }

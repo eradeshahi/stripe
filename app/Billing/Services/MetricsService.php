@@ -206,7 +206,7 @@ class MetricsService
 
         return $subscription->items->sum(fn ($item) => $item->price->isMetered() || $item->quantity === null
             ? 0
-            : $item->price->amountForQuantity($item->quantity));
+            : $item->price->amountForQuantity($item->quantity, $subscription->currency));
     }
 
     /** @param  Collection<int, Discount>|null  $customerDiscounts  active customer-level discounts */
@@ -221,7 +221,7 @@ class MetricsService
             && $discount->invoice_item_id === null && $discount->start <= $now && ($discount->end === null || $discount->end > $now));
 
         $lines = $subscription->items
-            ->map(fn ($item) => $this->itemLine($this->line($item->price, $item->quantity), $this->specs($running->where('subscription_item_id', $item->id)), $subscription->currency))
+            ->map(fn ($item) => $this->itemLine($this->line($item->price, $item->quantity, $subscription->currency), $this->specs($running->where('subscription_item_id', $item->id)), $subscription->currency))
             ->filter()->values()->all();
 
         // As on invoices, the subscription's own discounts win over the customer's.
@@ -366,7 +366,7 @@ class MetricsService
 
         foreach ($snapshot['items']['data'] ?? [] as $item) {
             $price = $this->price((string) ($item['price']['id'] ?? ''));
-            $line = $price ? $this->itemLine($this->line($price, $item['quantity'] ?? null), $this->snapshotSpecs($item['discounts'] ?? [], $at), $currency) : null;
+            $line = $price ? $this->itemLine($this->line($price, $item['quantity'] ?? null, $currency), $this->snapshotSpecs($item['discounts'] ?? [], $at), $currency) : null;
             $line && $lines[] = $line;
         }
 
@@ -400,13 +400,13 @@ class MetricsService
     }
 
     /** @return array{amount: string, product: ?string, interval: RecurringInterval, count: int}|null */
-    private function line(Price $price, ?int $quantity): ?array
+    private function line(Price $price, ?int $quantity, ?string $currency = null): ?array
     {
         if (! $price->isRecurring() || $price->isMetered() || $quantity === null) {
             return null;
         }
 
-        $amount = $price->amountForQuantity($quantity);
+        $amount = $price->amountForQuantity($quantity, $currency);
 
         return $amount > 0
             ? ['amount' => $this->monthly((string) $amount, $price->recurring_interval, $price->recurring_interval_count), 'product' => $price->product_id, 'interval' => $price->recurring_interval, 'count' => $price->recurring_interval_count]

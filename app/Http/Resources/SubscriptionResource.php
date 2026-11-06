@@ -59,7 +59,8 @@ class SubscriptionResource extends JsonResource
             'schedule' => $this->schedule_id,
             'test_clock' => $this->customer?->test_clock_id,
             'billing_mode' => ['type' => 'classic'],
-            'automatic_tax' => ['enabled' => false],
+            'automatic_tax' => ['enabled' => (bool) $this->automatic_tax_enabled, 'disabled_reason' => null, 'liability' => null],
+            'pending_update' => $this->pendingUpdateOutput(),
             'metadata' => (object) ($this->metadata ?? []),
             'created' => $this->created_at?->getTimestamp(),
         ];

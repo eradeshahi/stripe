@@ -54,13 +54,11 @@ class InvoiceItemService
         }
 
         $price = isset($data['price']) ? $this->price($data['price']) : null;
-        [$quantity, $unit, $amount] = $this->amounts($data, $price);
 
-        $currency = strtolower($data['currency'] ?? $invoice?->currency ?? $price?->currency ?? $customer->currency ?? config('billing.default_currency', 'usd'));
+        $currency = strtolower($data['currency'] ?? $invoice?->currency ?? $customer->currency ?? $price?->currency ?? config('billing.default_currency', 'usd'));
 
-        if ($price && $price->currency !== $currency) {
-            throw BillingException::invalid("The price is in {$price->currency}, not {$currency}.", 'currency');
-        }
+        $price?->assertCurrency($currency, 'currency');
+        [$quantity, $unit, $amount] = $this->amounts($data, $price, $currency);
 
         if ($invoice && $invoice->currency !== $currency) {
             throw new BillingException("The invoice is in {$invoice->currency}; an item in {$currency} cannot be added.", param: 'currency', errorCode: 'currency_mismatch');
@@ -143,6 +141,7 @@ class InvoiceItemService
                 [$quantity, $unit, $amount] = $this->amounts(
                     array_filter($input, fn ($v) => $v !== null),
                     $item->price_id ? Price::query()->findOrFail($item->price_id) : null,
+                    $item->currency,
                 );
                 $changes += ['quantity' => $quantity, 'unit_amount' => $unit, 'amount' => $amount];
             }
@@ -314,7 +313,7 @@ class InvoiceItemService
                 $amount = (int) $data['amount'];
             } else {
                 $price = $line->price_id && ! $line->subscription_item_id ? Price::query()->find($line->price_id) : null;
-                $amount = $price ? $price->amountForQuantity($quantity) : Amount::mul((int) $line->unit_amount, $quantity);
+                $amount = $price ? $price->amountForQuantity($quantity, $invoice->currency) : Amount::mul((int) $line->unit_amount, $quantity);
             }
 
             $changes += ['quantity' => $quantity, 'amount' => $amount, 'unit_amount' => $quantity > 0 ? (int) round($amount / $quantity) : $amount];
@@ -430,7 +429,7 @@ class InvoiceItemService
      * @param  array<string, mixed>  $data
      * @return array{int, int, int} quantity, unit amount, amount
      */
-    private function amounts(array $data, ?Price $price): array
+    private function amounts(array $data, ?Price $price, string $currency): array
     {
         $given = array_filter([isset($data['amount']), $price !== null, isset($data['unit_amount'])]);
 
@@ -447,7 +446,7 @@ class InvoiceItemService
         }
 
         $quantity = (int) ($data['quantity'] ?? 1);
-        $amount = $price ? $price->amountForQuantity($quantity) : Amount::mul((int) $data['unit_amount'], $quantity);
+        $amount = $price ? $price->amountForQuantity($quantity, $currency) : Amount::mul((int) $data['unit_amount'], $quantity);
 
         return [$quantity, $quantity > 0 ? (int) round($amount / $quantity) : $amount, $amount];
     }
