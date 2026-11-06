@@ -35,12 +35,15 @@ currency_options[eur][unit_amount]=900&currency_options[eur][tax_behavior]=exclu
 | One-off invoice and invoice items | the invoice's currency, else `currency`, else the customer's | a `price` on an invoice item uses its option |
 | `create_preview` / `upcoming` | `currency`, else the subscription's, the customer's, the first price's | as above |
 | Checkout session | customer's currency, else the new `currency` parameter, else the first recurring price | `amount_*` and line item `unit_amount` use the option |
+| Subscription schedule | `phases[0][currency]`, else the customer's currency, else the first price's; stored as `subscription_schedule.currency` | every phase item and `add_invoice_items` price must support it (`400`, `param: phases[n][items]`); a phase naming another currency is `400` (`phases[n][currency]`); the schedule's subscription is created in it and its renewals use the option |
+| Customer portal plan switch | the subscription's currency | the offered prices are the configured ones that support it, shown with their option amounts; `decreasing_item_amount` compares option amounts; a switch scheduled for period end runs through a schedule in that currency |
+| Payment link / pricing table | `payment_link.currency` (optional, every price needs an amount in it), else the first price's; a visitor can ask for another with `?currency=eur` when every price supports it | the checkout session and the subscription (or one-time invoice) are in that currency; the pricing table page shows a currency switch for the currencies all its prices share and its buttons carry the choice |
 
 The customer's currency (set by their first subscription or invoice) always wins; asking for another one is a
 `400 currency_mismatch`. A subscription for a customer without a currency, created with `currency=eur`, sets the
 customer's currency to `eur`.
 
-Not covered: subscription schedules and the customer portal still bill prices in their default currency only; quotes are priced with the customer's default tax rates or, with `automatic_tax[enabled]`, automatic tax (see [quotes](quotes.md)).
+Not covered: removing a currency option that a schedule phase still relies on is not blocked (only subscriptions block it); the portal has no flow that creates new subscriptions, only plan switches. Quotes are priced with the customer's default tax rates or, with `automatic_tax[enabled]`, automatic tax (see [quotes](quotes.md)).
 
 ## 2. Automatic tax
 

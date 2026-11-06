@@ -36,6 +36,7 @@ class Customer extends Model
     {
         return [
             'balance' => 'integer',
+            'guest' => 'boolean',
             'delinquent' => 'boolean',
             'next_invoice_sequence' => 'integer',
             'address' => 'array',

@@ -21,12 +21,13 @@ Code: `app/Billing/Services/PaymentLinkService.php`, `app/Billing/Services/Prici
 | `line_items` | Expandable. Items: `{id (li_...), price, quantity, adjustable_quantity}`. |
 | `allow_promotion_codes` | Shows the promotion code field on the hosted checkout. |
 | `after_completion` | `{type: "hosted_confirmation", hosted_confirmation: {custom_message}}` (default) or `{type: "redirect", redirect: {url}}`. `{CHECKOUT_SESSION_ID}` in the URL is replaced. |
-| `customer_creation` | `always` or `if_required` (default). Subscription checkouts always create a customer; the field is kept for Stripe parity. |
+| `customer_creation` | `always` or `if_required` (default). Only for links that sell one-time prices only (see [One-time links](#one-time-links)); subscription links always create a customer. |
 | `billing_address_collection` | `auto` (default) or `required`. |
 | `payment_method_collection` | `always` (default) or `if_required`, as on checkout sessions. |
 | `subscription_data` | `{trial_period_days (1-730), description, metadata, trial_settings}`, applied to the subscription. |
 | `metadata` | Copied to every checkout session the link creates. |
-| `currency`, `automatic_tax`, `livemode` | Derived / fixed (`automatic_tax.enabled` is always false). |
+| `currency` | Optional on create/update (`currency=eur`): every price needs an amount in it (price currency or `currency_options`), else `400`. Without it the object shows the first price's currency. |
+| `automatic_tax`, `livemode` | Derived / fixed (`automatic_tax.enabled` is always false). |
 
 `adjustable_quantity` is `{enabled, minimum, maximum}` (Stripe's names; `minimum` defaults to 0, `maximum` to 99, at most
 999). The quantity must lie inside the range. It cannot be used on metered prices, which take no quantity at all.
@@ -44,6 +45,30 @@ Code: `app/Billing/Services/PaymentLinkService.php`, `app/Billing/Services/Prici
 The same rules as `POST /v1/checkout/sessions` apply when a link is created or changed (one currency, one recurring
 interval, no duplicate price, active prices only, `https` redirect in live mode, account redirect host allow list);
 unknown parameters answer `400 parameter_unknown`.
+
+### One-time links
+
+A link whose prices are all one-time opens `mode=payment` checkout sessions (also available on `POST /v1/checkout/sessions`
+with `mode=payment`: one-time prices only, no `subscription_data` or `payment_method_collection`). Completing one creates a
+one-off invoice with the items, finalizes it and asks the merchant to collect it (`invoice.payment_requested`), exactly like a
+subscription's first invoice; `checkout.session.payment_status` follows that invoice. A link with at least one recurring price
+stays a subscription link (its one-time prices become first-invoice items). `subscription_data` and
+`payment_method_collection` are rejected on one-time links.
+
+`customer_creation` decides who the buyer is, as in Stripe:
+
+- `if_required` (default): a buyer without a `customer` is kept as a hidden **guest** customer (`customers.guest`). The session
+  has `customer: null` and `customer_details`, the guest is not listed or found by `/v1/customers` and `/search`, and no
+  `customer.created` event is sent. The invoice still needs a customer row, so it points at the guest.
+- `always`: a regular customer is created, listed, and `customer.created` is sent.
+- A session created with an existing `customer` always uses that customer.
+
+### Currency
+
+Visiting `{url}?currency=eur` (case-insensitive) opens the session in that currency when every price of the link has an
+amount in it; otherwise the link's own `currency` applies, and without one the first price's. The session, its line item
+amounts and the subscription or invoice all use that currency (`unit_amount`, tiers and `tax_behavior` come from the price's
+`currency_options`).
 
 Events: `payment_link.created`, `payment_link.updated` (with `previous_attributes`; an update that changes nothing
 records no event). `GET /v1/checkout/sessions?payment_link=plink_...` lists the sessions a link opened.
@@ -90,6 +115,9 @@ Pricing tables are managed in the dashboard (Product catalog > Pricing tables). 
   exactly when the table is: deactivating the table closes them too, reactivating it reopens them. A price that leaves a table
   and comes back gets a new link. The links are ordinary payment links (visible and editable under Payment links).
 - The view page shows the page URL, the embed code and a live preview.
+- **Currency**: when every price shown has an amount in more than one currency (price currency plus `currency_options`),
+  the page shows a currency switch (`?currency=eur` on the page URL; the first price's currency is the default). Amounts
+  and the buttons follow the choice: buttons link to the payment link with `?currency=eur`. Currencies that any shown price lacks are not offered.
 
 ### Public page and embedding
 
@@ -132,6 +160,6 @@ the platform itself (the dashboard preview) can frame the table.
 ## Not done
 
 Payment links: `restrictions.completed_sessions`, `inactive_message`, `custom_text`, `shipping_address_collection`,
-`phone_number_collection`, one-time-only links, tax, deleting a link (deactivate it instead). Pricing tables: a public
+`phone_number_collection`, tax on one-time links, a dashboard form for one-time links, deleting a link (deactivate it instead). Pricing tables: a public
 create/update API, per-price button text, custom colors, trial days per table (set them on the generated payment links
 through the API), usage analytics.

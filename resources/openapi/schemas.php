@@ -3194,6 +3194,10 @@ return [
         'properties' => [
             'start_date' => ['type' => 'integer', 'format' => 'unix-time'],
             'end_date' => ['type' => 'integer', 'format' => 'unix-time'],
+            'currency' => [
+                'type' => ['string', 'null'],
+                'description' => 'The schedule currency: phases[0][currency], else the customer currency, else the first price currency. Every phase uses it; prices bill through currency_options.',
+            ],
             'iterations' => ['type' => 'integer', 'minimum' => 1],
             'duration' => [
                 'type' => 'object',
@@ -4354,7 +4358,7 @@ return [
             'livemode' => ['type' => 'boolean'],
             'mode' => [
                 'type' => 'string',
-                'enum' => ['subscription'],
+                'enum' => ['subscription', 'payment'],
             ],
             'status' => [
                 'type' => 'string',
@@ -4476,7 +4480,13 @@ return [
         'properties' => [
             'mode' => [
                 'type' => 'string',
-                'enum' => ['subscription'],
+                'enum' => ['subscription', 'payment'],
+                'description' => 'payment sells one-time prices only (an invoice is created and handed to the merchant for collection); subscription needs a recurring price.',
+            ],
+            'customer_creation' => [
+                'type' => 'string',
+                'enum' => ['always', 'if_required'],
+                'description' => 'Payment mode only (default if_required). if_required keeps a buyer without a customer as a hidden guest customer: no customer on the session, not listed, no customer.created event.',
             ],
             'ui_mode' => [
                 'type' => 'string',
@@ -4923,7 +4933,7 @@ return [
             'customer_creation' => [
                 'type' => 'string',
                 'enum' => ['always', 'if_required'],
-                'description' => 'Subscription checkouts always create a customer; kept for Stripe parity.',
+                'description' => 'Applies to links that only sell one-time prices; subscription links always create a customer.',
             ],
             'livemode' => ['type' => 'boolean'],
             'metadata' => ['$ref' => '#/components/schemas/Metadata'],
@@ -5046,6 +5056,13 @@ return [
             'customer_creation' => [
                 'type' => 'string',
                 'enum' => ['always', 'if_required'],
+                'description' => 'Only for links that sell one-time prices: if_required keeps the buyer a hidden guest customer, always creates a listed customer.',
+            ],
+            'currency' => [
+                'type' => 'string',
+                'description' => 'Lowercase ISO 4217 code. Every price must have an amount in it (the price currency or a currency option).',
+                'minLength' => 3,
+                'maxLength' => 3,
             ],
             'billing_address_collection' => [
                 'type' => 'string',
@@ -5127,6 +5144,13 @@ return [
             'customer_creation' => [
                 'type' => 'string',
                 'enum' => ['always', 'if_required'],
+                'description' => 'Only for links that sell one-time prices: if_required keeps the buyer a hidden guest customer, always creates a listed customer.',
+            ],
+            'currency' => [
+                'type' => 'string',
+                'description' => 'Lowercase ISO 4217 code. Every price must have an amount in it (the price currency or a currency option).',
+                'minLength' => 3,
+                'maxLength' => 3,
             ],
             'billing_address_collection' => [
                 'type' => 'string',

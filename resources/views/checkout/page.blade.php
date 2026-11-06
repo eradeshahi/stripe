@@ -1,5 +1,5 @@
 @extends('checkout.layout')
-@section('title', __('Subscribe to :name', ['name' => $account->name]))
+@section('title', $session->mode === 'payment' ? __('Pay :name', ['name' => $account->name]) : __('Subscribe to :name', ['name' => $account->name]))
 @section('content')
 @php
     use App\Billing\Support\Money;
@@ -66,7 +66,7 @@
         @endif
 
         <div class="row">
-            <button class="btn" type="submit">{{ __('Subscribe') }}</button>
+            <button class="btn" type="submit">{{ $session->mode === 'payment' ? __('Pay now') : __('Subscribe') }}</button>
             @if ($session->cancel_url)<a class="muted" href="{{ $session->cancel_url }}">{{ __('Back to :name', ['name' => $account->name]) }}</a>@endif
         </div>
     </form>

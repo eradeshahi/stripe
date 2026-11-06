@@ -56,6 +56,7 @@ class PaymentLinkResource extends Resource
                     TextInput::make('minimum')->numeric()->integer()->minValue(0)->maxValue(999)->default(1)->visible(fn (Get $get) => (bool) $get('adjustable')),
                     TextInput::make('maximum')->numeric()->integer()->minValue(1)->maxValue(999)->default(10)->visible(fn (Get $get) => (bool) $get('adjustable')),
                 ]),
+            TextInput::make('currency')->length(3)->alpha()->helperText('Optional. Every price needs an amount in it (currency options); visitors can ask for another with ?currency=.'),
             TextInput::make('trial_period_days')->numeric()->integer()->minValue(1)->maxValue(730)->helperText('Free trial before the first charge.'),
             Toggle::make('allow_promotion_codes')->label('Allow promotion codes')->inline(false),
             Select::make('billing_address_collection')->options(['auto' => 'Only when needed', 'required' => 'Always collect'])->default('auto')->required(),
@@ -85,6 +86,7 @@ class PaymentLinkResource extends Resource
             'line_items' => $lines,
             'allow_promotion_codes' => ! empty($data['allow_promotion_codes']),
             'billing_address_collection' => $data['billing_address_collection'] ?? 'auto',
+            'currency' => filled($data['currency'] ?? null) ? $data['currency'] : null,
             'subscription_data' => filled($data['trial_period_days'] ?? null) ? ['trial_period_days' => (int) $data['trial_period_days']] : null,
             'after_completion' => ($data['after_completion_type'] ?? '') === 'redirect'
                 ? ['type' => 'redirect', 'redirect' => ['url' => $data['redirect_url']]]

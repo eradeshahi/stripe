@@ -119,7 +119,7 @@ Fields we keep (all others in Stripe's object are card/shipping/tax/custom-field
 | Field | Type | Notes |
 |---|---|---|
 | id, object=`checkout.session`, created, livemode, metadata | – | standard |
-| mode | enum | `subscription` only (`payment`/`setup` -> 400 in v1; keep the column so it can be added) |
+| mode | enum | `subscription` or `payment` (one-time prices only, see [payment links](../features/payment-links.md#one-time-links)); `setup` -> 400 |
 | status | enum | `open` \| `complete` \| `expired` |
 | payment_status | enum | `paid` \| `unpaid` \| `no_payment_required` |
 | url | string\|null | hosted page URL; null once not `open`; only for `ui_mode=hosted_page` |

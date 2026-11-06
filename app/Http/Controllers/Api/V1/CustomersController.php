@@ -34,7 +34,7 @@ class CustomersController extends Controller
     {
         Expand::parse($request, ['test_clock', 'tax_ids'], list: true);
 
-        $query = Customer::query()
+        $query = Customer::query()->where('guest', false)
             ->when(Page::filter($request, 'test_clock'), fn ($q, $id) => $q->where('test_clock_id', $id), fn ($q) => $q->whereNull('test_clock_id'))
             ->when(Page::filter($request, 'email'), fn ($q, $email) => $q->whereRaw('lower(email) = ?', [mb_strtolower($email)]))
             ->when(Page::filter($request, 'external_id'), fn ($q, $id) => $q->where('external_id', $id));
@@ -53,7 +53,7 @@ class CustomersController extends Controller
         $limit = (int) $request->query('limit', 10);
         $offset = $request->query('page') === null ? 0 : (int) base64_decode((string) $request->query('page'), true);
 
-        $query = Customer::query()->orderByDesc('id');
+        $query = Customer::query()->where('guest', false)->orderByDesc('id');
         CustomerSearch::apply($query, (string) $request->query('query'));
 
         $rows = $query->offset(max(0, $offset))->limit($limit + 1)->get();
