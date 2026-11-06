@@ -91,7 +91,8 @@ class SepDriverTest extends TestCase
             && $r['Amount'] === self::AMOUNT && $r['ResNum'] === $payment->id && $r['RedirectUrl'] === url($return) && ! isset($r['CellNumber']));
         $this->assertSame(PaymentStatus::RequiresAction, $payment->status);
         $this->assertSame('tok_sep_1', $payment->provider_reference);
-        $this->assertSame(['method' => 'POST', 'url' => self::TEST.'/OnlinePG/OnlinePG', 'fields' => ['Token' => 'tok_sep_1']], $payment->redirect);
+        // assertEquals: MySQL JSON columns do not keep key order.
+        $this->assertEquals(['method' => 'POST', 'url' => self::TEST.'/OnlinePG/OnlinePG', 'fields' => ['Token' => 'tok_sep_1']], $payment->redirect);
         $this->get($payment->redirect_url)->assertOk()->assertSee('name="Token" value="tok_sep_1"', false);
 
         $this->fakeVerify(['ResultCode' => -2, 'Success' => false]);
