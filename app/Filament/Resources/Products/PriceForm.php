@@ -40,7 +40,7 @@ final class PriceForm
                 ->default('graduated')->required()->visible($tiered),
             Repeater::make('tiers')->columns(3)->columnSpanFull()->visible($tiered)->minItems(1)->required()
                 ->default([['up_to' => null, 'unit_amount' => null, 'flat_amount' => null]])
-                ->addActionLabel('Add tier')
+                ->addActionLabel(__('Add tier'))
                 ->schema([
                     TextInput::make('up_to')->label('Up to (units)')->numeric()->integer()->minValue(1)
                         ->helperText(__('Leave empty on the last tier (no upper limit).')),

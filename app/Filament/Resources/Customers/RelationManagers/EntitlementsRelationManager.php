@@ -10,13 +10,17 @@ use Filament\Notifications\Notification;
 use Filament\Resources\RelationManagers\RelationManager;
 use Filament\Tables\Columns\TextColumn;
 use Filament\Tables\Table;
+use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Facades\Gate;
 
 class EntitlementsRelationManager extends RelationManager
 {
     protected static string $relationship = 'activeEntitlements';
 
-    protected static ?string $title = 'Entitlements';
+    public static function getTitle(Model $ownerRecord, string $pageClass): string
+    {
+        return __('Entitlements');
+    }
 
     public function isReadOnly(): bool
     {
@@ -31,14 +35,14 @@ class EntitlementsRelationManager extends RelationManager
             ->headerActions([
                 Action::make('recompute')->label('Recompute')->icon('heroicon-o-arrow-path')->color('gray')
                     ->visible(fn () => Gate::allows('billing.write'))
-                    ->modalDescription('Recalculates the features this customer has from their subscriptions.')
+                    ->modalDescription(__('Recalculates the features this customer has from their subscriptions.'))
                     ->requiresConfirmation()
                     ->action(function (Action $action): void {
                         /** @var Customer $customer */
                         $customer = $this->getOwnerRecord();
 
                         $changed = ServiceCall::run($action, fn () => app(EntitlementService::class)->sync($customer));
-                        Notification::make()->success()->title($changed ? 'Entitlements updated' : 'Entitlements were already up to date')->send();
+                        Notification::make()->success()->title($changed ? __('Entitlements updated') : __('Entitlements were already up to date'))->send();
                     }),
             ])
             ->columns([
@@ -47,7 +51,7 @@ class EntitlementsRelationManager extends RelationManager
                 TextColumn::make('created_at')->label('Since')->dateTime()->sortable(),
                 TextColumn::make('id')->label('ID')->copyable()->toggleable(isToggledHiddenByDefault: true),
             ])
-            ->emptyStateHeading('No active entitlements')
-            ->emptyStateDescription('Customers get features from subscriptions that are active, trialing or past due.');
+            ->emptyStateHeading(__('No active entitlements'))
+            ->emptyStateDescription(__('Customers get features from subscriptions that are active, trialing or past due.'));
     }
 }

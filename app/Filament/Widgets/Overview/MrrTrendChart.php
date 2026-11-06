@@ -4,6 +4,7 @@ namespace App\Filament\Widgets\Overview;
 
 use App\Billing\Services\MetricsSnapshots;
 use App\Billing\Support\Money;
+use App\Filament\Support\MonthLabel;
 use Filament\Widgets\ChartWidget;
 use Filament\Widgets\Concerns\InteractsWithPageFilters;
 use Illuminate\Contracts\Support\Htmlable;
@@ -38,7 +39,7 @@ class MrrTrendChart extends ChartWidget
                 'fill' => true,
                 'tension' => 0.3,
             ]],
-            'labels' => array_column($data['mrr_trend'], 'label'),
+            'labels' => array_map(fn (array $point) => MonthLabel::of($point['month']), $data['mrr_trend']),
         ];
     }
 }

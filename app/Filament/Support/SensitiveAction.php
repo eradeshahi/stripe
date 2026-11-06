@@ -26,7 +26,7 @@ final class SensitiveAction
             ])
             ->before(function (Action $action): void {
                 if (! app(PasswordConfirmation::class)->isRecent()) {
-                    Notification::make()->warning()->title('Please confirm your password again.')->send();
+                    Notification::make()->warning()->title(__('Please confirm your password again.'))->send();
                     $action->halt();
                 }
             });
@@ -36,7 +36,7 @@ final class SensitiveAction
     {
         return TextInput::make('confirm_password')
             ->label('Your password')
-            ->helperText('This is a sensitive action. You will not be asked again for '.intdiv((int) config('security.password_confirmation_seconds'), 60).' minutes.')
+            ->helperText(__('This is a sensitive action. You will not be asked again for :minutes minutes.', ['minutes' => intdiv((int) config('security.password_confirmation_seconds'), 60)]))
             ->password()
             ->autocomplete('current-password')
             ->required()
@@ -44,7 +44,7 @@ final class SensitiveAction
             ->visible(fn () => ! app(PasswordConfirmation::class)->isRecent())
             ->rule(fn () => function (string $attribute, mixed $value, Closure $fail): void {
                 if (! app(PasswordConfirmation::class)->confirm($value)) {
-                    $fail('The password is incorrect.');
+                    $fail(__('The password is incorrect.'));
                 }
             });
     }

@@ -4,6 +4,7 @@ namespace App\Filament\Resources\PaymentLinks;
 
 use App\Billing\Services\PaymentLinkService;
 use App\Filament\Concerns\AuthorizesByRole;
+use App\Filament\Concerns\TranslatesResourceLabels;
 use App\Filament\Resources\PaymentLinks\Pages\ManagePaymentLinks;
 use App\Filament\Resources\Products\PriceForm;
 use App\Filament\Support\NavGroups;
@@ -30,6 +31,7 @@ use UnitEnum;
 class PaymentLinkResource extends Resource
 {
     use AuthorizesByRole;
+    use TranslatesResourceLabels;
 
     protected static ?string $model = PaymentLink::class;
 
@@ -48,19 +50,19 @@ class PaymentLinkResource extends Resource
 
         return [
             Repeater::make('line_items')->columnSpanFull()->minItems(1)->maxItems(20)->required()->columns(4)
-                ->default([[]])->addActionLabel('Add another price')
+                ->default([[]])->addActionLabel(__('Add another price'))
                 ->schema([
                     Select::make('price')->required()->searchable()->columnSpan(2)->options(fn () => self::priceOptions()),
-                    TextInput::make('quantity')->numeric()->integer()->minValue(1)->default(1)->helperText('Empty for metered prices.'),
+                    TextInput::make('quantity')->numeric()->integer()->minValue(1)->default(1)->helperText(__('Empty for metered prices.')),
                     Toggle::make('adjustable')->label('Customer can adjust quantity')->live()->inline(false),
                     TextInput::make('minimum')->numeric()->integer()->minValue(0)->maxValue(999)->default(1)->visible(fn (Get $get) => (bool) $get('adjustable')),
                     TextInput::make('maximum')->numeric()->integer()->minValue(1)->maxValue(999)->default(10)->visible(fn (Get $get) => (bool) $get('adjustable')),
                 ]),
-            TextInput::make('trial_period_days')->numeric()->integer()->minValue(1)->maxValue(730)->helperText('Free trial before the first charge.'),
+            TextInput::make('trial_period_days')->numeric()->integer()->minValue(1)->maxValue(730)->helperText(__('Free trial before the first charge.')),
             Toggle::make('allow_promotion_codes')->label('Allow promotion codes')->inline(false),
-            Select::make('billing_address_collection')->options(['auto' => 'Only when needed', 'required' => 'Always collect'])->default('auto')->required(),
+            Select::make('billing_address_collection')->options(['auto' => __('Only when needed'), 'required' => __('Always collect')])->default('auto')->required(),
             Select::make('after_completion_type')->label('After payment')->live()->required()->default('hosted_confirmation')
-                ->options(['hosted_confirmation' => 'Show a confirmation page', 'redirect' => 'Redirect to your website']),
+                ->options(['hosted_confirmation' => __('Show a confirmation page'), 'redirect' => __('Redirect to your website')]),
             TextInput::make('redirect_url')->label('Redirect URL')->url()->maxLength(2048)->visible($redirect)->required($redirect),
             Textarea::make('custom_message')->label('Confirmation message')->maxLength(500)->rows(2)
                 ->visible(fn (Get $get) => $get('after_completion_type') !== 'redirect')->columnSpanFull(),
@@ -98,18 +100,18 @@ class PaymentLinkResource extends Resource
             ->defaultSort('created_at', 'desc')
             ->modifyQueryUsing(fn (Builder $query) => $query->with('items.price.product'))
             ->columns([
-                TextColumn::make('url')->label('Link')->state(fn (PaymentLink $l) => $l->url())->copyable()->copyMessage('Link copied')->limit(60),
+                TextColumn::make('url')->label('Link')->state(fn (PaymentLink $l) => $l->url())->copyable()->copyMessage(__('Link copied'))->limit(60),
                 TextColumn::make('items')->label('Prices')->state(fn (PaymentLink $l) => $l->items->map(
                     fn ($i) => ($i->price?->product?->name ?? '-').' '.($i->price ? PriceForm::describe($i->price) : '').($i->quantity > 1 ? " x {$i->quantity}" : '')
                 )->implode(', '))->wrap(),
-                TextColumn::make('active')->label('Status')->badge()->state(fn (PaymentLink $l) => $l->active ? 'Active' : 'Inactive')
+                TextColumn::make('active')->label('Status')->badge()->formatStateUsing(fn ($state) => __($state))->state(fn (PaymentLink $l) => $l->active ? 'Active' : 'Inactive')
                     ->color(fn (string $state) => $state === 'Active' ? 'success' : 'gray'),
                 TextColumn::make('trial')->state(fn (PaymentLink $l) => ($d = $l->subscription_data['trial_period_days'] ?? null) ? "{$d}-day trial" : null)->placeholder('-'),
                 TextColumn::make('id')->label('ID')->copyable()->toggleable(isToggledHiddenByDefault: true),
                 TextColumn::make('created_at')->dateTime()->sortable(),
             ])
             ->filters([
-                TernaryFilter::make('active')->label('Status')->trueLabel('Active')->falseLabel('Inactive')->default(true)
+                TernaryFilter::make('active')->label('Status')->trueLabel(__('Active'))->falseLabel(__('Inactive'))->default(true)
                     ->queries(
                         true: fn (Builder $q) => $q->where('active', true),
                         false: fn (Builder $q) => $q->where('active', false),
@@ -120,7 +122,7 @@ class PaymentLinkResource extends Resource
                 Action::make('open')->icon(Heroicon::OutlinedArrowTopRightOnSquare)->color('gray')
                     ->url(fn (PaymentLink $record) => $record->url(), shouldOpenInNewTab: true),
                 Action::make('deactivate')->icon(Heroicon::OutlinedPauseCircle)->color('gray')->requiresConfirmation()
-                    ->modalDescription('Visitors will see a "no longer available" page. Sessions already opened keep working.')
+                    ->modalDescription(__('Visitors will see a "no longer available" page. Sessions already opened keep working.'))
                     ->visible(fn (PaymentLink $record) => Gate::allows('billing.write') && $record->active)
                     ->action(fn (PaymentLink $record, Action $action) => ServiceCall::run(
                         $action, fn () => app(PaymentLinkService::class)->update($record, ['active' => false]), 'Payment link deactivated',

@@ -6,6 +6,7 @@ use App\Billing\Exceptions\BillingException;
 use App\Billing\Services\QuoteService;
 use App\Billing\Support\BillingContext;
 use App\Billing\Support\Clock;
+use App\Billing\Support\Locale;
 use App\Models\Account;
 use App\Models\Invoice;
 use App\Models\Quote;
@@ -44,7 +45,7 @@ class HostedQuoteController extends Controller
                 // A repeated submit of an accepted quote just shows the confirmation.
                 $quote->isOpen() && $this->quotes->accept($quote);
             } catch (BillingException|ValidationException $e) {
-                return redirect("/q/{$token}")->with('error', $e instanceof BillingException ? $e->getMessage() : 'This quote cannot be accepted.');
+                return redirect("/q/{$token}")->with('error', $e instanceof BillingException ? $e->getMessage() : __('This quote cannot be accepted.'));
             }
 
             return redirect("/q/{$token}");
@@ -70,7 +71,7 @@ class HostedQuoteController extends Controller
         abort_unless($found && $account, 404);
 
         // Expiry is judged on the customer's test clock time, like the engine does.
-        return $this->context->runAs($account, (bool) $found->livemode, fn () => $this->clock->forCustomer($found->customer_id, function () use ($found, $account, $callback) {
+        return $this->context->runAs($account, (bool) $found->livemode, fn () => Locale::run(Locale::forCustomerId($found->customer_id, $account), fn () => $this->clock->forCustomer($found->customer_id, function () use ($found, $account, $callback) {
             $quote = $this->quotes->refresh(Quote::query()->findOrFail($found->id));
 
             if ($quote->status === 'canceled') {
@@ -78,7 +79,7 @@ class HostedQuoteController extends Controller
             }
 
             return $callback($quote, $account);
-        }));
+        })));
     }
 
     private function secure(mixed $response): mixed

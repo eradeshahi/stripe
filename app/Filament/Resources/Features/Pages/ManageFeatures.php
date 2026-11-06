@@ -21,10 +21,10 @@ class ManageFeatures extends ManageRecords
         return [
             Action::make('create')->label('New feature')->icon('heroicon-o-plus')
                 ->visible(fn () => Gate::allows('billing.write'))
-                ->modalHeading('Create feature')
+                ->modalHeading(__('Create feature'))
                 ->schema([
-                    TextInput::make('name')->required()->maxLength(80)->helperText('Shown in the dashboard.'),
-                    TextInput::make('lookup_key')->required()->maxLength(80)->helperText('Your code checks this key. Cannot be changed later.'),
+                    TextInput::make('name')->required()->maxLength(80)->helperText(__('Shown in the dashboard.')),
+                    TextInput::make('lookup_key')->required()->maxLength(80)->helperText(__('Your code checks this key. Cannot be changed later.')),
                     KeyValue::make('metadata')->rule(new Metadata),
                 ])
                 ->action(fn (array $data, Action $action) => ServiceCall::run($action, fn () => app(FeatureService::class)->create([

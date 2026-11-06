@@ -3,6 +3,7 @@
 namespace App\Notifications;
 
 use App\Models\Account;
+use App\Notifications\Concerns\RendersInRecipientLocale;
 use Illuminate\Bus\Queueable;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Notifications\Messages\MailMessage;
@@ -12,6 +13,7 @@ use Illuminate\Notifications\Notification;
 class AccountAccessChanged extends Notification implements ShouldQueue
 {
     use Queueable;
+    use RendersInRecipientLocale;
 
     private const COPY = [
         'live_approved' => ['Live mode is enabled', 'Your account was approved. You can now create live API keys and use live mode.'],
@@ -32,8 +34,10 @@ class AccountAccessChanged extends Notification implements ShouldQueue
     {
         [$subject, $line] = self::COPY[$this->change];
 
-        $mail = (new MailMessage)->subject($subject.' - '.$this->account->name)->line($line);
+        return $this->localized($notifiable, function () use ($subject, $line) {
+            $mail = (new MailMessage)->subject(__($subject).' - '.$this->account->name)->line(__($line));
 
-        return $this->reason ? $mail->line('Reason: '.LiveAccessRequested::plain($this->reason)) : $mail;
+            return $this->reason ? $mail->line(__('Reason: :reason', ['reason' => LiveAccessRequested::plain($this->reason)])) : $mail;
+        });
     }
 }

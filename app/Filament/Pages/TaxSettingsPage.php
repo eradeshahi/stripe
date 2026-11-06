@@ -3,6 +3,7 @@
 namespace App\Filament\Pages;
 
 use App\Billing\Services\TaxSettingsService;
+use App\Filament\Concerns\TranslatesPageLabels;
 use App\Filament\Support\NavGroups;
 use App\Models\TaxSettings;
 use BackedEnum;
@@ -27,6 +28,8 @@ use UnitEnum;
  */
 class TaxSettingsPage extends Page
 {
+    use TranslatesPageLabels;
+
     protected static string|BackedEnum|null $navigationIcon = Heroicon::OutlinedReceiptPercent;
 
     protected static string|UnitEnum|null $navigationGroup = NavGroups::SETTINGS;
@@ -42,7 +45,7 @@ class TaxSettingsPage extends Page
 
     public function getTitle(): string|Htmlable
     {
-        return 'Tax settings';
+        return __('Tax settings');
     }
 
     public function mount(): void
@@ -58,12 +61,12 @@ class TaxSettingsPage extends Page
     public function form(Schema $schema): Schema
     {
         return $schema->statePath('data')->disabled(! Gate::allows('settings.write'))->components([
-            Section::make('Defaults')
-                ->description('Used by automatic tax for prices whose tax behavior is unspecified (exclusive when not set).')
+            Section::make(__('Defaults'))
+                ->description(__('Used by automatic tax for prices whose tax behavior is unspecified (exclusive when not set).'))
                 ->schema([
-                    Select::make('tax_behavior')->label('Tax behavior')->options(['exclusive' => 'Exclusive (added to the price)', 'inclusive' => 'Inclusive (part of the price)']),
+                    Select::make('tax_behavior')->label('Tax behavior')->options(['exclusive' => __('Exclusive (added to the price)'), 'inclusive' => __('Inclusive (part of the price)')]),
                 ]),
-            Section::make('Head office')->columns(2)->schema([
+            Section::make(__('Head office'))->columns(2)->schema([
                 TextInput::make('address.line1')->label('Address line 1')->maxLength(200),
                 TextInput::make('address.line2')->label('Address line 2')->maxLength(200),
                 TextInput::make('address.city')->label('City')->maxLength(100),
@@ -108,6 +111,6 @@ class TaxSettingsPage extends Page
             );
         }
 
-        Notification::make()->success()->title('Tax settings saved')->send();
+        Notification::make()->success()->title(__('Tax settings saved'))->send();
     }
 }

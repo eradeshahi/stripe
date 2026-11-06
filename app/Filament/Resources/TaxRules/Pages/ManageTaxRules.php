@@ -19,7 +19,7 @@ class ManageTaxRules extends ManageRecords
         return [
             Action::make('create')->label('New tax rule')->icon('heroicon-o-plus')
                 ->visible(fn () => Gate::allows('settings.write'))
-                ->modalHeading('Create tax rule')->modalWidth('3xl')
+                ->modalHeading(__('Create tax rule'))->modalWidth('3xl')
                 ->schema([Grid::make(2)->schema(TaxRuleResource::fields())])
                 ->action(fn (array $data, Action $action) => ServiceCall::run(
                     $action, fn () => app(TaxRuleService::class)->create(TaxRuleResource::payload($data)), 'Tax rule created',

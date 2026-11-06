@@ -36,7 +36,7 @@ final class QuoteActions
     {
         return Action::make('createQuote')->label('Create quote')->icon(Heroicon::OutlinedPlus)
             ->visible(fn () => BillingActions::canWrite())
-            ->modalHeading('Create quote')->modalWidth('3xl')
+            ->modalHeading(__('Create quote'))->modalWidth('3xl')
             ->schema(fn () => self::schema(null))
             ->fillForm(fn () => ['collection_method' => 'charge_automatically', 'expires_at' => now()->addDays(30)])
             ->action(function (array $data, Action $action): void {
@@ -51,7 +51,7 @@ final class QuoteActions
 
     public static function edit(): Action
     {
-        return Action::make('edit')->icon(Heroicon::OutlinedPencilSquare)->modalHeading('Edit draft quote')->modalWidth('3xl')
+        return Action::make('edit')->icon(Heroicon::OutlinedPencilSquare)->modalHeading(__('Edit draft quote'))->modalWidth('3xl')
             ->visible(fn (Quote $record) => BillingActions::canWrite() && $record->isDraft() && count($record->discounts ?? []) <= 1
                 && ! $record->lineItems()->where('inline_price', true)->exists())
             ->schema(fn (Quote $record) => self::schema($record))
@@ -65,7 +65,7 @@ final class QuoteActions
     public static function finalize(): Action
     {
         return Action::make('finalize')->icon(Heroicon::OutlinedDocumentCheck)->requiresConfirmation()
-            ->modalDescription('Prices are locked, the quote is numbered and its link becomes available to the customer.')
+            ->modalDescription(__('Prices are locked, the quote is numbered and its link becomes available to the customer.'))
             ->visible(fn (Quote $record) => BillingActions::canWrite() && $record->isDraft())
             ->action(fn (Quote $record) => BillingActions::run(
                 'quote.finalized', fn () => self::atClock($record->customer_id, fn (QuoteService $quotes) => $quotes->finalize($record)), 'Quote finalized', $record, self::WATCH,
@@ -77,8 +77,8 @@ final class QuoteActions
     {
         return Action::make('link')->label('Send link')->icon(Heroicon::OutlinedPaperAirplane)
             ->visible(fn (Quote $record) => $record->isOpen() && $record->hostedUrl() !== null)
-            ->modalHeading('Quote link')->modalDescription('Send this link to the customer. They can read the quote, download the PDF and accept it.')
-            ->modalSubmitAction(false)->modalCancelActionLabel('Close')
+            ->modalHeading(__('Quote link'))->modalDescription(__('Send this link to the customer. They can read the quote, download the PDF and accept it.'))
+            ->modalSubmitAction(false)->modalCancelActionLabel(__('Close'))
             ->fillForm(fn (Quote $record) => ['url' => $record->hostedUrl()])
             ->schema([TextInput::make('url')->label('Link')->readOnly()->copyable()]);
     }
@@ -86,7 +86,7 @@ final class QuoteActions
     public static function accept(): Action
     {
         return Action::make('accept')->icon(Heroicon::OutlinedCheckCircle)->color('success')->requiresConfirmation()
-            ->modalDescription('Accepts on behalf of the customer: the subscription and/or invoice is created now.')
+            ->modalDescription(__('Accepts on behalf of the customer: the subscription and/or invoice is created now.'))
             ->visible(fn (Quote $record) => BillingActions::canWrite() && $record->isOpen())
             ->action(fn (Quote $record) => BillingActions::run(
                 'quote.accepted', fn () => self::atClock($record->customer_id, fn (QuoteService $quotes) => $quotes->accept($record)), 'Quote accepted', $record, self::WATCH,
@@ -97,7 +97,7 @@ final class QuoteActions
     public static function revise(): Action
     {
         return Action::make('revise')->icon(Heroicon::OutlinedDocumentDuplicate)->requiresConfirmation()
-            ->modalDescription('Creates a draft revision of this quote. Finalizing the revision cancels this quote.')
+            ->modalDescription(__('Creates a draft revision of this quote. Finalizing the revision cancels this quote.'))
             ->visible(fn (Quote $record) => BillingActions::canWrite() && $record->isOpen())
             ->action(function (Quote $record, Action $action): void {
                 $revision = null;
@@ -134,20 +134,20 @@ final class QuoteActions
                     ->where(fn (Builder $q) => $q->whereLike('email', "%{$search}%")->orWhereLike('name', "%{$search}%"))
                     ->limit(50)->get()->mapWithKeys(fn (Customer $c) => [$c->id => self::customerLabel($c)])->all())
                 ->getOptionLabelUsing(fn ($value) => ($c = Customer::query()->find($value)) ? self::customerLabel($c) : $value),
-            Repeater::make('items')->label('Line items')->required()->minItems(1)->maxItems(40)->defaultItems(1)->addActionLabel('Add item')->columns(2)
+            Repeater::make('items')->label('Line items')->required()->minItems(1)->maxItems(40)->defaultItems(1)->addActionLabel(__('Add item'))->columns(2)
                 ->schema([
                     Select::make('price')->label('Price')->required()->searchable()->live()->options(fn () => self::priceOptions()),
                     TextInput::make('quantity')->integer()->minValue(1)->default(1)->required()
                         ->visible(fn (Get $get) => ! self::isMetered($get('price'))),
                 ]),
             Select::make('collection_method')->required()->live()
-                ->options(['charge_automatically' => 'Charge automatically (merchant collects)', 'send_invoice' => 'Send invoice']),
+                ->options(['charge_automatically' => __('Charge automatically (merchant collects)'), 'send_invoice' => __('Send invoice')]),
             TextInput::make('days_until_due')->integer()->minValue(1)->maxValue(365)->default((int) config('billing.default_days_until_due', 7))
                 ->visible(fn (Get $get) => $get('collection_method') === 'send_invoice'),
-            Select::make('discount')->label('Coupon or promotion code')->searchable()->placeholder('None')
+            Select::make('discount')->label('Coupon or promotion code')->searchable()->placeholder(__('None'))
                 ->options(fn () => SubscriptionForm::discountOptions()),
             TextInput::make('trial_period_days')->label('Trial period (days)')->integer()->minValue(1)->maxValue(730)
-                ->helperText('Applies to the subscription started on acceptance.'),
+                ->helperText(__('Applies to the subscription started on acceptance.')),
             // Bounds are checked by the service at the customer's clock time.
             DateTimePicker::make('expires_at')->required(),
             TextInput::make('header')->maxLength(50),

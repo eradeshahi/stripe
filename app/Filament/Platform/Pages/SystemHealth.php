@@ -3,6 +3,7 @@
 namespace App\Filament\Platform\Pages;
 
 use App\Billing\Support\HealthCheck;
+use App\Filament\Concerns\TranslatesPageLabels;
 use BackedEnum;
 use Filament\Pages\Page;
 use Filament\Support\Icons\Heroicon;
@@ -10,6 +11,8 @@ use Illuminate\Support\Facades\Gate;
 
 class SystemHealth extends Page
 {
+    use TranslatesPageLabels;
+
     protected static string|BackedEnum|null $navigationIcon = Heroicon::OutlinedHeart;
 
     protected static ?string $navigationLabel = 'System health';

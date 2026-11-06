@@ -5,6 +5,7 @@ namespace App\Filament\Platform\Resources\Accounts;
 use App\Billing\Enums\UserRole;
 use App\Billing\Services\PlatformAccounts;
 use App\Billing\Support\Money;
+use App\Filament\Concerns\TranslatesResourceLabels;
 use App\Filament\Platform\Resources\Accounts\Pages\ListAccounts;
 use App\Filament\Support\SensitiveAction;
 use App\Models\Account;
@@ -26,6 +27,8 @@ use Illuminate\Support\Facades\Gate;
 /** Account-level aggregates only: no tenant record is ever loaded here (privacy). */
 class AccountResource extends Resource
 {
+    use TranslatesResourceLabels;
+
     protected static ?string $model = Account::class;
 
     protected static string|BackedEnum|null $navigationIcon = Heroicon::OutlinedBuildingOffice2;
@@ -84,7 +87,7 @@ class AccountResource extends Resource
                 TextColumn::make('name')->searchable()->description(fn (Account $r) => $r->id),
                 TextColumn::make('owner_name')->label('Owner')->description(fn (Account $r) => $r->owner_email),
                 TextColumn::make('created_at')->label('Created')->dateTime()->sortable(),
-                TextColumn::make('status')->badge()
+                TextColumn::make('status')->badge()->formatStateUsing(fn (string $state) => __($state))
                     ->state(fn (Account $r) => match (true) {
                         $r->isSuspended() => 'Suspended',
                         $r->live_enabled => 'Live enabled',
@@ -114,7 +117,7 @@ class AccountResource extends Resource
                     ->requiresConfirmation()->visible(fn (Account $r) => ! $r->live_enabled)
                     ->action(fn (Account $record) => app(PlatformAccounts::class)->approveLive(Auth::user(), $record)),
                 SensitiveAction::protect(Action::make('revokeLive'))->label('Revoke live')->icon(Heroicon::OutlinedLockClosed)->color('warning')
-                    ->requiresConfirmation()->modalDescription('Live API keys stop working and live mode is locked until approved again.')
+                    ->requiresConfirmation()->modalDescription(__('Live API keys stop working and live mode is locked until approved again.'))
                     ->visible(fn (Account $r) => $r->live_enabled)
                     ->action(fn (Account $record) => app(PlatformAccounts::class)->revokeLive(Auth::user(), $record)),
                 SensitiveAction::protect(Action::make('suspend'), [Textarea::make('reason')->maxLength(500)])->icon(Heroicon::OutlinedNoSymbol)->color('danger')

@@ -4,6 +4,7 @@ namespace App\Filament\Resources\PricingTables;
 
 use App\Billing\Services\PricingTableService;
 use App\Filament\Concerns\AuthorizesByRole;
+use App\Filament\Concerns\TranslatesResourceLabels;
 use App\Filament\Resources\PricingTables\Pages\CreatePricingTable;
 use App\Filament\Resources\PricingTables\Pages\EditPricingTable;
 use App\Filament\Resources\PricingTables\Pages\ListPricingTables;
@@ -35,6 +36,7 @@ use UnitEnum;
 class PricingTableResource extends Resource
 {
     use AuthorizesByRole;
+    use TranslatesResourceLabels;
 
     protected static ?string $model = PricingTable::class;
 
@@ -55,10 +57,10 @@ class PricingTableResource extends Resource
             Toggle::make('active')->default(true)->inline(false),
             Toggle::make('allow_promotion_codes')->label('Allow promotion codes')->inline(false),
             TagsInput::make('allowed_origins')->label('Websites allowed to embed this table')->placeholder('https://www.example.com')
-                ->helperText('Origins without a path, up to '.PricingTableService::MAX_ORIGINS.'. A leading *. allows subdomains. Empty: only this dashboard can frame it.')
+                ->helperText(__('Origins without a path, up to :max. A leading *. allows subdomains. Empty: only this dashboard can frame it.', ['max' => PricingTableService::MAX_ORIGINS]))
                 ->columnSpanFull(),
             Repeater::make('columns')->label('Products')->columnSpanFull()->required()->minItems(1)->maxItems(PricingTableService::MAX_COLUMNS)
-                ->default([[]])->addActionLabel('Add product')->columns(2)->collapsible()
+                ->default([[]])->addActionLabel(__('Add product'))->columns(2)->collapsible()
                 ->itemLabel(fn (array $state) => ($state['product'] ?? null) ? Product::query()->find($state['product'])?->name : null)
                 ->schema([
                     Select::make('product')->required()->searchable()->live()
@@ -66,9 +68,9 @@ class PricingTableResource extends Resource
                         ->afterStateUpdated(fn (Set $set) => $set('prices', [])),
                     Toggle::make('highlighted')->label('Highlight this product')->inline(false),
                     Select::make('prices')->label('Prices')->multiple()->required()->maxItems(4)
-                        ->helperText('One per billing interval; several intervals turn on the toggle (e.g. monthly / yearly).')
+                        ->helperText(__('One per billing interval; several intervals turn on the toggle (e.g. monthly / yearly).'))
                         ->options(fn (Get $get) => self::priceOptions($get('product'))),
-                    TextInput::make('button_text')->maxLength(40)->placeholder('Subscribe'),
+                    TextInput::make('button_text')->maxLength(40)->placeholder(__('Subscribe')),
                     Textarea::make('features')->label('Features (one per line)')->rows(4)->columnSpanFull(),
                 ]),
         ]);
@@ -119,7 +121,7 @@ class PricingTableResource extends Resource
             ->defaultSort('created_at', 'desc')
             ->columns([
                 TextColumn::make('name')->searchable()->sortable(),
-                TextColumn::make('active')->label('Status')->badge()->state(fn (PricingTable $t) => $t->active ? 'Active' : 'Inactive')
+                TextColumn::make('active')->label('Status')->badge()->formatStateUsing(fn ($state) => __($state))->state(fn (PricingTable $t) => $t->active ? 'Active' : 'Inactive')
                     ->color(fn (string $state) => $state === 'Active' ? 'success' : 'gray'),
                 TextColumn::make('columns')->label('Products')->state(fn (PricingTable $t) => count($t->columns)),
                 TextColumn::make('id')->label('ID')->copyable(),
@@ -131,18 +133,18 @@ class PricingTableResource extends Resource
     public static function infolist(Schema $schema): Schema
     {
         return $schema->components([
-            Section::make('Pricing table')->columns(3)->schema([
+            Section::make(__('Pricing table'))->columns(3)->schema([
                 TextEntry::make('name'),
-                TextEntry::make('status')->badge()->state(fn (PricingTable $t) => $t->active ? 'Active' : 'Inactive')
+                TextEntry::make('status')->badge()->formatStateUsing(fn ($state) => __($state))->state(fn (PricingTable $t) => $t->active ? 'Active' : 'Inactive')
                     ->color(fn (string $state) => $state === 'Active' ? 'success' : 'gray'),
                 TextEntry::make('id')->label('ID')->copyable(),
-                TextEntry::make('allowed_origins')->label('Allowed websites')->placeholder('Only this dashboard')->listWithLineBreaks()->columnSpan(2),
+                TextEntry::make('allowed_origins')->label('Allowed websites')->placeholder(__('Only this dashboard'))->listWithLineBreaks()->columnSpan(2),
                 TextEntry::make('public_url')->label('Page URL')->state(fn (PricingTable $t) => $t->url())->copyable(),
             ]),
-            Section::make('Embed')->description('Paste this where the table should appear, on a website listed under allowed websites.')->schema([
-                TextEntry::make('embed')->hiddenLabel()->state(fn (PricingTable $t) => $t->embedCode())->copyable()->copyMessage('Embed code copied')->fontFamily('mono')->columnSpanFull(),
+            Section::make(__('Embed'))->description(__('Paste this where the table should appear, on a website listed under allowed websites.'))->schema([
+                TextEntry::make('embed')->hiddenLabel()->state(fn (PricingTable $t) => $t->embedCode())->copyable()->copyMessage(__('Embed code copied'))->fontFamily('mono')->columnSpanFull(),
             ]),
-            Section::make('Preview')->schema([
+            Section::make(__('Preview'))->schema([
                 ViewEntry::make('preview')->hiddenLabel()->view('filament.pricing-tables.preview')
                     ->viewData(fn (PricingTable $t) => ['url' => $t->url()]),
             ]),

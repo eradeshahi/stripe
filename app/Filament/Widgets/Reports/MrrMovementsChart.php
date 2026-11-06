@@ -4,14 +4,21 @@ namespace App\Filament\Widgets\Reports;
 
 use App\Billing\Services\ReportingService;
 use Filament\Widgets\ChartWidget;
+use Illuminate\Contracts\Support\Htmlable;
 
 class MrrMovementsChart extends ChartWidget
 {
     use UsesReportFilters;
 
-    protected ?string $heading = 'MRR movements';
+    public function getHeading(): string|Htmlable|null
+    {
+        return __('MRR movements');
+    }
 
-    protected ?string $description = 'New, expansion and reactivation add to MRR; contraction and churn take away.';
+    public function getDescription(): string|Htmlable|null
+    {
+        return __('New, expansion and reactivation add to MRR; contraction and churn take away.');
+    }
 
     protected int|string|array $columnSpan = 'full';
 
@@ -31,11 +38,11 @@ class MrrMovementsChart extends ChartWidget
 
         return [
             'datasets' => [
-                ['label' => 'New', 'data' => $series('new'), 'backgroundColor' => '#16a34a', 'stack' => 'mrr'],
-                ['label' => 'Expansion', 'data' => $series('expansion'), 'backgroundColor' => '#4ade80', 'stack' => 'mrr'],
-                ['label' => 'Reactivation', 'data' => $series('reactivation'), 'backgroundColor' => '#0ea5e9', 'stack' => 'mrr'],
-                ['label' => 'Contraction', 'data' => $series('contraction', -1), 'backgroundColor' => '#f59e0b', 'stack' => 'mrr'],
-                ['label' => 'Churn', 'data' => $series('churn', -1), 'backgroundColor' => '#dc2626', 'stack' => 'mrr'],
+                ['label' => __('New'), 'data' => $series('new'), 'backgroundColor' => '#16a34a', 'stack' => 'mrr'],
+                ['label' => __('Expansion'), 'data' => $series('expansion'), 'backgroundColor' => '#4ade80', 'stack' => 'mrr'],
+                ['label' => __('Reactivation'), 'data' => $series('reactivation'), 'backgroundColor' => '#0ea5e9', 'stack' => 'mrr'],
+                ['label' => __('Contraction'), 'data' => $series('contraction', -1), 'backgroundColor' => '#f59e0b', 'stack' => 'mrr'],
+                ['label' => __('Churn'), 'data' => $series('churn', -1), 'backgroundColor' => '#dc2626', 'stack' => 'mrr'],
             ],
             'labels' => array_map(fn (array $row) => $this->monthLabel($row['month']), $rows),
         ];

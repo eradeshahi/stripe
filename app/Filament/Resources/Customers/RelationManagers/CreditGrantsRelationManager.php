@@ -15,13 +15,17 @@ use Filament\Forms\Components\TextInput;
 use Filament\Resources\RelationManagers\RelationManager;
 use Filament\Tables\Columns\TextColumn;
 use Filament\Tables\Table;
+use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Facades\Gate;
 
 class CreditGrantsRelationManager extends RelationManager
 {
     protected static string $relationship = 'creditGrants';
 
-    protected static ?string $title = 'Credit grants';
+    public static function getTitle(Model $ownerRecord, string $pageClass): string
+    {
+        return __('Credit grants');
+    }
 
     public function isReadOnly(): bool
     {
@@ -39,7 +43,7 @@ class CreditGrantsRelationManager extends RelationManager
             ->columns([
                 TextColumn::make('name')->placeholder('-')->searchable(),
                 TextColumn::make('category')->badge()->color('gray'),
-                TextColumn::make('scope')->label('Applies to')->formatStateUsing(fn (string $state) => $state === 'all' ? 'All lines' : 'Metered usage'),
+                TextColumn::make('scope')->label('Applies to')->formatStateUsing(fn (string $state) => $state === 'all' ? __('All lines') : __('Metered usage')),
                 TextColumn::make('amount')->state(fn (CreditGrant $g) => Currencies::format($g->amount, $g->currency))->alignEnd(),
                 TextColumn::make('remaining')->state(fn (CreditGrant $g) => Currencies::format($service()->remaining($g), $g->currency))->alignEnd(),
                 TextColumn::make('priority')->alignEnd(),
@@ -50,21 +54,21 @@ class CreditGrantsRelationManager extends RelationManager
                         default => 'gray',
                     }),
                 TextColumn::make('effective_at')->dateTime()->toggleable(isToggledHiddenByDefault: true),
-                TextColumn::make('expires_at')->dateTime()->placeholder('Never'),
+                TextColumn::make('expires_at')->dateTime()->placeholder(__('Never')),
             ])
             ->headerActions([
                 Action::make('grant')->label('Grant credit')->icon('heroicon-o-gift')->visible($write)
-                    ->modalHeading('Grant billing credit')
+                    ->modalHeading(__('Grant billing credit'))
                     ->schema([
                         TextInput::make('name')->maxLength(100),
                         Select::make('currency')->options(Currencies::options())->required()->searchable()
                             ->default(fn () => $this->customer()->currency ?? Currencies::default()),
-                        TextInput::make('amount')->numeric()->minValue(0.01)->required()->helperText('In major units, e.g. 50.00'),
-                        Select::make('category')->options(['promotional' => 'Promotional', 'paid' => 'Paid'])->default('promotional')->required(),
-                        Select::make('scope')->label('Applies to')->options(['metered' => 'Metered usage', 'all' => 'All invoice lines'])->default('metered')->required(),
-                        TextInput::make('priority')->integer()->minValue(0)->maxValue(100)->default(50)->required()->helperText('Lower numbers are used first.'),
-                        DateTimePicker::make('effective_at')->helperText('Leave empty to start now.'),
-                        DateTimePicker::make('expires_at')->minDate(now()->addMinute())->helperText('Leave empty for no expiry.'),
+                        TextInput::make('amount')->numeric()->minValue(0.01)->required()->helperText(__('In major units, e.g. 50.00')),
+                        Select::make('category')->options(['promotional' => __('Promotional'), 'paid' => __('Paid')])->default('promotional')->required(),
+                        Select::make('scope')->label('Applies to')->options(['metered' => __('Metered usage'), 'all' => __('All invoice lines')])->default('metered')->required(),
+                        TextInput::make('priority')->integer()->minValue(0)->maxValue(100)->default(50)->required()->helperText(__('Lower numbers are used first.')),
+                        DateTimePicker::make('effective_at')->helperText(__('Leave empty to start now.')),
+                        DateTimePicker::make('expires_at')->minDate(now()->addMinute())->helperText(__('Leave empty for no expiry.')),
                     ])
                     ->action(function (array $data, Action $action): void {
                         $minor = Currencies::toMinor($data['amount'], $data['currency']);
@@ -89,15 +93,15 @@ class CreditGrantsRelationManager extends RelationManager
             ])
             ->recordActions([
                 Action::make('expire')->icon('heroicon-o-clock')->color('gray')->requiresConfirmation()
-                    ->modalDescription('Ends the grant now; the unused balance is written off.')
+                    ->modalDescription(__('Ends the grant now; the unused balance is written off.'))
                     ->visible(fn (CreditGrant $g) => Gate::allows('billing.write') && ! $g->isVoided() && ! $g->isExpired())
                     ->action(fn (CreditGrant $g, Action $action) => ServiceCall::run($action, fn () => $service()->expire($g), 'Credit grant expired')),
                 Action::make('void')->icon('heroicon-o-x-circle')->color('danger')->requiresConfirmation()
-                    ->modalDescription('Removes the unused balance. Credits already applied to invoices stay applied.')
+                    ->modalDescription(__('Removes the unused balance. Credits already applied to invoices stay applied.'))
                     ->visible(fn (CreditGrant $g) => Gate::allows('billing.write') && ! $g->isVoided())
                     ->action(fn (CreditGrant $g, Action $action) => ServiceCall::run($action, fn () => $service()->void($g), 'Credit grant voided')),
             ])
-            ->emptyStateHeading('No credit grants');
+            ->emptyStateHeading(__('No credit grants'));
     }
 
     private function customer(): Customer
@@ -120,8 +124,9 @@ class CreditGrantsRelationManager extends RelationManager
         $balances = app(CreditGrantService::class)->summary($this->customer());
 
         return $balances === []
-            ? 'Credit balance: none'
-            : 'Credit balance: '.collect($balances)->map(fn (array $b) => Currencies::format($b['available'], $b['currency'])
-                .($b['ledger'] !== $b['available'] ? ' available, '.Currencies::format($b['ledger'], $b['currency']).' including future grants' : ' available'))->implode(' | ');
+            ? __('Credit balance: none')
+            : __('Credit balance: :balances', ['balances' => collect($balances)->map(fn (array $b) => $b['ledger'] !== $b['available']
+                ? __(':available available, :ledger including future grants', ['available' => Currencies::format($b['available'], $b['currency']), 'ledger' => Currencies::format($b['ledger'], $b['currency'])])
+                : __(':available available', ['available' => Currencies::format($b['available'], $b['currency'])]))->implode(' | ')]);
     }
 }

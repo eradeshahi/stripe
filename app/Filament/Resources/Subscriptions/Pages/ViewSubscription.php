@@ -3,6 +3,7 @@
 namespace App\Filament\Resources\Subscriptions\Pages;
 
 use App\Billing\Enums\SubscriptionStatus;
+use App\Billing\Support\LocalDate;
 use App\Billing\Support\Money;
 use App\Filament\Resources\Subscriptions\SubscriptionForm;
 use App\Filament\Resources\Subscriptions\SubscriptionOperator;
@@ -165,7 +166,7 @@ class ViewSubscription extends ViewRecord
     {
         return Action::make('billingThreshold')->label('Billing threshold')->icon(Heroicon::OutlinedBanknotes)->color('gray')
             ->visible(fn () => $this->can(fn (Subscription $s) => ! $s->status->isTerminal() && ! $s->schedule_id))
-            ->modalDescription('Invoices metered usage mid-period once it reaches the amount. Clear the amount to remove the threshold.')
+            ->modalDescription(__('Invoices metered usage mid-period once it reaches the amount. Clear the amount to remove the threshold.'))
             ->fillForm(fn () => [
                 'billing_threshold_amount' => (($t = $this->record->billing_thresholds) ? Currencies::fromMinor($t['amount_gte'], $this->record->currency) : null),
                 'billing_threshold_reset' => (bool) ($this->record->billing_thresholds['reset_billing_cycle_anchor'] ?? false),
@@ -186,7 +187,7 @@ class ViewSubscription extends ViewRecord
         return Action::make('editMetadata')->label('Edit metadata')->icon(Heroicon::OutlinedTag)->color('gray')
             ->visible(fn () => $this->can(fn (Subscription $s) => ! $s->status->isTerminal()))
             ->fillForm(fn () => ['metadata' => $this->record->metadata ?? []])
-            ->schema([KeyValue::make('metadata')->keyLabel('Key')->valueLabel('Value')])
+            ->schema([KeyValue::make('metadata')->keyLabel(__('Key'))->valueLabel(__('Value'))])
             ->action(fn (array $data) => $this->done($this->operator()->updateMetadata(
                 $this->record,
                 array_map('strval', array_filter((array) ($data['metadata'] ?? []), fn ($v) => filled($v))),
@@ -258,7 +259,7 @@ class ViewSubscription extends ViewRecord
     {
         return Action::make('pauseCollection')->label('Pause payment collection')->icon(Heroicon::OutlinedPause)->color('warning')
             ->visible(fn () => $this->can(fn (Subscription $s) => in_array($s->status, self::LIVE, true) && ! $s->isCollectionPaused()))
-            ->modalDescription('Periods keep renewing, but nothing is collected: new invoices follow the behavior below, and open invoices get no payment requests or dunning until collection resumes (the paused time does not count toward their grace or dunning).')
+            ->modalDescription(__('Periods keep renewing, but nothing is collected: new invoices follow the behavior below, and open invoices get no payment requests or dunning until collection resumes (the paused time does not count toward their grace or dunning).'))
             ->schema([
                 Select::make('behavior')->label('Invoices created while paused')->required()->default('keep_as_draft')
                     ->options(['keep_as_draft' => __('Keep as draft'), 'mark_uncollectible' => __('Mark uncollectible'), 'void' => __('Void')]),
@@ -284,16 +285,16 @@ class ViewSubscription extends ViewRecord
             ->modalDescription(function (): string {
                 $credit = $this->operator()->pauseCredit($this->record);
 
-                return 'Freezes the subscription until it is resumed: no renewals, invoices, payment requests or dunning (also on its open invoices). '
+                return __('Freezes the subscription until it is resumed: no renewals, invoices, payment requests or dunning (also on its open invoices).').' '
                     .($credit > 0
-                        ? 'The unused time until '.$this->record->current_period_end->format('j M Y H:i').' is credited ('.Money::format($credit, $this->record->currency).') and deducted from the first invoice after resume. '
-                        : 'Nothing is credited: the current period was not paid in advance. ')
-                    .'On resume a new billing period starts at that moment.';
+                        ? __('The unused time until :date is credited (:amount) and deducted from the first invoice after resume.', ['date' => LocalDate::format($this->record->current_period_end, 'j M Y H:i'), 'amount' => Money::format($credit, $this->record->currency)])
+                        : __('Nothing is credited: the current period was not paid in advance.')).' '
+                    .__('On resume a new billing period starts at that moment.');
             })
             ->visible(fn () => $this->can(fn (Subscription $s) => in_array($s->status, [SubscriptionStatus::Active, SubscriptionStatus::Trialing], true) && ! $s->schedule_id))
             ->schema([
                 Toggle::make('credit')->label('Credit the unused time of the current period')->default(true),
-                DateTimePicker::make('resumes_at')->label('Resume automatically')->minDate(now()->addMinute())->helperText('Optional.'),
+                DateTimePicker::make('resumes_at')->label('Resume automatically')->minDate(now()->addMinute())->helperText(__('Optional.')),
             ])
             ->action(fn (array $data) => $this->done($this->operator()->pause(
                 $this->record,

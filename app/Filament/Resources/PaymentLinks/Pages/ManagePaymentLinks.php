@@ -19,7 +19,7 @@ class ManagePaymentLinks extends ManageRecords
         return [
             Action::make('create')->label('New payment link')->icon('heroicon-o-plus')
                 ->visible(fn () => Gate::allows('billing.write'))
-                ->modalHeading('Create payment link')->modalWidth('4xl')
+                ->modalHeading(__('Create payment link'))->modalWidth('4xl')
                 ->schema([Grid::make(2)->schema(PaymentLinkResource::createForm())])
                 ->action(fn (array $data, Action $action) => ServiceCall::run(
                     $action, fn () => app(PaymentLinkService::class)->create(PaymentLinkResource::createPayload($data)), 'Payment link created',

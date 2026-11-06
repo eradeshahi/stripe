@@ -12,13 +12,17 @@ use Filament\Forms\Components\Select;
 use Filament\Resources\RelationManagers\RelationManager;
 use Filament\Tables\Columns\TextColumn;
 use Filament\Tables\Table;
+use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Facades\Gate;
 
 class FeaturesRelationManager extends RelationManager
 {
     protected static string $relationship = 'productFeatures';
 
-    protected static ?string $title = 'Features';
+    public static function getTitle(Model $ownerRecord, string $pageClass): string
+    {
+        return __('Features');
+    }
 
     public function table(Table $table): Table
     {
@@ -28,8 +32,8 @@ class FeaturesRelationManager extends RelationManager
             ->headerActions([
                 Action::make('attach')->label('Attach feature')->icon('heroicon-o-plus')
                     ->visible(fn () => Gate::allows('billing.write'))
-                    ->modalHeading('Attach a feature')
-                    ->modalDescription('Customers subscribed to a price of this product get access to the feature.')
+                    ->modalHeading(__('Attach a feature'))
+                    ->modalDescription(__('Customers subscribed to a price of this product get access to the feature.'))
                     ->schema([
                         Select::make('feature')->required()->searchable()->options(fn () => $this->attachable()),
                     ])
@@ -43,19 +47,19 @@ class FeaturesRelationManager extends RelationManager
             ->columns([
                 TextColumn::make('feature.name')->label('Feature'),
                 TextColumn::make('feature.lookup_key')->label('Lookup key')->copyable(),
-                TextColumn::make('status')->badge()->state(fn (ProductFeature $l) => $l->feature->active ? 'Active' : 'Archived')
+                TextColumn::make('status')->badge()->formatStateUsing(fn ($state) => __($state))->state(fn (ProductFeature $l) => $l->feature->active ? 'Active' : 'Archived')
                     ->color(fn (string $state) => $state === 'Active' ? 'success' : 'gray'),
                 TextColumn::make('created_at')->label('Attached')->dateTime()->sortable(),
             ])
             ->recordActions([
                 Action::make('detach')->icon('heroicon-o-x-mark')->color('danger')->requiresConfirmation()
-                    ->modalDescription('Customers lose access unless another subscription still grants the feature.')
+                    ->modalDescription(__('Customers lose access unless another subscription still grants the feature.'))
                     ->visible(fn () => Gate::allows('billing.write'))
                     ->action(fn (ProductFeature $record, Action $action) => ServiceCall::run(
                         $action, fn () => app(ProductFeatureService::class)->detach($record), 'Feature detached',
                     )),
             ])
-            ->emptyStateHeading('No features attached');
+            ->emptyStateHeading(__('No features attached'));
     }
 
     /** @return array<string, string> */

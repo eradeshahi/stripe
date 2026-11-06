@@ -27,7 +27,7 @@ class ViewPricingTable extends ViewRecord
                 ->url(fn () => PricingTableResource::getUrl('edit', ['record' => $this->record])),
 
             Action::make('delete')->icon('heroicon-o-trash')->color('danger')->requiresConfirmation()
-                ->modalDescription('The payment links created for this table are deactivated.')
+                ->modalDescription(__('The payment links created for this table are deactivated.'))
                 ->visible(fn () => Gate::allows('billing.write'))
                 ->action(function (PricingTable $record, Action $action): void {
                     ServiceCall::run($action, fn () => app(PricingTableService::class)->delete($record), 'Pricing table deleted');

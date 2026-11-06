@@ -21,7 +21,7 @@ class EditProfile extends BaseEditProfile
         $user = $this->getUser();
 
         return parent::form($schema)->components([
-            Text::make('You must choose a new password before you can use the dashboard.')
+            Text::make(__('You must choose a new password before you can use the dashboard.'))
                 ->color('danger')
                 ->visible(fn () => (bool) $user->fresh()?->must_change_password),
             $this->getNameFormComponent(),
@@ -41,7 +41,7 @@ class EditProfile extends BaseEditProfile
             ->rule(fn () => PasswordPolicy::notPersonal($user->email, $user->name))
             ->rule(fn () => function (string $attribute, mixed $value, \Closure $fail) use ($user): void {
                 if (is_string($value) && Hash::check($value, $user->getAuthPassword())) {
-                    $fail('Choose a password different from your current one.');
+                    $fail(__('Choose a password different from your current one.'));
                 }
             })
             ->maxLength(PasswordPolicy::MAX)

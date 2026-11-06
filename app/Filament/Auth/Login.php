@@ -88,8 +88,8 @@ class Login extends BaseLogin
     private function throttled(int $seconds): void
     {
         Notification::make()->danger()
-            ->title('Too many sign-in attempts')
-            ->body('Try again in '.$seconds.' seconds.')
+            ->title(__('Too many sign-in attempts'))
+            ->body(__('Try again in :seconds seconds.', ['seconds' => $seconds]))
             ->send();
     }
 }

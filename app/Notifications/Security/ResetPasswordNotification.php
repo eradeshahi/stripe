@@ -2,6 +2,7 @@
 
 namespace App\Notifications\Security;
 
+use App\Notifications\Concerns\RendersInRecipientLocale;
 use Illuminate\Bus\Queueable;
 use Illuminate\Contracts\Queue\ShouldBeEncrypted;
 use Illuminate\Contracts\Queue\ShouldQueue;
@@ -12,6 +13,7 @@ use Illuminate\Notifications\Notification;
 class ResetPasswordNotification extends Notification implements ShouldBeEncrypted, ShouldQueue
 {
     use Queueable;
+    use RendersInRecipientLocale;
 
     public function __construct(#[\SensitiveParameter] public string $url) {}
 
@@ -23,11 +25,11 @@ class ResetPasswordNotification extends Notification implements ShouldBeEncrypte
 
     public function toMail(object $notifiable): MailMessage
     {
-        return (new MailMessage)
-            ->subject('Reset your password')
-            ->line('We received a request to reset the password of your dashboard account.')
-            ->action('Reset password', $this->url)
-            ->line('The link works once and expires in '.config('auth.passwords.users.expire').' minutes. Your two-factor authentication stays on.')
-            ->line('If you did not ask for this, ignore this email: your password stays the same.');
+        return $this->localized($notifiable, fn () => (new MailMessage)
+            ->subject(__('Reset your password'))
+            ->line(__('We received a request to reset the password of your dashboard account.'))
+            ->action(__('Reset password'), $this->url)
+            ->line(__('The link works once and expires in :minutes minutes. Your two-factor authentication stays on.', ['minutes' => config('auth.passwords.users.expire')]))
+            ->line(__('If you did not ask for this, ignore this email: your password stays the same.')));
     }
 }

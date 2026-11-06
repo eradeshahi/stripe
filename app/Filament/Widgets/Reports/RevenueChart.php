@@ -4,14 +4,21 @@ namespace App\Filament\Widgets\Reports;
 
 use App\Billing\Services\ReportingService;
 use Filament\Widgets\ChartWidget;
+use Illuminate\Contracts\Support\Htmlable;
 
 class RevenueChart extends ChartWidget
 {
     use UsesReportFilters;
 
-    protected ?string $heading = 'Revenue by month';
+    public function getHeading(): string|Htmlable|null
+    {
+        return __('Revenue by month');
+    }
 
-    protected ?string $description = 'Paid invoices; net is after refunds and post-payment credit notes.';
+    public function getDescription(): string|Htmlable|null
+    {
+        return __('Paid invoices; net is after refunds and post-payment credit notes.');
+    }
 
     protected int|string|array $columnSpan = 'full';
 
@@ -32,8 +39,8 @@ class RevenueChart extends ChartWidget
 
         return [
             'datasets' => [
-                ['label' => 'Gross ('.strtoupper($currency).')', 'data' => $series('gross'), 'backgroundColor' => '#a5b4fc'],
-                ['label' => 'Net', 'data' => $series('net'), 'backgroundColor' => '#4f46e5'],
+                ['label' => __('Gross').' ('.strtoupper($currency).')', 'data' => $series('gross'), 'backgroundColor' => '#a5b4fc'],
+                ['label' => __('Net'), 'data' => $series('net'), 'backgroundColor' => '#4f46e5'],
             ],
             'labels' => array_map($this->monthLabel(...), $months),
         ];

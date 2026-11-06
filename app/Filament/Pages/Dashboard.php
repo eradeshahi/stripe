@@ -47,7 +47,7 @@ class Dashboard extends BaseDashboard
     {
         $age = intdiv(max(0, now()->getTimestamp() - app(MetricsSnapshots::class)->get($this->filters['currency'] ?? null)['computed_at']), 60);
 
-        return $age < 1 ? 'Updated just now' : "Updated {$age} min ago";
+        return $age < 1 ? __('Updated just now') : __('Updated :age min ago', ['age' => $age]);
     }
 
     public function filtersForm(Schema $schema): Schema

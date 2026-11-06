@@ -4,6 +4,7 @@ namespace App\Filament\Resources\TaxRegistrations;
 
 use App\Billing\Services\TaxRegistrationService;
 use App\Filament\Concerns\AuthorizesByRole;
+use App\Filament\Concerns\TranslatesResourceLabels;
 use App\Filament\Resources\TaxRegistrations\Pages\ManageTaxRegistrations;
 use App\Filament\Support\NavGroups;
 use App\Filament\Support\ServiceCall;
@@ -21,6 +22,7 @@ use UnitEnum;
 class TaxRegistrationResource extends Resource
 {
     use AuthorizesByRole;
+    use TranslatesResourceLabels;
 
     protected static ?string $model = TaxRegistration::class;
 
@@ -55,7 +57,7 @@ class TaxRegistrationResource extends Resource
             ])
             ->recordActions([
                 Action::make('expire')->label('Expire now')->icon('heroicon-o-stop-circle')->color('gray')->requiresConfirmation()
-                    ->modalDescription('Automatic tax stops charging in this place right away.')
+                    ->modalDescription(__('Automatic tax stops charging in this place right away.'))
                     ->visible(fn (TaxRegistration $record) => Gate::allows('settings.write') && $record->status() === 'active')
                     ->action(fn (TaxRegistration $record, Action $action) => ServiceCall::run(
                         $action, fn () => app(TaxRegistrationService::class)->update($record, ['expires_at' => 'now']), 'Registration expired',

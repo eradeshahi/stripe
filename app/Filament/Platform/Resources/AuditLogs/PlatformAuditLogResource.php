@@ -2,6 +2,7 @@
 
 namespace App\Filament\Platform\Resources\AuditLogs;
 
+use App\Filament\Concerns\TranslatesResourceLabels;
 use App\Filament\Platform\Resources\AuditLogs\Pages\ListPlatformAuditLogs;
 use App\Models\AuditLog;
 use BackedEnum;
@@ -15,6 +16,8 @@ use Illuminate\Support\Facades\Gate;
 /** Who did what in which account. The before/after payloads stay private to the tenant. */
 class PlatformAuditLogResource extends Resource
 {
+    use TranslatesResourceLabels;
+
     protected static ?string $model = AuditLog::class;
 
     protected static string|BackedEnum|null $navigationIcon = Heroicon::OutlinedClipboardDocumentList;
@@ -62,7 +65,7 @@ class PlatformAuditLogResource extends Resource
             ->columns([
                 TextColumn::make('created_at')->dateTime()->sortable(),
                 TextColumn::make('account.name')->label('Account')->description(fn (AuditLog $r) => $r->account_id)->searchable(['account_id']),
-                TextColumn::make('livemode')->label('Mode')->badge()->formatStateUsing(fn (bool $state) => $state ? 'Live' : 'Test'),
+                TextColumn::make('livemode')->label('Mode')->badge()->formatStateUsing(fn (bool $state) => $state ? __('Live') : __('Test')),
                 TextColumn::make('user_email')->label('Actor')->searchable(),
                 TextColumn::make('action')->badge()->searchable(),
                 TextColumn::make('object_type')->label('Object'),

@@ -102,7 +102,7 @@ class PortalConfigurationResource extends Resource
                 CheckboxList::make('features.subscription_update.default_allowed_updates')->label('Allowed changes')
                     ->options(['price' => __('Price'), 'quantity' => __('Quantity'), 'promotion_code' => __('Promotion code')])->columns(3)->columnSpanFull(),
                 Repeater::make('features.subscription_update.products')->label('Products customers can switch between')
-                    ->columnSpanFull()->defaultItems(0)->addActionLabel('Add product')->maxItems(10)->schema([
+                    ->columnSpanFull()->defaultItems(0)->addActionLabel(__('Add product'))->maxItems(10)->schema([
                         Select::make('product')->required()->live()->searchable()
                             ->options(fn () => Product::query()->pluck('name', 'id')->all()),
                         Select::make('prices')->multiple()->required()

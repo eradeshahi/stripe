@@ -3,6 +3,7 @@
 namespace App\Filament\Widgets\Reports;
 
 use App\Billing\Services\ReportingService;
+use App\Billing\Support\Locale;
 use App\Billing\Support\Money;
 use Filament\Widgets\StatsOverviewWidget;
 use Filament\Widgets\StatsOverviewWidget\Stat;
@@ -11,7 +12,10 @@ class FailedPaymentsStats extends StatsOverviewWidget
 {
     use UsesReportFilters;
 
-    protected ?string $heading = 'Failed payments and recovery';
+    protected function getHeading(): ?string
+    {
+        return __('Failed payments and recovery');
+    }
 
     protected function getColumns(): int
     {
@@ -28,14 +32,14 @@ class FailedPaymentsStats extends StatsOverviewWidget
         $rate = $resolved > 0 ? round($sum('recovered') / $resolved * 100, 1).'%' : '-';
 
         return [
-            Stat::make('Failed attempts', number_format($sum('failed_attempts')))->description('Payment failures reported')
+            Stat::make(__('Failed attempts'), number_format($sum('failed_attempts')))->description(__('Payment failures reported'))
                 ->chart(array_column($rows, 'failed_attempts')),
-            Stat::make('Invoices in dunning', number_format($sum('invoices')))->description(Money::format($sum('amount'), $currency).' at risk')
+            Stat::make(__('Invoices in dunning'), number_format($sum('invoices')))->description(__(':amount at risk', ['amount' => Money::format($sum('amount'), $currency)]))
                 ->chart(array_column($rows, 'invoices')),
-            Stat::make('Recovery rate', $rate)->description($sum('recovered').' recovered, '.Money::format($sum('recovered_amount'), $currency))
+            Stat::make(__('Recovery rate'), $rate)->description(__(':count recovered, :amount', ['count' => Locale::digits($sum('recovered')), 'amount' => Money::format($sum('recovered_amount'), $currency)]))
                 ->color($resolved > 0 && $sum('recovered') / $resolved < 0.5 ? 'danger' : 'success'),
-            Stat::make('Not recovered', number_format($sum('canceled') + $sum('uncollectible') + $sum('unpaid')))
-                ->description($sum('canceled').' canceled, '.$sum('uncollectible').' uncollectible, '.$sum('unpaid').' unpaid; '.$sum('in_progress').' still in dunning'),
+            Stat::make(__('Not recovered'), number_format($sum('canceled') + $sum('uncollectible') + $sum('unpaid')))
+                ->description(__(':canceled canceled, :uncollectible uncollectible, :unpaid unpaid; :dunning still in dunning', ['canceled' => Locale::digits($sum('canceled')), 'uncollectible' => Locale::digits($sum('uncollectible')), 'unpaid' => Locale::digits($sum('unpaid')), 'dunning' => Locale::digits($sum('in_progress'))])),
         ];
     }
 }

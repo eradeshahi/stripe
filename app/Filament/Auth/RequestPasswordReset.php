@@ -46,8 +46,8 @@ class RequestPasswordReset extends BaseRequestPasswordReset
         app(Timebox::class)->call(fn () => $this->sendLink($email), 1000 * (int) config('security.password_reset.timebox_ms'));
 
         Notification::make()->success()
-            ->title('Check your email')
-            ->body('If an account exists for this address, we sent a link to reset its password. The link expires in '.config('auth.passwords.users.expire').' minutes.')
+            ->title(__('Check your email'))
+            ->body(__('If an account exists for this address, we sent a link to reset its password. The link expires in :minutes minutes.', ['minutes' => config('auth.passwords.users.expire')]))
             ->send();
 
         $this->form->fill();

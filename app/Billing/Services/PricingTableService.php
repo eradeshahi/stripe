@@ -3,6 +3,7 @@
 namespace App\Billing\Services;
 
 use App\Billing\Exceptions\BillingException;
+use App\Billing\Support\Locale;
 use App\Billing\Support\Money;
 use App\Models\PaymentLink;
 use App\Models\Price;
@@ -117,7 +118,7 @@ class PricingTableService
 
             if ($offered !== []) {
                 $columns[] = ['name' => $product->name, 'description' => $product->description, 'highlighted' => (bool) $column['highlighted'],
-                    'features' => $column['features'] ?? [], 'button_text' => $column['button_text'] ?: 'Subscribe', 'prices' => $offered];
+                    'features' => $column['features'] ?? [], 'button_text' => $column['button_text'] ?: __('Subscribe'), 'prices' => $offered];
             }
         }
 
@@ -137,21 +138,21 @@ class PricingTableService
         $interval = $price->recurring_interval->value;
 
         return $price->recurring_interval_count === 1
-            ? ['day' => 'Daily', 'week' => 'Weekly', 'month' => 'Monthly', 'year' => 'Yearly'][$interval]
-            : "Every {$price->recurring_interval_count} {$interval}s";
+            ? __(['day' => 'Daily', 'week' => 'Weekly', 'month' => 'Monthly', 'year' => 'Yearly'][$interval])
+            : ucfirst(Locale::interval($interval, $price->recurring_interval_count));
     }
 
     private static function suffix(Price $price): string
     {
-        return $price->recurring_interval_count === 1 ? "per {$price->recurring_interval->value}" : "every {$price->recurring_interval_count} {$price->recurring_interval->value}s";
+        return Locale::interval($price->recurring_interval->value, $price->recurring_interval_count);
     }
 
     private static function amountLabel(Price $price): string
     {
         return match (true) {
             $price->unit_amount !== null => Money::format($price->unit_amount, $price->currency),
-            $price->isMetered() => 'Usage based',
-            default => 'Tiered pricing',
+            $price->isMetered() => __('Usage based'),
+            default => __('Tiered pricing'),
         };
     }
 
