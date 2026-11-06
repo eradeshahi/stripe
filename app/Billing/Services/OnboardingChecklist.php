@@ -9,7 +9,9 @@ use App\Models\Price;
 use App\Models\Subscription;
 use App\Models\User;
 use App\Models\WebhookEndpoint;
+use App\Notifications\LiveAccessRequested;
 use Illuminate\Support\Facades\Gate;
+use Illuminate\Support\Facades\Notification;
 
 /** Getting-started steps for new accounts, with completion derived from the account's own data (test mode). */
 class OnboardingChecklist
@@ -47,11 +49,21 @@ class OnboardingChecklist
     {
         abort_unless(Gate::forUser($user)->allows('account.manage'), 403);
 
-        if ($account->live_enabled || $account->live_requested_at !== null) {
+        $requestedAt = now();
+
+        // Guarded update: a double click or a concurrent request records (and notifies) once.
+        $claimed = Account::query()->whereKey($account->getKey())
+            ->where('live_enabled', false)->whereNull('live_requested_at')
+            ->update(['live_requested_at' => $requestedAt]);
+
+        $account->refresh();
+
+        if ($claimed === 0) {
             return;
         }
 
-        $account->forceFill(['live_requested_at' => now()])->save();
-        $this->audit->record('account.live_access_requested', $account, null, ['live_requested_at' => $account->live_requested_at->toIso8601String()]);
+        $this->audit->record('account.live_access_requested', $account, null, ['live_requested_at' => $requestedAt->toIso8601String()]);
+
+        Notification::send(User::query()->where('is_platform_admin', true)->get(), new LiveAccessRequested($account, $user));
     }
 }

@@ -95,6 +95,8 @@ class SignupTest extends TestCase
 
         User::create(['name' => 'Taken', 'email' => 'taken@engines.test', 'password' => 'secret-pass']);
         $lead(['email' => 'taken@engines.test'])->assertHasFormErrors(['email']);
+        $lead(['email' => 'Taken@Engines.test'])->assertHasFormErrors(['email']);
+        $lead(['email' => 'x@inbox.mailinator.com'])->assertHasFormErrors(['email']);
 
         $this->assertSame(1, User::query()->count());
     }

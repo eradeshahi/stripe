@@ -4,6 +4,7 @@ namespace App\Filament\Auth;
 
 use App\Billing\Services\SignupService;
 use App\Http\Rules\SignupEmail;
+use App\Models\User;
 use Filament\Auth\Http\Responses\Contracts\RegistrationResponse;
 use Filament\Auth\Pages\Register as BaseRegister;
 use Filament\Forms\Components\TextInput;
@@ -14,6 +15,7 @@ use Filament\Support\Components\Attributes\Exposed;
 use Filament\Support\Components\Attributes\Unexposed;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Facades\RateLimiter;
+use Illuminate\Support\Str;
 use Illuminate\Validation\Rules\Password;
 use SensitiveParameter;
 
@@ -56,7 +58,13 @@ class Register extends BaseRegister
 
     protected function getEmailFormComponent(): Component
     {
-        return parent::getEmailFormComponent()->rule('email:rfc')->rule(new SignupEmail);
+        // Emails are stored lowercased, so uniqueness is checked the same way (SQLite and Postgres compare case-sensitively).
+        return parent::getEmailFormComponent()->rule('email:rfc')->rule(new SignupEmail)
+            ->rule(fn () => function (string $attribute, mixed $value, \Closure $fail): void {
+                if (User::query()->where('email', Str::lower(trim((string) $value)))->exists()) {
+                    $fail(__('validation.unique', ['attribute' => 'email']));
+                }
+            });
     }
 
     protected function getPasswordFormComponent(): Component

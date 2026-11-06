@@ -109,6 +109,33 @@ class PlatformPanelTest extends TestCase
         Notification::assertSentTo($account->users()->first(), AccountAccessChanged::class, 4);
     }
 
+    public function test_replayed_platform_actions_are_no_ops_and_membership_owners_are_told(): void
+    {
+        Notification::fake();
+        $account = $this->signedUpAccount();
+        $coOwner = User::create(['name' => 'Co', 'email' => 'co@engines.test', 'password' => 'secret-pass']);
+        $coOwner->memberships()->attach($account->id, ['role' => UserRole::Owner->value]);
+        $admin = $this->platformAdmin();
+        $platform = app(PlatformAccounts::class);
+
+        $this->assertTrue($platform->approveLive($admin, $account));
+        $approvedAt = $account->fresh()->live_approved_at;
+        $this->travel(5)->minutes();
+        $this->assertFalse($platform->approveLive($admin, $account->fresh()));
+        $this->assertEquals($approvedAt, $account->fresh()->live_approved_at);
+
+        $this->assertTrue($platform->suspend($admin, $account, 'Fraud'));
+        $this->assertFalse($platform->suspend($admin, $account, 'Again'));
+        $this->assertSame('Fraud', $account->fresh()->suspended_reason);
+
+        $logs = AuditLog::query()->withoutGlobalScopes()->where('account_id', $account->id)->orderBy('created_at')->get();
+        $this->assertSame(['platform.live_access_approved', 'platform.account_suspended'], $logs->pluck('action')->all());
+        $this->assertSame(['live_enabled' => false, 'live_approved_at' => null], $logs[0]->before);
+        $this->assertSame(['suspended_at' => null, 'suspended_reason' => null], $logs[1]->before);
+        Notification::assertSentTo($account->users()->first(), AccountAccessChanged::class, 2);
+        Notification::assertSentTo($coOwner, AccountAccessChanged::class, 2);
+    }
+
     public function test_a_non_admin_cannot_replay_platform_actions(): void
     {
         $account = $this->signedUpAccount();

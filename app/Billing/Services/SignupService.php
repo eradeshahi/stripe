@@ -29,7 +29,8 @@ class SignupService
             ]);
 
             $key = ApiKey::issue($account, false, name: 'Default secret key');
-            $this->holdForReveal($user, $key->plaintext);
+            $plaintext = $key->plaintext;
+            DB::afterCommit(fn () => $this->holdForReveal($user, $plaintext));
 
             return $user;
         });

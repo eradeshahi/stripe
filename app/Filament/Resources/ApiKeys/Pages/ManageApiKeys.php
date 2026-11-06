@@ -3,6 +3,7 @@
 namespace App\Filament\Resources\ApiKeys\Pages;
 
 use App\Billing\Services\SignupService;
+use App\Billing\Support\BillingContext;
 use App\Filament\Resources\ApiKeys\ApiKeyManager;
 use App\Filament\Resources\ApiKeys\ApiKeyResource;
 use App\Models\ApiKey;
@@ -18,8 +19,9 @@ class ManageApiKeys extends ManageRecords
     {
         parent::mount();
 
-        // A new signup's test key is shown once, on the first visit.
-        if ($key = app(SignupService::class)->pullRevealKey(auth()->user())) {
+        // A new signup's test key is shown once, on the first visit to the account it belongs to.
+        $user = auth()->user();
+        if ($user->account_id === app(BillingContext::class)->accountId() && ($key = app(SignupService::class)->pullRevealKey($user))) {
             $this->mountAction('reveal', ['key' => $key]);
         }
     }

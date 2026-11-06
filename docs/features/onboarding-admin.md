@@ -17,7 +17,7 @@ The form asks for name, company/product name, email and password. Submitting it 
 - one **test-mode secret key** named "Default secret key". No live key is created.
 
 The plaintext key is kept encrypted in the cache for `key_reveal_days` (7) and shown **once**, in the reveal modal
-the first time the user opens Developers > API keys. After that only the prefix and last four characters exist.
+the first time the user opens Developers > API keys while working in that account. After that only the prefix and last four characters exist.
 Lost it? Roll or create a key.
 
 Rules on the form:
@@ -27,7 +27,7 @@ Rules on the form:
 | Email verification | Filament `emailVerification()`. A self-service owner is redirected to the verification prompt until `email_verified_at` is set. Operator-created users (`billing:account`, team invites into non-self-service accounts) are treated as verified: `User::hasVerifiedEmail()` only insists for users whose home account is `self_service`. |
 | Throttle | `max_per_hour` (5) successful signups per IP per hour, on top of Filament's 2 attempts per minute. |
 | Password | `Password::defaults()` (so a stronger app-wide policy is picked up) **and** at least `password_min_length` (12) characters. |
-| Email | RFC format, unique, and not in `blocked_email_domains` (a short list of disposable providers). `BILLING_SIGNUP_CHECK_MX=true` additionally requires an MX or A record for the domain (needs outbound DNS). |
+| Email | RFC format, unique, and not in `blocked_email_domains` (a short list of disposable providers, subdomains included). Uniqueness is checked on the lowercased address, which is how emails are stored. `BILLING_SIGNUP_CHECK_MX=true` additionally requires an MX or A record for the domain (needs outbound DNS). |
 
 ## Live mode is locked until approved
 
@@ -58,8 +58,9 @@ any step is open. Completion is computed from data in test mode, nothing is stor
 5. Request live access: access was requested (or granted).
 
 "Request access" (owners only, `account.manage`) sets `accounts.live_requested_at` and writes
-`account.live_access_requested` to the audit log. Requests show up in the platform panel (filter "Live access
-requested").
+`account.live_access_requested` to the audit log, once: the update is guarded on `live_enabled = false` and
+`live_requested_at IS NULL`, so a double click or a concurrent request is a no-op. Every platform admin gets a
+`LiveAccessRequested` email, and the request shows up in the platform panel (filter "Live access requested").
 
 ## Platform panel (`/platform`)
 
@@ -85,7 +86,10 @@ computed by queries that return numbers (counts, MRR sums), never records. Platf
 dashboard unless they are also members of an account. Every action is re-authorised in `PlatformAccounts` (not
 just by the panel gate), written to the **account's own audit log** (`platform.live_access_approved`,
 `platform.live_access_revoked`, `platform.account_suspended`, `platform.account_unsuspended`, actor = the admin)
-and emailed to the account owners (`AccountAccessChanged`).
+and emailed to the account owners, by home account or membership (`AccountAccessChanged`). Each action is a
+guarded transition (approve needs `live_enabled = false`, suspend needs `suspended_at IS NULL`, and so on, checked
+under a row lock): a replayed Livewire call or two admins acting at once change, log and email exactly once; the
+losing call returns `false`. The audit `before` holds the row's actual previous values.
 
 ## Suspension
 
@@ -124,3 +128,11 @@ Both are HTTP 403 and apply before key scopes, rate limiting and idempotency.
 Stripe has no equivalent of a platform-level account lock for a standalone account; the nearest concepts are
 account `charges_enabled` for connected accounts and restricted accounts. The 403 codes follow the existing
 `api_key_*` naming instead.
+
+## Known gaps
+
+- The `/platform` login has no MFA of its own. When the dashboard-auth work (MFA, sessions) lands, enable the
+  same on `PlatformPanelProvider`; platform admins hold cross-tenant powers.
+- The accounts list computes live MRR per row (one `runAs` per account on the page); fine for an operator
+  console, not for thousands of accounts per page.
+- There is no `/v1/account` resource, so live approval and suspension emit no `account.updated` event.

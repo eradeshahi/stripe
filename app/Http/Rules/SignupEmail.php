@@ -13,7 +13,10 @@ class SignupEmail implements ValidationRule
     {
         $domain = Str::lower(Str::afterLast((string) $value, '@'));
 
-        if (in_array($domain, array_map('strtolower', config('billing.signup.blocked_email_domains')), true)) {
+        $blocked = array_map('strtolower', config('billing.signup.blocked_email_domains'));
+
+        // Subdomains too: anything@inbox.mailinator.com is the same provider.
+        if (collect($blocked)->contains(fn (string $b) => $domain === $b || str_ends_with($domain, '.'.$b))) {
             $fail('Disposable email addresses cannot be used to sign up.');
 
             return;

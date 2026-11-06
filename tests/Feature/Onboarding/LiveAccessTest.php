@@ -12,6 +12,8 @@ use App\Models\Account;
 use App\Models\ApiKey;
 use App\Models\AuditLog;
 use App\Models\User;
+use App\Notifications\LiveAccessRequested;
+use Illuminate\Support\Facades\Notification;
 use Livewire\Livewire;
 use Symfony\Component\HttpKernel\Exception\HttpException;
 use Tests\TestCase;
@@ -100,15 +102,22 @@ class LiveAccessTest extends TestCase
         ], $headers)->assertOk();
         $this->assertTrue($done()['test_clock']);
 
+        Notification::fake();
+        $platformAdmin = User::create(['name' => 'Ops', 'email' => 'ops@platform.test', 'password' => 'secret-pass']);
+        $platformAdmin->forceFill(['is_platform_admin' => true])->save();
         $owner->markEmailAsVerified();
         $this->actingAs($owner->fresh());
         app(BillingContext::class)->activate($account, false);
         Livewire::test(OnboardingChecklistWidget::class)->assertSee('Request access')->call('requestLiveAccess')->assertSee('Awaiting approval');
+        $checklist->requestLive($account->fresh(), $owner);
+        $checklist->requestLive($account, $owner);
 
         $this->assertNotNull($account->fresh()->live_requested_at);
         $this->assertFalse($account->fresh()->live_enabled);
         $this->assertTrue($done()['live_access']);
         $this->assertSame(1, AuditLog::query()->withoutGlobalScopes()->where('action', 'account.live_access_requested')->count());
+        Notification::assertSentTo($platformAdmin, LiveAccessRequested::class, 1);
+        Notification::assertNotSentTo($owner, LiveAccessRequested::class);
     }
 
     public function test_only_owners_request_live_access_and_old_accounts_do_not_see_the_checklist(): void
