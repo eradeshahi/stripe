@@ -22,17 +22,18 @@ class PricesController extends Controller
     private const CREATE = [
         'currency', 'product', 'product_data', 'billing_scheme', 'unit_amount', 'unit_amount_decimal', 'tiers_mode', 'tiers',
         'transform_quantity', 'recurring', 'lookup_key', 'transfer_lookup_key', 'nickname', 'tax_behavior', 'metadata', 'active',
+        'currency_options',
     ];
 
-    private const UPDATE = ['active', 'metadata', 'nickname', 'lookup_key', 'transfer_lookup_key', 'tax_behavior'];
+    private const UPDATE = ['active', 'metadata', 'nickname', 'lookup_key', 'transfer_lookup_key', 'tax_behavior', 'currency_options'];
 
     private const IMMUTABLE = [
         'currency', 'unit_amount', 'unit_amount_decimal', 'billing_scheme', 'tiers', 'tiers_mode', 'transform_quantity', 'recurring', 'product',
     ];
 
-    private const IGNORED = ['tax_code', 'custom_unit_amount', 'currency_options'];
+    private const IGNORED = ['tax_code', 'custom_unit_amount'];
 
-    private const EXPANDABLE = ['product', 'tiers'];
+    private const EXPANDABLE = ['product', 'tiers', 'currency_options'];
 
     public function __construct(private readonly PriceService $prices) {}
 

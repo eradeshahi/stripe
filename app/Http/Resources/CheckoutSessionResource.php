@@ -44,7 +44,7 @@ class CheckoutSessionResource extends JsonResource
             'payment_link' => $this->payment_link_id,
             'payment_method_collection' => $this->payment_method_collection,
             'billing_address_collection' => $this->billing_address_collection,
-            'automatic_tax' => ['enabled' => false, 'status' => null, 'liability' => null],
+            'automatic_tax' => ['enabled' => (bool) $this->automatic_tax_enabled, 'status' => $this->automatic_tax_status, 'liability' => null],
             'locale' => $this->locale,
             'expires_at' => $this->expires_at->getTimestamp(),
             'metadata' => (object) ($this->metadata ?? []),

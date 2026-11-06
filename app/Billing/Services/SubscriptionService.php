@@ -65,8 +65,16 @@ class SubscriptionService
 
         $lines = $this->resolveNewItems($items);
         $reference = $lines[0]['price'];
-        $currency = $reference->currency;
+        // The customer's currency wins, then the requested one; prices bill in it through their currency_options.
+        $currency = strtolower((string) ($options['currency'] ?? $customer->currency ?? $reference->currency));
         $this->assertCurrency($customer, $currency);
+
+        foreach ($lines as $line) {
+            $line['price']->assertCurrency($currency, 'items');
+        }
+
+        $automaticTax = (bool) ($options['automatic_tax']['enabled'] ?? false);
+        $automaticTax && app(AutomaticTaxService::class)->assertLocation($customer);
 
         $method = CollectionMethod::from($options['collection_method'] ?? CollectionMethod::ChargeAutomatically->value);
         $behavior = $options['payment_behavior'] ?? 'default_incomplete';
@@ -129,7 +137,7 @@ class SubscriptionService
 
         $subscription = DB::transaction(function () use (
             $customer, $lines, $currency, $method, $daysUntilDue, $now, $start, $anchor, $anchorOption, $anchorConfig, $backdate, $trialEnd, $period,
-            $cancelAt, $cancelAtPeriodEnd, $pause, $taxRates, $status, $proration, $options, $interval, $count, &$invoice,
+            $cancelAt, $cancelAtPeriodEnd, $pause, $taxRates, $status, $proration, $options, $interval, $count, &$invoice, $automaticTax,
         ): Subscription {
             if (! $customer->currency) {
                 $customer->update(['currency' => $currency]);
@@ -154,6 +162,7 @@ class SubscriptionService
                 'canceled_at' => $cancelAt ? $now : null,
                 'default_payment_method' => $options['default_payment_method'] ?? null,
                 'default_tax_rates' => $taxRates ?: null,
+                'automatic_tax_enabled' => $automaticTax,
                 'description' => $options['description'] ?? null,
                 'metadata' => $options['metadata'] ?? null,
                 'billing_thresholds' => BillingThresholdService::normalize($options['billing_thresholds'] ?? null),
@@ -217,6 +226,15 @@ class SubscriptionService
      */
     public function update(Subscription $subscription, array $params): Subscription
     {
+        if (($params['payment_behavior'] ?? null) === 'pending_if_incomplete') {
+            // Held back until its invoice is paid; with nothing to pay it applies right away like any update.
+            if ($pending = app(PendingUpdateService::class)->request($subscription, $params)) {
+                return $pending;
+            }
+
+            $params['payment_behavior'] = 'allow_incomplete';
+        }
+
         $invoice = null;
         $suppressRequest = false;
 
@@ -224,6 +242,11 @@ class SubscriptionService
             $subscription = Subscription::query()->lockForUpdate()->findOrFail($subscription->id);
             $this->assertUpdatable($subscription, $params);
             $subscription->load('items.price.product');
+
+            // A new items or trial change supersedes a pending one.
+            if (isset($params['items']) || array_key_exists('trial_end', $params)) {
+                app(PendingUpdateService::class)->discard($subscription);
+            }
 
             $paymentBehavior = $params['payment_behavior'] ?? 'allow_incomplete';
             $this->assertPaymentBehavior($paymentBehavior, ['allow_incomplete', 'default_incomplete']);
@@ -262,7 +285,7 @@ class SubscriptionService
             $newStatus = null;
             $draft = null;
             // Moving from all-zero-amount to paid resets the anchor and invoices now (see docs/specs/subscriptions-schedules.md 5.2).
-            $freeToPaid = isset($params['items']) && $this->isFree($oldLines) && ! $this->isFree($newLines);
+            $freeToPaid = isset($params['items']) && $this->isFree($oldLines, $subscription->currency) && ! $this->isFree($newLines, $subscription->currency);
             $reset = ($anchorNow || $intervalChanged || $freeToPaid) && ! $inTrial && ! $paused;
 
             if (array_key_exists('trial_end', $params)) {
@@ -281,6 +304,11 @@ class SubscriptionService
                 $draft = ['advance' => $next, 'arrears' => $oldPeriod];
             } elseif ($prorating && ! isset($trialAttributes)) {
                 $this->prorations->changes($subscription, $oldLines, $newLines, $at, oldAmounts: $oldAmounts);
+            }
+
+            // A pending update that was paid for already carries the invoice of what the update would bill.
+            if ($params['_invoiced'] ?? false) {
+                $draft = null;
             }
 
             $structural = isset($params['items']) || $reset || array_key_exists('trial_end', $params);
@@ -802,7 +830,7 @@ class SubscriptionService
                     continue;
                 }
 
-                $amount = $item->price->amountForQuantity((int) $item->quantity);
+                $amount = $item->price->amountForQuantity((int) $item->quantity, $subscription->currency);
 
                 $this->createPendingItem([
                     'customer_id' => $subscription->customer_id,
@@ -837,12 +865,10 @@ class SubscriptionService
         foreach ($items as $entry) {
             $price = $this->findPrice((string) ($entry['price'] ?? ''), 'add_invoice_items');
 
-            if ($price->currency !== $subscription->currency) {
-                throw BillingException::invalid('add_invoice_items prices must use the subscription currency.', 'add_invoice_items');
-            }
+            $price->assertCurrency($subscription->currency, 'add_invoice_items');
 
             $quantity = (int) ($entry['quantity'] ?? 1);
-            $amount = $price->amountForQuantity($quantity);
+            $amount = $price->amountForQuantity($quantity, $subscription->currency);
 
             $this->createPendingItem([
                 'customer_id' => $subscription->customer_id,
@@ -941,6 +967,26 @@ class SubscriptionService
     }
 
     /**
+     * The items as an items update would leave them, validated like a real update; nothing is kept.
+     *
+     * @param  list<array<string, mixed>>  $changes
+     * @return array{lines: array<string, array{price: Price, quantity: int}>, items: \Illuminate\Support\Collection<int, SubscriptionItem>}
+     */
+    public function simulateItems(Subscription $subscription, array $changes): array
+    {
+        DB::beginTransaction();
+
+        try {
+            $this->applyItems($subscription, $changes);
+
+            return ['lines' => $this->lines($subscription), 'items' => $subscription->items];
+        } finally {
+            DB::rollBack();
+            $subscription->unsetRelation('items')->load('items.price.product');
+        }
+    }
+
+    /**
      * @param  list<array<string, mixed>>  $changes
      */
     private function applyItems(Subscription $subscription, array $changes): void
@@ -975,9 +1021,7 @@ class SubscriptionService
                 throw new BillingException('Each new item needs a price.', param: 'items', errorCode: 'parameter_missing');
             }
 
-            if ($price->currency !== $currency) {
-                throw BillingException::invalid("All items must be billed in {$currency}.", 'items');
-            }
+            $price->assertCurrency($currency, 'items');
 
             if ($item && $item->price->isMetered() !== $price->isMetered()) {
                 throw BillingException::invalid('An item cannot switch between metered and licensed prices.', 'items');
@@ -1052,7 +1096,7 @@ class SubscriptionService
     {
         if ($item->price->isMetered() && ! $clearUsage && $subscription->status !== SubscriptionStatus::Trialing) {
             $usage = $item->usageBetween($subscription->current_period_start, CarbonImmutable::now());
-            $amount = $usage > 0 ? $item->price->amountForQuantity($usage) : 0;
+            $amount = $usage > 0 ? $item->price->amountForQuantity($usage, $subscription->currency) : 0;
 
             if ($amount > 0) {
                 $this->createPendingItem([
@@ -1294,6 +1338,12 @@ class SubscriptionService
             $attributes['default_tax_rates'] = $this->taxRateIds($params['default_tax_rates'] ?? []) ?: null;
         }
 
+        if (isset($params['automatic_tax']['enabled'])) {
+            $enabled = (bool) $params['automatic_tax']['enabled'];
+            $enabled && app(AutomaticTaxService::class)->assertLocation($subscription->customer);
+            $attributes['automatic_tax_enabled'] = $enabled;
+        }
+
         if (array_key_exists('trial_settings', $params)) {
             $attributes['trial_settings'] = $this->trialSettings($params['trial_settings'], $subscription->trial_settings);
         }
@@ -1508,8 +1558,8 @@ class SubscriptionService
         foreach ($items as $item) {
             $price = $this->findPrice((string) ($item['price'] ?? ''), 'items');
 
-            if ($lines !== [] && ($lines[0]['price']->currency !== $price->currency || ! $lines[0]['price']->sameIntervalAs($price))) {
-                throw BillingException::invalid('All items of a subscription must share one currency and billing interval.', 'items');
+            if ($lines !== [] && ! $lines[0]['price']->sameIntervalAs($price)) {
+                throw BillingException::invalid('All items of a subscription must share one billing interval.', 'items');
             }
 
             if (collect($lines)->contains(fn ($line) => $line['price']->id === $price->id)) {
@@ -1588,13 +1638,13 @@ class SubscriptionService
 
     private function licensedTotal(Subscription $subscription): int
     {
-        return $subscription->items->sum(fn (SubscriptionItem $i) => $i->price->isMetered() ? 0 : $i->price->amountForQuantity((int) $i->quantity));
+        return $subscription->items->sum(fn (SubscriptionItem $i) => $i->price->isMetered() ? 0 : $i->price->amountForQuantity((int) $i->quantity, $subscription->currency));
     }
 
     /** @param  array<string, array{price: Price, quantity: int}>  $lines */
-    private function isFree(array $lines): bool
+    private function isFree(array $lines, string $currency): bool
     {
-        return collect($lines)->every(fn (array $l) => $l['price']->amountForQuantity($l['price']->isMetered() ? 1 : $l['quantity']) === 0);
+        return collect($lines)->every(fn (array $l) => $l['price']->amountForQuantity($l['price']->isMetered() ? 1 : $l['quantity'], $currency) === 0);
     }
 
     /** @return array<string, array{price: Price, quantity: int}> */

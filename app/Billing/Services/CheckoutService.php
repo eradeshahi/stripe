@@ -40,7 +40,7 @@ class CheckoutService
     private const FIELDS = [
         'mode', 'ui_mode', 'line_items', 'success_url', 'cancel_url', 'customer', 'customer_email', 'client_reference_id',
         'allow_promotion_codes', 'discounts', 'subscription_data', 'payment_method_collection', 'billing_address_collection',
-        'expires_at', 'locale', 'metadata', 'submit_type',
+        'expires_at', 'locale', 'metadata', 'submit_type', 'currency', 'automatic_tax',
     ];
 
     public function __construct(
@@ -90,6 +90,9 @@ class CheckoutService
             'subscription_data.proration_behavior' => ['nullable', Rule::in(['create_prorations', 'none'])],
             'payment_method_collection' => ['nullable', Rule::in(['always', 'if_required'])],
             'billing_address_collection' => ['nullable', Rule::in(['auto', 'required'])],
+            'currency' => ['nullable', 'string', 'alpha', 'size:3'],
+            'automatic_tax' => ['nullable', 'array'],
+            'automatic_tax.enabled' => ['required_with:automatic_tax', 'boolean'],
             'expires_at' => ['nullable', 'integer'],
             'locale' => ['nullable', 'string', 'max:20'],
             'metadata' => ['nullable', new Metadata],
@@ -104,19 +107,17 @@ class CheckoutService
         $customer = $this->findCustomer($data['customer'] ?? null);
         $subscriptionData = $this->subscriptionData($data['subscription_data'] ?? []);
         $discountEntries = $this->validatedDiscounts($data);
-        $items = $this->resolveItems($data['line_items']);
+        [$items, $currency] = $this->resolveItems($data['line_items'], isset($data['currency']) ? strtolower($data['currency']) : null, $customer);
         $expiresAt = $this->expiry($data['expires_at'] ?? null);
-        $currency = $items[0]['price']->currency;
-
-        if ($customer?->currency && $customer->currency !== $currency) {
-            throw BillingException::invalid("Customer is billed in {$customer->currency}, not {$currency}.", 'line_items');
-        }
+        $automaticTax = (bool) ($data['automatic_tax']['enabled'] ?? false);
+        // Tax needs a location: the page asks for the address unless the customer already has one.
+        $billingAddress = $data['billing_address_collection'] ?? ($automaticTax && ! app(AutomaticTaxService::class)->locationOf($customer) ? 'required' : 'auto');
 
         [$token, $hash] = CheckoutSession::newSecret();
         $due = $this->dueToday($items, $subscriptionData);
-        $itemDiscounts = $this->estimateDiscounts($items, $discountEntries, $due);
+        $itemDiscounts = $this->estimateDiscounts($items, $discountEntries, $due, $currency);
 
-        return DB::transaction(function () use ($data, $success, $cancel, $customer, $subscriptionData, $discountEntries, $items, $expiresAt, $currency, $token, $hash, $due, $itemDiscounts): CheckoutSession {
+        return DB::transaction(function () use ($data, $success, $cancel, $customer, $subscriptionData, $discountEntries, $items, $expiresAt, $currency, $token, $hash, $due, $itemDiscounts, $automaticTax, $billingAddress): CheckoutSession {
             $subtotal = Amount::sum($due);
             $discount = array_sum($itemDiscounts);
 
@@ -135,7 +136,8 @@ class CheckoutService
                 'discounts' => $discountEntries ?: null,
                 'allow_promotion_codes' => (bool) ($data['allow_promotion_codes'] ?? false),
                 'payment_method_collection' => $data['payment_method_collection'] ?? 'always',
-                'billing_address_collection' => $data['billing_address_collection'] ?? 'auto',
+                'billing_address_collection' => $billingAddress,
+                'automatic_tax_enabled' => $automaticTax,
                 'subscription_data' => $subscriptionData ?: null,
                 'locale' => $data['locale'] ?? null,
                 'metadata' => Metadata::normalize($data['metadata'] ?? null) ?: null,
@@ -150,7 +152,7 @@ class CheckoutService
                     'description' => $item['price']->product->name,
                     'quantity' => $item['quantity'],
                     'adjustable_quantity' => $item['adjustable'],
-                    'unit_amount' => $item['price']->unit_amount,
+                    'unit_amount' => $item['price']->billedIn($currency)->unit_amount,
                     'amount_subtotal' => $item['amount'],
                     'amount_discount' => $itemDiscounts[$index],
                     'amount_total' => $item['amount'] - $itemDiscounts[$index],
@@ -285,6 +287,7 @@ class CheckoutService
                 'amount_total' => $invoice?->total ?? 0,
                 'amount_discount' => $invoice?->total_discount_amount ?? 0,
                 'amount_tax' => $invoice?->tax ?? 0,
+                'automatic_tax_status' => $invoice?->automatic_tax_status,
                 'completed_at' => now(),
             ]);
 
@@ -402,9 +405,9 @@ class CheckoutService
 
     /**
      * @param  list<array<string, mixed>>  $lineItems
-     * @return list<array{price: Price, quantity: ?int, adjustable: ?array<string, mixed>, amount: int}>
+     * @return array{0: list<array{price: Price, quantity: ?int, adjustable: ?array<string, mixed>, amount: int}>, 1: string} the items and the session currency
      */
-    private function resolveItems(array $lineItems): array
+    private function resolveItems(array $lineItems, ?string $requestedCurrency, ?Customer $customer): array
     {
         $items = [];
         $recurring = [];
@@ -430,15 +433,11 @@ class CheckoutService
                 $adjustable = null;
             }
 
-            $items[] = ['price' => $price, 'quantity' => $quantity, 'adjustable' => $adjustable, 'amount' => $quantity === null ? 0 : $price->amountForQuantity($quantity)];
+            $items[] = ['price' => $price, 'quantity' => $quantity, 'adjustable' => $adjustable, 'amount' => 0];
 
             if ($price->isRecurring()) {
                 $recurring[] = $price;
             }
-        }
-
-        if (collect($items)->contains(fn ($i) => $i['price']->currency !== $items[0]['price']->currency)) {
-            throw BillingException::invalid('All line items must share one currency.', 'line_items');
         }
 
         if ($recurring === []) {
@@ -462,7 +461,19 @@ class CheckoutService
         // Recurring items first: the subscription's currency and interval come from the first one.
         usort($items, fn ($a, $b) => $b['price']->isRecurring() <=> $a['price']->isRecurring());
 
-        return $items;
+        // The customer's currency wins, then the requested one; prices bill in it through their currency_options.
+        $currency = $customer?->currency ?? $requestedCurrency ?? $items[0]['price']->currency;
+
+        if ($customer?->currency && $requestedCurrency && $requestedCurrency !== $customer->currency) {
+            throw BillingException::invalid("Customer is billed in {$customer->currency}, not {$requestedCurrency}.", 'currency');
+        }
+
+        foreach ($items as $index => $item) {
+            $item['price']->assertCurrency($currency, 'line_items');
+            $items[$index]['amount'] = $item['quantity'] === null ? 0 : $item['price']->amountForQuantity($item['quantity'], $currency);
+        }
+
+        return [$items, $currency];
     }
 
     /**
@@ -499,7 +510,7 @@ class CheckoutService
      * @param  list<int>  $due
      * @return list<int>
      */
-    private function estimateDiscounts(array $items, array $entries, array $due): array
+    private function estimateDiscounts(array $items, array $entries, array $due, string $currency): array
     {
         $shares = array_fill(0, count($items), 0);
 
@@ -511,7 +522,7 @@ class CheckoutService
         $coupon = $source instanceof PromotionCode ? $source->coupon : $source;
         $eligible = array_filter($due, fn (int $amount, int $index) => $amount > 0 && $coupon->appliesToProduct($items[$index]['price']->product_id), ARRAY_FILTER_USE_BOTH);
         $base = Amount::sum($eligible);
-        $total = $left = $base > 0 ? $coupon->discountFor($base, $items[0]['price']->currency) : 0;
+        $total = $left = $base > 0 ? $coupon->discountFor($base, $currency) : 0;
         $last = array_key_last($eligible);
 
         foreach ($eligible as $index => $amount) {
@@ -643,6 +654,8 @@ class CheckoutService
         return array_filter([
             'collection_method' => 'charge_automatically',
             'payment_behavior' => 'default_incomplete',
+            'currency' => $session->currency,
+            'automatic_tax' => $session->automatic_tax_enabled ? ['enabled' => true] : null,
             'metadata' => $data['metadata'] ?? null,
             'description' => $data['description'] ?? null,
             'trial_period_days' => $data['trial_period_days'] ?? null,

@@ -2,6 +2,7 @@
 
 namespace App\Billing\Services;
 
+use App\Billing\Enums\SubscriptionStatus;
 use App\Billing\Exceptions\BillingException;
 use App\Billing\Support\Patch;
 use App\Http\Resources\PriceResource;
@@ -10,6 +11,7 @@ use App\Http\Rules\TenantExists;
 use App\Models\BillingMeter;
 use App\Models\Price;
 use App\Models\Product;
+use App\Models\SubscriptionItem;
 use Closure;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Validator;
@@ -42,6 +44,7 @@ class PriceService
 
         $attributes = $scheme === 'tiered' ? $this->tieredAttributes($data) : $this->perUnitAttributes($data);
         $attributes += $this->recurringAttributes($data['recurring'] ?? null);
+        $attributes['currency_options'] = $this->currencyOptions($data['currency_options'] ?? [], strtolower($data['currency']), $scheme) ?: null;
 
         return DB::transaction(function () use ($data, $attributes, $scheme, $product, $productData, $active): Price {
             $product ??= app(ProductService::class)->create($productData)->id;
@@ -75,10 +78,12 @@ class PriceService
             'lookup_key' => ['nullable', 'string', 'max:200'],
             'transfer_lookup_key' => ['boolean'],
             'tax_behavior' => ['nullable', Rule::in(['inclusive', 'exclusive', 'unspecified'])],
-        ])->validate();
+            'currency_options' => ['nullable', 'array', 'max:50'],
+        ] + $this->optionRules())->validate();
 
         return DB::transaction(function () use ($price, $data): Price {
             $before = (new PriceResource($price))->resolve();
+            $previousOptions = $price->currency_options;
 
             if (array_key_exists('metadata', $data)) {
                 $price->metadata = Patch::metadata($price->metadata, $data['metadata']);
@@ -109,9 +114,16 @@ class PriceService
                 $price->tax_behavior = $data['tax_behavior'];
             }
 
+            if (array_key_exists('currency_options', $data)) {
+                $price->currency_options = $this->mergeCurrencyOptions($price, (array) $data['currency_options']);
+            }
+
             if ($price->isDirty()) {
+                $changedOptions = $price->isDirty('currency_options');
                 $price->save();
-                $this->events->record('price.updated', $price, Patch::previous($before, (new PriceResource($price))->resolve()));
+                $previous = Patch::previous($before, (new PriceResource($price))->resolve());
+                $changedOptions && $previous['currency_options'] = $previousOptions ?? (object) [];
+                $this->events->record('price.updated', $price, $previous);
             }
 
             return $price;
@@ -184,7 +196,18 @@ class PriceService
             throw BillingException::invalid('A tiered price requires both tiers and tiers_mode.', 'tiers');
         }
 
-        $tiers = array_values($data['tiers']);
+        $normalized = $this->normalizeTiers($data['tiers'], 'tiers');
+
+        return ['unit_amount' => null, 'unit_amount_decimal' => null, 'tiers' => $normalized, 'tiers_mode' => $data['tiers_mode'], 'transform_quantity' => null];
+    }
+
+    /**
+     * @param  list<array<string, mixed>>  $tiers
+     * @return list<array<string, mixed>>
+     */
+    private function normalizeTiers(array $tiers, string $param): array
+    {
+        $tiers = array_values($tiers);
         $previous = 0;
         $normalized = [];
 
@@ -193,21 +216,21 @@ class PriceService
             $upTo = $tier['up_to'];
 
             if (($upTo === 'inf') !== $last) {
-                throw BillingException::invalid($last ? 'The last tier must have up_to set to "inf".' : 'Only the last tier may have up_to set to "inf".', "tiers[{$index}][up_to]");
+                throw BillingException::invalid($last ? 'The last tier must have up_to set to "inf".' : 'Only the last tier may have up_to set to "inf".', "{$param}[{$index}][up_to]");
             }
 
             if (! $last && (int) $upTo <= $previous) {
-                throw BillingException::invalid('Tier up_to values must be strictly ascending.', "tiers[{$index}][up_to]");
+                throw BillingException::invalid('Tier up_to values must be strictly ascending.', "{$param}[{$index}][up_to]");
             }
 
             foreach ([['unit_amount', 'unit_amount_decimal'], ['flat_amount', 'flat_amount_decimal']] as [$int, $decimal]) {
                 if (isset($tier[$int]) && isset($tier[$decimal])) {
-                    throw BillingException::invalid("Specify only one of {$int} or {$decimal} per tier.", "tiers[{$index}][{$int}]");
+                    throw BillingException::invalid("Specify only one of {$int} or {$decimal} per tier.", "{$param}[{$index}][{$int}]");
                 }
             }
 
             if (collect(['unit_amount', 'unit_amount_decimal', 'flat_amount', 'flat_amount_decimal'])->every(fn ($k) => ! isset($tier[$k]))) {
-                throw BillingException::invalid('Each tier needs a unit_amount or a flat_amount.', "tiers[{$index}][unit_amount]");
+                throw BillingException::invalid('Each tier needs a unit_amount or a flat_amount.', "{$param}[{$index}][unit_amount]");
             }
 
             [$unit, $unitDecimal] = $this->amounts($tier['unit_amount'] ?? null, $tier['unit_amount_decimal'] ?? null);
@@ -223,7 +246,122 @@ class PriceService
             $previous = $last ? $previous : (int) $upTo;
         }
 
-        return ['unit_amount' => null, 'unit_amount_decimal' => null, 'tiers' => $normalized, 'tiers_mode' => $data['tiers_mode'], 'transform_quantity' => null];
+        return $normalized;
+    }
+
+    /**
+     * Normalized currency_options for a price in $default currency. Each option carries the amount shape of the
+     * price's billing scheme (a per-unit amount, or tiers that share the price's tiers_mode) and a tax behavior.
+     *
+     * @param  array<string, mixed>  $options
+     * @return array<string, array<string, mixed>>
+     */
+    private function currencyOptions(array $options, string $default, string $scheme): array
+    {
+        $normalized = [];
+
+        foreach ($options as $key => $option) {
+            $currency = strtolower((string) $key);
+            $param = "currency_options[{$currency}]";
+
+            if (! preg_match('/^[a-z]{3}$/', $currency)) {
+                throw BillingException::invalid('currency_options keys must be three-letter currency codes.', 'currency_options');
+            }
+
+            if ($currency === $default) {
+                throw BillingException::invalid("currency_options cannot include the price's own currency ({$default}).", $param);
+            }
+
+            $option = (array) $option;
+
+            if ($scheme === 'tiered') {
+                if (isset($option['unit_amount']) || isset($option['unit_amount_decimal']) || empty($option['tiers'])) {
+                    throw BillingException::invalid('A currency option of a tiered price takes tiers and no unit_amount.', "{$param}[tiers]");
+                }
+
+                $entry = ['tiers' => $this->normalizeTiers($option['tiers'], "{$param}[tiers]")];
+            } else {
+                if (isset($option['tiers']) || (isset($option['unit_amount']) === isset($option['unit_amount_decimal']))) {
+                    throw BillingException::invalid('A currency option of a per_unit price takes exactly one of unit_amount or unit_amount_decimal.', "{$param}[unit_amount]");
+                }
+
+                [$int, $decimal] = $this->amounts($option['unit_amount'] ?? null, $option['unit_amount_decimal'] ?? null);
+                $entry = ['unit_amount' => $int, 'unit_amount_decimal' => $decimal];
+            }
+
+            $normalized[$currency] = $entry + ['tax_behavior' => $option['tax_behavior'] ?? 'unspecified'];
+        }
+
+        return $normalized;
+    }
+
+    /**
+     * An update adds or replaces the given currencies; an empty value removes one.
+     *
+     * @param  array<string, mixed>  $given
+     * @return array<string, array<string, mixed>>|null
+     */
+    private function mergeCurrencyOptions(Price $price, array $given): ?array
+    {
+        $current = $price->currency_options ?? [];
+        $replace = [];
+
+        foreach ($given as $currency => $option) {
+            $currency = strtolower((string) $currency);
+
+            if ($option === null || $option === '' || $option === []) {
+                if (isset($current[$currency]) && $this->billsIn($price, $currency)) {
+                    throw BillingException::invalid("The {$currency} option is used by subscriptions billed in {$currency} and cannot be removed.", "currency_options[{$currency}]");
+                }
+
+                unset($current[$currency]);
+
+                continue;
+            }
+
+            $replace[$currency] = $option;
+        }
+
+        $merged = array_replace($current, $this->currencyOptions($replace, $price->currency, $price->billing_scheme ?? 'per_unit'));
+
+        return $merged ?: null;
+    }
+
+    private function billsIn(Price $price, string $currency): bool
+    {
+        return SubscriptionItem::query()->where('price_id', $price->id)
+            ->whereHas('subscription', fn ($q) => $q->where('currency', $currency)
+                ->whereNotIn('status', [SubscriptionStatus::Canceled, SubscriptionStatus::IncompleteExpired]))
+            ->exists();
+    }
+
+    /** @return array<string, mixed> */
+    private function optionRules(): array
+    {
+        $amount = ['nullable', 'integer', 'min:0', 'max:999999999999'];
+        $decimal = ['nullable', 'regex:'.self::DECIMAL];
+
+        return [
+            'currency_options.*' => ['nullable', 'array'],
+            'currency_options.*.unit_amount' => $amount,
+            'currency_options.*.unit_amount_decimal' => $decimal,
+            'currency_options.*.tax_behavior' => ['nullable', Rule::in(['inclusive', 'exclusive', 'unspecified'])],
+            'currency_options.*.tiers' => ['nullable', 'array', 'min:1', 'max:250'],
+            'currency_options.*.tiers.*.up_to' => ['required', $this->upToRule()],
+            'currency_options.*.tiers.*.unit_amount' => $amount,
+            'currency_options.*.tiers.*.unit_amount_decimal' => $decimal,
+            'currency_options.*.tiers.*.flat_amount' => $amount,
+            'currency_options.*.tiers.*.flat_amount_decimal' => $decimal,
+        ];
+    }
+
+    private function upToRule(): Closure
+    {
+        return function (string $attribute, mixed $value, Closure $fail): void {
+            if ($value !== 'inf' && (! is_numeric($value) || (int) $value != $value || (int) $value < 1)) {
+                $fail('Tier up_to must be a positive integer or "inf".');
+            }
+        };
     }
 
     /**
@@ -290,11 +428,7 @@ class PriceService
             'unit_amount_decimal' => $decimal,
             'tiers_mode' => ['nullable', Rule::in(['graduated', 'volume'])],
             'tiers' => ['nullable', 'array', 'min:1', 'max:250'],
-            'tiers.*.up_to' => ['required', function (string $attribute, mixed $value, Closure $fail): void {
-                if ($value !== 'inf' && (! is_numeric($value) || (int) $value != $value || (int) $value < 1)) {
-                    $fail('Tier up_to must be a positive integer or "inf".');
-                }
-            }],
+            'tiers.*.up_to' => ['required', $this->upToRule()],
             'tiers.*.unit_amount' => $amount,
             'tiers.*.unit_amount_decimal' => $decimal,
             'tiers.*.flat_amount' => $amount,
@@ -313,6 +447,7 @@ class PriceService
             'tax_behavior' => ['nullable', Rule::in(['inclusive', 'exclusive', 'unspecified'])],
             'metadata' => ['nullable', new Metadata],
             'active' => ['boolean'],
-        ];
+            'currency_options' => ['nullable', 'array', 'max:50'],
+        ] + $this->optionRules();
     }
 }

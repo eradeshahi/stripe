@@ -135,7 +135,7 @@ class ProrationService
         $input = [];
 
         foreach ($lines as $key => $line) {
-            $gross[$key] = $line['price']->isMetered() ? 0 : $line['price']->amountForQuantity($line['quantity']);
+            $gross[$key] = $line['price']->isMetered() ? 0 : $line['price']->amountForQuantity($line['quantity'], $subscription->currency);
             $input[$key] = ['amount' => $gross[$key], 'product_id' => $line['price']->product_id];
         }
 

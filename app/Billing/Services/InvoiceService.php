@@ -40,6 +40,7 @@ class InvoiceService
     private const DRAFT_FIELDS = [
         'collection_method', 'auto_advance', 'days_until_due', 'due_date', 'description', 'footer', 'statement_descriptor',
         'custom_fields', 'default_tax_rates', 'discounts', 'effective_at', 'automatically_finalizes_at', 'number', 'metadata',
+        'automatic_tax',
     ];
 
     private const OPEN_FIELDS = ['metadata', 'description', 'footer', 'custom_fields', 'due_date', 'auto_advance'];
@@ -82,6 +83,7 @@ class InvoiceService
                 'auto_advance' => true,
                 'days_until_due' => $subscription->days_until_due,
                 'default_tax_rates' => $this->defaultTaxRates($subscription, $subscription->customer) ?: null,
+                'automatic_tax_enabled' => (bool) $subscription->automatic_tax_enabled,
             ]);
 
             $lines = $this->subscriptionLines($subscription, $advance, $arrears, $trial, $fullPeriod, $deferUsage);
@@ -160,6 +162,7 @@ class InvoiceService
                 'default_tax_rates' => (isset($data['default_tax_rates'])
                     ? $this->resolveTaxRates($data['default_tax_rates'])
                     : $this->defaultTaxRates($subscription, $customer)) ?: null,
+                'automatic_tax_enabled' => (bool) ($data['automatic_tax']['enabled'] ?? $subscription?->automatic_tax_enabled ?? false),
                 'metadata' => $data['metadata'] ?? null,
             ]);
 
@@ -232,6 +235,10 @@ class InvoiceService
                 $changes['default_tax_rates'] = $this->resolveTaxRates($data['default_tax_rates']) ?: null;
             }
 
+            if (isset($data['automatic_tax']['enabled'])) {
+                $changes['automatic_tax_enabled'] = (bool) $data['automatic_tax']['enabled'];
+            }
+
             if (array_key_exists('auto_advance', $data)) {
                 $changes['auto_advance'] = (bool) $data['auto_advance'];
                 $changes['automatically_finalizes_at'] = $changes['auto_advance'] ? ($invoice->automatically_finalizes_at ?? now()->addHour()) : null;
@@ -295,11 +302,20 @@ class InvoiceService
         $lines = $invoice->lines()->orderBy('id')->get();
         $invoice->loadMissing('customer');
 
+        $calculatorLines = $lines->map(fn (InvoiceLineItem $line) => $this->calculatorLine($line))->all();
+        $defaultRates = $this->ids($invoice->default_tax_rates);
+        $taxStatus = null;
+
+        if ($invoice->automatic_tax_enabled) {
+            ['lines' => $calculatorLines, 'status' => $taxStatus] = app(AutomaticTaxService::class)->apply($calculatorLines, $invoice->customer, $invoice->currency);
+            $defaultRates = [];
+        }
+
         $result = $this->calculator->compute(
-            $lines->map(fn (InvoiceLineItem $line) => $this->calculatorLine($line))->all(),
+            $calculatorLines,
             $this->discountsFor($invoice),
             $invoice->currency,
-            $this->ids($invoice->default_tax_rates),
+            $defaultRates,
             $this->isTaxExempt($invoice->customer),
         );
 
@@ -322,6 +338,7 @@ class InvoiceService
             'tax' => $result['tax'],
             'total' => $result['total'],
             'total_excluding_tax' => $result['total_excluding_tax'],
+            'automatic_tax_status' => $taxStatus,
         ];
 
         if ($invoice->status === InvoiceStatus::Draft) {
@@ -346,6 +363,11 @@ class InvoiceService
             }
 
             $customer = Customer::withTrashed()->lockForUpdate()->findOrFail($invoice->customer_id);
+
+            if ($invoice->automatic_tax_enabled) {
+                app(AutomaticTaxService::class)->assertLocation($customer);
+            }
+
             $this->refreshUsage($invoice);
             $this->recalculate($invoice);
 
@@ -369,6 +391,7 @@ class InvoiceService
                 'status' => InvoiceStatus::Open,
                 'auto_advance' => $autoAdvance ?? $invoice->auto_advance,
                 'automatically_finalizes_at' => null,
+                'last_finalization_error' => null,
                 'held_at' => null,
                 'customer_email' => $customer->email,
                 'customer_name' => $customer->name ?? $customer->business_name,
@@ -413,7 +436,7 @@ class InvoiceService
             return $invoice;
         }
 
-        $invoice = $this->finalize($invoice);
+        $invoice = $this->finalizeOrDefer($invoice);
 
         return match (true) {
             $invoice->isOpen() && $behavior === 'mark_uncollectible' => $this->markUncollectible($invoice, manual: false),
@@ -468,8 +491,36 @@ class InvoiceService
             }
 
             // A pause_collection set during the deferred window still applies to the subscription's draft.
-            $subscription ? $this->finalizeForSubscription($subscription, $invoice) : $this->finalize($invoice);
+            $subscription ? $this->finalizeForSubscription($subscription, $invoice) : $this->finalizeOrDefer($invoice);
         });
+    }
+
+    /**
+     * Automatic finalization of a draft whose customer has no tax location yet: the invoice stays a draft and is
+     * tried again every hour for 72 hours (invoice.finalization_failed once, last_finalization_error on the invoice).
+     */
+    private function finalizeOrDefer(Invoice $invoice): Invoice
+    {
+        try {
+            return $this->finalize($invoice);
+        } catch (BillingException $e) {
+            if ($e->errorCode !== 'customer_tax_location_invalid') {
+                throw $e;
+            }
+
+            $invoice = $this->lock($invoice);
+            $first = $invoice->last_finalization_error === null;
+            $expired = $invoice->created_at->lessThan(now()->subHours(72));
+
+            $invoice->update([
+                'auto_advance' => ! $expired,
+                'automatically_finalizes_at' => $expired ? null : now()->addHour(),
+                'last_finalization_error' => ['type' => 'invalid_request_error', 'code' => $e->errorCode, 'message' => $e->getMessage()],
+            ]);
+            $first && $this->events->record('invoice.finalization_failed', $invoice);
+
+            return $invoice;
+        }
     }
 
     /**
@@ -666,6 +717,7 @@ class InvoiceService
             ]);
 
             $this->events->record('invoice.voided', $invoice);
+            app(PendingUpdateService::class)->invoiceVoided($invoice);
 
             // Only a payment activates an incomplete subscription; with its first invoice voided it just expires.
             if ($invoice->subscription && $invoice->subscription->status !== SubscriptionStatus::Incomplete) {
@@ -741,7 +793,7 @@ class InvoiceService
 
             if ($advance && ! $price->isMetered()) {
                 $quantity = (int) $item->quantity;
-                $amount = $trial ? 0 : $price->amountForQuantity($quantity);
+                $amount = $trial ? 0 : $price->amountForQuantity($quantity, $subscription->currency);
 
                 if ($fullPeriod && ! $trial) {
                     $amount = $this->prorate($amount, $fullPeriod, $advance);
@@ -759,7 +811,7 @@ class InvoiceService
 
             if ($arrears && $price->isMetered()) {
                 $usage = $item->usageBetween($arrears->start, $arrears->end);
-                $amount = $price->amountForQuantity($usage);
+                $amount = $price->amountForQuantity($usage, $subscription->currency);
 
                 if ($usage > 0 || $amount > 0 || $keepEmptyUsage) {
                     $lines[] = $base + [
@@ -816,7 +868,7 @@ class InvoiceService
         }
 
         $invoice->lines()->whereNotNull('subscription_item_id')->whereNotNull('period_start')->whereNotNull('period_end')->get()
-            ->each(function (InvoiceLineItem $line): void {
+            ->each(function (InvoiceLineItem $line) use ($invoice): void {
                 $item = SubscriptionItem::query()->with('price.product', 'subscription')->find($line->subscription_item_id);
 
                 if (! $item || ! $item->price->isMetered()) {
@@ -824,7 +876,7 @@ class InvoiceService
                 }
 
                 $usage = $item->usageBetween($line->period_start, $line->period_end);
-                $amount = $item->price->amountForQuantity($usage);
+                $amount = $item->price->amountForQuantity($usage, $invoice->currency);
 
                 if ($usage === 0 && $amount === 0) {
                     $line->delete();
@@ -979,6 +1031,7 @@ class InvoiceService
     {
         return [
             'amount' => $line->amount,
+            'price_id' => $line->price_id,
             'product_id' => $line->product_id,
             'discountable' => $line->discountable,
             'discount_ids' => $line->discount_ids,
@@ -1044,6 +1097,11 @@ class InvoiceService
     /** @return list<string> */
     private function itemDiscountIds(SubscriptionItem $item, CarbonInterface $at): array
     {
+        // An item that is not stored (a pending update's proposal) has no discounts of its own.
+        if ($item->id === null) {
+            return [];
+        }
+
         return Discount::query()->activeAt($at)->where('subscription_item_id', $item->id)->pluck('id')->all();
     }
 
@@ -1088,6 +1146,8 @@ class InvoiceService
         if ($subscription && ($subscription->status !== SubscriptionStatus::Incomplete || $subscription->latest_invoice_id === $invoice->id)) {
             $this->lifecycle->recover($subscription);
         }
+
+        app(PendingUpdateService::class)->invoicePaid($invoice);
     }
 
     private function cancelOpenPayments(Invoice $invoice): void

@@ -29,7 +29,8 @@ class TaxRatesController extends Controller
     {
         Expand::parse($request, [], list: true);
 
-        $query = TaxRate::query()
+        // Rates that automatic tax created on the fly are an implementation detail of the invoices that use them.
+        $query = TaxRate::query()->where('automatic', false)
             ->when($request->has('active'), fn ($q) => $q->where('active', $request->boolean('active')))
             ->when($request->has('inclusive'), fn ($q) => $q->where('inclusive', $request->boolean('inclusive')));
 

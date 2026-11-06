@@ -21,6 +21,7 @@ class TaxRate extends Model
             'percentage' => 'decimal:4',
             'inclusive' => 'boolean',
             'active' => 'boolean',
+            'automatic' => 'boolean',
             'metadata' => 'array',
         ];
     }

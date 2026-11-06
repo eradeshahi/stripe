@@ -30,6 +30,7 @@ class CheckoutSession extends Model
             'subscription_data' => 'array',
             'metadata' => 'array',
             'allow_promotion_codes' => 'boolean',
+            'automatic_tax_enabled' => 'boolean',
             'amount_subtotal' => 'integer',
             'amount_total' => 'integer',
             'amount_discount' => 'integer',

@@ -82,6 +82,8 @@ class BillingEngine
     private function runForContext(): void
     {
         $this->dunning->expirableIncompleteIds()->filter($this->inShard(...))->each(fn (string $id) => $this->guarded(fn () => $this->dunning->expireIncomplete($id)));
+        // Before advance(): an expired pending update must be dropped (and its invoice voided) before the period rolls.
+        $this->guarded(fn () => app(PendingUpdateService::class)->expireDue($this->inShard(...)));
         $this->resumePausedCollections();
         $this->resumeScheduledPauses();
         $this->notifyTrialsEnding();

@@ -55,6 +55,13 @@ class InvoiceResource extends JsonResource
             'statement_descriptor' => $this->statement_descriptor,
             'custom_fields' => $this->custom_fields,
             'default_tax_rates' => $this->default_tax_rates ?? [],
+            'automatic_tax' => [
+                'enabled' => (bool) $this->automatic_tax_enabled,
+                'status' => $this->automatic_tax_enabled ? $this->automatic_tax_status : null,
+                'liability' => null,
+                'disabled_reason' => null,
+            ],
+            'last_finalization_error' => $this->last_finalization_error,
             'discounts' => $this->discount_ids ?? collect($this->total_discount_amounts ?? [])->pluck('discount')->all(),
             'lines' => [
                 'object' => 'list',
