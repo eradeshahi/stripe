@@ -1,0 +1,381 @@
+<?php
+
+namespace Tests\Feature\PaymentGateways;
+
+use App\Billing\Enums\InvoiceStatus;
+use App\Billing\Enums\PaymentStatus;
+use App\Billing\Payments\Gateways\Drivers\StripeDriver;
+use App\Billing\Services\BillingEngine;
+use App\Billing\Services\InvoiceService;
+use App\Models\Event;
+use App\Models\Invoice;
+use App\Models\Payment;
+use App\Models\PaymentGateway;
+use Carbon\CarbonImmutable;
+use Illuminate\Http\Client\Request as HttpRequest;
+use Illuminate\Log\Events\MessageLogged;
+use Illuminate\Support\Facades\Event as EventBus;
+use Illuminate\Support\Facades\Http;
+use Tests\TestCase;
+
+class StripeDriverTest extends TestCase
+{
+    private const API = 'https://api.stripe.com';
+
+    private const KEY = 'sk_test_51SecretKeyValue9876';
+
+    private const WHSEC = 'whsec_test_signing_secret';
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+
+        config(['billing.payments.drivers.stripe' => StripeDriver::class]);
+        // The session endpoint answers whatever the test sets last; later Http::fake() calls only add other URLs.
+        Http::fake([self::API.'/v1/checkout/sessions' => fn () => Http::response(...$this->sessionAnswer)]);
+        $this->sessionAnswer = [[]];
+    }
+
+    protected array $sessionAnswer = [];
+
+    protected function answerSessions(array $body, int $status = 200): void
+    {
+        $this->sessionAnswer = [$body, $status];
+    }
+
+    protected function gateway(bool $live = false, array $credentials = []): PaymentGateway
+    {
+        $create = fn () => PaymentGateway::create([
+            'driver' => 'stripe', 'name' => 'Stripe', 'active' => true,
+            'credentials' => $credentials + ['secret_key' => $live ? 'sk_live_51SecretKeyValue1234' : self::KEY, 'webhook_secret' => self::WHSEC],
+        ]);
+
+        return $live ? $this->inMode(true, $create) : $create();
+    }
+
+    protected function openInvoice(bool $auto = false, array $price = []): Invoice
+    {
+        $subscription = $this->makeSubscription(items: $this->makePrice($price), options: $auto ? ['collection_method' => 'charge_automatically'] : []);
+
+        return Invoice::query()->where('subscription_id', $subscription->id)->firstOrFail();
+    }
+
+    /** Starts a payment through the API and returns [pay_ row, return token]. */
+    protected function start(Invoice $invoice, string $session = 'cs_test_1'): Payment
+    {
+        $this->answerSessions(['id' => $session, 'url' => "https://checkout.stripe.com/c/pay/{$session}", 'livemode' => false]);
+        $id = $this->postJson('/v1/payments', ['invoice' => $invoice->id, 'return_url' => 'https://shop.test/done'], $this->apiHeaders())
+            ->assertOk()->json();
+        $this->assertSame('requires_action', $id['status'], json_encode($id));
+        $id = $id['id'];
+
+        return Payment::query()->findOrFail($id);
+    }
+
+    protected function intent(Payment $payment, array $overrides = []): array
+    {
+        return $overrides + [
+            'id' => 'pi_1', 'object' => 'payment_intent', 'status' => 'succeeded', 'amount' => $payment->amount, 'amount_received' => $payment->amount,
+            'currency' => $payment->currency, 'livemode' => false, 'customer' => 'cus_1', 'setup_future_usage' => 'off_session',
+            'metadata' => ['payment_id' => $payment->id, 'flow' => 'checkout'],
+            'payment_method' => [
+                'id' => 'pm_1', 'type' => 'card', 'billing_details' => ['name' => 'Jenny Rosen', 'email' => 'jenny@example.com', 'phone' => null, 'address' => ['country' => 'US', 'city' => null]],
+                'card' => ['brand' => 'visa', 'last4' => '4242', 'exp_month' => 12, 'exp_year' => 2030],
+            ],
+        ];
+    }
+
+    protected function checkout(Payment $payment, array $overrides = [], ?array $intent = null): array
+    {
+        return $overrides + [
+            'id' => 'cs_test_1', 'status' => 'complete', 'payment_status' => 'paid', 'livemode' => false,
+            'metadata' => ['payment_id' => $payment->id], 'payment_intent' => $intent ?? $this->intent($payment),
+        ];
+    }
+
+    protected function webhook(PaymentGateway $gateway, array $event, ?string $signature = null, string $secret = self::WHSEC, ?int $timestamp = null)
+    {
+        $raw = json_encode($event + ['livemode' => $gateway->livemode]);
+        $t = $timestamp ?? now()->timestamp;
+        $header = $signature ?? "t={$t},v1=".hash_hmac('sha256', "{$t}.{$raw}", 'whsec_other').',v1='.hash_hmac('sha256', "{$t}.{$raw}", $secret).',v0=junk';
+
+        return $this->call('POST', "/webhooks/gateways/{$gateway->id}", [], [], [], $this->transformHeadersToServerVars([
+            'Stripe-Signature' => $header, 'Content-Type' => 'application/json', 'Accept' => 'application/json',
+        ]), $raw);
+    }
+
+    protected function event(string $id, string $type, array $object): array
+    {
+        return ['id' => $id, 'object' => 'event', 'type' => $type, 'data' => ['object' => $object]];
+    }
+
+    public function test_a_checkout_session_is_created_with_the_exact_request_and_the_return_is_verified_with_stripe(): void
+    {
+        $gateway = $this->gateway();
+        $invoice = $this->openInvoice(auto: true);
+        $payment = $this->start($invoice);
+        $token = $payment->return_token;
+
+        $this->assertSame('https://checkout.stripe.com/c/pay/cs_test_1', $payment->redirect_url);
+        $this->assertSame($gateway->id, $payment->payment_gateway_id);
+        Http::assertSent(fn (HttpRequest $r) => $r->url() === self::API.'/v1/checkout/sessions' && $r->method() === 'POST'
+            && $r->hasHeader('Authorization', 'Bearer '.self::KEY) && $r->hasHeader('Idempotency-Key', $payment->id) && $r->hasHeader('Stripe-Version')
+            && $r['mode'] === 'payment' && $r['success_url'] === url("/pay/return/{$token}") && $r['cancel_url'] === 'https://shop.test/done'
+            && $r['client_reference_id'] === $payment->id && $r['metadata']['payment_id'] === $payment->id
+            && $r['line_items'][0]['price_data']['currency'] === 'usd' && $r['line_items'][0]['price_data']['unit_amount'] === 1000
+            && $r['payment_intent_data']['setup_future_usage'] === 'off_session' && $r['payment_intent_data']['metadata']['payment_id'] === $payment->id);
+
+        // An open or unpaid session is not a payment, whatever the browser claims.
+        Http::fake([self::API.'/v1/checkout/sessions/cs_test_1*' => Http::sequence()
+            ->push($this->checkout($payment, ['status' => 'open', 'payment_status' => 'unpaid'], $this->intent($payment, ['status' => 'requires_payment_method'])))
+            ->push($this->checkout($payment))]);
+        $this->get("/pay/return/{$token}?payment_status=paid")->assertRedirect("https://shop.test/done?payment={$payment->id}&payment_status=requires_action");
+        $this->assertSame(InvoiceStatus::Open, $invoice->fresh()->status);
+
+        $this->get("/pay/return/{$token}")->assertRedirect("https://shop.test/done?payment={$payment->id}&payment_status=succeeded");
+        $this->get("/pay/return/{$token}")->assertRedirect();
+
+        Http::assertSent(fn (HttpRequest $r) => $r->method() === 'GET' && str_starts_with($r->url(), self::API.'/v1/checkout/sessions/cs_test_1?')
+            && str_contains(urldecode($r->url()), 'expand[0]=payment_intent.payment_method'));
+        $this->assertSame(InvoiceStatus::Paid, $invoice->fresh()->status);
+        $this->assertSame(1, Event::query()->where('type', 'payment.succeeded')->count());
+        $this->assertDatabaseHas('payment_methods', ['provider' => 'stripe', 'payment_gateway_id' => $gateway->id, 'provider_reference' => 'pm_1', 'customer_id' => $invoice->customer_id]);
+    }
+
+    public function test_send_invoice_payments_do_not_save_a_card_and_zero_decimal_amounts_are_sent_as_they_are(): void
+    {
+        $this->gateway();
+        $payment = $this->start($this->openInvoice(price: ['currency' => 'jpy', 'unit_amount' => 1500]));
+
+        Http::assertSent(fn (HttpRequest $r) => $r['line_items'][0]['price_data']['currency'] === 'jpy' && $r['line_items'][0]['price_data']['unit_amount'] === 1500
+            && ! isset($r['payment_intent_data']['setup_future_usage']));
+        $this->assertSame(1500, $payment->amount);
+    }
+
+    public function test_an_expired_session_cancels_the_payment_without_counting_an_attempt_and_a_refused_start_fails_it(): void
+    {
+        $this->gateway();
+        $invoice = $this->openInvoice();
+        $payment = $this->start($invoice);
+        Http::fake([self::API.'/v1/checkout/sessions/cs_test_1*' => Http::response($this->checkout($payment, ['status' => 'expired', 'payment_status' => 'unpaid'], $this->intent($payment, ['status' => 'requires_payment_method'])))]);
+
+        $this->get("/pay/return/{$payment->return_token}")->assertRedirect("https://shop.test/done?payment={$payment->id}&payment_status=canceled");
+        $this->assertSame(PaymentStatus::Canceled, $payment->fresh()->status);
+        $this->assertFalse((bool) $invoice->fresh()->attempted);
+
+        $this->answerSessions(['error' => ['type' => 'invalid_request_error', 'code' => 'parameter_invalid_integer', 'message' => 'Invalid integer.']], 400);
+        $this->postJson('/v1/payments', ['invoice' => $invoice->id], $this->apiHeaders())->assertOk()
+            ->assertJsonPath('status', 'failed')->assertJsonPath('failure_code', 'parameter_invalid_integer');
+    }
+
+    public function test_webhooks_need_a_valid_fresh_signature_with_any_matching_v1_value(): void
+    {
+        $gateway = $this->gateway();
+        $event = $this->event('evt_x', 'customer.created', ['id' => 'cus_1']);
+        $raw = json_encode($event + ['livemode' => false]);
+
+        $this->webhook($gateway, $event)->assertOk()->assertJsonPath('ignored', true);
+        $this->webhook($gateway, $event, secret: 'whsec_forged')->assertStatus(401)->assertJsonPath('error.code', 'invalid_signature');
+        $this->webhook($gateway, $event, timestamp: now()->timestamp - 301)->assertStatus(401);
+        $this->webhook($gateway, $event, timestamp: now()->timestamp - 299)->assertOk();
+        $this->webhook($gateway, $event, signature: 'v1='.hash_hmac('sha256', $raw, self::WHSEC))->assertStatus(401);
+        $this->webhook($gateway, $event, signature: '')->assertStatus(401);
+
+        $bare = $this->gateway(credentials: ['webhook_secret' => '']);
+        $this->webhook($bare, $event)->assertStatus(401);
+    }
+
+    public function test_webhook_events_settle_once_and_replays_other_modes_and_unknown_payments_are_ignored(): void
+    {
+        $gateway = $this->gateway();
+        $invoice = $this->openInvoice(auto: true);
+        $payment = $this->start($invoice);
+        $intent = $this->intent($payment);
+        Http::fake([self::API.'/v1/payment_intents/pi_1*' => Http::response($intent)]);
+
+        // The browser-side events of a session that is not paid yet change nothing.
+        $this->webhook($gateway, $this->event('evt_0', 'checkout.session.completed', $this->checkout($payment, ['payment_status' => 'unpaid', 'payment_intent' => 'pi_1'])))->assertOk()->assertJsonPath('ignored', true);
+        $this->webhook($gateway, $this->event('evt_0b', 'payment_intent.payment_failed', ['id' => 'pi_1', 'metadata' => $intent['metadata']]))->assertOk();
+        $this->assertSame(PaymentStatus::RequiresAction, $payment->fresh()->status);
+
+        $paid = $this->event('evt_1', 'checkout.session.completed', $this->checkout($payment, ['payment_intent' => 'pi_1']));
+        $this->webhook($gateway, $paid)->assertOk();
+        $this->webhook($gateway, $paid)->assertOk();
+        $this->webhook($gateway, $this->event('evt_2', 'payment_intent.succeeded', $intent))->assertOk();
+
+        $this->assertSame(InvoiceStatus::Paid, $invoice->fresh()->status);
+        $this->assertSame(1, Event::query()->where('type', 'payment.succeeded')->count());
+        $this->assertDatabaseHas('payment_methods', ['provider_reference' => 'pm_1', 'payment_gateway_id' => $gateway->id]);
+        Http::assertSent(fn (HttpRequest $r) => str_starts_with($r->url(), self::API.'/v1/payment_intents/pi_1?'));
+
+        // A live-mode event on a test connection and an event of another payment are acknowledged and ignored.
+        $other = $this->event('evt_3', 'payment_intent.succeeded', ['id' => 'pi_9', 'metadata' => ['payment_id' => 'pay_unknown']]);
+        $this->webhook($gateway, $other)->assertOk()->assertJsonPath('ignored', true);
+        $this->webhook($gateway, $this->event('evt_4', 'payment_intent.succeeded', $intent) + ['livemode' => true])->assertOk()->assertJsonPath('ignored', true);
+    }
+
+    public function test_async_failure_and_session_expiry_arrive_by_webhook(): void
+    {
+        $gateway = $this->gateway();
+        $failed = $this->start($this->openInvoice());
+        $this->webhook($gateway, $this->event('evt_f', 'checkout.session.async_payment_failed', $this->checkout($failed, ['payment_status' => 'unpaid'])))->assertOk();
+        $this->assertSame(PaymentStatus::Failed, $failed->fresh()->status);
+        $this->assertSame('payment_failed', $failed->fresh()->failure_code);
+
+        $expired = $this->start($this->openInvoice(), 'cs_test_2');
+        $this->webhook($gateway, $this->event('evt_e', 'checkout.session.expired', $this->checkout($expired, ['id' => 'cs_test_2', 'status' => 'expired', 'payment_status' => 'unpaid'])))->assertOk();
+        $this->assertSame(PaymentStatus::Canceled, $expired->fresh()->status);
+    }
+
+    public function test_an_amount_mismatch_is_blocked_and_the_money_is_refunded_at_stripe(): void
+    {
+        $gateway = $this->gateway();
+        $invoice = $this->openInvoice();
+        $payment = $this->start($invoice);
+        $short = $this->intent($payment, ['amount' => 999, 'amount_received' => 999]);
+        Http::fake([
+            self::API.'/v1/checkout/sessions/cs_test_1*' => Http::response($this->checkout($payment, intent: $short)),
+            self::API.'/v1/refunds' => Http::response(['id' => 're_1', 'status' => 'succeeded']),
+        ]);
+
+        $this->get("/pay/return/{$payment->return_token}")->assertRedirect("https://shop.test/done?payment={$payment->id}&payment_status=failed");
+
+        $this->assertSame(InvoiceStatus::Open, $invoice->fresh()->status);
+        $this->assertSame('amount_mismatch', $payment->fresh()->failure_code);
+        Http::assertSent(fn (HttpRequest $r) => $r->url() === self::API.'/v1/refunds' && $r['payment_intent'] === 'pi_1' && $r->hasHeader('Idempotency-Key', 'mismatch_pi_1'));
+
+        // The same through a webhook of another payment; a wrong currency counts too.
+        $second = $this->start($this->openInvoice(), 'cs_test_2');
+        Http::fake([
+            self::API.'/v1/payment_intents/pi_2*' => Http::response($this->intent($second, ['id' => 'pi_2', 'currency' => 'eur'])),
+            self::API.'/v1/refunds' => Http::response(['id' => 're_2', 'status' => 'succeeded']),
+        ]);
+        $this->webhook($gateway, $this->event('evt_m', 'payment_intent.succeeded', ['id' => 'pi_2', 'metadata' => ['payment_id' => $second->id]]))->assertOk();
+
+        $this->assertSame('amount_mismatch', $second->fresh()->failure_code);
+        $this->assertSame(0, Event::query()->where('type', 'payment.succeeded')->count());
+        Http::assertSent(fn (HttpRequest $r) => $r->url() === self::API.'/v1/refunds' && $r['payment_intent'] === 'pi_2');
+    }
+
+    public function test_renewals_charge_the_saved_card_off_session_and_declines_enter_dunning(): void
+    {
+        $this->travelTo(CarbonImmutable::parse('2026-11-01 12:00:00'));
+        $gateway = $this->gateway();
+        $customer = $this->makeCustomer();
+        $method = $this->makePaymentMethod($customer, ['type' => 'card', 'provider' => 'stripe', 'payment_gateway_id' => $gateway->id, 'provider_reference' => 'pm_saved',
+            'card' => ['brand' => 'visa', 'last4' => '4242', 'exp_month' => 12, 'exp_year' => 2030]]);
+        $customer->update(['invoice_settings' => ['default_payment_method' => $method->id]]);
+        $subscription = $this->makeSubscription($customer, options: ['collection_method' => 'charge_automatically']);
+        Invoice::query()->where('subscription_id', $subscription->id)->get()->each(fn (Invoice $i) => $i->isOpen() && app(InvoiceService::class)->markPaid($i, outOfBand: true));
+
+        Http::fake([
+            self::API.'/v1/payment_methods/pm_saved' => Http::response(['id' => 'pm_saved', 'customer' => 'cus_9']),
+            self::API.'/v1/payment_intents' => Http::sequence()
+                ->push(['id' => 'pi_r1', 'status' => 'succeeded', 'amount' => 1000, 'amount_received' => 1000, 'currency' => 'usd', 'livemode' => false])
+                ->push(['error' => ['type' => 'card_error', 'code' => 'card_declined', 'message' => 'Your card was declined.', 'payment_intent' => ['id' => 'pi_r2', 'status' => 'requires_payment_method']]], 402)
+                ->push(['error' => ['type' => 'card_error', 'code' => 'authentication_required', 'message' => 'Authentication required.', 'payment_intent' => ['id' => 'pi_r3', 'status' => 'requires_action']]], 402),
+        ]);
+
+        $this->travelTo($subscription->current_period_end->addMinute());
+        app(BillingEngine::class)->run();
+
+        Http::assertSent(fn (HttpRequest $r) => $r->url() === self::API.'/v1/payment_intents' && $r['amount'] === 1000 && $r['currency'] === 'usd' && $r['customer'] === 'cus_9'
+            && $r['payment_method'] === 'pm_saved' && $r['off_session'] === 'true' && $r['confirm'] === 'true' && $r['metadata']['flow'] === 'off_session'
+            && $r->hasHeader('Authorization', 'Bearer '.self::KEY));
+        $renewal = Invoice::query()->where('subscription_id', $subscription->id)->latest('created_at')->latest('id')->firstOrFail();
+        $this->assertSame(InvoiceStatus::Paid, $renewal->status);
+        $this->assertSame('pi_r1', Payment::query()->where('invoice_id', $renewal->id)->value('provider_reference'));
+
+        $this->travelTo($subscription->refresh()->current_period_end->addMinute());
+        app(BillingEngine::class)->run();
+        $declined = Invoice::query()->where('subscription_id', $subscription->id)->latest('created_at')->latest('id')->firstOrFail();
+        $this->assertSame(InvoiceStatus::Open, $declined->status);
+        $this->assertSame('card_declined', $declined->last_payment_error['code']);
+        $this->assertSame(PaymentStatus::Failed, Payment::query()->where('invoice_id', $declined->id)->value('status'));
+    }
+
+    public function test_refunds_go_through_stripe_for_session_and_payment_intent_references(): void
+    {
+        $this->gateway();
+        $invoice = $this->openInvoice();
+        $make = fn (string $reference) => Payment::create([
+            'invoice_id' => $invoice->id, 'customer_id' => $invoice->customer_id, 'provider' => 'stripe', 'payment_gateway_id' => PaymentGateway::query()->value('id'),
+            'provider_reference' => $reference, 'amount' => 1000, 'currency' => 'usd', 'status' => PaymentStatus::Succeeded,
+        ]);
+        $payment = $make('cs_paid');
+        Http::fake([
+            self::API.'/v1/checkout/sessions/cs_paid' => Http::response(['id' => 'cs_paid', 'payment_intent' => 'pi_paid']),
+            self::API.'/v1/refunds' => Http::sequence()
+                ->push(['id' => 're_1', 'status' => 'succeeded'])
+                ->push(['id' => 're_2', 'status' => 'pending'])
+                ->push(['error' => ['type' => 'invalid_request_error', 'code' => 'charge_already_refunded', 'message' => 'Charge already refunded.']], 400),
+        ]);
+        $url = "/v1/payments/{$payment->id}/refunds";
+
+        $this->postJson($url, ['amount' => 400, 'reason' => 'requested_by_customer'], $this->apiHeaders())->assertOk()->assertJsonPath('reference', 're_1')->assertJsonPath('status', 'succeeded');
+        Http::assertSent(fn (HttpRequest $r) => $r->url() === self::API.'/v1/refunds' && $r['payment_intent'] === 'pi_paid' && $r['amount'] === 400
+            && $r['reason'] === 'requested_by_customer' && $r->hasHeader('Idempotency-Key', "refund_{$payment->id}_0_400"));
+
+        $this->postJson($url, ['amount' => 100], $this->apiHeaders())->assertOk()->assertJsonPath('status', 'pending');
+        $this->postJson($url, [], $this->apiHeaders())->assertStatus(400)->assertJsonPath('error.code', 'gateway_refund_failed');
+        $this->assertSame(400, $payment->fresh()->refunded_amount);
+    }
+
+    public function test_test_and_live_connections_are_isolated(): void
+    {
+        $live = $this->gateway(live: true);
+        $test = $this->gateway();
+        $invoice = $this->openInvoice();
+
+        // A live key on a test connection (and the reverse) never reaches Stripe.
+        $wrong = $this->gateway(credentials: ['secret_key' => 'sk_live_51WrongMode0000']);
+        $this->postJson('/v1/payments', ['invoice' => $invoice->id, 'payment_gateway' => $wrong->id], $this->apiHeaders())->assertOk()
+            ->assertJsonPath('status', 'failed')->assertJsonPath('failure_code', 'invalid_credentials');
+        $swapped = $this->gateway(live: true, credentials: ['secret_key' => self::KEY]);
+        $liveInvoice = $this->inMode(true, fn () => $this->openInvoice());
+        $this->postJson('/v1/payments', ['invoice' => $liveInvoice->id, 'payment_gateway' => $swapped->id], $this->apiHeaders(true))->assertOk()->assertJsonPath('failure_code', 'invalid_credentials');
+        Http::assertNothingSent();
+
+        // A Stripe object of the other mode is refused as well.
+        $this->answerSessions(['id' => 'cs_live_1', 'url' => 'https://checkout.stripe.com/x', 'livemode' => true]);
+        $this->postJson('/v1/payments', ['invoice' => $invoice->id, 'payment_gateway' => $test->id], $this->apiHeaders())->assertOk()->assertJsonPath('status', 'failed');
+
+        // A webhook signed for the live connection does not verify against the test connection's secret and vice versa.
+        $liveEvent = $this->event('evt_l', 'customer.created', []);
+        $this->webhook($test, $liveEvent, secret: 'whsec_live_only')->assertStatus(401);
+        $this->webhook($live, $liveEvent, secret: 'whsec_live_only')->assertStatus(401);
+        $this->webhook($live, $liveEvent)->assertOk();
+    }
+
+    public function test_credentials_never_appear_in_api_output_events_logs_or_failure_messages(): void
+    {
+        $logged = [];
+        EventBus::listen(MessageLogged::class, function (MessageLogged $e) use (&$logged) {
+            $logged[] = $e->message.json_encode($e->context);
+        });
+        $gateway = $this->gateway();
+        $invoice = $this->openInvoice();
+        $secrets = [self::KEY, self::WHSEC];
+
+        // Stripe echoing the key in an error, and a server error during verification.
+        $this->answerSessions(['error' => ['type' => 'invalid_request_error', 'message' => 'Invalid API Key provided: '.self::KEY]], 400);
+        $failed = $this->postJson('/v1/payments', ['invoice' => $invoice->id], $this->apiHeaders())->assertOk()->assertJsonPath('status', 'failed');
+        $payment = Payment::query()->findOrFail($failed->json('id'));
+
+        $open = $this->openInvoice();
+        $started = $this->start($open, 'cs_test_5');
+        Http::fake([self::API.'/v1/checkout/sessions/cs_test_5*' => Http::response('boom '.self::KEY, 500)]);
+        $this->get("/pay/return/{$started->return_token}")->assertRedirect();
+        $this->assertSame(PaymentStatus::RequiresAction, $started->fresh()->status);
+
+        $dump = json_encode([
+            $failed->json(), $payment->getAttributes(), Event::query()->get()->toArray(), $logged,
+            $this->getJson("/v1/payment_gateways/{$gateway->id}", $this->apiHeaders())->assertOk()->assertJsonPath('credentials.secret_key', '••••9876')->json(),
+            $this->getJson("/v1/payments/{$started->id}", $this->apiHeaders())->json(),
+        ]);
+
+        foreach ($secrets as $secret) {
+            $this->assertStringNotContainsString($secret, $dump);
+        }
+    }
+}

@@ -1,0 +1,387 @@
+<?php
+
+namespace App\Billing\Payments\Gateways\Drivers;
+
+use App\Billing\Enums\CollectionMethod;
+use App\Billing\Enums\PaymentStatus;
+use App\Billing\Payments\Gateways\AbstractGatewayDriver;
+use App\Billing\Payments\Gateways\CredentialField;
+use App\Billing\Payments\Gateways\GatewayCapability;
+use App\Billing\Payments\Gateways\GatewayDefinition;
+use App\Billing\Payments\Gateways\GatewayException;
+use App\Billing\Payments\Gateways\PaymentRedirect;
+use App\Billing\Payments\Gateways\PaymentRequest;
+use App\Billing\Payments\Gateways\RefundResult;
+use App\Billing\Payments\PaymentResult;
+use App\Models\Payment;
+use App\Models\PaymentMethod;
+use Illuminate\Http\Client\PendingRequest;
+use Illuminate\Http\Client\Response;
+use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Http;
+use RuntimeException;
+
+/**
+ * Stripe through Checkout Sessions (customer present) and PaymentIntents (renewals). Test and live are separate
+ * connections: the key prefix must match the connection mode and every Stripe object must carry the same livemode.
+ * The Stripe amount unit equals ours for every currency this driver offers (zero-decimal ones included).
+ */
+class StripeDriver extends AbstractGatewayDriver
+{
+    private const BASE_URL = 'https://api.stripe.com';
+
+    private const API_VERSION = '2024-06-20';
+
+    private const TOLERANCE = 300;
+
+    public static function definition(): GatewayDefinition
+    {
+        return new GatewayDefinition(
+            key: 'stripe',
+            label: 'Stripe',
+            credentials: [
+                new CredentialField('secret_key', 'Secret key (sk_... or restricted rk_...)'),
+                new CredentialField('webhook_secret', 'Webhook signing secret (whsec_...)', required: false, help: 'Create the endpoint at Stripe with the webhook URL shown for this connection, then paste its signing secret here.'),
+            ],
+            currencies: [
+                'usd', 'eur', 'gbp', 'cad', 'aud', 'nzd', 'chf', 'sek', 'nok', 'dkk', 'pln', 'czk', 'huf', 'ron', 'bgn',
+                'aed', 'sgd', 'hkd', 'inr', 'mxn', 'brl', 'thb', 'jpy', 'krw', 'vnd', 'clp',
+            ],
+            minimumAmounts: [
+                'usd' => 50, 'eur' => 50, 'gbp' => 30, 'cad' => 50, 'aud' => 50, 'nzd' => 50, 'chf' => 50, 'sek' => 300, 'nok' => 300,
+                'dkk' => 250, 'pln' => 200, 'czk' => 1500, 'huf' => 17500, 'ron' => 250, 'bgn' => 100, 'aed' => 200, 'sgd' => 50,
+                'hkd' => 400, 'inr' => 50, 'mxn' => 1000, 'brl' => 50, 'thb' => 1000, 'jpy' => 50,
+            ],
+            capabilities: [
+                GatewayCapability::Redirect, GatewayCapability::ReturnVerify, GatewayCapability::Webhook,
+                GatewayCapability::OffSession, GatewayCapability::Refunds,
+            ],
+            description: 'Cards and wallets through Stripe Checkout; saved cards are charged for renewals.',
+        );
+    }
+
+    public function createPayment(PaymentRequest $request): PaymentResult
+    {
+        if ($problem = $this->keyProblem()) {
+            return PaymentResult::failed('invalid_credentials', $problem);
+        }
+
+        $metadata = ['payment_id' => $request->payment->id, 'flow' => 'checkout'];
+        $intent = ['metadata' => $metadata, 'description' => $request->description];
+
+        // Only invoices collected automatically ask the customer to save the card for renewals.
+        if ($request->invoice->collection_method === CollectionMethod::ChargeAutomatically) {
+            $intent['setup_future_usage'] = 'off_session';
+        }
+
+        $response = $this->http()->withHeaders(['Idempotency-Key' => $request->idempotencyKey()])->post('/v1/checkout/sessions', array_filter([
+            'mode' => 'payment',
+            'success_url' => $request->returnUrl,
+            'cancel_url' => $request->cancelUrl,
+            'client_reference_id' => $request->payment->id,
+            'customer_creation' => 'always',
+            'customer_email' => $request->customerEmail,
+            'metadata' => $metadata,
+            'payment_intent_data' => $intent,
+            'line_items' => [[
+                'quantity' => 1,
+                'price_data' => [
+                    'currency' => $request->currency,
+                    'unit_amount' => $request->amount,
+                    'product_data' => ['name' => $request->description],
+                ],
+            ]],
+        ], fn ($value) => $value !== null));
+
+        $session = $response->json();
+
+        if ($response->failed() || ! is_string($session['id'] ?? null) || ! is_string($session['url'] ?? null) || ($session['livemode'] ?? null) !== $this->connection->livemode) {
+            return $this->failure($response, 'stripe_error');
+        }
+
+        return PaymentResult::requiresAction(PaymentRedirect::get($session['url']), $session['id']);
+    }
+
+    /** The browser only says which payment came back; the Checkout Session and its PaymentIntent decide the outcome. */
+    public function verifyReturn(Payment $payment, Request $request): PaymentResult
+    {
+        $reference = (string) $payment->provider_reference;
+        $session = $this->object($this->http()->get("/v1/checkout/sessions/{$reference}", ['expand' => ['payment_intent.payment_method']]));
+
+        if (($session['metadata']['payment_id'] ?? null) !== $payment->id) {
+            return PaymentResult::pending($reference);
+        }
+
+        if (($session['status'] ?? null) === 'expired') {
+            return PaymentResult::canceled($reference);
+        }
+
+        if (($session['payment_status'] ?? null) === 'paid' && is_array($session['payment_intent'] ?? null)) {
+            return $this->collected($session['payment_intent'], $payment, $reference);
+        }
+
+        return PaymentResult::pending($reference);
+    }
+
+    public function verifyWebhook(Request $request): ?PaymentResult
+    {
+        $event = $this->authenticate($request);
+
+        if (($event['livemode'] ?? null) !== $this->connection->livemode) {
+            return null;
+        }
+
+        $object = (array) ($event['data']['object'] ?? []);
+        $paymentId = $object['metadata']['payment_id'] ?? null;
+        $callbackId = (string) ($event['id'] ?? '');
+
+        if (! is_string($paymentId) || $callbackId === '') {
+            return null;
+        }
+
+        $collected = fn (mixed $intentId): ?PaymentResult => is_string($intentId) ? $this->collectedByWebhook($intentId, $paymentId, $callbackId) : null;
+
+        return match ($event['type'] ?? null) {
+            'checkout.session.completed' => ($object['payment_status'] ?? null) === 'paid' ? $collected($object['payment_intent'] ?? null) : null,
+            'checkout.session.async_payment_succeeded' => $collected($object['payment_intent'] ?? null),
+            'checkout.session.async_payment_failed' => PaymentResult::failed('payment_failed', 'The payment was not completed.', paymentId: $paymentId, callbackId: $callbackId),
+            'checkout.session.expired' => PaymentResult::canceled(paymentId: $paymentId, callbackId: $callbackId),
+            'payment_intent.succeeded' => $collected($object['id'] ?? null),
+            // A Checkout customer may retry after a decline, so only renewal charges fail on this event.
+            'payment_intent.payment_failed' => ($object['metadata']['flow'] ?? null) === 'off_session'
+                ? PaymentResult::failed(
+                    (string) ($object['last_payment_error']['code'] ?? 'payment_failed'),
+                    $this->clean((string) ($object['last_payment_error']['message'] ?? 'The payment failed.')),
+                    paymentId: $paymentId, callbackId: $callbackId,
+                )
+                : null,
+            default => null,
+        };
+    }
+
+    public function canChargeOffSession(?PaymentMethod $method): bool
+    {
+        return $method !== null && str_starts_with((string) $method->provider_reference, 'pm_');
+    }
+
+    public function chargeOffSession(PaymentRequest $request, ?PaymentMethod $method): PaymentResult
+    {
+        if ($problem = $this->keyProblem()) {
+            return PaymentResult::failed('invalid_credentials', $problem);
+        }
+
+        $token = (string) $method?->provider_reference;
+        $saved = $this->http()->get("/v1/payment_methods/{$token}");
+        $customer = $saved->json('customer');
+
+        if ($saved->failed() || ! is_string($customer)) {
+            return PaymentResult::failed('payment_method_unavailable', 'The saved payment method can no longer be charged.');
+        }
+
+        $response = $this->http()->withHeaders(['Idempotency-Key' => $request->idempotencyKey()])->post('/v1/payment_intents', [
+            'amount' => $request->amount,
+            'currency' => $request->currency,
+            'customer' => $customer,
+            'payment_method' => $token,
+            'off_session' => 'true',
+            'confirm' => 'true',
+            'description' => $request->description,
+            'metadata' => ['payment_id' => $request->payment->id, 'flow' => 'off_session'],
+        ]);
+
+        $intent = $response->successful() ? $response->json() : (array) $response->json('error.payment_intent');
+        $reference = is_string($intent['id'] ?? null) ? $intent['id'] : null;
+
+        if (! $response->successful()) {
+            return $this->failure($response, 'card_declined', $reference);
+        }
+
+        return match ($intent['status'] ?? null) {
+            'succeeded' => $this->collected($intent, $request->payment, $reference),
+            'processing' => PaymentResult::pending((string) $reference),
+            default => PaymentResult::failed('authentication_required', 'The payment needs the customer; it cannot be charged off-session.', $reference),
+        };
+    }
+
+    public function refund(Payment $payment, int $amount, ?string $reason = null): RefundResult
+    {
+        $reference = (string) $payment->provider_reference;
+
+        if (str_starts_with($reference, 'cs_')) {
+            $reference = (string) ($this->object($this->http()->get("/v1/checkout/sessions/{$reference}"))['payment_intent'] ?? '');
+        }
+
+        // A repeat of the same refund (same payment, same refunded total) never refunds twice at Stripe.
+        $response = $this->http()->withHeaders(['Idempotency-Key' => "refund_{$payment->id}_{$payment->refunded_amount}_{$amount}"])->post('/v1/refunds', array_filter([
+            'payment_intent' => $reference,
+            'amount' => $amount,
+            'reason' => in_array($reason, ['duplicate', 'fraudulent', 'requested_by_customer'], true) ? $reason : null,
+            'metadata' => ['payment_id' => $payment->id] + ($reason !== null ? ['reason' => mb_substr($reason, 0, 200)] : []),
+        ], fn ($value) => $value !== null));
+
+        $id = $response->json('id');
+
+        if ($response->failed() || ! is_string($id)) {
+            return RefundResult::failed((string) ($response->json('error.code') ?? 'refund_failed'), $this->clean((string) ($response->json('error.message') ?? 'Stripe refused the refund.')));
+        }
+
+        return match ($response->json('status')) {
+            'succeeded' => RefundResult::succeeded($id),
+            'failed', 'canceled' => RefundResult::failed((string) ($response->json('failure_reason') ?? 'refund_failed'), 'Stripe could not complete the refund.', $id),
+            default => RefundResult::pending($id),
+        };
+    }
+
+    /** The PaymentIntent is paid: compare what was collected with the payment; a difference is refunded and blocked. */
+    private function collected(array $intent, Payment $payment, ?string $reference, ?string $callbackId = null): PaymentResult
+    {
+        $amount = (int) ($intent['amount_received'] ?? 0) ?: (int) ($intent['amount'] ?? 0);
+        $currency = strtolower((string) ($intent['currency'] ?? ''));
+
+        if (($intent['livemode'] ?? null) !== $this->connection->livemode) {
+            throw new RuntimeException('Stripe returned an object of the other mode.');
+        }
+
+        if ($amount !== $payment->amount || $currency !== $payment->currency) {
+            $refund = $this->http()->withHeaders(['Idempotency-Key' => "mismatch_{$intent['id']}"])->post('/v1/refunds', [
+                'payment_intent' => $intent['id'],
+                'metadata' => ['payment_id' => $payment->id, 'reason' => 'amount_mismatch'],
+            ]);
+
+            if ($refund->failed()) {
+                throw new RuntimeException('Stripe refund of a mismatched payment failed.');
+            }
+
+            return PaymentResult::failed('amount_mismatch', 'The amount collected did not match the invoice and was refunded.', $reference, $payment->id, $callbackId);
+        }
+
+        return PaymentResult::succeeded($reference, $amount, $currency, $payment->id, $callbackId, $this->savedMethod($intent));
+    }
+
+    private function collectedByWebhook(string $intentId, string $paymentId, string $callbackId): ?PaymentResult
+    {
+        $payment = Payment::query()->where('payment_gateway_id', $this->connection->id)->find($paymentId);
+
+        // Settled, unknown or other-connection payments need no Stripe call.
+        if (! $payment || ($payment->status->isFinal() && $payment->status !== PaymentStatus::Canceled)) {
+            return null;
+        }
+
+        $intent = $this->object($this->http()->get("/v1/payment_intents/{$intentId}", ['expand' => ['payment_method']]));
+
+        if (($intent['metadata']['payment_id'] ?? null) !== $paymentId || ($intent['status'] ?? null) !== 'succeeded') {
+            return null;
+        }
+
+        return $this->collected($intent, $payment, null, $callbackId);
+    }
+
+    /** @return array<string, mixed>|null a reusable card, only when the customer agreed to save it */
+    private function savedMethod(array $intent): ?array
+    {
+        $method = $intent['payment_method'] ?? null;
+
+        if (($intent['setup_future_usage'] ?? null) !== 'off_session' || ! is_string($intent['customer'] ?? null) || ! is_array($method) || ! is_string($method['id'] ?? null)) {
+            return null;
+        }
+
+        $card = (array) ($method['card'] ?? []);
+        $billing = array_filter((array) ($method['billing_details'] ?? []), fn ($v) => $v !== null && $v !== []);
+
+        if (isset($billing['address'])) {
+            $billing['address'] = array_filter((array) $billing['address'], fn ($v) => $v !== null);
+        }
+
+        return array_filter([
+            'type' => 'card',
+            'token' => $method['id'],
+            'card' => isset($card['last4']) ? [
+                'brand' => (string) ($card['brand'] ?? 'card'),
+                'last4' => (string) $card['last4'],
+                'exp_month' => (int) $card['exp_month'],
+                'exp_year' => (int) $card['exp_year'],
+            ] : null,
+            'billing_details' => $billing ?: null,
+        ], fn ($v) => $v !== null);
+    }
+
+    /** @return array<string, mixed> the verified event */
+    private function authenticate(Request $request): array
+    {
+        $secret = $this->connection->credential('webhook_secret');
+        $parts = [];
+
+        foreach (explode(',', (string) $request->header('Stripe-Signature')) as $pair) {
+            [$key, $value] = array_pad(explode('=', trim($pair), 2), 2, '');
+            $parts[$key][] = $value;
+        }
+
+        $timestamp = (string) ($parts['t'][0] ?? '');
+        $valid = false;
+
+        if ($secret !== null && ctype_digit($timestamp) && abs(now()->timestamp - (int) $timestamp) <= self::TOLERANCE) {
+            $expected = hash_hmac('sha256', $timestamp.'.'.$request->getContent(), $secret);
+
+            foreach ($parts['v1'] ?? [] as $candidate) {
+                $valid = hash_equals($expected, $candidate) || $valid;
+            }
+        }
+
+        $event = $valid ? json_decode($request->getContent(), true) : null;
+
+        if (! is_array($event)) {
+            throw GatewayException::invalidSignature();
+        }
+
+        return $event;
+    }
+
+    /** The key must belong to the connection mode, so a test connection can never touch live money or the reverse. */
+    private function keyProblem(): ?string
+    {
+        $key = (string) $this->connection->credential('secret_key');
+        $mode = $this->connection->livemode ? 'live' : 'test';
+
+        return preg_match("/^(sk|rk)_{$mode}_/", $key) ? null : "The Stripe secret key is not a {$mode} mode key.";
+    }
+
+    /** @return array<string, mixed> */
+    private function object(Response $response): array
+    {
+        $body = $response->json();
+
+        if ($response->failed() || ! is_array($body)) {
+            throw new RuntimeException("Stripe request failed with status {$response->status()}.");
+        }
+
+        return $body;
+    }
+
+    private function failure(Response $response, string $fallback, ?string $reference = null): PaymentResult
+    {
+        $error = (array) $response->json('error');
+        $code = (string) ($error['code'] ?? $error['type'] ?? $fallback);
+        $message = in_array($error['type'] ?? null, ['card_error', 'invalid_request_error'], true) && $response->status() !== 401
+            ? $this->clean((string) ($error['message'] ?? '')) : '';
+
+        return PaymentResult::failed($code, $message !== '' ? $message : 'Stripe could not process the payment.', $reference);
+    }
+
+    /** Stripe messages can echo a redacted key; keep them short and free of it. */
+    private function clean(string $message): string
+    {
+        $key = (string) $this->connection->credential('secret_key');
+
+        return mb_substr($key !== '' ? str_replace($key, '[hidden]', $message) : $message, 0, 250);
+    }
+
+    private function http(): PendingRequest
+    {
+        return Http::baseUrl(self::BASE_URL)
+            ->withToken((string) $this->connection->credential('secret_key'))
+            ->withHeaders(['Stripe-Version' => self::API_VERSION])
+            ->asForm()
+            ->acceptJson()
+            ->timeout(20);
+    }
+}

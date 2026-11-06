@@ -1,6 +1,7 @@
 <?php
 
 use App\Billing\Payments\Gateways\Drivers\SepDriver;
+use App\Billing\Payments\Gateways\Drivers\StripeDriver;
 use App\Billing\Payments\Gateways\Drivers\ZarinpalDriver;
 
 return [
@@ -61,6 +62,7 @@ return [
         'drivers' => [
             'zarinpal' => ZarinpalDriver::class,
             'sep' => SepDriver::class,
+            'stripe' => StripeDriver::class,
         ],
 
         // Inbound callbacks older or newer than this many seconds (X-Timestamp) are rejected.
