@@ -73,7 +73,9 @@ contract. They are used only when the account has no active connection that can 
   CSRF or session. `verifyReturn()` must call the gateway (Zarinpal `verify`, SEP `VerifyTransaction`, Stripe session
   retrieve, PayPal capture): browser values only say *which* payment came back, never whether it succeeded. A payment
   that is already final is never verified again, so reloads and double returns are harmless; your verify must still
-  tolerate a repeat ("already verified" = success). After it, the customer is redirected to the page that started the
+  tolerate a repeat ("already verified" = success). The one exception is a payment canceled because the customer
+  started a newer attempt (another tab or gateway): while its invoice is still open it is verified, so money paid on
+  the older attempt pays the invoice. After it, the customer is redirected to the page that started the
   payment with `?payment=pay_...&payment_status=...`.
 - **Webhook** (`webhook`): the gateway calls `POST /webhooks/gateways/{pgw_id}` (shown in the dashboard to register at
   the gateway). Authenticate with the connection's own credentials (Stripe-Signature HMAC, PayPal
@@ -170,8 +172,11 @@ Shaparak card gateway of Saman Bank (`app/Billing/Payments/Gateways/Drivers/SepD
   untouched, and an unreachable bank leaves it unchanged so the customer's reload retries.
 - **Refunds**: SEP's reverse works only on unsettled transactions and fully, so the driver does not declare `refunds`;
   refunds are recorded as for any gateway without that capability.
-- **Hosts**: live `https://sep.shaparak.ir`; test connections use a separate constant (`SepDriver::TEST_BASE`), see
-  the assumptions in the changelog of this driver. Hosts are never taken from credentials.
+- **Hosts**: live `https://sep.shaparak.ir`; test connections use `SepDriver::TEST_BASE`
+  (`https://sandbox.sep.shaparak.ir`), a placeholder: SEP publishes no open sandbox, so confirm the host of the
+  bank-issued test terminal and change that one constant. Hosts are never taken from credentials.
+- **Reconciliation**: the payment's `provider_reference` is the SEP token; the bank's `RefNum` and trace number are
+  not stored, look them up in the SEP panel by `ResNum` (the `pay_` id).
 
 ### Adding another Shaparak bank (Mellat/Behpardakht, Parsian, Pasargad)
 
@@ -207,7 +212,9 @@ Capabilities: redirect, return verification, webhook, off-session, refunds.
 - **Amounts**: Stripe's smallest unit equals ours; only currencies where that holds are offered (two-decimal and the
   zero-decimal jpy, krw, vnd, clp). A collected amount or currency that differs from the payment is refunded at Stripe
   and the payment fails with `amount_mismatch`. Minimums follow Stripe's per-currency minimum charge (usd 0.50 ...).
-- **Refunds**: `POST /v1/refunds` on the PaymentIntent (idempotency key per payment, amount still refundable and refund amount).
+- **Refunds**: `POST /v1/refunds` on the PaymentIntent. The idempotency key is the payment, the amount still
+  refundable (pending refunds included) and the refund amount, so a retried request never refunds twice and a second
+  refund of the same amount is a new refund. PayPal uses the same key as `PayPal-Request-Id`.
 
 ## PayPal (`paypal`)
 
@@ -228,10 +235,55 @@ Capabilities: `redirect`, `return_verify`, `webhook`, `refunds`. No `off_session
   A customer who clicks "Cancel and return" goes to the page that started the payment and the payment stays open.
 - **Amounts** are exact decimal strings. `JPY` is sent without decimals; `HUF` and `TWD` are whole units only, so an
   amount with a fractional part is refused (`amount_not_supported`). A capture that differs from the payment is
-  refunded at once and fails the attempt (`amount_mismatch`), also when it arrives by webhook.
+  refunded at once and fails the attempt (`amount_mismatch`), also when it arrives by webhook. If PayPal refuses that
+  refund, nothing is decided: the payment stays open and the customer's reload (or PayPal's webhook retry) repeats
+  the same idempotent refund.
 - **Currencies**: AUD BRL CAD CHF CNY CZK DKK EUR GBP HKD HUF ILS JPY MXN MYR NOK NZD PHP PLN SEK SGD THB TWD USD.
 - **Refunds**: `POST /v1/payments/{id}/refunds` without a reference refunds the order's capture (partial amounts
   allowed, PayPal's 180-day window applies). A refund made in the PayPal dashboard is not mirrored: record it with the
   refund endpoint and its reference.
 - **Webhook verification** posts the exact received body to `/v1/notifications/verify-webhook-signature`; the OAuth
   token is cached encrypted per credentials and mode and refreshed on a 401.
+
+## Before going live: sandbox checks per gateway
+
+The four drivers were written from the gateways' public documentation without network access and are tested only
+against faked responses (`Http::fake`). Before a merchant takes real money through one, run its flow once in the
+gateway's sandbox (or with a test terminal) with real credentials and confirm:
+
+- **Zarinpal**: the v4 request accepts `currency` `IRR`/`IRT` and verify uses the same unit; the callback arrives as
+  GET `?Authority=&Status=OK|NOK` with that casing; verify returns `100`, then `101` on a repeat; a canceled payment
+  verifies to an error code without side effects; the error HTTP status and body shape (`errors.code`); the minimum
+  amount; whether the callback domain must match the one registered in the panel.
+- **SEP (Saman)**: the test host (`SepDriver::TEST_BASE` is a placeholder); token request field casing and that
+  `TerminalId` may be an integer; the `/OnlinePG/OnlinePG` form (is `GetMethod` needed?); the POST-back fields and
+  values (`State`, `Status` 1 = canceled, 2 = ok, `RefNum`, `ResNum`); `VerifyTransaction` result codes (0 = ok, 2 =
+  already verified) and `VerifyInfo.OrginalAmount`; that `ReverseTransaction` works within the reversal window; that
+  `ResNum` accepts a `pay_` id; whether a terminal password or signing is needed; how long before SEP reverses an
+  unverified transaction.
+- **Stripe**: Checkout Session create with API version `2024-06-20` and these fields, two-level `expand`, the
+  `success_url` round trip; webhook signature with the endpoint secret; `setup_future_usage` saving a `pm_` that a
+  later `off_session` PaymentIntent can charge; a decline and `authentication_required` answered with HTTP 402;
+  refunds and their idempotency; that Adaptive Pricing (local-currency presentment) is off on the account, otherwise
+  the collected currency differs from the invoice and the driver refunds it as a mismatch.
+- **PayPal**: OAuth token and `expires_in`; order create with `payment_source.paypal.experience_context` returning a
+  `payer-action` link; the return `?token=<order id>`; capture idempotency with `PayPal-Request-Id` and the 422 issue
+  names (`ORDER_ALREADY_CAPTURED`, `INSTRUMENT_DECLINED`, ...); `verify-webhook-signature` with the raw body and the
+  webhook id; `custom_id` echoed on captures; whole-unit HUF/TWD; partial and full refunds.
+
+Everywhere: `APP_URL` equals the public host (the signed `/pay/redirect` link and the return URL depend on it), and
+the server's outbound IP is allowed by the gateway when it filters by IP (SEP, often Zarinpal).
+
+## Known gaps
+
+- No reconciliation job: a return whose verify call fails (gateway timeout) leaves the payment `requires_action` until
+  the customer reloads. Iranian gateways reverse unverified payments after a while (SEP about 30 minutes), so the
+  money goes back to the customer, but nothing retries the verify on its own. A PayPal order the customer approved
+  but never returned from stays uncaptured.
+- An amount mismatch the core detects (a driver that reports another amount without refunding it itself) answers
+  `400 amount_mismatch` and stores nothing on the payment; only the four drivers above refund or reverse it themselves.
+- Refunds made in a gateway's own dashboard are not mirrored; record them with a reference.
+- Setting `is_default` on one connection clears it on the others without a `payment_gateway.updated` event for them.
+- The dashboard cannot remove an optional credential (the API can, with an empty value).
+- Updating a payment link (for example removing its trial) does not re-check that a gateway can collect it; creating
+  a checkout session from it still does.

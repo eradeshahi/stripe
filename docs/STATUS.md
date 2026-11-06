@@ -1,13 +1,13 @@
 # Project status
 
-For the product owner. Snapshot after round 11 (2026-11-06): the group A branches (concurrency tests, platform and pending-update edges, quote locking, credits in previews and credit notes, multi-currency entry points, Persian UI) and the round 11 branches (more MySQL races, flat credit note credit shares, quotes with archived prices, tax on one-time checkout, Persian for signed-out pages) are merged. Architecture and rules: [PLAN.md](PLAN.md).
+For the product owner. Snapshot after round 12 (2026-11-07): payment gateways (pluggable drivers, merchant connections, Zarinpal, SEP, Stripe and PayPal drivers; billing works with no gateway) are merged on top of round 11. Round 11: the group A branches (concurrency tests, platform and pending-update edges, quote locking, credits in previews and credit notes, multi-currency entry points, Persian UI) and the round 11 branches (more MySQL races, flat credit note credit shares, quotes with archived prices, tax on one-time checkout, Persian for signed-out pages) are merged. Architecture and rules: [PLAN.md](PLAN.md).
 Merchant integration: [integration-guide.md](integration-guide.md). API: [api.md](api.md), [openapi.yaml](openapi.yaml).
 
 ## What the platform does
 
 A Stripe Billing-style subscription platform that **never moves money**. It owns the catalog, subscriptions,
 invoices, discounts, usage, renewals and dunning, tells the merchant when to charge (`invoice.payment_requested`)
-and records the result the merchant (or a payment provider's signed callback) reports back. 193 `/v1` routes, all
+and records the result the merchant (or a payment provider's signed callback) reports back. 199 `/v1` routes, all
 described in the generated OpenAPI 3.1 spec, plus a Filament dashboard at `/dashboard`.
 
 | Module | API | Dashboard |
@@ -22,7 +22,7 @@ described in the generated OpenAPI 3.1 spec, plus a Filament dashboard at `/dash
 | Subscription schedules: phases, iterations, end_behavior, release/cancel | yes | yes |
 | Usage billing: billing meters (sum/count/last), meter events, summaries, legacy usage records | yes | meters |
 | Renewal and dunning: engine, grace window, payment requests, past_due, retry days, final action, incomplete expiry, billing settings | yes | billing settings |
-| Payments: payment objects, refunds as references or issued at the gateway, invoice_payments; [payment gateways](features/payment-gateways.md): merchant connections (`pgw_`) to pluggable drivers (GatewayDriver contract, server-side return verification, driver-signed webhooks, POST redirects), platform providers (external, fake) as fallback, billing unchanged with no gateway | yes | yes (Settings > Payment gateways) |
+| Payments: payment objects, refunds as references or issued at the gateway, invoice_payments; [payment gateways](features/payment-gateways.md): merchant connections (`pgw_`) to pluggable drivers (GatewayDriver contract, server-side return verification, driver-signed webhooks, POST redirects), platform providers (external, fake) as fallback, billing unchanged with no gateway; drivers: Zarinpal, Saman/SEP (Iran, rial/toman), Stripe, PayPal, written against faked responses, sandbox checks pending | yes | yes (Settings > Payment gateways) |
 | Events and webhooks: event catalog, endpoints, signing, rotation, SSRF guard, retries, auto-disable, deliveries, resend, test event | yes | yes (deliveries, resend, rotate, reveal secret audited) |
 | Test clocks | yes | yes |
 | Checkout sessions and customer portal (hosted pages, portal configurations) | yes | yes |
@@ -86,7 +86,9 @@ job re-checks delivery, event and endpoint share account and mode (`tenant_misma
 private/reserved IPv4/IPv6 ranges (incl. mapped, NAT64, 6to4) are refused, the request is pinned to the validated IP
 over cURL, redirects and proxies are never used, live mode needs HTTPS. Changing a URL issues a new secret; secrets
 are encrypted at rest and never returned by the API again. Endpoint writes need `webhook_endpoints:write`; every
-change is audited. Inbound provider callbacks are HMAC-signed with replay protection.
+change is audited. Inbound provider callbacks are HMAC-signed with replay protection. Merchant gateway webhooks
+(`/webhooks/gateways/{pgw_id}`) are authenticated by the driver with that connection's own credentials, replays are
+ignored through the same ledger, and they only reach payments of that connection in its own mode.
 Code: `app/Billing/Services/EventRecorder.php`, `app/Billing/Jobs/DeliverWebhook.php`,
 `app/Billing/Support/WebhookUrlGuard.php`, `app/Billing/Support/SafeWebhookTransport.php`,
 `app/Billing/Services/WebhookSigner.php`, `app/Billing/Services/WebhookEndpointService.php`,
@@ -121,6 +123,7 @@ Verified scenarios (round 7, real deliveries to a local receiver):
 | 6 | metrics, crash robustness, API security, subscription update parity | 19 | 19 (MRR discount stacking, item and stacked discounts in MRR and its history, churn denominator, invoice-only currencies; per-object isolation of incomplete expiry and deferred drafts, atomic event writes, recoverable stuck test clocks; gateway endpoint leak, Request-Id on unrouted errors; resume re-billing a paid period, credits at pre-update discounts, keeping a discount by id, `add_invoice_items` on update, stale cancellation details, cancel deleting merchant items) |
 | 7 | core requirements A/B/C regression: renewal, webhooks, held invoices | 10 | 10 (a manual invoice activating an incomplete subscription, meter events ignoring test clock time; large `2xx` bodies counted as failed deliveries, bare `/v1` errors without the API envelope; paused subscriptions moved to `unpaid`, held drafts not distinguishable from `keep_as_draft` drafts nor released when `pause_collection` ends, a manual write-off not recovering the subscription, `unpaid` still requesting payment on other open invoices, `customer.delinquent` never set) |
 | 8 | pause semantics, dashboard security, API error consistency, platform (CI, Postgres, SQLite), 20k-subscription load test; adversarial reviews of pause and auth | 31 pause + 36 security + platform/shard tests | pause review: 7 (cancel_at_period_end ending a resumed period early, cancel_at and pause credits overlapping, repeating coupons running down while paused, schedule phases skipped after resume, no new trial notice, backdated `ended_at`, month-end anchors treated as stub periods); auth review: 7 (clickjacking, plaintext token URLs on the queue, throttle bypass with MySQL collation variants, unconfirmed 2FA downgrade and owner unlock, invitations outliving the inviter's ownership, Host-header email-change links); load test: 7 hotspots (see below) |
+| 12 | review of the payment gateway core and the Zarinpal, SEP, Stripe and PayPal drivers before merging | 1 new, 2 extended | 4 (a customer who paid a superseded attempt saw it canceled while the money was taken, Stripe and PayPal refund idempotency keys ignoring pending refunds so a second equal refund was silently not issued, PayPal failing a mismatched capture even when its refund was refused, credentials kept out of stack traces) |
 
 ## Dashboard security
 
@@ -224,6 +227,13 @@ The dashboard (`/dashboard`) follows OWASP ASVS L2 / NIST 800-63B; full list and
   `customer.created`); billing exception messages with interpolated ids
   stay English in Persian dashboard notifications (fixed messages are translated); the platform
   accounts list computes live MRR per page instead of reading the snapshot cache.
+- **Payment gateways** ([details](features/payment-gateways.md#known-gaps)): the Zarinpal, SEP, Stripe and PayPal
+  drivers were written from documentation without network access and are tested only against faked responses; each
+  needs one sandbox run with real credentials before live use (list in the feature guide). No reconciliation job
+  retries a verify that timed out (Iranian gateways reverse unverified payments after a while); SEP's test host is a
+  placeholder and its `RefNum` is not stored; PayPal has no off-session renewals and does not capture orders whose
+  customer never came back; Zarinpal and SEP refunds stay record-only; refunds made in a gateway's dashboard are not
+  mirrored.
 - Out of scope for v1: Stripe Tax as a service (automatic tax uses the account's own registrations and rules),
   multi-currency customer balances.
 
@@ -236,11 +246,15 @@ The dashboard (`/dashboard`) follows OWASP ASVS L2 / NIST 800-63B; full list and
    `APP_URL` must be the public URL (every emailed link is built on it).
 4. **Shared cache and queue** (redis preferred) for locks, rate limits, login throttles and idempotency across servers;
    it also removes most of the per-event fsync cost measured in the load test.
-5. **APP_KEY**: back it up; it encrypts webhook secrets, MFA secrets, queued security emails and idempotent responses.
+5. **APP_KEY**: back it up; it encrypts webhook secrets, payment gateway credentials, MFA secrets, queued security emails and idempotent responses.
    Rotate with `APP_PREVIOUS_KEYS`.
 6. **Mail**: configure a real mailer (password reset, unlock, invitations and security alerts depend on it).
 7. **First owner**: `billing:account` prints a one-time password; the owner must change it and enroll 2FA at first sign-in.
-8. Wire the real payment provider driver and its callback secrets.
+8. **Payment gateways**: run each driver once in its sandbox with real credentials (Zarinpal sandbox merchant id,
+   a Saman test terminal and its real test host, Stripe test keys plus a webhook endpoint, a PayPal sandbox app plus
+   webhook id) and confirm the points listed in [payment-gateways.md](features/payment-gateways.md#before-going-live-sandbox-checks-per-gateway);
+   register the server's outbound IP where the gateway filters by IP. Then connect live credentials per merchant in
+   Settings > Payment gateways.
 9. **Onboarding**: decide whether self-service signup is open (`BILLING_SIGNUP_ENABLED`, off in production by
    default) and grant the operators `/platform` with `billing:platform-admin` (they must enroll 2FA there).
 10. **Report history**: keep subscription and payment-failure events longer than 30 days (or add monthly snapshots)

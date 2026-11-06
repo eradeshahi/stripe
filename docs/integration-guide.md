@@ -319,7 +319,8 @@ gateway only adds customer-present payments (hosted invoice page, Checkout, paym
 `POST /v1/payments`) and, where the gateway supports it, off-session renewals.
 
 1. See which gateways this installation has: `GET /v1/payment_gateways/drivers` (credential fields, currencies,
-   minimum amounts, capabilities).
+   minimum amounts, capabilities). Included: `zarinpal`, `sep` (Saman), `stripe`, `paypal`; what each needs and what
+   to register at the gateway is in [features/payment-gateways.md](features/payment-gateways.md).
 2. Connect yours with your own merchant credentials, per mode (test-mode connections use the gateway's sandbox):
 
    ```bash
