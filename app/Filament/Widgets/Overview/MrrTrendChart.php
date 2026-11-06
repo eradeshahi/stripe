@@ -2,7 +2,7 @@
 
 namespace App\Filament\Widgets\Overview;
 
-use App\Billing\Services\MetricsService;
+use App\Billing\Services\MetricsSnapshots;
 use App\Billing\Support\Money;
 use Filament\Widgets\ChartWidget;
 use Filament\Widgets\Concerns\InteractsWithPageFilters;
@@ -24,7 +24,7 @@ class MrrTrendChart extends ChartWidget
 
     protected function getData(): array
     {
-        $data = app(MetricsService::class)->overview($this->pageFilters['currency'] ?? null);
+        $data = app(MetricsSnapshots::class)->overview($this->pageFilters['currency'] ?? null);
         $unit = 10 ** Money::digits($data['currency']);
 
         return [

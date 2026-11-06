@@ -2,10 +2,14 @@
 
 namespace App\Providers;
 
+use App\Billing\Services\MetricsSnapshots;
 use App\Billing\Support\BillingContext;
 use App\Billing\Support\DnsResolver;
 use App\Billing\Support\SystemDnsResolver;
 use App\Billing\Support\TransactionGuard;
+use App\Models\Invoice;
+use App\Models\Subscription;
+use App\Models\SubscriptionItem;
 use Illuminate\Http\Middleware\TrustProxies;
 use Illuminate\Http\Resources\Json\JsonResource;
 use Illuminate\Queue\Events\JobExceptionOccurred;
@@ -24,6 +28,11 @@ class AppServiceProvider extends ServiceProvider
     public function boot(): void
     {
         JsonResource::withoutWrapping();
+
+        foreach ([Subscription::class, SubscriptionItem::class, Invoice::class] as $model) {
+            $model::saved(fn ($row) => MetricsSnapshots::bump($row->account_id, (bool) $row->livemode));
+            $model::deleted(fn ($row) => MetricsSnapshots::bump($row->account_id, (bool) $row->livemode));
+        }
 
         // Workers only (the sync queue runs jobs inside the caller's transaction, e.g. a test's).
         Event::listen(Looping::class, fn () => TransactionGuard::reset(force: true));

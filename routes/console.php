@@ -38,6 +38,7 @@ if ($engineShards === 1) {
         Schedule::command('billing:advance', ['--shard' => "{$index}/{$engineShards}"])->everyMinute()->runInBackground()->withoutOverlapping(10)->onOneServer();
     }
 }
+Schedule::command('billing:metrics:refresh')->everyTenMinutes()->withoutOverlapping(30)->onOneServer();
 Schedule::command('billing:prune')->hourly()->withoutOverlapping(60)->onOneServer();
 Schedule::command('billing:webhooks:dispatch-due')->everyMinute()->withoutOverlapping(10)->onOneServer();
 Schedule::command('billing:webhooks:prune')->daily()->withoutOverlapping(60)->onOneServer();
