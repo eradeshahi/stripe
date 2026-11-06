@@ -65,6 +65,15 @@ class BillingException extends RuntimeException
         return new self('Too many requests hit the API too quickly.', status: 429, errorCode: 'rate_limit', headers: ['Retry-After' => (string) $retryAfter]);
     }
 
+    /** The message for dashboard notifications: translated when the dashboard runs in Persian (lang/fa.json), else as thrown. The API keeps getMessage(). */
+    public function dashboardMessage(): string
+    {
+        $message = $this->getMessage();
+        $translated = __($message);
+
+        return is_string($translated) ? $translated : $message;
+    }
+
     public function render(): JsonResponse
     {
         return response()->json([

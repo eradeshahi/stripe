@@ -30,7 +30,7 @@ final class ServiceCall
     {
         return $e instanceof ValidationException
             ? (string) (collect($e->errors())->flatten()->first() ?? $e->getMessage())
-            : $e->getMessage();
+            : $e->dashboardMessage();
     }
 
     public static function fail(?Action $action, string $message): void

@@ -130,11 +130,16 @@ registrations and rules, reports), the hosted quote page and PDF, payment-link c
 chart month labels are Jalali (`App\Filament\Support\MonthLabel`). Dashboard users get security, access and invitation
 emails in their own language (`RendersInRecipientLocale`; the language of the recipient's user or account).
 
+Closed in the guest/messages round: signed-out pages (sign-in, password reset, invitation accept, signup) have a
+language switch (`POST /dashboard/language`, cookie `billing_locale`, validated against `en`/`fa`, default
+`config('app.locale')`; `App\Http\Middleware\GuestLocale`, persistent so Livewire updates keep it; signed-in users
+still follow `ApplyLocale`). Team invitations store the inviter's language (`team_invitations.locale`, migration
+`2026_11_30_000100`) and the email goes out in it. Export-completed notifications are written in the requesting user's
+language, and `BillingException::dashboardMessage()` translates the message shown in dashboard notifications through
+`lang/fa.json`; the API keeps `getMessage()`, so JSON API errors stay English (tested).
+
 Still English:
 
-- The sign-in, password-reset request, invitation-accept and password-confirmation pages are only shown in Persian when
-  the app locale is already `fa`; a signed-out visitor has no language yet (there is no language switch or cookie), so
-  they render English.
-- Team invitation emails go to an address with no account yet, so they are sent in English.
-- Export-completed notifications (`BillingExporter`) and the English messages thrown by billing services
-  (`BillingException`) shown in notifications.
+- Billing exception messages that contain an interpolated id or value (for example `No such customer: 'cus_x'`) and the
+  parameter-validation messages that only API callers reach: only the fixed messages a dashboard action can hit are in
+  `lang/fa.json`; the rest show in English.

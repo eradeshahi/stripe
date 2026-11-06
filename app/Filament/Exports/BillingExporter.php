@@ -3,6 +3,9 @@
 namespace App\Filament\Exports;
 
 use App\Billing\Reports\CsvCell;
+use App\Billing\Support\Locale;
+use App\Models\User;
+use Closure;
 use Filament\Actions\Exports\ExportColumn;
 use Filament\Actions\Exports\Exporter;
 use Filament\Actions\Exports\Models\Export;
@@ -36,15 +39,32 @@ abstract class BillingExporter extends Exporter
         return ExportColumn::make($name)->label($label)->formatStateUsing(fn ($state) => $state ? 'true' : 'false');
     }
 
+    /** The export finishes in a queue job with no language: the notification is written in the requesting user's. */
+    public static function getCompletedNotificationTitle(Export $export): string
+    {
+        return static::inOwnerLocale($export, fn () => parent::getCompletedNotificationTitle($export));
+    }
+
     public static function getCompletedNotificationBody(Export $export): string
     {
-        $noun = str(class_basename(static::getModel()))->snake(' ')->lower();
-        $body = 'Your '.$noun.' export has completed and '.Number::format($export->successful_rows).' '.str('row')->plural($export->successful_rows).' exported.';
+        return static::inOwnerLocale($export, function () use ($export) {
+            $noun = __((string) str(class_basename(static::getModel()))->snake(' ')->lower());
+            $rows = fn (int $count) => Locale::number($count).' '.trans_choice('row|rows', $count);
 
-        if ($failed = $export->getFailedRowsCount()) {
-            $body .= ' '.Number::format($failed).' '.str('row')->plural($failed).' failed to export.';
-        }
+            $body = __('Your :noun export has completed and :rows exported.', ['noun' => $noun, 'rows' => $rows($export->successful_rows)]);
 
-        return $body;
+            if ($failed = $export->getFailedRowsCount()) {
+                $body .= ' '.__(':rows failed to export.', ['rows' => $rows($failed)]);
+            }
+
+            return $body;
+        });
+    }
+
+    private static function inOwnerLocale(Export $export, Closure $fn): string
+    {
+        $user = $export->user;
+
+        return Locale::run($user instanceof User ? Locale::forUser($user, $user->account) : Locale::DEFAULT, $fn);
     }
 }

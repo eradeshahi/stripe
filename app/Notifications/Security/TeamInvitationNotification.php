@@ -3,7 +3,6 @@
 namespace App\Notifications\Security;
 
 use App\Billing\Support\Locale;
-use App\Notifications\Concerns\RendersInRecipientLocale;
 use Illuminate\Bus\Queueable;
 use Illuminate\Contracts\Queue\ShouldBeEncrypted;
 use Illuminate\Contracts\Queue\ShouldQueue;
@@ -13,9 +12,8 @@ use Illuminate\Notifications\Notification;
 class TeamInvitationNotification extends Notification implements ShouldBeEncrypted, ShouldQueue
 {
     use Queueable;
-    use RendersInRecipientLocale;
 
-    public function __construct(public string $accountName, public string $role, #[\SensitiveParameter] public string $url)
+    public function __construct(public string $accountName, public string $role, #[\SensitiveParameter] public string $url, public ?string $language = null)
     {
         $this->afterCommit();
     }
@@ -28,7 +26,7 @@ class TeamInvitationNotification extends Notification implements ShouldBeEncrypt
 
     public function toMail(object $notifiable): MailMessage
     {
-        return $this->localized($notifiable, fn () => (new MailMessage)
+        return Locale::run(Locale::normalize($this->language) ?? Locale::DEFAULT, fn () => (new MailMessage)
             ->subject(__('You were invited to :account', ['account' => $this->accountName]))
             ->line(__('You were invited to join :account as :role.', ['account' => $this->accountName, 'role' => Locale::value($this->role)]))
             ->action(__('Accept invitation'), $this->url)
