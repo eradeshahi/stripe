@@ -41,7 +41,8 @@ class HostedQuoteController extends Controller
     {
         return $this->withQuote($token, function (Quote $quote) use ($token): RedirectResponse {
             try {
-                $this->quotes->accept($quote);
+                // A repeated submit of an accepted quote just shows the confirmation.
+                $quote->isOpen() && $this->quotes->accept($quote);
             } catch (BillingException|ValidationException $e) {
                 return redirect("/q/{$token}")->with('error', $e instanceof BillingException ? $e->getMessage() : 'This quote cannot be accepted.');
             }

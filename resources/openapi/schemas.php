@@ -4746,7 +4746,7 @@ return [
     'QuoteFinalizeParams' => [
         'type' => 'object',
         'properties' => [
-            'expires_at' => ['type' => 'integer', 'format' => 'unix-time', 'description' => 'Required when the stored expires_at has already passed.'],
+            'expires_at' => ['type' => 'integer', 'format' => 'unix-time', 'description' => 'A new expiry: in the future, at most one year ahead.'],
         ],
     ],
 ];

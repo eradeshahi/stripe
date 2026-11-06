@@ -31,15 +31,17 @@ class QuotesController extends Controller
     {
         Expand::parse($request, self::EXPANDABLE, list: true);
 
-        if ($request->query('status') !== null && ! in_array($request->query('status'), self::STATUSES, true)) {
+        $status = Page::filter($request, 'status');
+
+        if ($status !== null && ! in_array($status, self::STATUSES, true)) {
             throw BillingException::invalid('Invalid status filter.', 'status');
         }
 
         $query = Quote::query()
             ->with(array_diff(Expand::relations($request), ['lineItems']))
             ->when(Expand::has($request, 'line_items'), fn ($q) => $q->with('lineItems'))
-            ->when($request->query('customer'), fn ($q, $id) => $q->where('customer_id', $id))
-            ->when($request->query('status'), fn ($q, $status) => $q->where('status', $status));
+            ->when(Page::filter($request, 'customer'), fn ($q, $id) => $q->where('customer_id', $id))
+            ->when($status, fn ($q, $status) => $q->where('status', $status));
 
         return response()->json(Page::of($query, $request, QuoteResource::class));
     }

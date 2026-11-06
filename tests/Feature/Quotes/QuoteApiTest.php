@@ -3,6 +3,7 @@
 namespace Tests\Feature\Quotes;
 
 use App\Billing\Services\BillingEngine;
+use App\Billing\Services\TestClockService;
 use App\Models\Coupon;
 use App\Models\Customer;
 use App\Models\Event;
@@ -12,7 +13,6 @@ use App\Models\PromotionCode;
 use App\Models\Quote;
 use App\Models\Subscription;
 use App\Models\TaxRate;
-use App\Billing\Services\TestClockService;
 use Carbon\CarbonImmutable;
 use Tests\TestCase;
 
@@ -179,6 +179,8 @@ class QuoteApiTest extends TestCase
         $this->assertSame(['quote.created', 'quote.created', 'quote.finalized', 'quote.canceled', 'quote.canceled'], $this->events());
         $this->postJson("/v1/quotes/{$open['id']}/accept", [], $this->apiHeaders())->assertStatus(400);
 
+        $this->getJson('/v1/quotes?customer[]=x', $this->apiHeaders())->assertStatus(400)->assertJsonPath('error.param', 'customer');
+        $this->getJson('/v1/quotes?status=expired', $this->apiHeaders())->assertStatus(400);
         $this->makeQuote(['line_items' => []])->assertStatus(400);
         $this->makeQuote(['bogus' => 1])->assertStatus(400)->assertJsonPath('error.code', 'parameter_unknown');
         $this->makeQuote(['customer' => 'cus_missing'])->assertStatus(404);
@@ -285,6 +287,25 @@ class QuoteApiTest extends TestCase
         $this->assertSame(550, Invoice::query()->findOrFail($accepted['invoice'])->total);
     }
 
+    public function test_a_discount_refused_at_acceptance_rolls_the_acceptance_back(): void
+    {
+        $coupon = Coupon::create(['public_id' => 'HALF', 'name' => 'Half', 'percent_off' => 50, 'duration' => 'forever']);
+        $code = PromotionCode::create(['coupon_id' => $coupon->id, 'code' => 'ONLYONE', 'max_redemptions' => 1]);
+        $first = $this->open(['discounts' => [['promotion_code' => $code->id]]]);
+        $second = $this->open(['discounts' => [['promotion_code' => $code->id]], 'line_items' => [[
+            'price_data' => ['currency' => 'usd', 'product' => $this->monthly->product_id, 'unit_amount' => 900, 'recurring' => ['interval' => 'month']],
+        ]]]);
+
+        $this->postJson("/v1/quotes/{$first['id']}/accept", [], $this->apiHeaders())->assertOk();
+        $this->assertSame(1, $code->fresh()->times_redeemed);
+
+        $this->postJson("/v1/quotes/{$second['id']}/accept", [], $this->apiHeaders())->assertStatus(400);
+        $this->assertSame('open', Quote::query()->findOrFail($second['id'])->status);
+        $this->assertSame(1, Subscription::query()->count());
+        $this->assertFalse(Price::query()->where('unit_amount', 900)->value('active'));
+        $this->assertSame(1, collect($this->events())->filter(fn (string $t) => $t === 'quote.accepted')->count());
+    }
+
     public function test_quotes_of_test_clock_customers_run_at_the_clock_time(): void
     {
         $clock = app(TestClockService::class)->create(CarbonImmutable::now()->subDays(20), 'Quotes');
@@ -294,6 +315,7 @@ class QuoteApiTest extends TestCase
         $quote = $this->open(['expires_at' => $clock->frozen_time->addDays(5)->getTimestamp()]);
         $this->getJson("/v1/quotes/{$quote['id']}", $this->apiHeaders())->assertOk()->assertJsonPath('status', 'open');
         $this->assertSame($clock->frozen_time->addDays(30)->getTimestamp(), $this->makeQuote()->json('expires_at'));
+        $this->assertSame($clock->frozen_time->addDays(30)->getTimestamp(), $this->postJson('/v1/quotes', ['from_quote' => ['quote' => $quote['id']]], $this->apiHeaders())->json('expires_at'));
 
         $accepted = $this->postJson("/v1/quotes/{$quote['id']}/accept", [], $this->apiHeaders())->assertOk()->json();
         $this->assertSame($clock->frozen_time->getTimestamp(), $accepted['status_transitions']['accepted_at']);

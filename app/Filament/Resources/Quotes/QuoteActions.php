@@ -3,6 +3,7 @@
 namespace App\Filament\Resources\Quotes;
 
 use App\Billing\Services\QuoteService;
+use App\Billing\Support\Clock;
 use App\Billing\Support\Money;
 use App\Filament\Resources\Subscriptions\SubscriptionForm;
 use App\Filament\Support\BillingActions;
@@ -41,7 +42,7 @@ final class QuoteActions
             ->action(function (array $data, Action $action): void {
                 $quote = null;
                 $done = BillingActions::run('quote.created', function () use ($data, &$quote): Quote {
-                    return $quote = app(QuoteService::class)->create(self::payload($data));
+                    return $quote = self::atClock($data['customer'], fn (QuoteService $quotes) => $quotes->create(self::payload($data)));
                 }, 'Quote created');
 
                 $done && $quote ? $action->redirect(QuoteResource::getUrl('view', ['record' => $quote])) : $action->halt();
@@ -51,11 +52,13 @@ final class QuoteActions
     public static function edit(): Action
     {
         return Action::make('edit')->icon(Heroicon::OutlinedPencilSquare)->modalHeading('Edit draft quote')->modalWidth('3xl')
-            ->visible(fn (Quote $record) => BillingActions::canWrite() && $record->isDraft() && ! $record->lineItems()->where('inline_price', true)->exists())
+            ->visible(fn (Quote $record) => BillingActions::canWrite() && $record->isDraft() && count($record->discounts ?? []) <= 1
+                && ! $record->lineItems()->where('inline_price', true)->exists())
             ->schema(fn (Quote $record) => self::schema($record))
             ->fillForm(fn (Quote $record) => self::formState($record))
             ->action(fn (Quote $record, array $data) => BillingActions::run(
-                'quote.updated', fn () => app(QuoteService::class)->update($record, self::payload($data, updating: true)), 'Quote updated', $record, ['amount_total'],
+                'quote.updated', fn () => self::atClock($record->customer_id, fn (QuoteService $quotes) => $quotes->update($record, self::payload($data, updating: true))),
+                'Quote updated', $record, ['amount_total'],
             ));
     }
 
@@ -65,7 +68,7 @@ final class QuoteActions
             ->modalDescription('Prices are locked, the quote is numbered and its link becomes available to the customer.')
             ->visible(fn (Quote $record) => BillingActions::canWrite() && $record->isDraft())
             ->action(fn (Quote $record) => BillingActions::run(
-                'quote.finalized', fn () => app(QuoteService::class)->finalize($record), 'Quote finalized', $record, self::WATCH,
+                'quote.finalized', fn () => self::atClock($record->customer_id, fn (QuoteService $quotes) => $quotes->finalize($record)), 'Quote finalized', $record, self::WATCH,
             ));
     }
 
@@ -86,7 +89,7 @@ final class QuoteActions
             ->modalDescription('Accepts on behalf of the customer: the subscription and/or invoice is created now.')
             ->visible(fn (Quote $record) => BillingActions::canWrite() && $record->isOpen())
             ->action(fn (Quote $record) => BillingActions::run(
-                'quote.accepted', fn () => app(QuoteService::class)->accept($record), 'Quote accepted', $record, self::WATCH,
+                'quote.accepted', fn () => self::atClock($record->customer_id, fn (QuoteService $quotes) => $quotes->accept($record)), 'Quote accepted', $record, self::WATCH,
             ));
     }
 
@@ -99,7 +102,7 @@ final class QuoteActions
             ->action(function (Quote $record, Action $action): void {
                 $revision = null;
                 $done = BillingActions::run('quote.created', function () use ($record, &$revision): Quote {
-                    return $revision = app(QuoteService::class)->create(['from_quote' => ['quote' => $record->id, 'is_revision' => true]]);
+                    return $revision = self::atClock($record->customer_id, fn (QuoteService $quotes) => $quotes->create(['from_quote' => ['quote' => $record->id, 'is_revision' => true]]));
                 }, 'Revision created');
 
                 $done && $revision ? $action->redirect(QuoteResource::getUrl('view', ['record' => $revision])) : $action->halt();
@@ -111,7 +114,7 @@ final class QuoteActions
         return Action::make('cancel')->icon(Heroicon::OutlinedXCircle)->color('danger')->requiresConfirmation()
             ->visible(fn (Quote $record) => BillingActions::canWrite() && in_array($record->status, ['draft', 'open'], true))
             ->action(fn (Quote $record) => BillingActions::run(
-                'quote.canceled', fn () => app(QuoteService::class)->cancel($record), 'Quote canceled', $record, self::WATCH,
+                'quote.canceled', fn () => self::atClock($record->customer_id, fn (QuoteService $quotes) => $quotes->cancel($record)), 'Quote canceled', $record, self::WATCH,
             ));
     }
 
@@ -145,7 +148,8 @@ final class QuoteActions
                 ->options(fn () => SubscriptionForm::discountOptions()),
             TextInput::make('trial_period_days')->label('Trial period (days)')->integer()->minValue(1)->maxValue(730)
                 ->helperText('Applies to the subscription started on acceptance.'),
-            DateTimePicker::make('expires_at')->required()->minDate(now()->addMinute())->maxDate(now()->addYear()),
+            // Bounds are checked by the service at the customer's clock time.
+            DateTimePicker::make('expires_at')->required(),
             TextInput::make('header')->maxLength(50),
             Textarea::make('description')->maxLength(500)->rows(2),
             Textarea::make('footer')->maxLength(500)->rows(2),
@@ -198,13 +202,28 @@ final class QuoteActions
         }
 
         $payload['discounts'] = $discount;
-        $payload['subscription_data'] = filled($data['trial_period_days'] ?? null) ? ['trial_period_days' => (int) $data['trial_period_days']] : [];
+        $trial = filled($data['trial_period_days'] ?? null) ? (int) $data['trial_period_days'] : null;
+        // An edit only sets the trial: the rest of subscription_data (description, metadata) merges.
+        $payload['subscription_data'] = $updating ? ['trial_period_days' => $trial] : array_filter(['trial_period_days' => $trial]);
 
         foreach (['header', 'description', 'footer'] as $key) {
             $payload[$key] = filled($data[$key] ?? null) ? $data[$key] : null;
         }
 
         return $updating ? $payload : array_filter($payload, fn ($v) => $v !== null && $v !== []);
+    }
+
+    /**
+     * Runs at the customer's test clock time, as the API does, so expiry and the subscription dates follow the clock.
+     *
+     * @template T
+     *
+     * @param  callable(QuoteService): T  $fn
+     * @return T
+     */
+    private static function atClock(?string $customerId, callable $fn): mixed
+    {
+        return app(Clock::class)->forCustomer($customerId, fn () => $fn(app(QuoteService::class)));
     }
 
     /** @return array<string, string> */

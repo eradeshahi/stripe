@@ -3,10 +3,12 @@
 namespace Tests\Feature\Quotes;
 
 use App\Billing\Enums\UserRole;
+use App\Billing\Services\TestClockService;
 use App\Filament\Resources\Quotes\Pages\ListQuotes;
 use App\Filament\Resources\Quotes\Pages\ViewQuote;
 use App\Models\Quote;
 use App\Models\User;
+use Carbon\CarbonImmutable;
 use Livewire\Livewire;
 use Tests\TestCase;
 
@@ -66,6 +68,32 @@ class QuoteDashboardTest extends TestCase
         $this->assertSame('canceled', $revision->fresh()->status);
         $this->assertNotNull($quote->subscription_id);
         $this->assertDatabaseHas('audit_logs', ['action' => 'quote.accepted', 'object_id' => $quote->id]);
+    }
+
+    public function test_dashboard_actions_run_at_the_customer_test_clock_and_edits_keep_subscription_data(): void
+    {
+        $clock = app(TestClockService::class)->create(CarbonImmutable::now()->subDays(20), 'Quotes');
+        $customer = $this->makeCustomer(['test_clock_id' => $clock->id]);
+        $price = $this->makePrice(['unit_amount' => 1000]);
+        $quote = $this->postJson('/v1/quotes', [
+            'customer' => $customer->id, 'line_items' => [['price' => $price->id]], 'expires_at' => $clock->frozen_time->addDays(5)->getTimestamp(),
+            'subscription_data' => ['description' => 'Kept', 'metadata' => ['po' => '9']],
+        ], $this->apiHeaders())->assertOk()->json();
+        $this->actAs(UserRole::Admin);
+
+        // Past on the wall clock, still valid on the test clock.
+        Livewire::test(ViewQuote::class, ['record' => $quote['id']])->callAction('edit', [
+            'customer' => $customer->id, 'items' => [['price' => $price->id, 'quantity' => 2]], 'collection_method' => 'charge_automatically',
+            'trial_period_days' => 7, 'expires_at' => $clock->frozen_time->addDays(5)->toDateTimeString(),
+        ])->assertHasNoActionErrors();
+        $this->assertEqualsCanonicalizing(['description' => 'Kept', 'trial_period_days' => 7, 'metadata' => ['po' => '9']], Quote::query()->findOrFail($quote['id'])->subscription_data);
+
+        Livewire::test(ViewQuote::class, ['record' => $quote['id']])->callAction('finalize');
+        Livewire::test(ViewQuote::class, ['record' => $quote['id']])->callAction('accept');
+
+        $accepted = Quote::query()->findOrFail($quote['id']);
+        $this->assertSame('accepted', $accepted->status);
+        $this->assertSame($clock->frozen_time->getTimestamp(), $accepted->accepted_at->getTimestamp());
     }
 
     public function test_cancel_and_read_only_roles(): void

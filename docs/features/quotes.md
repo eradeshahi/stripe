@@ -13,13 +13,14 @@ Scopes: `quotes` (restricted keys; `write` includes `read`). Object `quote` (`qt
 | Status | Meaning |
 |---|---|
 | `draft` | Editable (`POST /v1/quotes/{id}`), no number, no customer link. |
-| `open` | Finalized: numbered `QT-<invoice prefix>-0001`, priced again, hosted link live. Not editable. |
+| `open` | Finalized: numbered `QT-<invoice prefix>-0001-1` (the last part is the revision), priced again, hosted link live. Not editable. |
 | `accepted` | Accepted by the customer (hosted page) or through the API; `subscription` / `invoice` are set. |
-| `canceled` | Canceled by the merchant, replaced by an accepted revision, or **expired**: an open quote past `expires_at` is canceled (Stripe has no separate expired status). |
+| `canceled` | Canceled by the merchant, replaced by a revision, or **expired**: a draft or open quote past `expires_at` is canceled (Stripe has no separate expired status). |
 
 `expires_at` defaults to 30 days after creation and may be at most a year ahead. It can be set on create, update and
-finalize (a draft whose `expires_at` already passed must be finalized with a new one). The engine step runs with
-`billing:advance`; reading or accepting a lapsed quote cancels it on the spot too.
+finalize. Draft and open quotes past it are canceled: by the engine step (`billing:advance`), and on the spot when a
+lapsed quote is read, updated, finalized or accepted (those writes answer `400 quote_expired`). A quote of a test clock
+customer is judged on the clock's time, in the API, the dashboard and the hosted page.
 
 ## API
 
@@ -73,9 +74,10 @@ interval, a recurring price appears once, metered prices take no quantity.
 - **`effective_date`** (a future unix time): the subscription is created on acceptance as a trial that ends on that date,
   so it is `trialing` until then and its first paid invoice is issued on the date. If the date has passed by acceptance
   the subscription simply starts then.
-- **Revisions**: `from_quote[quote]=qt_...` copies an open quote into a new draft (same customer; any field you pass
-  overrides). With `is_revision=true`, accepting the new quote cancels the original if it is still open
-  (`quote.canceled`).
+- **Revisions**: `from_quote[quote]=qt_...` copies a quote that is not canceled into a new draft (same customer; any
+  field you pass overrides). With `is_revision=true` (open quotes only) the draft joins the source's revision chain:
+  finalizing it numbers it `QT-...-0001-2` and cancels the open quote of the chain (`quote.canceled`), and accepting
+  any quote of the chain cancels its other draft and open quotes.
 
 ## Events
 
@@ -95,8 +97,9 @@ its invoice; canceled or expired quotes answer `410`. Expiry is judged on the cu
 
 Billing > Quotes: list with status tabs, view page, **Create quote** (customer, line items from the catalog, collection
 method, coupon or promotion code, trial days, expiry, header/description/footer), **Edit** (drafts made from catalog
-prices), **Finalize**, **Send link** (shows the hosted link to copy; quotes are not emailed), **Accept** (on behalf of the
-customer), **Cancel** and **PDF**. Writes need the billing write role and are audited.
+prices with at most one discount; the rest of `subscription_data` is kept), **Finalize**, **Send link** (shows the hosted
+link to copy; quotes are not emailed), **Accept** (on behalf of the customer), **Revise** (a draft revision), **Cancel**
+and **PDF**. Writes need the billing write role and are audited.
 
 ## Deliberate differences from Stripe
 

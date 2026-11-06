@@ -2,6 +2,7 @@
 
 namespace Tests\Feature\Quotes;
 
+use App\Models\Event;
 use App\Models\Quote;
 use Tests\TestCase;
 
@@ -38,7 +39,8 @@ class QuoteHostedPageTest extends TestCase
 
         $this->get($path)->assertOk()->assertSee('Accepted')->assertDontSee('Accept quote')->assertSee('View invoice');
         $this->post("{$path}/accept")->assertRedirect($path);
-        $this->get($path)->assertSee('only open quotes can be accepted');
+        $this->get($path)->assertSee('Accepted')->assertDontSee('only open quotes');
+        $this->assertSame(1, Event::query()->where('type', 'quote.accepted')->count());
     }
 
     public function test_tokens_are_unguessable_and_dead_quotes_are_gone(): void

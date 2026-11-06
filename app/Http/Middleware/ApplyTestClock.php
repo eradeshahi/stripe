@@ -42,7 +42,7 @@ class ApplyTestClock
         'qt' => Quote::class,
     ];
 
-    private const REFERENCE_INPUTS = ['customer', 'subscription', 'invoice', 'from_subscription'];
+    private const REFERENCE_INPUTS = ['customer', 'subscription', 'invoice', 'from_subscription', 'from_quote.quote'];
 
     public function __construct(private readonly BillingContext $context, private readonly Clock $clock) {}
 
