@@ -4,6 +4,7 @@ namespace App\Filament\Widgets\Reports;
 
 use App\Billing\Services\MetricsService;
 use App\Billing\Support\Money;
+use App\Filament\Support\MonthLabel;
 use Carbon\CarbonImmutable;
 use Filament\Widgets\Concerns\InteractsWithPageFilters;
 
@@ -35,6 +36,6 @@ trait UsesReportFilters
 
     protected function monthLabel(string $month): string
     {
-        return CarbonImmutable::createFromFormat('Y-m-d', $month.'-01', 'UTC')->format('M Y');
+        return MonthLabel::of($month);
     }
 }

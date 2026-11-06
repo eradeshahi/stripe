@@ -5,6 +5,7 @@ namespace App\Filament\Resources\TaxRules;
 use App\Billing\Services\TaxRateService;
 use App\Billing\Services\TaxRuleService;
 use App\Filament\Concerns\AuthorizesByRole;
+use App\Filament\Concerns\TranslatesResourceLabels;
 use App\Filament\Resources\TaxRules\Pages\ManageTaxRules;
 use App\Filament\Support\NavGroups;
 use App\Filament\Support\ServiceCall;
@@ -25,6 +26,7 @@ use UnitEnum;
 class TaxRuleResource extends Resource
 {
     use AuthorizesByRole;
+    use TranslatesResourceLabels;
 
     protected static ?string $model = TaxRule::class;
 
@@ -48,7 +50,7 @@ class TaxRuleResource extends Resource
     {
         return [
             TextInput::make('country')->label('Country (ISO code)')->required()->alpha()->length(2),
-            TextInput::make('state')->maxLength(10)->helperText('Leave empty for a country-wide rule.'),
+            TextInput::make('state')->maxLength(10)->helperText(__('Leave empty for a country-wide rule.')),
             TextInput::make('display_name')->label('Name on invoices')->required()->maxLength(50)->placeholder('VAT'),
             TextInput::make('percentage')->required()->numeric()->minValue(0)->maxValue(100)->rules(['regex:/^\d{1,3}(\.\d{1,4})?$/'])->suffix('%'),
             Select::make('tax_type')->options(collect(TaxRateService::TAX_TYPES)->mapWithKeys(fn ($t) => [$t => str_replace('_', ' ', $t)])->all())->searchable(),
@@ -74,29 +76,29 @@ class TaxRuleResource extends Resource
                 TextColumn::make('display_name')->label('Name')->searchable(),
                 TextColumn::make('percentage')->suffix('%')->state(fn (TaxRule $r) => rtrim(rtrim((string) $r->percentage, '0'), '.')),
                 TextColumn::make('tax_type')->placeholder('-')->toggleable(),
-                TextColumn::make('status')->badge()->state(fn (TaxRule $r) => $r->active ? 'Active' : 'Inactive')
+                TextColumn::make('status')->badge()->formatStateUsing(fn ($state) => __($state))->state(fn (TaxRule $r) => $r->active ? 'Active' : 'Inactive')
                     ->color(fn (string $state) => $state === 'Active' ? 'success' : 'gray'),
             ])
             ->filters([
-                TernaryFilter::make('active')->label('Status')->trueLabel('Active')->falseLabel('Inactive'),
+                TernaryFilter::make('active')->label('Status')->trueLabel(__('Active'))->falseLabel(__('Inactive')),
             ])
             ->recordActions([
                 Action::make('edit')->icon('heroicon-o-pencil-square')->visible(fn () => Gate::allows('settings.write'))
-                    ->modalHeading('Edit tax rule')
+                    ->modalHeading(__('Edit tax rule'))
                     ->schema(self::fields())
                     ->fillForm(fn (TaxRule $record) => $record->only(['country', 'state', 'display_name', 'tax_type']) + ['percentage' => rtrim(rtrim((string) $record->percentage, '0'), '.')])
                     ->action(fn (array $data, TaxRule $record, Action $action) => ServiceCall::run(
                         $action, fn () => app(TaxRuleService::class)->update($record, ['state' => null, 'tax_type' => null, ...self::payload($data)]), 'Tax rule updated',
                     )),
 
-                Action::make('toggle')->label(fn (TaxRule $record) => $record->active ? 'Deactivate' : 'Activate')
+                Action::make('toggle')->label(fn (TaxRule $record) => $record->active ? __('Deactivate') : __('Activate'))
                     ->icon('heroicon-o-power')->color('gray')->visible(fn () => Gate::allows('settings.write'))
                     ->action(fn (TaxRule $record, Action $action) => ServiceCall::run(
                         $action, fn () => app(TaxRuleService::class)->update($record, ['active' => ! $record->active]), 'Tax rule updated',
                     )),
 
                 Action::make('delete')->icon('heroicon-o-trash')->color('danger')->requiresConfirmation()
-                    ->modalDescription('Invoices already finalized keep the tax they were charged.')
+                    ->modalDescription(__('Invoices already finalized keep the tax they were charged.'))
                     ->visible(fn () => Gate::allows('settings.write'))
                     ->action(function (TaxRule $record): void {
                         $record->delete();

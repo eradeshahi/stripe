@@ -3,6 +3,7 @@
 namespace App\Filament\Pages;
 
 use App\Billing\Services\MetricsService;
+use App\Filament\Concerns\TranslatesPageLabels;
 use App\Filament\Support\NavGroups;
 use App\Filament\Widgets\Reports\FailedPaymentsStats;
 use App\Filament\Widgets\Reports\MrrMovementsChart;
@@ -23,6 +24,7 @@ use UnitEnum;
 class Reports extends BaseDashboard
 {
     use HasFiltersForm;
+    use TranslatesPageLabels;
 
     protected static string $routePath = 'reports';
 

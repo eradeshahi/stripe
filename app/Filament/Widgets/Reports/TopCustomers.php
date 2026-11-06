@@ -7,12 +7,16 @@ use App\Billing\Support\Money;
 use Filament\Tables\Columns\TextColumn;
 use Filament\Tables\Table;
 use Filament\Widgets\TableWidget;
+use Illuminate\Contracts\Support\Htmlable;
 
 class TopCustomers extends TableWidget
 {
     use UsesReportFilters;
 
-    protected static ?string $heading = 'Top customers by revenue';
+    protected function getTableHeading(): string|Htmlable|null
+    {
+        return __('Top customers by revenue');
+    }
 
     protected int|string|array $columnSpan = 'full';
 
@@ -36,6 +40,6 @@ class TopCustomers extends TableWidget
                 TextColumn::make('credit_notes')->label('Credit notes')->formatStateUsing(fn ($state) => $money($state, 'credit_notes')),
                 TextColumn::make('net')->label('Net')->weight('bold')->formatStateUsing(fn ($state) => $money($state, 'net')),
             ])
-            ->emptyStateHeading('No revenue in this period');
+            ->emptyStateHeading(__('No revenue in this period'));
     }
 }

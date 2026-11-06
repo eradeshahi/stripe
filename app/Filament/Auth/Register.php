@@ -36,7 +36,7 @@ class Register extends BaseRegister
         $this->assertEnabled();
 
         if (RateLimiter::tooManyAttempts($this->throttleKey(), (int) config('billing.signup.max_per_hour'))) {
-            Notification::make()->title('Too many signups from your network. Try again later.')->danger()->send();
+            Notification::make()->title(__('Too many signups from your network. Try again later.'))->danger()->send();
 
             return null;
         }

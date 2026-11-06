@@ -88,11 +88,11 @@ class AccountSettingsPage extends Page
                         'irt' => __('Show in tomans (IRT = IRR / 10)'),
                     ])->helperText(__('Display only: amounts are always stored and sent through the API in rials.')),
                 ]),
-            Section::make('Security')
-                ->description('Owners and admins always need two-factor authentication.')
+            Section::make(__('Security'))
+                ->description(__('Owners and admins always need two-factor authentication.'))
                 ->schema([
                     Toggle::make('require_mfa')->label('Require two-factor authentication for all members')->live()
-                        ->helperText('Members without it are sent to set it up before they can use the dashboard.'),
+                        ->helperText(__('Members without it are sent to set it up before they can use the dashboard.')),
                     SensitiveAction::field()
                         ->visible(fn (Get $get) => (bool) $get('require_mfa') !== $this->requiresMfa()
                             && ! app(PasswordConfirmation::class)->isRecent()),

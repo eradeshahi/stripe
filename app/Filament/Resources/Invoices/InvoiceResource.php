@@ -209,9 +209,9 @@ class InvoiceResource extends Resource
                         'total' => static::money($l->total(), $r),
                     ])->all())
                     ->table([
-                        TableColumn::make('Description'), TableColumn::make('Period'), TableColumn::make('Qty'),
-                        TableColumn::make('Unit price'), TableColumn::make('Amount'), TableColumn::make('Discount'),
-                        TableColumn::make('Tax'), TableColumn::make('Total'),
+                        TableColumn::make(__('Description')), TableColumn::make(__('Period')), TableColumn::make('Qty'),
+                        TableColumn::make(__('Unit price')), TableColumn::make(__('Amount')), TableColumn::make(__('Discount')),
+                        TableColumn::make('Tax'), TableColumn::make(__('Total')),
                     ])
                     ->schema([
                         TextEntry::make('description'), TextEntry::make('period'), TextEntry::make('quantity'),
@@ -225,14 +225,14 @@ class InvoiceResource extends Resource
                     RepeatableEntry::make('discount_rows')->hiddenLabel()
                         ->state(fn (Invoice $r) => static::discountRows($r))
                         ->placeholder(__('No discounts applied'))
-                        ->table([TableColumn::make('Coupon'), TableColumn::make('Discount'), TableColumn::make('Amount')])
+                        ->table([TableColumn::make(__('Coupon')), TableColumn::make(__('Discount')), TableColumn::make(__('Amount'))])
                         ->schema([TextEntry::make('coupon'), TextEntry::make('discount'), TextEntry::make('amount')]),
                 ]),
                 Section::make(__('Tax'))->schema([
                     RepeatableEntry::make('tax_rows')->hiddenLabel()
                         ->state(fn (Invoice $r) => static::taxRows($r))
                         ->placeholder(__('No tax applied'))
-                        ->table([TableColumn::make('Tax rate'), TableColumn::make('Behavior'), TableColumn::make('Amount')])
+                        ->table([TableColumn::make(__('Tax rate')), TableColumn::make(__('Behavior')), TableColumn::make(__('Amount'))])
                         ->schema([TextEntry::make('rate'), TextEntry::make('behavior'), TextEntry::make('amount')]),
                 ]),
             ]),
@@ -254,7 +254,7 @@ class InvoiceResource extends Resource
                     RepeatableEntry::make('request_rows')->hiddenLabel()
                         ->state(fn (Invoice $r) => static::requestRows($r))
                         ->placeholder(__('No payment requests yet'))
-                        ->table([TableColumn::make('Attempt'), TableColumn::make('Phase'), TableColumn::make('Requested'), TableColumn::make('Deadline'), TableColumn::make('Last error')])
+                        ->table([TableColumn::make(__('Attempt')), TableColumn::make(__('Phase')), TableColumn::make(__('Requested')), TableColumn::make(__('Deadline')), TableColumn::make(__('Last error'))])
                         ->schema([TextEntry::make('attempt'), TextEntry::make('phase'), TextEntry::make('requested_at'), TextEntry::make('deadline_at'), TextEntry::make('error')]),
                 ]),
 
@@ -262,7 +262,7 @@ class InvoiceResource extends Resource
                 RepeatableEntry::make('payment_rows')->hiddenLabel()
                     ->state(fn (Invoice $r) => static::paymentRows($r))
                     ->placeholder(__('No payments recorded'))
-                    ->table([TableColumn::make('Date'), TableColumn::make('Source'), TableColumn::make('Reference'), TableColumn::make('Status'), TableColumn::make('Amount')])
+                    ->table([TableColumn::make(__('Date')), TableColumn::make(__('Source')), TableColumn::make(__('Reference')), TableColumn::make(__('Status')), TableColumn::make(__('Amount'))])
                     ->schema([TextEntry::make('date'), TextEntry::make('source'), TextEntry::make('reference'), TextEntry::make('status'), TextEntry::make('amount')]),
             ]),
 
@@ -273,7 +273,7 @@ class InvoiceResource extends Resource
                         'total' => static::money($n->total, $r), 'date' => LocalDate::dateTime($n->created_at),
                     ])->all())
                     ->placeholder(__('No credit notes'))
-                    ->table([TableColumn::make('Number'), TableColumn::make('Status'), TableColumn::make('Reason'), TableColumn::make('Total'), TableColumn::make('Date')])
+                    ->table([TableColumn::make(__('Number')), TableColumn::make(__('Status')), TableColumn::make(__('Reason')), TableColumn::make(__('Total')), TableColumn::make(__('Date'))])
                     ->schema([TextEntry::make('number'), TextEntry::make('status'), TextEntry::make('reason'), TextEntry::make('total'), TextEntry::make('date')]),
             ]),
         ]);

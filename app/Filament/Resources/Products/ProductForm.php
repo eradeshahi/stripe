@@ -27,7 +27,7 @@ final class ProductForm
         ];
 
         if ($creating) {
-            $fields[] = Repeater::make('prices')->columnSpanFull()->addActionLabel('Add another price')
+            $fields[] = Repeater::make('prices')->columnSpanFull()->addActionLabel(__('Add another price'))
                 ->default([[]])->itemLabel(fn (array $state) => $state['nickname'] ?? null)
                 ->helperText(__('The first price becomes the default price of the product.'))
                 ->columns(2)->schema(PriceForm::schema());

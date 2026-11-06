@@ -4,6 +4,7 @@ namespace App\Http\Controllers;
 
 use App\Billing\Services\PricingTableService;
 use App\Billing\Support\BillingContext;
+use App\Billing\Support\Locale;
 use App\Models\Account;
 use App\Models\PricingTable;
 use Illuminate\Http\Request;
@@ -26,7 +27,7 @@ class PricingTableController extends Controller
 
         abort_unless($table && $account, 404);
 
-        return $this->context->runAs($account, (bool) $table->livemode, function () use ($table, $account, $request) {
+        return $this->context->runAs($account, (bool) $table->livemode, fn () => Locale::run(Locale::forAccount($account), function () use ($table, $account, $request) {
             $table = PricingTable::query()->findOrFail($table->id);
             $view = $table->active ? $this->tables->present($table, is_string($request->query('currency')) ? $request->query('currency') : null) : null;
             $nonce = base64_encode(random_bytes(16));
@@ -51,6 +52,6 @@ class PricingTableController extends Controller
             $response->headers->set('Content-Security-Policy', "default-src 'none'; style-src 'unsafe-inline'; script-src 'nonce-{$nonce}'; base-uri 'none'; form-action 'none'; frame-ancestors {$ancestors}");
 
             return $response;
-        });
+        }));
     }
 }

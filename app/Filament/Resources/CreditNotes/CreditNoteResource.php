@@ -140,7 +140,7 @@ class CreditNoteResource extends Resource
                         'discount' => $l->discount_amount ? self::money(-$l->discount_amount, $r) : '-',
                         'tax' => $l->tax_amount ? self::money($l->tax_amount, $r) : '-',
                     ])->all())
-                    ->table([TableColumn::make('Description'), TableColumn::make('Qty'), TableColumn::make('Amount'), TableColumn::make('Discount'), TableColumn::make('Tax')])
+                    ->table([TableColumn::make(__('Description')), TableColumn::make('Qty'), TableColumn::make(__('Amount')), TableColumn::make(__('Discount')), TableColumn::make('Tax')])
                     ->schema([TextEntry::make('description'), TextEntry::make('quantity'), TextEntry::make('amount'), TextEntry::make('discount'), TextEntry::make('tax')]),
             ]),
             Section::make(__('Refund references'))->schema([
@@ -149,7 +149,7 @@ class CreditNoteResource extends Resource
                         'reference' => $refund['reference'] ?? '-', 'status' => $refund['status'] ?? '-', 'amount' => self::money((int) ($refund['amount'] ?? 0), $r),
                     ])->all())
                     ->placeholder(__('No refunds recorded'))
-                    ->table([TableColumn::make('Reference'), TableColumn::make('Status'), TableColumn::make('Amount')])
+                    ->table([TableColumn::make(__('Reference')), TableColumn::make(__('Status')), TableColumn::make(__('Amount'))])
                     ->schema([TextEntry::make('reference'), TextEntry::make('status'), TextEntry::make('amount')]),
             ]),
         ]);

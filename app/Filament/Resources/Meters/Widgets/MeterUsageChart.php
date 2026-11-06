@@ -13,6 +13,7 @@ use Filament\Forms\Components\Select;
 use Filament\Schemas\Schema;
 use Filament\Widgets\ChartWidget;
 use Filament\Widgets\ChartWidget\Concerns\HasFiltersSchema;
+use Illuminate\Contracts\Support\Htmlable;
 use Illuminate\Database\Eloquent\Model;
 
 /** Daily event summaries of one meter, for all customers together or for a single one. */
@@ -20,13 +21,16 @@ class MeterUsageChart extends ChartWidget
 {
     use HasFiltersSchema;
 
+    public function getHeading(): string|Htmlable|null
+    {
+        return __('Event summaries');
+    }
+
     private const DAY = 86400;
 
     private const MAX_CUSTOMERS = 200;
 
     public ?Model $record = null;
-
-    protected ?string $heading = 'Event summaries';
 
     protected int|string|array $columnSpan = 'full';
 

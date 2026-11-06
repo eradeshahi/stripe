@@ -96,7 +96,7 @@ class TeamManager
         $this->confirmation->ensureRecent();
 
         if ($this->roleOf($user) === null) {
-            throw ValidationException::withMessages(['user' => 'This user is not a member of the account.']);
+            throw ValidationException::withMessages(['user' => __('This user is not a member of the account.')]);
         }
 
         app(AccountLock::class)->unlock($user, 'owner');
@@ -198,7 +198,7 @@ class TeamManager
             && TeamInvitation::query()->pending()->whereKey($invitation->getKey())->exists();
 
         if (! $stillPending) {
-            throw ValidationException::withMessages(['invitation' => 'This invitation is no longer pending.']);
+            throw ValidationException::withMessages(['invitation' => __('This invitation is no longer pending.')]);
         }
     }
 

@@ -19,10 +19,10 @@ class PlatformStats extends StatsOverviewWidget
         $pending = Account::query()->where('live_enabled', false)->whereNotNull('live_requested_at');
 
         return [
-            Stat::make('Accounts', number_format(Account::query()->count())),
-            Stat::make('Live enabled', number_format(Account::query()->where('live_enabled', true)->count())),
-            Stat::make('Live access requests', number_format($pending->count()))->color($pending->count() > 0 ? 'warning' : 'gray'),
-            Stat::make('Suspended', number_format(Account::query()->whereNotNull('suspended_at')->count())),
+            Stat::make(__('Accounts'), number_format(Account::query()->count())),
+            Stat::make(__('Live enabled'), number_format(Account::query()->where('live_enabled', true)->count())),
+            Stat::make(__('Live access requests'), number_format($pending->count()))->color($pending->count() > 0 ? 'warning' : 'gray'),
+            Stat::make(__('Suspended'), number_format(Account::query()->whereNotNull('suspended_at')->count())),
         ];
     }
 }

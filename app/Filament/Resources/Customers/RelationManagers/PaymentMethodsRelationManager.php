@@ -10,13 +10,17 @@ use Filament\Resources\RelationManagers\RelationManager;
 use Filament\Support\Icons\Heroicon;
 use Filament\Tables\Columns\TextColumn;
 use Filament\Tables\Table;
+use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Facades\Gate;
 
 class PaymentMethodsRelationManager extends RelationManager
 {
     protected static string $relationship = 'paymentMethods';
 
-    protected static ?string $title = 'Payment methods';
+    public static function getTitle(Model $ownerRecord, string $pageClass): string
+    {
+        return __('Payment methods');
+    }
 
     public function isReadOnly(): bool
     {
@@ -32,7 +36,7 @@ class PaymentMethodsRelationManager extends RelationManager
             ->defaultSort('created_at', 'desc')
             ->columns([
                 TextColumn::make('label')->label('Method')->state(fn (PaymentMethod $m) => $m->label()),
-                TextColumn::make('default')->badge()->state(fn (PaymentMethod $m) => $isDefault($m) ? 'Default' : null)->color('success'),
+                TextColumn::make('default')->badge()->formatStateUsing(fn ($state) => __($state))->state(fn (PaymentMethod $m) => $isDefault($m) ? 'Default' : null)->color('success'),
                 TextColumn::make('expires')->state(fn (PaymentMethod $m) => $m->card ? sprintf('%02d/%d', $m->card['exp_month'], $m->card['exp_year']) : null)->placeholder('-'),
                 TextColumn::make('billing_details.name')->label('Name')->placeholder('-'),
                 TextColumn::make('provider'),
@@ -48,7 +52,7 @@ class PaymentMethodsRelationManager extends RelationManager
                         ServiceCall::run($action, fn () => app(PaymentMethodService::class)->setDefault($this->getOwnerRecord(), $record, propagate: true), 'Default payment method updated');
                     }),
                 Action::make('detach')->icon(Heroicon::OutlinedXCircle)->color('danger')->requiresConfirmation()
-                    ->modalDescription('Detaching is final: the payment method cannot be attached again, and renewals stop using it.')
+                    ->modalDescription(__('Detaching is final: the payment method cannot be attached again, and renewals stop using it.'))
                     ->visible($write)
                     ->action(function (PaymentMethod $record, Action $action): void {
                         abort_unless(Gate::allows('billing.write'), 403);
@@ -56,6 +60,6 @@ class PaymentMethodsRelationManager extends RelationManager
                         ServiceCall::run($action, fn () => app(PaymentMethodService::class)->detach($record), 'Payment method detached');
                     }),
             ])
-            ->emptyStateHeading('No payment methods');
+            ->emptyStateHeading(__('No payment methods'));
     }
 }

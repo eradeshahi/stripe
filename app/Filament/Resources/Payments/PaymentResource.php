@@ -144,7 +144,7 @@ class PaymentResource extends Resource
                         'date' => LocalDate::dateTime($refund->created_at),
                     ])->all())
                     ->placeholder(__('No refunds recorded'))
-                    ->table([TableColumn::make('Reference'), TableColumn::make('Status'), TableColumn::make('Reason'), TableColumn::make('Amount'), TableColumn::make('Date')])
+                    ->table([TableColumn::make(__('Reference')), TableColumn::make(__('Status')), TableColumn::make(__('Reason')), TableColumn::make(__('Amount')), TableColumn::make(__('Date'))])
                     ->schema([TextEntry::make('reference'), TextEntry::make('status'), TextEntry::make('reason'), TextEntry::make('amount'), TextEntry::make('date')]),
             ]),
         ]);

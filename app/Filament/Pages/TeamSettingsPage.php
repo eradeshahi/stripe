@@ -63,8 +63,8 @@ class TeamSettingsPage extends Page implements HasTable
     {
         return $schema->components([
             EmbeddedTable::make(),
-            Section::make('Pending invitations')
-                ->description('Links expire after '.config('security.invitation_hours').' hours and work once.')
+            Section::make(__('Pending invitations'))
+                ->description(__('Links expire after :hours hours and work once.', ['hours' => config('security.invitation_hours')]))
                 ->schema([View::make('filament.team.invitations')]),
         ]);
     }
@@ -88,6 +88,9 @@ class TeamSettingsPage extends Page implements HasTable
                 TextColumn::make('role')->badge()->formatStateUsing(fn ($state) => Locale::value($state))->state(fn (User $user) => $manager->roleOf($user)?->value),
                 TextColumn::make('security')->label('Security')->badge()
                     ->state(fn (User $user) => $user->isLocked() ? 'Locked' : ($user->hasMultiFactor() ? '2FA on' : '2FA off'))
+                    ->formatStateUsing(fn (string $state) => __($state))
+                    ->formatStateUsing(fn (string $state) => __($state))
+                    ->formatStateUsing(fn (string $state) => __($state))
                     ->color(fn (string $state) => match ($state) {
                         'Locked' => 'danger', '2FA on' => 'success', default => 'gray',
                     }),
@@ -104,7 +107,7 @@ class TeamSettingsPage extends Page implements HasTable
                 SensitiveAction::protect(Action::make('unlock'))->label('Unlock')->icon(Heroicon::OutlinedLockOpen)
                     ->visible(fn (User $user) => $user->isLocked())
                     ->requiresConfirmation()
-                    ->modalDescription('The account was locked after repeated failed sign-ins. Unlock it only if you know the attempts were theirs.')
+                    ->modalDescription(__('The account was locked after repeated failed sign-ins. Unlock it only if you know the attempts were theirs.'))
                     ->action(fn (User $user) => $this->guarded(fn () => $manager->unlock($user), 'Member unlocked')),
                 SensitiveAction::protect(Action::make('remove'))->label('Remove')->icon(Heroicon::OutlinedTrash)->color('danger')
                     ->visible(fn (User $user) => ! $self($user))
@@ -131,7 +134,7 @@ class TeamSettingsPage extends Page implements HasTable
                 }
 
                 $result['invitation'] !== null
-                    ? Notification::make()->success()->title('Invitation sent')->body('We emailed an invitation link to '.$result['invitation']->email.'.')->send()
+                    ? Notification::make()->success()->title(__('Invitation sent'))->body(__('We emailed an invitation link to :email.', ['email' => $result['invitation']->email]))->send()
                     : Notification::make()->success()->title(__('Member added'))->send();
             });
     }
@@ -153,7 +156,7 @@ class TeamSettingsPage extends Page implements HasTable
         return SensitiveAction::protect(Action::make('revokeInvitation'))
             ->label('Revoke')->icon(Heroicon::OutlinedXMark)->size('sm')->color('danger')
             ->requiresConfirmation()
-            ->modalDescription('The invitation link stops working immediately.')
+            ->modalDescription(__('The invitation link stops working immediately.'))
             ->action(fn (Action $action) => $this->guarded(
                 fn () => app(TeamManager::class)->revokeInvitation($this->invitation($action)),
                 'Invitation revoked',
@@ -190,7 +193,7 @@ class TeamSettingsPage extends Page implements HasTable
             return null;
         }
 
-        $success && Notification::make()->success()->title($success)->send();
+        $success && Notification::make()->success()->title(__($success))->send();
 
         return $result ?? true;
     }

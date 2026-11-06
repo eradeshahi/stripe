@@ -2,6 +2,9 @@
 
 namespace App\Notifications\Security;
 
+use App\Billing\Support\JalaliDate;
+use App\Billing\Support\Locale;
+use App\Notifications\Concerns\RendersInRecipientLocale;
 use Illuminate\Bus\Queueable;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Notifications\Messages\MailMessage;
@@ -11,6 +14,7 @@ use Illuminate\Notifications\Notification;
 class SecurityAlert extends Notification implements ShouldQueue
 {
     use Queueable;
+    use RendersInRecipientLocale;
 
     public const NEW_DEVICE = 'new_device';
 
@@ -48,12 +52,12 @@ class SecurityAlert extends Notification implements ShouldQueue
     {
         [$subject, $line] = self::SUBJECTS[$this->type];
 
-        return (new MailMessage)
-            ->subject($subject)
-            ->line($line)
-            ->line('Time: '.now()->toDayDateTimeString().' (UTC)')
-            ->lineIf($this->ip !== null, 'IP address: '.$this->ip)
-            ->lineIf(filled($this->userAgent), 'Browser: '.mb_substr((string) $this->userAgent, 0, 200))
-            ->line('If this was not you, reset your password now and contact the owner of your account.');
+        return $this->localized($notifiable, fn () => (new MailMessage)
+            ->subject(__($subject))
+            ->line(__($line))
+            ->line(__('Time: :time (UTC)', ['time' => Locale::isPersian() ? JalaliDate::format(now(), 'd MMMM yyyy HH:mm', 'UTC') : now()->toDayDateTimeString()]))
+            ->lineIf($this->ip !== null, __('IP address: :ip', ['ip' => $this->ip]))
+            ->lineIf(filled($this->userAgent), __('Browser: :browser', ['browser' => mb_substr((string) $this->userAgent, 0, 200)]))
+            ->line(__('If this was not you, reset your password now and contact the owner of your account.')));
     }
 }

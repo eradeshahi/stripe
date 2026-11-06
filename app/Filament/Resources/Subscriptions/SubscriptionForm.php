@@ -54,7 +54,7 @@ final class SubscriptionForm
                     ->where(fn (Builder $q) => $q->whereLike('email', "%{$search}%")->orWhereLike('name', "%{$search}%"))
                     ->limit(50)->get()->mapWithKeys(fn (Customer $c) => [$c->id => trim(($c->name ?? '').' '.($c->email ?? '')) ?: $c->id])->all())
                 ->getOptionLabelUsing(fn ($value) => ($c = Customer::query()->find($value)) ? (trim(($c->name ?? '').' '.($c->email ?? '')) ?: $c->id) : $value),
-            Repeater::make('items')->required()->minItems(1)->maxItems(20)->defaultItems(1)->addActionLabel('Add item')->columns(2)
+            Repeater::make('items')->required()->minItems(1)->maxItems(20)->defaultItems(1)->addActionLabel(__('Add item'))->columns(2)
                 ->schema([
                     Select::make('price')->label('Price')->required()->searchable()->live()
                         ->options(fn () => self::priceOptions($customer)),
@@ -77,7 +77,7 @@ final class SubscriptionForm
             Select::make('discount')->label('Coupon or promotion code')->searchable()->placeholder(__('None'))
                 ->options(fn () => self::discountOptions()),
             ...self::thresholdFields(),
-            KeyValue::make('metadata')->keyLabel('Key')->valueLabel('Value'),
+            KeyValue::make('metadata')->keyLabel(__('Key'))->valueLabel(__('Value')),
         ];
     }
 
@@ -86,7 +86,7 @@ final class SubscriptionForm
     {
         return [
             TextInput::make('billing_threshold_amount')->label('Billing threshold')->numeric()->minValue(0.01)->live(onBlur: true)
-                ->helperText('Invoice metered usage mid-period once it reaches this amount, in major units of the price currency. Leave empty for none.'),
+                ->helperText(__('Invoice metered usage mid-period once it reaches this amount, in major units of the price currency. Leave empty for none.')),
             Toggle::make('billing_threshold_reset')->label('Restart the billing period when the threshold is reached')
                 ->visible(fn (Get $get) => filled($get('billing_threshold_amount'))),
         ];
@@ -174,6 +174,6 @@ final class SubscriptionForm
         $codes = PromotionCode::query()->active()->with('coupon')->limit(100)->get()
             ->mapWithKeys(fn (PromotionCode $p) => ["promotion_code:{$p->id}" => $p->code])->all();
 
-        return array_filter(['Coupons' => $coupons, 'Promotion codes' => $codes]);
+        return array_filter([__('Coupons') => $coupons, __('Promotion codes') => $codes]);
     }
 }

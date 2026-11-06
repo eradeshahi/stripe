@@ -2,6 +2,7 @@
 
 namespace App\Filament\Pages;
 
+use App\Filament\Concerns\TranslatesPageLabels;
 use App\Filament\Support\NavGroups;
 use App\Filament\Support\SensitiveAction;
 use App\Models\User;
@@ -23,6 +24,8 @@ use UnitEnum;
 /** The signed-in user's own security: two-factor status, active sessions, recent sign-ins, known devices. */
 class SecurityPage extends Page
 {
+    use TranslatesPageLabels;
+
     protected static string|BackedEnum|null $navigationIcon = Heroicon::OutlinedShieldCheck;
 
     protected static string|UnitEnum|null $navigationGroup = NavGroups::SETTINGS;
@@ -35,7 +38,7 @@ class SecurityPage extends Page
 
     public function getTitle(): string|Htmlable
     {
-        return 'Security';
+        return __('Security');
     }
 
     public function content(Schema $schema): Schema
@@ -64,7 +67,7 @@ class SecurityPage extends Page
         return SensitiveAction::protect(Action::make('logoutOtherSessions'))
             ->label('Log out other sessions')->icon(Heroicon::OutlinedArrowRightStartOnRectangle)->color('danger')
             ->requiresConfirmation()
-            ->modalDescription('Every other browser signed in to your account is signed out. This one stays signed in.')
+            ->modalDescription(__('Every other browser signed in to your account is signed out. This one stays signed in.'))
             ->action(function (): void {
                 app(PasswordConfirmation::class)->ensureRecent();
 
@@ -74,7 +77,7 @@ class SecurityPage extends Page
                 app(SecurityLog::class)->record('sessions_revoked', $user);
                 $user->notify(new SecurityAlert(SecurityAlert::SESSIONS_REVOKED, request()->ip(), request()->userAgent()));
 
-                Notification::make()->success()->title('Other sessions signed out')->send();
+                Notification::make()->success()->title(__('Other sessions signed out'))->send();
             });
     }
 }

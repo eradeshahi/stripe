@@ -13,7 +13,7 @@ class ViewQuote extends ViewRecord
 
     public function getTitle(): string|Htmlable
     {
-        return 'Quote '.($this->getRecord()->number ?? 'draft');
+        return __('Quote').' '.($this->getRecord()->number ?? 'draft');
     }
 
     protected function getHeaderActions(): array

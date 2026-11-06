@@ -1,11 +1,12 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="{{ app()->getLocale() }}" dir="{{ \App\Billing\Support\Locale::dir() }}">
 <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <meta name="robots" content="noindex, nofollow">
     <meta name="color-scheme" content="light dark">
     <title>{{ $table->name }}</title>
+    @include('localization.styles')
     <style>
         :root { --bg: #ffffff; --card: #ffffff; --text: #1f2933; --muted: #52606d; --line: #e4e7eb; --accent: #1d4ed8; --accent-text: #ffffff; --soft: #eef2ff; }
         @media (prefers-color-scheme: dark) {
@@ -28,8 +29,8 @@
         .amount { font-size: 28px; font-weight: 700; }
         .suffix { color: var(--muted); font-size: 14px; }
         ul { list-style: none; padding: 0; margin: 16px 0; flex: 1; }
-        li { padding: 4px 0 4px 22px; position: relative; font-size: 14px; }
-        li::before { content: "\2713"; position: absolute; left: 0; color: var(--accent); }
+        li { padding: 4px 0; padding-inline-start: 22px; position: relative; font-size: 14px; }
+        li::before { content: "\2713"; position: absolute; inset-inline-start: 0; color: var(--accent); }
         .btn { display: block; text-align: center; background: var(--accent); color: var(--accent-text); border-radius: 6px; padding: 10px 16px; text-decoration: none; font-weight: 600; }
         .currencies { display: flex; justify-content: center; gap: 6px; margin-bottom: 16px; }
         .currencies a { padding: 4px 12px; border: 1px solid var(--line); border-radius: 999px; font-size: 13px; color: var(--muted); text-decoration: none; text-transform: uppercase; }
@@ -44,9 +45,9 @@
     </style>
 </head>
 <body>
-@unless ($livemode)<div class="banner">Test mode: nothing here is real.</div>@endunless
+@unless ($livemode)<div class="banner">{{ __('Test mode: nothing here is real.') }}</div>@endunless
 @if (! $available)
-    <div class="gone">This pricing table is no longer available.</div>
+    <div class="gone">{{ __('This pricing table is no longer available.') }}</div>
 @else
 <div class="table">
     @php($default = array_search('month:1', array_keys($intervals), true) ?: 0)
@@ -66,7 +67,7 @@
     <div class="cards">
         @foreach ($columns as $column)
             <section class="card @if ($column['highlighted']) highlight @endif">
-                @if ($column['highlighted'])<span class="badge">Most popular</span>@endif
+                @if ($column['highlighted'])<span class="badge">{{ __('Most popular') }}</span>@endif
                 <h2>{{ $column['name'] }}</h2>
                 @if ($column['description'])<p class="desc">{{ $column['description'] }}</p>@endif
                 @foreach ($intervals as $key => $label)
@@ -74,7 +75,7 @@
                         @if (isset($column['prices'][$key]))
                             <div><span class="amount">{{ $column['prices'][$key]['amount'] }}</span> <span class="suffix">{{ $column['prices'][$key]['suffix'] }}</span></div>
                         @else
-                            <div class="na">Not offered with {{ strtolower($label) }} billing</div>
+                            <div class="na">{{ __('Not offered with :interval billing', ['interval' => strtolower($label)]) }}</div>
                         @endif
                     </div>
                 @endforeach

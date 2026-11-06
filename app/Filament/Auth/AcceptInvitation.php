@@ -43,12 +43,12 @@ class AcceptInvitation extends SimplePage
 
     public function getTitle(): string|Htmlable
     {
-        return 'Join the team';
+        return __('Join the team');
     }
 
     public function getSubheading(): string|Htmlable|null
     {
-        return $this->email ? 'Choose a password for '.$this->email.'.' : null;
+        return $this->email ? __('Choose a password for :email.', ['email' => $this->email]) : null;
     }
 
     public function form(Schema $schema): Schema
@@ -66,7 +66,7 @@ class AcceptInvitation extends SimplePage
     {
         if ($this->email === null) {
             return $schema->components([
-                Text::make('This invitation link is invalid, already used or expired. Ask the account owner for a new one.'),
+                Text::make(__('This invitation link is invalid, already used or expired. Ask the account owner for a new one.')),
             ]);
         }
 
@@ -87,7 +87,7 @@ class AcceptInvitation extends SimplePage
             throw ValidationException::withMessages(['data.password' => $e->errors()['token'] ?? $e->getMessage()]);
         }
 
-        Notification::make()->success()->title('Your account is ready')->body('Sign in with your email and new password.')->send();
+        Notification::make()->success()->title(__('Your account is ready'))->body(__('Sign in with your email and new password.'))->send();
 
         $this->redirect(filament()->getLoginUrl());
     }

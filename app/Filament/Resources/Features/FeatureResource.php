@@ -4,6 +4,7 @@ namespace App\Filament\Resources\Features;
 
 use App\Billing\Services\FeatureService;
 use App\Filament\Concerns\AuthorizesByRole;
+use App\Filament\Concerns\TranslatesResourceLabels;
 use App\Filament\Resources\Features\Pages\ManageFeatures;
 use App\Filament\Support\NavGroups;
 use App\Filament\Support\ServiceCall;
@@ -24,6 +25,7 @@ use UnitEnum;
 class FeatureResource extends Resource
 {
     use AuthorizesByRole;
+    use TranslatesResourceLabels;
 
     protected static ?string $model = Feature::class;
 
@@ -43,7 +45,7 @@ class FeatureResource extends Resource
             ->columns([
                 TextColumn::make('name')->searchable(),
                 TextColumn::make('lookup_key')->searchable()->copyable(),
-                TextColumn::make('status')->badge()->state(fn (Feature $f) => $f->active ? 'Active' : 'Archived')
+                TextColumn::make('status')->badge()->formatStateUsing(fn ($state) => __($state))->state(fn (Feature $f) => $f->active ? 'Active' : 'Archived')
                     ->color(fn (string $state) => $state === 'Active' ? 'success' : 'gray'),
                 TextColumn::make('product_features_count')->label('Products')->sortable(),
                 TextColumn::make('active_entitlements_count')->label('Customers with access')->sortable(),
@@ -51,12 +53,12 @@ class FeatureResource extends Resource
                 TextColumn::make('created_at')->dateTime()->sortable(),
             ])
             ->filters([
-                TernaryFilter::make('active')->label('Status')->trueLabel('Active')->falseLabel('Archived')->default(true),
+                TernaryFilter::make('active')->label('Status')->trueLabel(__('Active'))->falseLabel(__('Archived'))->default(true),
             ])
             ->recordActions([
                 Action::make('edit')->icon('heroicon-o-pencil-square')->visible(fn () => Gate::allows('billing.write'))
-                    ->modalHeading('Edit feature')
-                    ->modalDescription('The lookup key is fixed once the feature is created.')
+                    ->modalHeading(__('Edit feature'))
+                    ->modalDescription(__('The lookup key is fixed once the feature is created.'))
                     ->schema([
                         TextInput::make('name')->required()->maxLength(80),
                         KeyValue::make('metadata')->rule(new Metadata),
@@ -70,7 +72,7 @@ class FeatureResource extends Resource
                     }),
 
                 Action::make('archive')->icon('heroicon-o-archive-box')->color('gray')->requiresConfirmation()
-                    ->modalDescription('Archived features cannot be attached to products, and customers lose access to them right away.')
+                    ->modalDescription(__('Archived features cannot be attached to products, and customers lose access to them right away.'))
                     ->visible(fn (Feature $record) => Gate::allows('billing.write') && $record->active)
                     ->action(fn (Feature $record, Action $action) => ServiceCall::run(
                         $action, fn () => app(FeatureService::class)->update($record, ['active' => false]), 'Feature archived',

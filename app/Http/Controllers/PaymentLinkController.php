@@ -5,6 +5,7 @@ namespace App\Http\Controllers;
 use App\Billing\Exceptions\BillingException;
 use App\Billing\Services\PaymentLinkService;
 use App\Billing\Support\BillingContext;
+use App\Billing\Support\Locale;
 use App\Models\Account;
 use App\Models\PaymentLink;
 use Illuminate\Http\Request;
@@ -59,7 +60,7 @@ class PaymentLinkController extends Controller
 
         abort_unless($link && $account, 404);
 
-        return $this->context->runAs($account, (bool) $link->livemode, fn () => $callback(PaymentLink::query()->findOrFail($link->id), $account));
+        return $this->context->runAs($account, (bool) $link->livemode, fn () => Locale::run(Locale::forAccount($account), fn () => $callback(PaymentLink::query()->findOrFail($link->id), $account)));
     }
 
     /** @return array{prefilled_email?: string, client_reference_id?: string, currency?: string} */

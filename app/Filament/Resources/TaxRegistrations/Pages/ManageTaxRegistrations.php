@@ -20,10 +20,10 @@ class ManageTaxRegistrations extends ManageRecords
         return [
             Action::make('create')->label('New registration')->icon('heroicon-o-plus')
                 ->visible(fn () => Gate::allows('settings.write'))
-                ->modalHeading('Register to collect tax')
+                ->modalHeading(__('Register to collect tax'))
                 ->schema([
                     TextInput::make('country')->label('Country (ISO code)')->required()->alpha()->length(2),
-                    TextInput::make('state')->maxLength(10)->helperText('Leave empty to register for the whole country.'),
+                    TextInput::make('state')->maxLength(10)->helperText(__('Leave empty to register for the whole country.')),
                     DateTimePicker::make('active_from')->required()->default(now()),
                     DateTimePicker::make('expires_at'),
                 ])

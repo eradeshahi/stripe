@@ -156,7 +156,7 @@ class SubscriptionResource extends Resource
                     ->state(fn (Subscription $r) => $r->billing_thresholds
                         ? Money::format($r->billing_thresholds['amount_gte'], $r->currency).($r->billing_thresholds['reset_billing_cycle_anchor'] ? ', restarts the period' : '')
                         : null)
-                    ->placeholder('None'),
+                    ->placeholder(__('None')),
                 TextEntry::make('schedule_id')->label('Schedule')->placeholder('-')->copyable(),
                 TextEntry::make('description')->placeholder('-')->columnSpan(2),
             ]),

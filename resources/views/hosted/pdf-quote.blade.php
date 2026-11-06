@@ -1,18 +1,19 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="{{ app()->getLocale() }}" dir="{{ \App\Billing\Support\Locale::dir() }}">
 <head>
     <meta charset="utf-8">
     <style>
-        body { font-family: DejaVu Sans, sans-serif; font-size: 12px; color: #1f2933; }
+        body { font-family: DejaVu Sans, sans-serif; font-size: 12px; color: #1f2933; direction: {{ \App\Billing\Support\Locale::dir() }}; }
         table { border-collapse: collapse; } .meta td { vertical-align: top; padding-bottom: 16px; }
         .lines th, .lines td { padding: 6px 0; border-bottom: 1px solid #ccc; } .totals td { padding: 4px 0; }
         .totals { margin-top: 12px; } .strong td { font-weight: bold; border-top: 1px solid #999; } .footer { margin-top: 20px; color: #555; }
+        @include('localization.dir-css')
     </style>
 </head>
 <body>
-@if ($testMode)<p><strong>TEST MODE</strong></p>@endif
-<h2>Quote</h2>
-<p>Status: {{ strtoupper($quote->status) }}</p>
+@if ($testMode)<p><strong>{{ __('TEST MODE') }}</strong></p>@endif
+<h2>{{ __('Quote') }}</h2>
+<p>{{ __('Status: :status', ['status' => \App\Billing\Support\Locale::isPersian() ? \App\Billing\Support\Locale::value($quote->status) : strtoupper($quote->status)]) }}</p>
 @include('hosted._quote_body')
 </body>
 </html>

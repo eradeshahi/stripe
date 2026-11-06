@@ -119,4 +119,22 @@ convert to the account time zone and render Jalali when the active locale is Per
 `tests/Feature/Localization`: Jalali formatting (including `2026-03-21` -> `1405/01/01` and time zone shifts), Money in
 IRR/IRT/Persian, locale resolution, the locale middleware (user override over account language), account settings and the
 profile language form, every dashboard screen rendering in Persian, the translation key check, the hosted invoice page
-(`dir="rtl"`), PDF, expired link, checkout page and the Persian email subject and body.
+(`dir="rtl"`), PDF, expired link, checkout page and the Persian email subject and body. `PersianUiTest` covers the security, team, tax and reports pages, resource labels,
+Jalali chart month labels, security emails in the recipient's language and the hosted quote page.
+
+## Known gaps
+
+Closed: the security pages (security page, team page, invitation accept, password confirmation, profile prompts), the
+newer resources (features, quotes, credit grants, payment methods, payment links, pricing tables, tax settings,
+registrations and rules, reports), the hosted quote page and PDF, payment-link confirmation, pricing table, the `/platform` console, the overview checklist and the MRR charts are translated, and
+chart month labels are Jalali (`App\Filament\Support\MonthLabel`). Dashboard users get security, access and invitation
+emails in their own language (`RendersInRecipientLocale`; the language of the recipient's user or account).
+
+Still English:
+
+- The sign-in, password-reset request, invitation-accept and password-confirmation pages are only shown in Persian when
+  the app locale is already `fa`; a signed-out visitor has no language yet (there is no language switch or cookie), so
+  they render English.
+- Team invitation emails go to an address with no account yet, so they are sent in English.
+- Export-completed notifications (`BillingExporter`) and the English messages thrown by billing services
+  (`BillingException`) shown in notifications.

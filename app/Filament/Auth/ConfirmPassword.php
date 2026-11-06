@@ -34,14 +34,14 @@ class ConfirmPassword extends SimplePage
 
     public function getTitle(): string|Htmlable
     {
-        return 'Confirm your password';
+        return __('Confirm your password');
     }
 
     public function getSubheading(): string|Htmlable|null
     {
         return session(self::INTENT_KEY) === 'live_mode'
-            ? 'Live mode holds real customer and billing data. Confirm your password to switch.'
-            : 'Confirm your password to continue.';
+            ? __('Live mode holds real customer and billing data. Confirm your password to switch.')
+            : __('Confirm your password to continue.');
     }
 
     public function form(Schema $schema): Schema
@@ -65,7 +65,7 @@ class ConfirmPassword extends SimplePage
         $password = $this->form->getState()['password'] ?? null;
 
         if (! app(PasswordConfirmation::class)->confirm($password)) {
-            throw ValidationException::withMessages(['data.password' => 'The password is incorrect.']);
+            throw ValidationException::withMessages(['data.password' => __('The password is incorrect.')]);
         }
 
         if (session()->pull(self::INTENT_KEY) === 'live_mode') {

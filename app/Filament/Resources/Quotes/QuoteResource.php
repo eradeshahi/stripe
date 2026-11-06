@@ -4,6 +4,7 @@ namespace App\Filament\Resources\Quotes;
 
 use App\Billing\Support\Money;
 use App\Filament\Concerns\AuthorizesByRole;
+use App\Filament\Concerns\TranslatesResourceLabels;
 use App\Filament\Resources\Invoices\InvoiceResource;
 use App\Filament\Resources\Quotes\Pages\ListQuotes;
 use App\Filament\Resources\Quotes\Pages\ViewQuote;
@@ -29,6 +30,7 @@ use UnitEnum;
 class QuoteResource extends Resource
 {
     use AuthorizesByRole;
+    use TranslatesResourceLabels;
 
     protected static ?string $model = Quote::class;
 
@@ -82,7 +84,7 @@ class QuoteResource extends Resource
         return $table
             ->defaultSort('created_at', 'desc')
             ->columns([
-                TextColumn::make('number')->label('Quote')->placeholder('Draft')->description(fn (Quote $r) => $r->id)->searchable(['number', 'id']),
+                TextColumn::make('number')->label('Quote')->placeholder(__('Draft'))->description(fn (Quote $r) => $r->id)->searchable(['number', 'id']),
                 TextColumn::make('customer')->state(fn (Quote $r) => $r->customer?->name ?? $r->customer?->email ?? $r->customer_id)
                     ->description(fn (Quote $r) => $r->customer?->email),
                 TextColumn::make('status')->badge()->color(fn (string $state) => self::statusColor($state)),
@@ -91,7 +93,7 @@ class QuoteResource extends Resource
                 TextColumn::make('created_at')->label('Created')->dateTime()->sortable(),
             ])
             ->filters([
-                SelectFilter::make('status')->options(['draft' => 'Draft', 'open' => 'Open', 'accepted' => 'Accepted', 'canceled' => 'Canceled']),
+                SelectFilter::make('status')->options(['draft' => __('Draft'), 'open' => __('Open'), 'accepted' => __('Accepted'), 'canceled' => __('Canceled')]),
             ])
             ->recordActions([ViewAction::make(), ActionGroup::make([QuoteActions::finalize(), QuoteActions::link(), QuoteActions::accept(), QuoteActions::cancel()])]);
     }
@@ -101,8 +103,8 @@ class QuoteResource extends Resource
         $money = fn ($state, Quote $r) => self::money($state, $r);
 
         return $schema->components([
-            Section::make('Summary')->columns(4)->schema([
-                TextEntry::make('number')->placeholder('Draft'),
+            Section::make(__('Summary'))->columns(4)->schema([
+                TextEntry::make('number')->placeholder(__('Draft')),
                 TextEntry::make('status')->badge()->color(fn (string $state) => self::statusColor($state)),
                 TextEntry::make('customer')->state(fn (Quote $r) => $r->customer?->name ?? $r->customer?->email ?? $r->customer_id),
                 TextEntry::make('collection_method')->formatStateUsing(fn ($state) => str_replace('_', ' ', $state)),
@@ -117,7 +119,7 @@ class QuoteResource extends Resource
                 TextEntry::make('header')->placeholder('-')->columnSpan(2),
                 TextEntry::make('description')->placeholder('-')->columnSpanFull(),
             ]),
-            Section::make('Amounts')->columns(4)->schema([
+            Section::make(__('Amounts'))->columns(4)->schema([
                 TextEntry::make('amount_subtotal')->label('Subtotal')->formatStateUsing($money),
                 TextEntry::make('amount_discount')->label('Discount')->formatStateUsing(fn ($state, Quote $r) => self::money(-1 * (int) $state, $r)),
                 TextEntry::make('amount_tax')->label('Tax')->formatStateUsing($money),
@@ -129,7 +131,7 @@ class QuoteResource extends Resource
                         ? self::money($c['amount_total'], $r).' every '.($c['interval_count'] > 1 ? $c['interval_count'].' '.$c['interval'].'s' : $c['interval'])
                         : null),
             ]),
-            Section::make('Line items')->schema([
+            Section::make(__('Line items'))->schema([
                 RepeatableEntry::make('line_rows')->hiddenLabel()
                     ->state(fn (Quote $r) => $r->lineItems()->get()->map(fn ($l) => [
                         'description' => $l->description.($l->recurring ? ' (recurring)' : ''),
@@ -138,7 +140,7 @@ class QuoteResource extends Resource
                         'discount' => $l->amount_discount ? self::money(-$l->amount_discount, $r) : '-',
                         'total' => self::money($l->amount_total, $r),
                     ])->all())
-                    ->table([TableColumn::make('Description'), TableColumn::make('Qty'), TableColumn::make('Amount'), TableColumn::make('Discount'), TableColumn::make('Total')])
+                    ->table([TableColumn::make(__('Description')), TableColumn::make('Qty'), TableColumn::make(__('Amount')), TableColumn::make(__('Discount')), TableColumn::make(__('Total'))])
                     ->schema([TextEntry::make('description'), TextEntry::make('quantity'), TextEntry::make('amount'), TextEntry::make('discount'), TextEntry::make('total')]),
             ]),
         ]);
