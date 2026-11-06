@@ -3,6 +3,7 @@
 namespace Tests\Feature\PricingTax;
 
 use App\Models\Event;
+use Illuminate\Support\Facades\DB;
 use Tests\TestCase;
 
 class TaxSettingsApiTest extends TestCase
@@ -34,6 +35,31 @@ class TaxSettingsApiTest extends TestCase
         $this->postJson('/v1/tax/settings', ['defaults' => ['tax_behavior' => 'sometimes']], $headers)->assertStatus(400);
         $this->postJson('/v1/tax/settings', ['head_office' => ['address' => ['city' => 'Tehran']]], $headers)->assertStatus(400);
         $this->postJson('/v1/tax/settings', ['bogus' => 1], $headers)->assertStatus(400)->assertJsonPath('error.code', 'parameter_unknown');
+    }
+
+    public function test_two_concurrent_first_saves_do_not_fail_on_the_unique_key(): void
+    {
+        // The rival request inserts its row right after our "no row yet" read.
+        $raced = false;
+        DB::listen(function ($query) use (&$raced): void {
+            if ($raced || ! str_starts_with($query->sql, 'select') || ! str_contains($query->sql, '"tax_settings"')) {
+                return;
+            }
+
+            $raced = true;
+            DB::table('tax_settings')->insert([
+                'id' => 'taxset_rival', 'account_id' => $this->billingAccount()->id, 'livemode' => false,
+                'head_office' => json_encode(['address' => ['country' => 'IR']]), 'created_at' => now(), 'updated_at' => now(),
+            ]);
+        });
+
+        $this->postJson('/v1/tax/settings', ['defaults' => ['tax_behavior' => 'inclusive']], $this->apiHeaders())->assertOk()
+            ->assertJsonPath('defaults.tax_behavior', 'inclusive')
+            ->assertJsonPath('head_office.address.country', 'IR')
+            ->assertJsonPath('status', 'active');
+
+        $this->assertTrue($raced);
+        $this->assertSame(1, DB::table('tax_settings')->count());
     }
 
     public function test_settings_are_scoped_to_the_account_mode_and_key_permissions(): void

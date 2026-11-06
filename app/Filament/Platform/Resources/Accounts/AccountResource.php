@@ -97,8 +97,8 @@ class AccountResource extends Resource
                 TextColumn::make('customers')->state(fn (Account $r) => "{$r->live_customers} live / {$r->test_customers} test"),
                 TextColumn::make('subscriptions')->state(fn (Account $r) => "{$r->live_subscriptions} live / {$r->test_subscriptions} test"),
                 TextColumn::make('mrr')->label('Live MRR')->placeholder('-')
-                    ->state(function (Account $r) {
-                        $mrr = app(PlatformAccounts::class)->liveMrr($r);
+                    ->state(function (Account $r, TextColumn $column) {
+                        $mrr = $column->getLivewire()->liveMrrOf($r);
 
                         return $mrr === [] ? null : collect($mrr)->map(fn (int $amount, string $currency) => Money::format($amount, $currency))->implode(', ');
                     }),

@@ -76,8 +76,9 @@ php artisan billing:platform-admin admin@example.com --revoke
 Pages:
 
 - **Accounts**: name, owner, created, status (Test only / Live requested / Live enabled / Suspended), customers
-  and subscriptions as `live / test` counts, and **live MRR per currency** (`MetricsService::currentMrr()` run
-  in live mode for that account). Actions: approve live, revoke live, suspend (with reason), unsuspend.
+  and subscriptions as `live / test` counts, and **live MRR per currency** (same figures as
+  `MetricsService::currentMrr()` in live mode, computed for the whole page at once by `MetricsService::liveMrrForAccounts()`:
+  the query count follows the number of subscriptions in chunks of 500, not the number of rows). Actions: approve live, revoke live, suspend (with reason), unsuspend.
 - **Audit log**: actions across all accounts (time, account, mode, actor, action, object type and id). The
   `before`/`after` payloads are not shown.
 - **System health**: the `HealthCheck` report (scheduler, queue, webhooks, dunning), counts only.
@@ -143,6 +144,6 @@ account `charges_enabled` for connected accounts and restricted accounts. The 40
 
 ## Known gaps
 
-- The accounts list computes live MRR per row (one `runAs` per account on the page); fine for an operator
-  console, not for thousands of accounts per page.
+- The accounts list computes live MRR live (not from the `MetricsSnapshots` cache) for the accounts on the page; a page of
+  very large accounts pays a full subscription scan each load.
 - There is no `/v1/account` resource, so live approval and suspension emit no `account.updated` event.

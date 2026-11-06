@@ -47,18 +47,19 @@ class PlatformAccounts
             fn (Builder $q) => $q->whereNotNull('suspended_at'), ['suspended_at' => null, 'suspended_reason' => null]);
     }
 
-    /** @return array<string, int> live-mode MRR per currency, minor units; nothing else about the account leaks */
-    public function liveMrr(Account $account): array
+    /**
+     * Live-mode MRR per currency (minor units) for a page of accounts in a constant number of queries; nothing
+     * else about the accounts leaks.
+     *
+     * @param  iterable<Account>  $accounts
+     * @return array<string, array<string, int>> account id => currency => MRR
+     */
+    public function liveMrrFor(iterable $accounts): array
     {
-        return $this->context->runAs($account, true, function (): array {
-            $mrr = [];
+        $ids = collect($accounts)->map(fn (Account $a) => (string) $a->getKey())->all();
+        $byAccount = $this->metrics->liveMrrForAccounts($ids);
 
-            foreach ($this->metrics->currencies() as $currency) {
-                $mrr[$currency] = $this->metrics->currentMrr($currency);
-            }
-
-            return array_filter($mrr);
-        });
+        return collect($ids)->mapWithKeys(fn (string $id) => [$id => $byAccount[$id] ?? []])->all();
     }
 
     /** Owners by home account or by membership. */

@@ -183,7 +183,10 @@ The dashboard (`/dashboard`) follows OWASP ASVS L2 / NIST 800-63B; full list and
 - **Engine throughput**: the gap-free invoice counter caps shard speed-up (a few deadlocks per 18,000 renewals, retried
   next minute); the dashboard overview serves `MetricsService::overview()` from a cached snapshot per account, mode and
   currency (`MetricsSnapshots`), refreshed by `billing:metrics:refresh` every 10 minutes and outdated by a version
-  bump on every subscription, item or invoice write. After a write the page may show the previous snapshot for up to
+  bump on every subscription, item or invoice model write (audited: the query-builder mass updates in `app/` touch only
+  invoice collection fields such as `held_at`, `dunning_ended_at`, `auto_advance` and `hosted_link_renewed_at`, none of which
+  the overview reads; a new mass update on MRR data, i.e.
+  subscription status, items, discounts or invoice status, amounts and due dates, must call `MetricsSnapshots::bump()` once per batch). After a write the page may show the previous snapshot for up to
   `BILLING_METRICS_MAX_STALE` seconds (default 120, 0 = recompute at once) and says "Updated N min ago"; the first
   load after that window still pays the full computation on a large account. Needs a shared cache (redis/database).
 - **aggregate_usage** on legacy metered prices is not supported (meters cover sum/count/last); `max` is not offered.

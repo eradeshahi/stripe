@@ -229,6 +229,47 @@ class PendingUpdateTest extends TestCase
         $this->assertSame(2, Invoice::query()->where('subscription_id', $subscription->id)->count());
     }
 
+    public function test_a_trial_ended_early_starts_its_period_when_it_was_requested_not_when_it_was_paid(): void
+    {
+        $subscription = $this->subscription(['trial_period_days' => 14]);
+        $this->travelTo('2026-11-05 00:00:00');
+        $invoiceId = $this->pending($subscription, ['trial_end' => 'now'])->assertOk()->json('latest_invoice');
+
+        $this->travelTo('2026-11-05 03:00:00');
+        $this->postJson("/v1/invoices/{$invoiceId}/pay", ['payment_reference' => 'ref_1'], $this->apiHeaders())->assertOk();
+
+        // The invoice covers 5 Nov to 5 Dec; paying three hours later does not shift the period.
+        $this->getJson("/v1/subscriptions/{$subscription->id}", $this->apiHeaders())->assertOk()
+            ->assertJsonPath('status', 'active')
+            ->assertJsonPath('trial_end', $this->timestamp('2026-11-05 00:00:00'))
+            ->assertJsonPath('billing_cycle_anchor', $this->timestamp('2026-11-05 00:00:00'))
+            ->assertJsonPath('current_period_start', $this->timestamp('2026-11-05 00:00:00'))
+            ->assertJsonPath('current_period_end', $this->timestamp('2026-12-05 00:00:00'));
+    }
+
+    public function test_paying_after_expires_at_does_not_apply_the_update_even_before_the_engine_expires_it(): void
+    {
+        $subscription = $this->subscription();
+        $this->travelTo('2026-11-16 00:00:00');
+        $invoiceId = $this->pending($subscription, ['items' => [['id' => $this->itemId($subscription), 'quantity' => 2]]])->assertOk()->json('latest_invoice');
+
+        // expires_at is 16 Nov 23:00; the engine has not run since.
+        $this->travelTo('2026-11-17 00:30:00');
+        $this->postJson("/v1/invoices/{$invoiceId}/pay", ['payment_reference' => 'late'], $this->apiHeaders())->assertOk();
+
+        $subscription->refresh();
+        $this->assertNull($subscription->pending_update);
+        $this->assertNull($subscription->pending_update_expires_at);
+        $this->assertSame(1, $subscription->items()->value('quantity'));
+        $this->assertSame('paid', Invoice::query()->findOrFail($invoiceId)->status->value);
+        $this->assertSame(1, collect($this->events())->filter(fn ($type) => $type === 'customer.subscription.pending_update_expired')->count());
+        $this->assertNotContains('customer.subscription.pending_update_applied', $this->events());
+
+        // Nothing is left for the engine to expire.
+        app(BillingEngine::class)->run();
+        $this->assertSame(1, collect($this->events())->filter(fn ($type) => $type === 'customer.subscription.pending_update_expired')->count());
+    }
+
     public function test_only_the_documented_parameters_and_cases_are_supported(): void
     {
         $subscription = $this->subscription();

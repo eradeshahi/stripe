@@ -2,11 +2,13 @@
 
 namespace App\Billing\Services;
 
+use App\Billing\Support\BillingContext;
 use App\Billing\Support\Patch;
 use App\Http\Resources\TaxSettingsResource;
 use App\Models\TaxSettings;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Validator;
+use Illuminate\Support\Str;
 use Illuminate\Validation\Rule;
 
 class TaxSettingsService
@@ -31,7 +33,7 @@ class TaxSettingsService
         ])->validate();
 
         return DB::transaction(function () use ($data): TaxSettings {
-            $settings = TaxSettings::current();
+            $settings = $this->lockedRow();
             $before = (new TaxSettingsResource($settings))->resolve();
 
             if (isset($data['defaults']['tax_behavior'])) {
@@ -53,5 +55,25 @@ class TaxSettingsService
 
             return $settings;
         });
+    }
+
+    /** The account's row, locked; a first save creates it, and a concurrent first save that wins the unique key is simply read. */
+    private function lockedRow(): TaxSettings
+    {
+        $row = TaxSettings::query()->lockForUpdate()->first();
+
+        if ($row) {
+            return $row;
+        }
+
+        // insertOrIgnore leaves a lost race harmless (no error, no aborted transaction); the row is then read back locked.
+        $context = app(BillingContext::class);
+        DB::table('tax_settings')->insertOrIgnore([
+            'id' => TaxSettings::ID_PREFIX.'_'.strtolower((string) Str::ulid()),
+            'account_id' => $context->accountId(), 'livemode' => $context->livemode(),
+            'created_at' => now(), 'updated_at' => now(),
+        ]);
+
+        return TaxSettings::query()->lockForUpdate()->firstOrFail();
     }
 }

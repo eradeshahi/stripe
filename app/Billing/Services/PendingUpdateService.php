@@ -144,6 +144,13 @@ class PendingUpdateService
             return;
         }
 
+        // Past expires_at the update is gone even if the engine has not dropped it yet, as in Stripe; the payment stands.
+        if ($subscription->pending_update_expires_at?->lessThanOrEqualTo(now())) {
+            $this->discard($subscription, voidInvoice: false);
+
+            return;
+        }
+
         $this->apply($subscription);
     }
 
@@ -205,6 +212,9 @@ class PendingUpdateService
         // The prorations are in the paid invoice already, so the update itself must not bill them again.
         $params = ($pending['params'] ?? []) + ['proration_behavior' => 'none'];
         $params['_invoiced'] = (bool) ($pending['skip_invoice'] ?? false);
+
+        // The paid invoice covers the period starting when the trial end was requested, not when it was paid.
+        $params['_invoiced'] && $params['_now'] = $pending['trial_end'];
 
         try {
             DB::transaction(function () use ($subscription, $params): void {

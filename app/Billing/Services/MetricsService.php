@@ -65,6 +65,37 @@ class MetricsService
         return $this->liveMrr(strtolower($currency), $now ?? CarbonImmutable::now())[0];
     }
 
+    /**
+     * Live-mode current MRR for many accounts at once (platform console): the queries depend on the number of
+     * subscriptions (chunks of 500), never on the number of accounts. Same figures as currentMrr() per account.
+     *
+     * @param  list<string>  $accountIds
+     * @return array<string, array<string, int>> account id => currency => MRR (zero MRR left out)
+     */
+    public function liveMrrForAccounts(array $accountIds, ?CarbonImmutable $now = null): array
+    {
+        $now ??= CarbonImmutable::now();
+        $unscoped = fn ($query) => $query->withoutGlobalScopes();
+        $byAccount = [];
+
+        Subscription::withoutGlobalScopes()
+            ->whereIn('account_id', $accountIds)->where('livemode', true)
+            ->whereIn('status', self::COUNTED)
+            ->with(['items' => $unscoped, 'items.price' => $unscoped, 'discounts' => $unscoped, 'discounts.coupon' => $unscoped])
+            ->chunkById(500, function (Collection $subscriptions) use (&$byAccount, $now): void {
+                $customerDiscounts = Discount::withoutGlobalScopes()->customerLevel()->activeAt($now)
+                    ->whereIn('customer_id', $subscriptions->pluck('customer_id')->unique())
+                    ->with('coupon')->get()->groupBy('customer_id');
+
+                foreach ($subscriptions as $subscription) {
+                    $byAccount[$subscription->account_id][$subscription->currency] = ($byAccount[$subscription->account_id][$subscription->currency] ?? 0)
+                        + $this->subscriptionMrr($subscription, $customerDiscounts->get($subscription->customer_id, collect()), $now);
+                }
+            });
+
+        return array_map(fn (array $byCurrency) => array_filter($byCurrency), $byAccount);
+    }
+
     public function resolveCurrency(?string $requested = null): string
     {
         $currencies = $this->currencies();

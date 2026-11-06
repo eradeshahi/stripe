@@ -15,6 +15,7 @@ use App\Notifications\AccountAccessChanged;
 use App\Security\PasswordConfirmation;
 use Filament\Facades\Filament;
 use Illuminate\Auth\Access\AuthorizationException;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Notification;
 use Livewire\Livewire;
 use Symfony\Component\HttpKernel\Exception\HttpException;
@@ -109,6 +110,34 @@ class PlatformPanelTest extends TestCase
             AuditLog::query()->withoutGlobalScopes()->where('account_id', $account->id)->orderBy('created_at')->orderBy('id')->pluck('action')->all(),
         );
         Notification::assertSentTo($account->users()->first(), AccountAccessChanged::class, 4);
+    }
+
+    public function test_accounts_list_computes_live_mrr_for_the_page_in_a_constant_number_of_queries(): void
+    {
+        $this->inMode(true, fn () => $this->makeSubscription(null, $this->makePrice(['unit_amount' => 1000])), $this->billingAccount());
+        $this->actingAs($this->platformAdmin());
+        Filament::setCurrentPanel('platform');
+
+        $count = function () {
+            DB::flushQueryLog();
+            DB::enableQueryLog();
+            Livewire::test(ListAccounts::class);
+            $queries = count(DB::getQueryLog());
+            DB::disableQueryLog();
+
+            return $queries;
+        };
+
+        $few = $count();
+
+        foreach ([2000, 3000, 4000, 5000] as $amount) {
+            $this->inMode(true, fn () => $this->makeSubscription(null, $this->makePrice(['unit_amount' => $amount])), $this->createAccount("Co {$amount}"));
+        }
+
+        $many = $count();
+
+        $this->assertSame($few, $many);
+        Livewire::test(ListAccounts::class)->assertSee('10.00 USD')->assertSee('20.00 USD')->assertSee('50.00 USD');
     }
 
     public function test_replayed_platform_actions_are_no_ops_and_membership_owners_are_told(): void
