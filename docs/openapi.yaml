@@ -3083,6 +3083,12 @@ paths:
           style: deepObject
           explode: true
           schema: {type: object}
+        - name: automatic_tax
+          in: query
+          required: false
+          style: deepObject
+          explode: true
+          schema: {type: object}
       responses:
         '200':
           description: OK
@@ -4298,7 +4304,7 @@ paths:
             type: array
             items:
               type: string
-              enum: [data.product, data.tiers]
+              enum: [data.product, data.tiers, data.currency_options]
       responses:
         '200':
           description: OK
@@ -4371,7 +4377,7 @@ paths:
             type: array
             items:
               type: string
-              enum: [product, tiers]
+              enum: [product, tiers, currency_options]
       responses:
         '200':
           description: OK
@@ -4412,7 +4418,7 @@ paths:
             type: array
             items:
               type: string
-              enum: [product, tiers]
+              enum: [product, tiers, currency_options]
       responses:
         '200':
           description: OK
@@ -6324,6 +6330,210 @@ paths:
         '404': {$ref: '#/components/responses/NotFound'}
         '409': {$ref: '#/components/responses/Conflict'}
         '429': {$ref: '#/components/responses/TooManyRequests'}
+  /v1/tax/registrations:
+    get:
+      tags: [Tax]
+      summary: List tax registrations
+      operationId: getTaxRegistrations
+      description: |-
+        Filter with status=all|active|scheduled|expired.
+
+        Restricted keys need scope `tax_registrations:read`.
+      x-required-scope: 'tax_registrations:read'
+      parameters:
+        - {$ref: '#/components/parameters/Limit'}
+        - {$ref: '#/components/parameters/StartingAfter'}
+        - {$ref: '#/components/parameters/EndingBefore'}
+        - {$ref: '#/components/parameters/Created'}
+        - name: status
+          in: query
+          required: false
+          schema: {type: string}
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - {$ref: '#/components/schemas/ListObject'}
+                  - type: object
+                    properties:
+                      data:
+                        type: array
+                        items: {$ref: '#/components/schemas/TaxRegistration'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+    post:
+      tags: [Tax]
+      summary: Create a tax registration
+      operationId: postTaxRegistrations
+      description: |-
+        Automatic tax only charges where the account has an active registration.
+
+        Restricted keys need scope `tax_registrations:write`.
+      x-required-scope: 'tax_registrations:write'
+      parameters:
+        - {$ref: '#/components/parameters/IdempotencyKey'}
+      requestBody:
+        required: true
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              type: object
+              properties:
+                country: {}
+                state: {}
+                country_options: {}
+                active_from: {}
+                expires_at: {}
+          application/json:
+            schema:
+              type: object
+              properties:
+                country: {}
+                state: {}
+                country_options: {}
+                active_from: {}
+                expires_at: {}
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/TaxRegistration'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+  '/v1/tax/registrations/{registration}':
+    get:
+      tags: [Tax]
+      summary: Retrieve a tax registration
+      operationId: getTaxRegistrationsRegistration
+      description: 'Restricted keys need scope `tax_registrations:read`.'
+      x-required-scope: 'tax_registrations:read'
+      parameters:
+        - name: registration
+          in: path
+          required: true
+          schema: {type: string}
+          description: Tax registration id (taxreg_...).
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/TaxRegistration'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+    post:
+      tags: [Tax]
+      summary: Update a tax registration
+      operationId: postTaxRegistrationsRegistration
+      description: |-
+        Sets expires_at, and active_from while the registration is still scheduled.
+
+        Restricted keys need scope `tax_registrations:write`.
+      x-required-scope: 'tax_registrations:write'
+      parameters:
+        - name: registration
+          in: path
+          required: true
+          schema: {type: string}
+          description: Tax registration id (taxreg_...).
+        - {$ref: '#/components/parameters/IdempotencyKey'}
+      requestBody:
+        required: true
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              type: object
+              properties:
+                active_from: {}
+                expires_at: {}
+          application/json:
+            schema:
+              type: object
+              properties:
+                active_from: {}
+                expires_at: {}
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/TaxRegistration'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+  /v1/tax/settings:
+    get:
+      tags: [Tax]
+      summary: Retrieve tax settings
+      operationId: getTaxSettings
+      description: 'Restricted keys need scope `tax_settings:read`.'
+      x-required-scope: 'tax_settings:read'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/TaxSettings'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+    post:
+      tags: [Tax]
+      summary: Update tax settings
+      operationId: postTaxSettings
+      description: |-
+        Default tax behavior and head office, used by automatic tax.
+
+        Restricted keys need scope `tax_settings:write`.
+      x-required-scope: 'tax_settings:write'
+      parameters:
+        - {$ref: '#/components/parameters/IdempotencyKey'}
+      requestBody:
+        required: true
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              type: object
+              properties:
+                defaults: {}
+                head_office: {}
+          application/json:
+            schema:
+              type: object
+              properties:
+                defaults: {}
+                head_office: {}
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/TaxSettings'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
   /v1/tax_rates:
     get:
       tags: [Tax rates]
@@ -7749,6 +7959,7 @@ components:
           enum: [inclusive, exclusive, unspecified]
         metadata: {$ref: '#/components/schemas/Metadata'}
         active: {type: boolean}
+        currency_options: {}
       required: [currency]
       description: Pass product or product_data. Prices are immutable apart from the update fields.
     PriceUpdateParams:
@@ -7762,6 +7973,7 @@ components:
         tax_behavior:
           type: string
           enum: [inclusive, exclusive, unspecified]
+        currency_options: {}
     TaxRate:
       type: object
       properties:
@@ -8279,6 +8491,8 @@ components:
         payment_request:
           $ref: '#/components/schemas/PaymentRequest'
           description: Only on invoice.payment_requested events.
+        automatic_tax: {}
+        last_finalization_error: {}
       required: [id, object, status, currency, amount_due, amount_remaining]
     PaymentRequest:
       type: object
@@ -8342,6 +8556,7 @@ components:
         pending_invoice_items_behavior:
           type: string
           enum: [include, exclude]
+        automatic_tax: {type: object}
       required: [customer]
     InvoiceUpdateParams:
       type: object
@@ -8372,6 +8587,7 @@ components:
         automatically_finalizes_at: {type: integer, format: unix-time, description: Within 5 years.}
         number: {type: string, maxLength: 26}
         metadata: {$ref: '#/components/schemas/Metadata'}
+        automatic_tax: {type: object}
       description: Draft invoices only.
     InvoiceFinalizeParams:
       type: object
@@ -8531,6 +8747,7 @@ components:
           type: array
           items: {$ref: '#/components/schemas/DiscountParam'}
           maxItems: 20
+        automatic_tax: {type: object}
       description: Pass customer or subscription. Nothing is stored and no event is emitted.
     InvoiceItem:
       type: object
@@ -8953,6 +9170,7 @@ components:
             enabled: {type: boolean}
         metadata: {$ref: '#/components/schemas/Metadata'}
         created: {type: integer, format: unix-time}
+        pending_update: {}
       required: [id, object, customer, status, items, current_period_start, current_period_end]
     SubscriptionCreateParams:
       type: object
@@ -9061,6 +9279,8 @@ components:
               quantity: {type: integer, minimum: 1}
             required: [price]
           maxItems: 20
+        currency: {type: string, minLength: 3, maxLength: 3}
+        automatic_tax: {type: object}
       required: [customer, items]
       example:
         customer: cus_01hx...
@@ -9186,6 +9406,7 @@ components:
                 - too_complex
                 - too_expensive
                 - unused
+        automatic_tax: {type: object}
       description: Subscriptions managed by a schedule only accept metadata and description.
     SubscriptionCancelParams:
       type: object

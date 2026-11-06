@@ -226,6 +226,14 @@ final class RouteManifest
             ['GET', '/v1/billing/credit_balance_transactions', fn ($c) => $c->billing->creditBalanceTransactions->all(['customer' => 'cus_1'])],
             ['GET', '/v1/billing/credit_balance_transactions/cbtxn_1', fn ($c) => $c->billing->creditBalanceTransactions->retrieve('cbtxn_1')],
 
+            // tax
+            ['GET', '/v1/tax/settings', fn ($c) => $c->tax->settings->retrieve()],
+            ['POST', '/v1/tax/settings', fn ($c) => $c->tax->settings->update(['defaults' => ['tax_behavior' => 'exclusive']])],
+            ['GET', '/v1/tax/registrations', fn ($c) => $c->tax->registrations->all()],
+            ['GET', '/v1/tax/registrations/taxreg_1', fn ($c) => $c->tax->registrations->retrieve('taxreg_1')],
+            ['POST', '/v1/tax/registrations', fn ($c) => $c->tax->registrations->create(['country' => 'DE', 'active_from' => 'now'])],
+            ['POST', '/v1/tax/registrations/taxreg_1', fn ($c) => $c->tax->registrations->update('taxreg_1', ['expires_at' => 'now'])],
+
             // test clocks
             ['GET', '/v1/test_helpers/test_clocks', fn ($c) => $c->testHelpers->testClocks->all()],
             ['GET', '/v1/test_helpers/test_clocks/clock_1', fn ($c) => $c->testHelpers->testClocks->retrieve('clock_1')],

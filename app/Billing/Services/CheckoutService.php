@@ -172,7 +172,7 @@ class CheckoutService
      */
     public function validateLineItems(array $lineItems): void
     {
-        $this->resolveItems($lineItems);
+        $this->resolveItems($lineItems, null, null);
     }
 
     public function refresh(CheckoutSession $session): CheckoutSession
