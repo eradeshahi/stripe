@@ -168,6 +168,16 @@ final class RouteManifest
             ['POST', '/v1/billing/meter_events', fn ($c) => $c->billing->meterEvents->create(['event_name' => 'api_call', 'payload' => ['value' => '1']])],
             ['POST', '/v1/billing/meter_event_adjustments', fn ($c) => $c->billing->meterEventAdjustments->create(['event_name' => 'api_call', 'type' => 'cancel'])],
 
+            // payment methods
+            ['GET', '/v1/payment_methods', fn ($c) => $c->paymentMethods->all(['customer' => 'cus_1'])],
+            ['GET', '/v1/payment_methods/pm_1', fn ($c) => $c->paymentMethods->retrieve('pm_1')],
+            ['POST', '/v1/payment_methods', fn ($c) => $c->paymentMethods->create(['type' => 'card'])],
+            ['POST', '/v1/payment_methods/pm_1', fn ($c) => $c->paymentMethods->update('pm_1', ['metadata' => ['a' => 'b']])],
+            ['POST', '/v1/payment_methods/pm_1/attach', fn ($c) => $c->paymentMethods->attach('pm_1', ['customer' => 'cus_1'])],
+            ['POST', '/v1/payment_methods/pm_1/detach', fn ($c) => $c->paymentMethods->detach('pm_1')],
+            ['GET', '/v1/customers/cus_1/payment_methods', fn ($c) => $c->customers->allPaymentMethods('cus_1')],
+            ['GET', '/v1/customers/cus_1/payment_methods/pm_1', fn ($c) => $c->customers->retrievePaymentMethod('cus_1', 'pm_1')],
+
             // entitlements
             ['GET', '/v1/entitlements/features', fn ($c) => $c->entitlements->features->all()],
             ['GET', '/v1/entitlements/features/feat_1', fn ($c) => $c->entitlements->features->retrieve('feat_1')],

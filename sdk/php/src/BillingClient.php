@@ -33,6 +33,7 @@ use InvalidArgumentException;
  * @property-read Service\InvoicePaymentService $invoicePayments
  * @property-read Service\InvoiceItemService $invoiceItems
  * @property-read Service\CreditNoteService $creditNotes
+ * @property-read Service\PaymentMethodService $paymentMethods
  * @property-read Service\PaymentService $payments
  * @property-read Service\RefundService $refunds
  * @property-read Service\EventService $events

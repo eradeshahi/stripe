@@ -172,4 +172,26 @@ class CustomerService extends AbstractService
     {
         return $this->sendDelete($this->path('/v1/customers/%s/tax_ids/%s', $customer, $taxId), $params, $opts);
     }
+
+    /**
+     * GET /v1/customers/{customer}/payment_methods
+     *
+     * @param  array<string, mixed>  $params
+     * @param  array<string, mixed>  $opts
+     */
+    public function allPaymentMethods(string $customer, array $params = [], array $opts = []): ListObject
+    {
+        return $this->sendGetList($this->path('/v1/customers/%s/payment_methods', $customer), $params, $opts);
+    }
+
+    /**
+     * GET /v1/customers/{customer}/payment_methods/{paymentMethod}
+     *
+     * @param  array<string, mixed>  $params
+     * @param  array<string, mixed>  $opts
+     */
+    public function retrievePaymentMethod(string $customer, string $paymentMethod, array $params = [], array $opts = []): BillingObject
+    {
+        return $this->sendGet($this->path('/v1/customers/%s/payment_methods/%s', $customer, $paymentMethod), $params, $opts);
+    }
 }
