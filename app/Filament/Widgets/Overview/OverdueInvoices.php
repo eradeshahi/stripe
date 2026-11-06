@@ -8,10 +8,11 @@ use App\Models\Invoice;
 use Filament\Tables\Columns\TextColumn;
 use Filament\Tables\Table;
 use Filament\Widgets\TableWidget;
+use Illuminate\Contracts\Support\Htmlable;
 
 class OverdueInvoices extends TableWidget
 {
-    protected function getTableHeading(): string|\Illuminate\Contracts\Support\Htmlable|null
+    protected function getTableHeading(): string|Htmlable|null
     {
         return __('Failed and overdue invoices');
     }

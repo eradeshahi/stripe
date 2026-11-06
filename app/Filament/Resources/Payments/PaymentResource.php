@@ -3,6 +3,7 @@
 namespace App\Filament\Resources\Payments;
 
 use App\Billing\Enums\PaymentStatus;
+use App\Billing\Support\LocalDate;
 use App\Billing\Support\Locale;
 use App\Billing\Support\Money;
 use App\Filament\Concerns\AuthorizesByRole;
@@ -140,7 +141,7 @@ class PaymentResource extends Resource
                         'status' => $refund->status->value,
                         'reason' => $refund->reason ? Locale::value($refund->reason, true) : '-',
                         'amount' => self::money($refund->amount, $r),
-                        'date' => $refund->created_at->format('M j, Y H:i'),
+                        'date' => LocalDate::dateTime($refund->created_at),
                     ])->all())
                     ->placeholder(__('No refunds recorded'))
                     ->table([TableColumn::make('Reference'), TableColumn::make('Status'), TableColumn::make('Reason'), TableColumn::make('Amount'), TableColumn::make('Date')])

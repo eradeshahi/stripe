@@ -11,6 +11,7 @@ use Filament\Pages\Dashboard as BaseDashboard;
 use Filament\Pages\Dashboard\Concerns\HasFiltersForm;
 use Filament\Schemas\Schema;
 use Filament\Support\Icons\Heroicon;
+use Illuminate\Contracts\Support\Htmlable;
 use UnitEnum;
 
 /** Read-only for every role; developers.write only matters on the resources reached from here. */
@@ -32,7 +33,7 @@ class DevelopersOverview extends BaseDashboard
 
     protected static ?int $navigationSort = 0;
 
-    public function getTitle(): string|\Illuminate\Contracts\Support\Htmlable
+    public function getTitle(): string|Htmlable
     {
         return __('Developers overview');
     }

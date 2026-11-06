@@ -8,12 +8,13 @@ use App\Models\CustomerBalanceTransaction;
 use Filament\Resources\RelationManagers\RelationManager;
 use Filament\Tables\Columns\TextColumn;
 use Filament\Tables\Table;
+use Illuminate\Database\Eloquent\Model;
 
 class BalanceTransactionsRelationManager extends RelationManager
 {
     protected static string $relationship = 'balanceTransactions';
 
-    public static function getTitle(\Illuminate\Database\Eloquent\Model $ownerRecord, string $pageClass): string
+    public static function getTitle(Model $ownerRecord, string $pageClass): string
     {
         return __('Balance transactions');
     }

@@ -3,8 +3,8 @@
 namespace Tests\Feature\Localization;
 
 use App\Billing\Enums\UserRole;
-use App\Filament\Pages\AccountSettingsPage;
 use App\Billing\Support\Locale;
+use App\Filament\Pages\AccountSettingsPage;
 use App\Filament\Widgets\Overview\OverviewStats;
 use App\Livewire\LanguagePreference;
 use App\Models\User;

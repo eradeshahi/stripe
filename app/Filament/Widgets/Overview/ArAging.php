@@ -9,12 +9,13 @@ use Filament\Tables\Columns\TextColumn;
 use Filament\Tables\Table;
 use Filament\Widgets\Concerns\InteractsWithPageFilters;
 use Filament\Widgets\TableWidget;
+use Illuminate\Contracts\Support\Htmlable;
 
 class ArAging extends TableWidget
 {
     use InteractsWithPageFilters;
 
-    protected function getTableHeading(): string|\Illuminate\Contracts\Support\Htmlable|null
+    protected function getTableHeading(): string|Htmlable|null
     {
         return __('Collections: open invoices by days past due');
     }

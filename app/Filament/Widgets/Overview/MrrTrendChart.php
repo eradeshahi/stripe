@@ -6,12 +6,13 @@ use App\Billing\Services\MetricsService;
 use App\Billing\Support\Money;
 use Filament\Widgets\ChartWidget;
 use Filament\Widgets\Concerns\InteractsWithPageFilters;
+use Illuminate\Contracts\Support\Htmlable;
 
 class MrrTrendChart extends ChartWidget
 {
     use InteractsWithPageFilters;
 
-    public function getHeading(): string|\Illuminate\Contracts\Support\Htmlable|null
+    public function getHeading(): string|Htmlable|null
     {
         return __('MRR, last 12 months');
     }

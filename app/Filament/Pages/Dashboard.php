@@ -13,6 +13,7 @@ use Filament\Forms\Components\Select;
 use Filament\Pages\Dashboard as BaseDashboard;
 use Filament\Pages\Dashboard\Concerns\HasFiltersForm;
 use Filament\Schemas\Schema;
+use Illuminate\Contracts\Support\Htmlable;
 use UnitEnum;
 
 class Dashboard extends BaseDashboard
@@ -25,7 +26,7 @@ class Dashboard extends BaseDashboard
 
     protected static ?int $navigationSort = -10;
 
-    public function getTitle(): string|\Illuminate\Contracts\Support\Htmlable
+    public function getTitle(): string|Htmlable
     {
         return __('Overview');
     }

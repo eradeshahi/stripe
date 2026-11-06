@@ -3,6 +3,8 @@
 namespace App\Filament\Resources\Meters\Widgets;
 
 use App\Billing\Services\UsageAggregator;
+use App\Billing\Support\JalaliDate;
+use App\Billing\Support\Locale;
 use App\Models\BillingMeter;
 use App\Models\Customer;
 use App\Models\MeterEvent;
@@ -63,7 +65,7 @@ class MeterUsageChart extends ChartWidget
                 'label' => "{$meter->display_name} ({$meter->aggregation})",
                 'data' => array_map(fn (string $v) => (float) $v, $totals),
             ]],
-            'labels' => array_map(fn (int $i) => CarbonImmutable::createFromTimestampUTC($from + $i * self::DAY)->format('j M'), array_keys($totals)),
+            'labels' => array_map(fn (int $i) => Locale::isPersian() ? JalaliDate::format($from + $i * self::DAY, 'd MMM', 'UTC') : CarbonImmutable::createFromTimestampUTC($from + $i * self::DAY)->format('j M'), array_keys($totals)),
         ];
     }
 

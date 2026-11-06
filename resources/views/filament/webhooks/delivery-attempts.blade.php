@@ -3,7 +3,7 @@
         <div class="rounded-lg border border-gray-200 p-3 dark:border-gray-700">
             <div class="flex flex-wrap items-center gap-x-4 gap-y-1">
                 <strong>{{ __('Attempt :number', ['number' => $attempt->attempt_number]) }}</strong>
-                <span>{{ $attempt->created_at?->format('Y-m-d H:i:s') }}</span>
+                <span>{{ \App\Billing\Support\LocalDate::format($attempt->created_at, 'Y-m-d H:i:s') }}</span>
                 <span class="{{ $attempt->http_status && $attempt->http_status < 300 ? 'text-green-600' : 'text-red-600' }}">
                     {{ $attempt->http_status ? 'HTTP '.$attempt->http_status : ($attempt->error ?? __('No response')) }}
                 </span>

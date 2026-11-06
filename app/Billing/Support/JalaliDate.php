@@ -2,9 +2,9 @@
 
 namespace App\Billing\Support;
 
+use Carbon\Carbon;
 use DateTimeInterface;
 use IntlDateFormatter;
-use Carbon\Carbon;
 
 /** Jalali (Persian calendar) formatting through ICU; `Locale::usesPersianDigits()` decides the digit set by default. */
 final class JalaliDate
