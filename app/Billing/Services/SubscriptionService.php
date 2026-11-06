@@ -26,6 +26,7 @@ use App\Models\SubscriptionSchedulePhase;
 use App\Models\TaxRate;
 use App\Models\UsageRecord;
 use Carbon\CarbonImmutable;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 
 class SubscriptionService
@@ -970,7 +971,7 @@ class SubscriptionService
      * The items as an items update would leave them, validated like a real update; nothing is kept.
      *
      * @param  list<array<string, mixed>>  $changes
-     * @return array{lines: array<string, array{price: Price, quantity: int}>, items: \Illuminate\Support\Collection<int, SubscriptionItem>}
+     * @return array{lines: array<string, array{price: Price, quantity: int}>, items: Collection<int, SubscriptionItem>}
      */
     public function simulateItems(Subscription $subscription, array $changes): array
     {

@@ -9,6 +9,7 @@ use App\Billing\Enums\SubscriptionStatus;
 use App\Billing\Payments\CallbackGuard;
 use App\Billing\Payments\Providers\FakeProvider;
 use App\Billing\Services\BillingEngine;
+use App\Billing\Services\InvoiceService;
 use App\Billing\Services\PaymentMethodService;
 use App\Billing\Services\PaymentService;
 use App\Models\Customer;
@@ -42,7 +43,7 @@ class PaymentMethodCollectionTest extends TestCase
     private function renewalDue(Customer $customer, array $options = []): Subscription
     {
         $subscription = $this->makeSubscription($customer, options: $options + ['collection_method' => 'charge_automatically', 'payment_behavior' => 'allow_incomplete']);
-        Invoice::query()->where('subscription_id', $subscription->id)->get()->each(fn (Invoice $i) => $i->isOpen() && app(\App\Billing\Services\InvoiceService::class)->markPaid($i, outOfBand: true));
+        Invoice::query()->where('subscription_id', $subscription->id)->get()->each(fn (Invoice $i) => $i->isOpen() && app(InvoiceService::class)->markPaid($i, outOfBand: true));
 
         $this->travelTo($subscription->current_period_end->addMinute());
         app(BillingEngine::class)->run();

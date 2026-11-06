@@ -2,10 +2,12 @@
 
 namespace App\Http\Resources;
 
+use App\Models\ActiveEntitlement;
+use App\Models\ActiveEntitlementSummary;
 use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\JsonResource;
 
-/** @mixin \App\Models\ActiveEntitlementSummary */
+/** @mixin ActiveEntitlementSummary */
 class ActiveEntitlementSummaryResource extends JsonResource
 {
     /** Longest entitlements list embedded in a summary; `has_more` flags a truncated one. */
@@ -24,7 +26,7 @@ class ActiveEntitlementSummaryResource extends JsonResource
     /**
      * Expansions of the current request must never leak into a stored event, so the items get a fresh request.
      *
-     * @param  iterable<\App\Models\ActiveEntitlement>  $entitlements
+     * @param  iterable<ActiveEntitlement>  $entitlements
      * @return array<string, mixed>
      */
     public static function list(string $customerId, iterable $entitlements): array

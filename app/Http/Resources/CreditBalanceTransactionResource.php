@@ -2,10 +2,11 @@
 
 namespace App\Http\Resources;
 
+use App\Models\CreditBalanceTransaction;
 use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\JsonResource;
 
-/** @mixin \App\Models\CreditBalanceTransaction */
+/** @mixin CreditBalanceTransaction */
 class CreditBalanceTransactionResource extends JsonResource
 {
     /** @return array{type: string, monetary: array{currency: string, value: int}} */

@@ -3,10 +3,11 @@
 namespace App\Http\Resources;
 
 use App\Billing\Support\Expand;
+use App\Models\PaymentMethod;
 use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\JsonResource;
 
-/** @mixin \App\Models\PaymentMethod */
+/** @mixin PaymentMethod */
 class PaymentMethodResource extends JsonResource
 {
     public function toArray(Request $request): array

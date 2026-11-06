@@ -8,6 +8,7 @@ use App\Filament\Resources\Customers\RelationManagers\CreditGrantsRelationManage
 use App\Filament\Resources\Customers\RelationManagers\SubscriptionsRelationManager;
 use App\Filament\Resources\Subscriptions\Pages\ViewSubscription;
 use App\Models\CreditGrant;
+use App\Models\Customer;
 use App\Models\User;
 use Livewire\Livewire;
 use Tests\TestCase;
@@ -24,7 +25,7 @@ class CreditsDashboardTest extends TestCase
         ]));
     }
 
-    private function grants(\App\Models\Customer $customer)
+    private function grants(Customer $customer)
     {
         return Livewire::test(CreditGrantsRelationManager::class, ['ownerRecord' => $customer, 'pageClass' => ViewCustomer::class]);
     }
