@@ -11,8 +11,10 @@ use App\Billing\Support\BillingContext;
 use App\Models\Account;
 use App\Models\Invoice;
 use App\Models\Payment;
+use App\Models\PaymentMethod;
 use App\Models\ProviderCallback;
 use App\Models\Subscription;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -23,12 +25,16 @@ class PaymentService
     /** A payment row that never got a provider answer is considered abandoned after this many minutes. */
     private const STALE_PENDING_MINUTES = 5;
 
+    /** An off-session charge the provider accepted but never settled is retried after this many hours. */
+    private const STALE_CHARGE_HOURS = 72;
+
     public function __construct(
         private readonly PaymentManager $providers,
         private readonly InvoiceService $invoices,
         private readonly DunningService $dunning,
         private readonly EventRecorder $events,
         private readonly BillingContext $context,
+        private readonly PaymentMethodService $methods,
     ) {}
 
     /**
@@ -51,14 +57,24 @@ class PaymentService
     }
 
     /**
-     * Customer-absent payment for charge_automatically invoices (renewals and dunning retries).
+     * Customer-absent payment for charge_automatically invoices (renewals and dunning retries), charging the
+     * subscription's default payment method, else the customer's. A charge the provider still has in flight is
+     * not repeated: its callback settles it.
      */
     public function collectOffSession(Invoice $invoice): Payment
     {
-        $provider = $this->providers->getDefaultDriver();
-        $payment = $this->reserve($invoice, $provider, reuse: false);
+        if ($inFlight = $this->inFlightCharge($invoice->id)) {
+            return $inFlight;
+        }
 
-        return $this->settle($payment, fn () => $this->providers->driver($provider, (bool) $payment->livemode)->chargeOffSession($payment, $invoice));
+        // Given up on: canceled, so money that still arrives for it pays the invoice or is flagged for a refund.
+        $this->charges($invoice->id)->update(['status' => PaymentStatus::Canceled]);
+
+        $provider = $this->providers->getDefaultDriver();
+        $method = $this->methods->forInvoice($invoice);
+        $payment = $this->reserve($invoice, $provider, reuse: false, method: $method);
+
+        return $this->settle($payment, fn () => $this->providers->driver($provider, (bool) $payment->livemode)->chargeOffSession($payment, $invoice, $method));
     }
 
     /**
@@ -149,7 +165,14 @@ class PaymentService
 
             $revived = $payment->status === PaymentStatus::Canceled && $result->status === PaymentStatus::Succeeded;
 
-            if ($result->status === PaymentStatus::Pending || ($payment->status->isFinal() && ! $revived)) {
+            if ($payment->status->isFinal() && ! $revived) {
+                return $payment;
+            }
+
+            // A charge the provider accepted but has not settled: remember its reference so the callback can find it.
+            if ($result->status === PaymentStatus::Pending) {
+                $result->reference && $payment->provider_reference === null && $payment->update(['provider_reference' => $result->reference]);
+
                 return $payment;
             }
 
@@ -172,6 +195,10 @@ class PaymentService
             }
 
             if ($result->status === PaymentStatus::Succeeded) {
+                if ($result->paymentMethod) {
+                    $this->methods->attachFromCallback($payment, $result->paymentMethod, $payment->provider);
+                }
+
                 if (in_array($invoice->status, [InvoiceStatus::Open, InvoiceStatus::Uncollectible], true)) {
                     $this->invoices->markPaid($invoice, $payment);
                 } else {
@@ -220,12 +247,23 @@ class PaymentService
         return $this->apply($payment, $reused ? PaymentResult::failed('duplicate_reference', 'The provider reused a payment reference.') : $result, $countAttempt);
     }
 
+    /** @return Builder<Payment> payments the provider accepted (it returned a reference) but has not settled */
+    private function charges(string $invoiceId): Builder
+    {
+        return Payment::query()->where('invoice_id', $invoiceId)->where('status', PaymentStatus::Pending)->whereNotNull('provider_reference');
+    }
+
+    private function inFlightCharge(string $invoiceId): ?Payment
+    {
+        return $this->charges($invoiceId)->where('created_at', '>', now()->subHours(self::STALE_CHARGE_HOURS))->latest('id')->first();
+    }
+
     /**
      * Short transaction: lock the invoice, make sure it can still be paid, and record the attempt.
      */
-    private function reserve(Invoice $invoice, string $provider, bool $reuse): Payment
+    private function reserve(Invoice $invoice, string $provider, bool $reuse, ?PaymentMethod $method = null): Payment
     {
-        return DB::transaction(function () use ($invoice, $provider, $reuse): Payment {
+        return DB::transaction(function () use ($invoice, $provider, $reuse, $method): Payment {
             $invoice = Invoice::query()->lockForUpdate()->findOrFail($invoice->id);
 
             if (! $invoice->isOpen() || $invoice->amount_remaining <= 0) {
@@ -233,6 +271,11 @@ class PaymentService
             }
 
             if ($reuse) {
+                // A charge the provider accepted but has not settled yet would be paid twice.
+                if ($this->inFlightCharge($invoice->id)) {
+                    throw BillingException::state('A payment for this invoice is still being processed by the provider.');
+                }
+
                 $active = Payment::query()
                     ->where('invoice_id', $invoice->id)
                     ->whereIn('status', [PaymentStatus::Pending, PaymentStatus::RequiresAction])
@@ -258,6 +301,7 @@ class PaymentService
             return Payment::create([
                 'invoice_id' => $invoice->id,
                 'customer_id' => $invoice->customer_id,
+                'payment_method_id' => $method?->id,
                 'provider' => $provider,
                 'amount' => $invoice->amount_remaining,
                 'currency' => $invoice->currency,

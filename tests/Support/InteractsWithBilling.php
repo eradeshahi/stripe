@@ -7,6 +7,7 @@ use App\Billing\Support\BillingContext;
 use App\Models\Account;
 use App\Models\ApiKey;
 use App\Models\Customer;
+use App\Models\PaymentMethod;
 use App\Models\Price;
 use App\Models\Product;
 use App\Models\Subscription;
@@ -81,6 +82,17 @@ trait InteractsWithBilling
     protected function makeCustomer(array $attributes = []): Customer
     {
         return Customer::create($attributes + ['name' => 'Jenny Rosen', 'email' => 'jenny@example.com']);
+    }
+
+    /** An external (token) payment method, attached to $customer when given. */
+    protected function makePaymentMethod(?Customer $customer = null, array $attributes = []): PaymentMethod
+    {
+        return PaymentMethod::create($attributes + [
+            'customer_id' => $customer?->id,
+            'type' => 'external',
+            'provider' => 'external',
+            'provider_reference' => 'tok_'.uniqid(),
+        ]);
     }
 
     /** @param  array<string, mixed>  $attributes */

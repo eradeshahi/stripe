@@ -18,6 +18,7 @@ class CustomerService
         private readonly CustomerBalanceService $balances,
         private readonly SubscriptionLifecycle $lifecycle,
         private readonly BillingContext $context,
+        private readonly PaymentMethodService $paymentMethods,
     ) {}
 
     /** @param  array<string, mixed>  $data  validated request data */
@@ -26,6 +27,9 @@ class CustomerService
         $balance = (int) ($data['balance'] ?? 0);
         $currency = isset($data['currency']) ? strtolower($data['currency']) : null;
         unset($data['balance'], $data['currency']);
+
+        // A new customer has no payment methods yet, so a default cannot be set on create.
+        $this->assertDefaultMethod($data, null, new Customer);
 
         return DB::transaction(function () use ($data, $balance, $currency): Customer {
             $customer = Customer::create($this->attributes($data, new Customer) + ['currency' => $currency]);
@@ -46,6 +50,8 @@ class CustomerService
         if (isset($data['currency'])) {
             $data['currency'] = strtolower($data['currency']);
         }
+
+        $this->assertDefaultMethod($data, $customer->invoiceSettings()['default_payment_method'], $customer);
 
         return DB::transaction(function () use ($customer, $data): Customer {
             $customer->fill($this->attributes($data, $customer));
@@ -77,9 +83,20 @@ class CustomerService
                     $this->events->record('subscription_schedule.canceled', $schedule, $previous);
                 });
 
+            $this->paymentMethods->detachAll($customer);
             $customer->delete();
             $this->events->record('customer.deleted', $customer);
         });
+    }
+
+    /** @param  array<string, mixed>  $data */
+    private function assertDefaultMethod(array $data, ?string $current, Customer $customer): void
+    {
+        $id = $data['invoice_settings']['default_payment_method'] ?? null;
+
+        if ($id !== null && $id !== $current) {
+            $this->paymentMethods->assertAttached($id, (string) $customer->id, 'invoice_settings[default_payment_method]');
+        }
     }
 
     /**

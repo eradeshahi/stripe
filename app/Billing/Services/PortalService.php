@@ -13,6 +13,7 @@ use App\Models\Customer;
 use App\Models\CustomerTaxId;
 use App\Models\Invoice;
 use App\Models\Payment;
+use App\Models\PaymentMethod;
 use App\Models\Price;
 use App\Models\PromotionCode;
 use App\Models\Subscription;
@@ -38,11 +39,42 @@ class PortalService
         private readonly CustomerService $customers,
         private readonly EventRecorder $events,
         private readonly AuditLogger $audit,
+        private readonly PaymentMethodService $paymentMethods,
     ) {}
 
     public function customer(BillingPortalSession $session): Customer
     {
         return Customer::query()->findOrFail($session->customer_id);
+    }
+
+    /**
+     * Display only: the portal never shows tokens, just what identifies the method to the customer.
+     *
+     * @return Collection<int, PaymentMethod>
+     */
+    public function paymentMethods(BillingPortalSession $session): Collection
+    {
+        return PaymentMethod::query()->where('customer_id', $session->customer_id)->orderBy('id')->get();
+    }
+
+    public function canSetDefaultPaymentMethod(BillingPortalConfiguration $config): bool
+    {
+        return $config->featureEnabled('payment_method_update');
+    }
+
+    /** Makes the method the customer's default and the one their subscriptions with a default of their own use. */
+    public function setDefaultPaymentMethod(BillingPortalSession $session, BillingPortalConfiguration $config, string $id): PaymentMethod
+    {
+        if (! $this->canSetDefaultPaymentMethod($config)) {
+            throw new BillingException('Payment method changes are not enabled.', status: 403, errorCode: 'portal_feature_disabled');
+        }
+
+        $method = PaymentMethod::query()->where('customer_id', $session->customer_id)->find($id)
+            ?? throw BillingException::missing('No such payment method.');
+
+        $this->paymentMethods->setDefault($this->customer($session), $method, propagate: true);
+
+        return $method;
     }
 
     /** @return Collection<int, Subscription> */

@@ -395,18 +395,16 @@ class BillingEngine
     }
 
     /**
-     * Only providers that can charge without the customer take part; everyone else pays through the merchant's report.
+     * Only a provider that can charge the invoice's payment method without the customer takes part; everyone else
+     * pays through the merchant's report.
      */
     private function attemptOffSession(string $invoiceId): void
     {
         $this->guarded(function () use ($invoiceId): void {
-            if (! $this->providers->driver()->supportsOffSession()) {
-                return;
-            }
-
             $invoice = Invoice::query()->find($invoiceId);
 
-            if ($invoice?->isOpen() && $invoice->amount_remaining > 0) {
+            if ($invoice?->isOpen() && $invoice->amount_remaining > 0
+                && $this->providers->driver()->canChargeOffSession(app(PaymentMethodService::class)->forInvoice($invoice))) {
                 $this->payments->collectOffSession($invoice);
             }
         });

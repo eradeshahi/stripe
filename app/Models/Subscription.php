@@ -5,6 +5,7 @@ namespace App\Models;
 use App\Billing\Enums\CollectionMethod;
 use App\Billing\Enums\RecurringInterval;
 use App\Billing\Enums\SubscriptionStatus;
+use App\Billing\Services\PaymentMethodService;
 use App\Billing\Support\BelongsToAccount;
 use App\Billing\Support\HasPrefixedId;
 use Carbon\CarbonImmutable;
@@ -145,8 +146,7 @@ class Subscription extends Model
 
     public function hasPaymentMethod(): bool
     {
-        return $this->default_payment_method !== null
-            || ($this->customer?->invoiceSettings()['default_payment_method'] ?? null) !== null;
+        return app(PaymentMethodService::class)->forSubscription($this) !== null;
     }
 
     /** The moment the engine must end this subscription: cancel_at (also set by cancel_at_period_end) or period end. */

@@ -29,13 +29,15 @@ class CustomersTest extends TestCase
 
         $this->assertMatchesRegularExpression('/^[A-Z0-9]{8}$/', Customer::find($id)->invoice_prefix);
 
+        $method = $this->makePaymentMethod(Customer::find($id));
+
         $this->postJson("/v1/customers/{$id}", [
             'phone' => '555',
-            'invoice_settings' => ['footer' => null, 'default_payment_method' => 'pm_ref'],
+            'invoice_settings' => ['footer' => null, 'default_payment_method' => $method->id],
             'metadata' => ['tier' => '', 'region' => 'eu'],
         ], $headers)->assertOk()
             ->assertJsonPath('invoice_settings.footer', null)
-            ->assertJsonPath('invoice_settings.default_payment_method', 'pm_ref')
+            ->assertJsonPath('invoice_settings.default_payment_method', $method->id)
             ->assertJsonPath('invoice_settings.custom_fields.0.name', 'PO')
             ->assertJsonPath('address.country', 'US')
             ->assertJsonPath('metadata', ['plan' => 'gold', 'region' => 'eu']);

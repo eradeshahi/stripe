@@ -4,6 +4,7 @@ namespace App\Billing\Payments;
 
 use App\Models\Invoice;
 use App\Models\Payment;
+use App\Models\PaymentMethod;
 use Illuminate\Http\Request;
 
 /**
@@ -27,12 +28,16 @@ interface PaymentProvider
 
     /**
      * Customer-absent flow used by charge_automatically subscriptions (renewals, dunning retries).
-     * Providers that cannot charge a saved method should return a Failed result.
+     * $method is the customer's resolved payment method (subscription default, else customer default), if any;
+     * its provider_reference is the token the provider charges. Providers that cannot charge it return a Failed result.
      */
-    public function chargeOffSession(Payment $payment, Invoice $invoice): PaymentResult;
+    public function chargeOffSession(Payment $payment, Invoice $invoice, ?PaymentMethod $method = null): PaymentResult;
 
     /** False when chargeOffSession() can never succeed, so renewals rely on merchant payment reports instead. */
     public function supportsOffSession(): bool;
+
+    /** Whether the engine should try chargeOffSession() for this method; false leaves the invoice to merchant payment reports. */
+    public function canChargeOffSession(?PaymentMethod $method): bool;
 
     /**
      * Shared secrets accepted for callback signatures (several while rotating). Empty = callbacks refused.

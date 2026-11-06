@@ -27,6 +27,7 @@ final class EventCatalog
         'credit_note.created', 'credit_note.updated', 'credit_note.voided',
         'billing.meter.created', 'billing.meter.updated', 'billing.meter.deactivated', 'billing.meter.reactivated',
         'payment.succeeded', 'payment.failed', 'payment.requires_action', 'payment.requires_refund', 'payment.refunded',
+        'payment_method.attached', 'payment_method.detached', 'payment_method.updated',
         'test_helpers.test_clock.created', 'test_helpers.test_clock.advancing', 'test_helpers.test_clock.ready',
         'test_helpers.test_clock.advanced', 'test_helpers.test_clock.deleted',
         'webhook_endpoint.disabled',

@@ -8,6 +8,7 @@ use App\Filament\Resources\Customers\Pages\ViewCustomer;
 use App\Filament\Resources\Customers\RelationManagers\BalanceTransactionsRelationManager;
 use App\Filament\Resources\Customers\RelationManagers\EntitlementsRelationManager;
 use App\Filament\Resources\Customers\RelationManagers\InvoicesRelationManager;
+use App\Filament\Resources\Customers\RelationManagers\PaymentMethodsRelationManager;
 use App\Filament\Resources\Customers\RelationManagers\SubscriptionsRelationManager;
 use App\Filament\Support\Currencies;
 use App\Filament\Support\NavGroups;
@@ -133,6 +134,7 @@ class CustomerResource extends Resource
         return [
             SubscriptionsRelationManager::class,
             InvoicesRelationManager::class,
+            PaymentMethodsRelationManager::class,
             BalanceTransactionsRelationManager::class,
             EntitlementsRelationManager::class,
         ];
