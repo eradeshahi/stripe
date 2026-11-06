@@ -11,6 +11,7 @@ use App\Billing\Enums\SubscriptionStatus;
 use App\Billing\Exceptions\BillingException;
 use App\Billing\Support\Patch;
 use App\Billing\Support\Period;
+use App\Billing\Support\QuoteTerms;
 use App\Http\Resources\SubscriptionResource;
 use App\Models\BillingSettings;
 use App\Models\Customer;
@@ -875,7 +876,7 @@ class SubscriptionService
                 'customer_id' => $subscription->customer_id,
                 'subscription_id' => $subscription->id,
                 'price_id' => $price->id,
-                'description' => "{$quantity} × {$price->product->name}",
+                'description' => $quantity.' × '.(QuoteTerms::name($price->id) ?? $price->product->name),
                 'quantity' => 1,
                 'unit_amount' => $amount,
                 'amount' => $amount,

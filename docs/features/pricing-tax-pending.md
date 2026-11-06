@@ -40,7 +40,7 @@ The customer's currency (set by their first subscription or invoice) always wins
 `400 currency_mismatch`. A subscription for a customer without a currency, created with `currency=eur`, sets the
 customer's currency to `eur`.
 
-Not covered: subscription schedules and the customer portal still bill prices in their default currency only; there are no quotes in this platform.
+Not covered: subscription schedules and the customer portal still bill prices in their default currency only; quotes are priced with the customer's default tax rates or, with `automatic_tax[enabled]`, automatic tax (see [quotes](quotes.md)).
 
 ## 2. Automatic tax
 

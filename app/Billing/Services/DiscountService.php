@@ -4,6 +4,7 @@ namespace App\Billing\Services;
 
 use App\Billing\Enums\CouponDuration;
 use App\Billing\Exceptions\BillingException;
+use App\Billing\Support\QuoteTerms;
 use App\Models\Coupon;
 use App\Models\Customer;
 use App\Models\Discount;
@@ -34,7 +35,7 @@ class DiscountService
                 ?? throw BillingException::noSuch("No such promotion code: '{$promotionCode}'", 'promotion_code');
         }
 
-        return Coupon::findPublic($coupon)
+        return Coupon::findPublic($coupon, QuoteTerms::active())
             ?? throw BillingException::noSuch("No such coupon: '{$coupon}'", 'coupon');
     }
 
@@ -239,11 +240,14 @@ class DiscountService
     /** @param  array<string, mixed>  $context */
     private function assertRedeemable(Coupon $coupon, ?PromotionCode $code, Customer $customer, ?Subscription $subscription, array $context): void
     {
-        if ($coupon->trashed()) {
+        // A quote being accepted keeps the discount it locked even if the coupon was deleted, expired or deactivated since.
+        $locked = QuoteTerms::active();
+
+        if ($coupon->trashed() && ! $locked) {
             throw BillingException::noSuch("No such coupon: '{$coupon->public_id}'", 'coupon');
         }
 
-        if ($coupon->isExpired()) {
+        if ($coupon->isExpired() && ! $locked) {
             throw $this->fail('coupon_expired', "Coupon '{$coupon->public_id}' has expired.", 'coupon');
         }
 
@@ -261,7 +265,7 @@ class DiscountService
             return;
         }
 
-        if (! $code->active_flag || $code->isExpired() || $code->isExhausted()) {
+        if ((! $locked && (! $code->active_flag || $code->isExpired())) || $code->isExhausted()) {
             throw $this->fail('promotion_code_inactive', "Promotion code '{$code->code}' is not active.", 'promotion_code');
         }
 
@@ -300,7 +304,7 @@ class DiscountService
     {
         $hasRoom = fn ($q) => $q->whereNull('max_redemptions')->orWhereColumn('times_redeemed', '<', 'max_redemptions');
 
-        if (! Coupon::query()->whereKey($coupon->id)->where($hasRoom)->increment('times_redeemed')) {
+        if (! Coupon::query()->withTrashed()->whereKey($coupon->id)->where($hasRoom)->increment('times_redeemed')) {
             throw $this->fail('coupon_redemption_limit', "Coupon '{$coupon->public_id}' has reached its maximum number of redemptions.", 'coupon');
         }
 
@@ -310,7 +314,7 @@ class DiscountService
             return;
         }
 
-        if (! PromotionCode::query()->whereKey($code->id)->where('active_flag', true)->where($hasRoom)->increment('times_redeemed')) {
+        if (! PromotionCode::query()->whereKey($code->id)->when(! QuoteTerms::active(), fn ($q) => $q->where('active_flag', true))->where($hasRoom)->increment('times_redeemed')) {
             throw $this->fail('promotion_code_inactive', "Promotion code '{$code->code}' is not active.", 'promotion_code');
         }
 

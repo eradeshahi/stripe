@@ -8,6 +8,7 @@ use App\Billing\Exceptions\BillingException;
 use App\Billing\Support\Amount;
 use App\Billing\Support\BillingContext;
 use App\Billing\Support\Patch;
+use App\Billing\Support\QuoteTerms;
 use App\Billing\Support\Sequences;
 use App\Http\Rules\Metadata;
 use App\Models\BillingSettings;
@@ -27,12 +28,14 @@ use Throwable;
 /**
  * Quotes (Stripe Quotes API). A quote is priced like the first invoice it would turn into, nothing is billed or
  * redeemed until it is accepted; accepting creates the subscription and/or a one-off invoice.
+ * Finalizing locks what the totals depend on (product names, tax rates, discounts) into `locked_terms`, and accepting
+ * bills from that snapshot, so later catalog, tax or coupon changes cannot move the invoice away from the quote.
  */
 class QuoteService
 {
     private const FIELDS = [
         'customer', 'line_items', 'discounts', 'collection_method', 'days_until_due', 'invoice_settings', 'subscription_data',
-        'header', 'description', 'footer', 'expires_at', 'metadata', 'from_quote',
+        'header', 'description', 'footer', 'expires_at', 'metadata', 'from_quote', 'automatic_tax',
     ];
 
     private const SUBSCRIPTION_DATA = ['description', 'trial_period_days', 'effective_date', 'metadata'];
@@ -52,6 +55,7 @@ class QuoteService
         private readonly InvoiceService $invoices,
         private readonly InvoiceItemService $items,
         private readonly InvoiceCalculator $calculator,
+        private readonly AutomaticTaxService $automaticTax,
         private readonly DiscountService $discounts,
         private readonly PriceService $prices,
         private readonly EventRecorder $events,
@@ -153,9 +157,12 @@ class QuoteService
 
             $expiresAt = isset($data['expires_at']) ? $this->expiry($data['expires_at']) : $quote->expires_at;
             $state = $this->stateOf($quote);
-            $built = $this->build($this->customer($quote->customer_id), $state);
+            $customer = $this->customer($quote->customer_id);
+            $state['automatic_tax'] && $this->automaticTax->assertLocation($customer);
+            $built = $this->build($customer, $state);
 
             $quote->update($this->attributes($state, $built) + [
+                'locked_terms' => $this->lockedTerms($customer, $state, $built),
                 'status' => 'open',
                 'number' => $root ? $this->revisionNumber($root) : $this->nextNumber(),
                 'hosted_token' => rtrim(strtr(base64_encode(random_bytes(48)), '+/', '-_'), '='),
@@ -227,10 +234,16 @@ class QuoteService
             // Throwaway prices are inactive so they stay out of the catalog; the services only take active ones.
             $inline && Price::query()->whereKey($inline)->update(['active' => true]);
 
+            $terms = $quote->locked_terms;
+
+            if ($terms && $terms['tax_exempt'] !== $this->invoices->isTaxExempt($customer)) {
+                throw new BillingException("The customer's tax exemption changed since this quote was finalized; create a new quote.", errorCode: 'quote_tax_status_changed');
+            }
+
             try {
-                [$subscription, $invoice] = $lines->contains('recurring', true)
+                [$subscription, $invoice] = QuoteTerms::using($terms, fn () => $lines->contains('recurring', true)
                     ? $this->startSubscription($quote, $customer, $lines)
-                    : [null, $this->billOnce($quote, $customer, $lines)];
+                    : [null, $this->billOnce($quote, $customer, $lines)]);
             } finally {
                 $inline && Price::query()->whereKey($inline)->update(['active' => false]);
             }
@@ -307,6 +320,7 @@ class QuoteService
             'trial_end' => $effective?->getTimestamp(),
             'discounts' => $quote->discounts ?: null,
             'add_invoice_items' => $oneTime ?: null,
+            'automatic_tax' => $quote->automatic_tax_enabled ? ['enabled' => true] : null,
         ], fn ($value) => $value !== null));
 
         $invoice = $subscription->latest_invoice_id ? Invoice::query()->find($subscription->latest_invoice_id) : null;
@@ -322,10 +336,15 @@ class QuoteService
             'collection_method' => $quote->collection_method,
             'days_until_due' => $sendInvoice ? $quote->days_until_due : null,
             'currency' => $quote->currency,
+            'automatic_tax' => $quote->automatic_tax_enabled ? ['enabled' => true] : null,
         ], fn ($value) => $value !== null));
 
+        QuoteTerms::taxRates() === null || $invoice->update(['default_tax_rates' => QuoteTerms::taxRates() ?: null]);
+
         foreach ($lines as $line) {
-            $this->items->create($customer, ['invoice' => $invoice->id, 'price' => $line->price_id, 'quantity' => $line->quantity ?? 1]);
+            $this->items->create($customer, array_filter([
+                'invoice' => $invoice->id, 'price' => $line->price_id, 'quantity' => $line->quantity ?? 1, 'description' => QuoteTerms::name($line->price_id),
+            ], fn ($value) => $value !== null));
         }
 
         if ($quote->discounts) {
@@ -422,6 +441,8 @@ class QuoteService
             'footer' => ['nullable', 'string', 'max:500'],
             'expires_at' => ['nullable', 'integer'],
             'metadata' => ['nullable', new Metadata],
+            'automatic_tax' => ['nullable', 'array'],
+            'automatic_tax.enabled' => ['required_with:automatic_tax', Rule::in([true, false, 'true', 'false', 1, 0, '1', '0'])],
             'from_quote' => ['nullable', 'array'],
             'from_quote.quote' => ['required_with:from_quote', 'string'],
             'from_quote.is_revision' => ['nullable', Rule::in([true, false, 'true', 'false', 1, 0, '1', '0'])],
@@ -430,6 +451,7 @@ class QuoteService
         $this->rejectUnknownKeys($input['subscription_data'] ?? [], self::SUBSCRIPTION_DATA, 'subscription_data');
         $this->rejectUnknownKeys($input['invoice_settings'] ?? [], ['days_until_due'], 'invoice_settings');
         $this->rejectUnknownKeys($input['from_quote'] ?? [], ['quote', 'is_revision'], 'from_quote');
+        $this->rejectUnknownKeys($input['automatic_tax'] ?? [], ['enabled'], 'automatic_tax');
 
         foreach ($data['line_items'] ?? [] as $i => $line) {
             $this->rejectUnknownKeys($line, ['price', 'price_data', 'quantity'], "line_items[{$i}]");
@@ -503,6 +525,7 @@ class QuoteService
                 'price' => $l->price_id, 'quantity' => $l->quantity, 'inline' => $l->inline_price,
             ], fn ($v) => $v !== null))->all(),
             'discounts' => $quote->discounts ?? [],
+            'automatic_tax' => (bool) $quote->automatic_tax_enabled,
             'collection_method' => $quote->collection_method,
             'days_until_due' => $quote->days_until_due,
             'subscription_data' => $quote->subscription_data ?? [],
@@ -521,7 +544,7 @@ class QuoteService
     private function state(array $base, array $data): array
     {
         $state = $base + [
-            'specs' => [], 'discounts' => [], 'collection_method' => 'charge_automatically', 'days_until_due' => null,
+            'specs' => [], 'discounts' => [], 'automatic_tax' => false, 'collection_method' => 'charge_automatically', 'days_until_due' => null,
             'subscription_data' => [], 'header' => null, 'description' => null, 'footer' => null, 'metadata' => [],
         ];
 
@@ -533,6 +556,10 @@ class QuoteService
 
         if (array_key_exists('discounts', $data)) {
             $state['discounts'] = array_values(array_map(fn (array $e) => array_filter($e, fn ($v) => $v !== null && $v !== ''), $data['discounts'] ?? []));
+        }
+
+        if (isset($data['automatic_tax']['enabled'])) {
+            $state['automatic_tax'] = filter_var($data['automatic_tax']['enabled'], FILTER_VALIDATE_BOOLEAN);
         }
 
         foreach (['header', 'description', 'footer'] as $key) {
@@ -608,9 +635,11 @@ class QuoteService
         $discounts = $this->resolveDiscounts($state['discounts'], $customer, $currency);
         $deferred = isset($data['trial_period_days']) || isset($data['effective_date']);
         $taxExempt = $this->invoices->isTaxExempt($customer);
-        $rates = $this->invoices->defaultTaxRates(null, $customer);
+        $autoRates = $state['automatic_tax'] ? $this->automaticRates($lines, $customer, $currency) : null;
+        $rates = $autoRates === null ? $this->invoices->defaultTaxRates(null, $customer) : [];
         $compute = fn (array $subset, array $with) => $this->calculator->compute(
-            array_map(fn (array $line) => ['amount' => $line['amount'], 'product_id' => $line['price']->product_id, 'discountable' => $line['amount'] > 0], $subset),
+            array_map(fn (array $line) => ['amount' => $line['amount'], 'product_id' => $line['price']->product_id, 'discountable' => $line['amount'] > 0]
+                + ($autoRates === null ? [] : ['tax_rate_ids' => array_filter([$autoRates[$line['price']->id]])]), $subset),
             $with, $currency, $rates, $taxExempt,
         );
 
@@ -631,7 +660,54 @@ class QuoteService
             ];
         }
 
-        return compact('lines', 'currency', 'full', 'upfront', 'upfrontLines', 'recurring');
+        $taxStatus = $autoRates === null ? null : $this->automaticTax->status($customer);
+
+        return compact('lines', 'currency', 'full', 'upfront', 'upfrontLines', 'recurring', 'autoRates', 'taxStatus');
+    }
+
+    /**
+     * The automatic tax rate each price is charged at for this customer today (null = untaxed).
+     *
+     * @param  list<array<string, mixed>>  $lines
+     * @return array<string, ?string>
+     */
+    private function automaticRates(array $lines, Customer $customer, string $currency): array
+    {
+        $rows = array_map(fn (array $line) => ['amount' => $line['amount'], 'price_id' => $line['price']->id], $lines);
+        ['lines' => $rows] = $this->automaticTax->apply($rows, $customer, $currency);
+
+        $rates = [];
+
+        foreach ($rows as $i => $row) {
+            $rates[$lines[$i]['price']->id] = $row['tax_rate_ids'][0] ?? null;
+        }
+
+        return $rates;
+    }
+
+    /**
+     * What accepting must honor whatever changes after finalization: product names, the tax rates (manual default or
+     * the automatic one per price) and whether the customer was tax exempt. Coupons are resolved by their ids and
+     * their terms never change, so accepting only has to tolerate them being deleted or expired (see QuoteTerms).
+     *
+     * @param  array<string, mixed>  $state
+     * @param  array<string, mixed>  $built
+     * @return array<string, mixed>
+     */
+    private function lockedTerms(Customer $customer, array $state, array $built): array
+    {
+        $prices = [];
+
+        foreach ($built['lines'] as $line) {
+            $prices[$line['price']->id] = ['name' => $line['price']->product->name, 'tax_rate' => $built['autoRates'][$line['price']->id] ?? null];
+        }
+
+        return [
+            'tax_exempt' => $this->invoices->isTaxExempt($customer),
+            'automatic_tax' => $state['automatic_tax'],
+            'tax_rates' => $built['autoRates'] === null ? $this->invoices->defaultTaxRates(null, $customer) : [],
+            'prices' => $prices,
+        ];
     }
 
     /**
@@ -743,6 +819,8 @@ class QuoteService
             'currency' => $built['currency'],
             'collection_method' => $state['collection_method'],
             'days_until_due' => $state['days_until_due'],
+            'automatic_tax_enabled' => $state['automatic_tax'],
+            'automatic_tax_status' => $built['taxStatus'],
             'discounts' => $state['discounts'] ?: null,
             'subscription_data' => $state['subscription_data'] ?: null,
             'header' => $state['header'],

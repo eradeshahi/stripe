@@ -3,6 +3,7 @@
 namespace App\Billing\Services;
 
 use App\Billing\Exceptions\BillingException;
+use App\Billing\Support\QuoteTerms;
 use App\Models\Customer;
 use App\Models\Price;
 use App\Models\TaxRate;
@@ -42,7 +43,7 @@ class AutomaticTaxService
     /** Stripe: a customer without a usable location cannot be taxed, so finalizing (or subscribing) fails. */
     public function assertLocation(?Customer $customer): void
     {
-        if ($this->status($customer) === self::REQUIRES_LOCATION) {
+        if (! QuoteTerms::active() && $this->status($customer) === self::REQUIRES_LOCATION) {
             throw new BillingException(
                 'The customer has no valid tax location: add an address with a country to the customer, or mark it tax exempt.',
                 param: 'customer',
@@ -64,7 +65,8 @@ class AutomaticTaxService
      */
     public function apply(array $lines, ?Customer $customer, string $currency, ?CarbonInterface $at = null): array
     {
-        $status = $this->status($customer);
+        $locked = QuoteTerms::automaticRates();
+        $status = $locked === null ? $this->status($customer) : self::COMPLETE;
         $location = $this->locationOf($customer);
         $rule = $status === self::COMPLETE && $location && ! $this->exempt($customer) ? $this->ruleFor($location, $at ?? now()) : null;
         $prices = $rule ? Price::query()->whereIn('id', array_filter(array_column($lines, 'price_id')))->get()->keyBy('id') : collect();
@@ -72,6 +74,15 @@ class AutomaticTaxService
         $rates = [];
 
         foreach ($lines as $i => $line) {
+            $price = (string) ($line['price_id'] ?? '');
+
+            // A quote being accepted bills the rate it locked, whatever the registrations and settings say now.
+            if ($locked !== null && array_key_exists($price, $locked)) {
+                $lines[$i]['tax_rate_ids'] = $locked[$price] ? [$locked[$price]] : [];
+
+                continue;
+            }
+
             $behavior = $rule ? $this->behavior($prices[$line['price_id'] ?? null] ?? null, $currency, $default) : null;
 
             $lines[$i]['tax_rate_ids'] = $rule ? [($rates[$behavior] ??= $this->rate($rule, $location, $behavior === 'inclusive'))->id] : [];

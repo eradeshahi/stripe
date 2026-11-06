@@ -11306,7 +11306,7 @@ components:
             canceled_at:
               type: [integer, 'null']
               format: unix-time
-        automatic_tax: {type: object}
+        automatic_tax: {type: object, description: '`enabled` and `status` (complete or requires_location_inputs).'}
         expires_at: {type: integer, format: unix-time}
         hosted_quote_url:
           type: [string, 'null']
@@ -11390,6 +11390,12 @@ components:
           format: unix-time
           description: 'Defaults to 30 days from creation; at most one year ahead.'
         metadata: {$ref: '#/components/schemas/Metadata'}
+        automatic_tax:
+          type: object
+          description: Tax the quote with automatic tax. Finalizing needs a customer tax location and locks the result.
+          properties:
+            enabled: {type: boolean}
+          required: [enabled]
         from_quote:
           type: object
           description: 'Create the draft as a copy of a quote that is not canceled. A revision (is_revision true) needs an open quote; finalizing it cancels the open quote of the chain, accepting any quote of the chain cancels the others.'
@@ -11419,6 +11425,10 @@ components:
           properties:
             days_until_due: {type: integer}
         subscription_data: {type: object}
+        automatic_tax:
+          type: object
+          properties:
+            enabled: {type: boolean}
         header: {type: string}
         description: {type: string}
         footer: {type: string}
