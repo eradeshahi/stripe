@@ -3,6 +3,7 @@
 namespace App\Billing\Services;
 
 use App\Billing\Exceptions\BillingException;
+use App\Billing\Support\Patch;
 use App\Billing\Support\RedirectUrlGuard;
 use App\Http\Rules\Metadata;
 use App\Models\CheckoutSession;
@@ -111,12 +112,12 @@ class PaymentLinkService
                 $link->subscription_data = $this->mergeSubscriptionData($link->subscription_data ?? [], $data['subscription_data']) ?: null;
             }
 
-            if (isset($data['line_items'])) {
-                $this->updateItems($link, $data['line_items']);
-            }
+            $itemsChanged = isset($data['line_items']) && $this->updateItems($link, $data['line_items']);
 
-            $link->save();
-            $this->events->record('payment_link.updated', $link->load('items'), $this->changed($before, $this->snapshot($link)));
+            if ($link->isDirty() || $itemsChanged) {
+                $link->save();
+                $this->events->record('payment_link.updated', $link->load('items'), Patch::previous($before, $this->snapshot($link)));
+            }
 
             return $link;
         });
@@ -221,8 +222,11 @@ class PaymentLinkService
         return ['enabled' => true, 'minimum' => (int) ($adjustable['minimum'] ?? 0), 'maximum' => (int) ($adjustable['maximum'] ?? 99)];
     }
 
-    /** @param  list<array<string, mixed>>  $lines */
-    private function updateItems(PaymentLink $link, array $lines): void
+    /**
+     * @param  list<array<string, mixed>>  $lines
+     * @return bool whether an item changed
+     */
+    private function updateItems(PaymentLink $link, array $lines): bool
     {
         $items = $link->items()->get()->keyBy('id');
 
@@ -256,7 +260,10 @@ class PaymentLinkService
             'price_id' => $item->price_id, 'quantity' => $item->quantity, 'adjustable_quantity' => $item->adjustable_quantity,
         ])->values()->all()));
 
-        $items->each->save();
+        $dirty = $items->filter->isDirty();
+        $dirty->each->save();
+
+        return $dirty->isNotEmpty();
     }
 
     /**
@@ -353,15 +360,5 @@ class PaymentLinkService
     private function snapshot(PaymentLink $link): array
     {
         return json_decode(json_encode($link->toResource()->resolve()), true);
-    }
-
-    /**
-     * @param  array<string, mixed>  $before
-     * @param  array<string, mixed>  $after
-     * @return array<string, mixed>
-     */
-    private function changed(array $before, array $after): array
-    {
-        return array_filter($before, fn ($value, $key) => ($after[$key] ?? null) !== $value, ARRAY_FILTER_USE_BOTH);
     }
 }

@@ -73,8 +73,13 @@ class PaymentLinkApiTest extends TestCase
             ->assertJsonPath('subscription_data.metadata.tier', 'gold');
         $this->getJson("/v1/payment_links/{$created['id']}/line_items", $this->apiHeaders())->assertJsonPath('data.0.quantity', 3);
 
+        // Nothing changes: no event.
+        $this->postJson("/v1/payment_links/{$created['id']}", ['active' => false, 'metadata' => ['region' => 'eu'], 'line_items' => [['id' => $itemId, 'quantity' => 3]]], $this->apiHeaders())->assertOk();
+
         $this->assertSame(['payment_link.created', 'payment_link.created', 'payment_link.updated'], Event::query()->oldest('id')->pluck('type')->all());
-        $this->assertTrue(Event::query()->where('type', 'payment_link.updated')->sole()->previous_attributes['active']);
+        $previous = Event::query()->where('type', 'payment_link.updated')->sole()->previous_attributes;
+        $this->assertTrue($previous['active']);
+        $this->assertEquals(['campaign' => 'spring', 'region' => null], (array) $previous['metadata']);
     }
 
     public function test_validation_rejects_unusable_input(): void

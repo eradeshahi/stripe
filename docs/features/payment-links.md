@@ -45,7 +45,8 @@ The same rules as `POST /v1/checkout/sessions` apply when a link is created or c
 interval, no duplicate price, active prices only, `https` redirect in live mode, account redirect host allow list);
 unknown parameters answer `400 parameter_unknown`.
 
-Events: `payment_link.created`, `payment_link.updated` (with `previous_attributes`).
+Events: `payment_link.created`, `payment_link.updated` (with `previous_attributes`; an update that changes nothing
+records no event). `GET /v1/checkout/sessions?payment_link=plink_...` lists the sessions a link opened.
 
 ### Visiting the URL
 
@@ -58,7 +59,8 @@ Events: `payment_link.created`, `payment_link.updated` (with `previous_attribute
    session's), sets `checkout_session.payment_link`, and redirects to the hosted checkout `/c/pay/{secret}`.
    `cancel_url` is the link itself, `success_url` is the redirect URL or the hosted confirmation page.
 
-Every visit creates a new session; unused ones expire like any other (`billing:checkout:expire`). Optional query
+Every visit creates a new session; unused ones expire like any other (`billing:checkout:expire`). `HEAD` requests
+(link checkers, unfurlers) get `200` without a session. Optional query
 parameters, as in Stripe: `prefilled_email` and `client_reference_id` (`[A-Za-z0-9_-]`, up to 200 characters); invalid
 values are ignored.
 
@@ -84,7 +86,8 @@ Pricing tables are managed in the dashboard (Product catalog > Pricing tables). 
   Monthly/Yearly toggle; a single interval hides the toggle. Archived prices and products disappear from the page.
 - **A payment link is created automatically for every price** (`metadata.pricing_table` = the table id,
   `allow_promotion_codes` from the table). Editing keeps the link of a price that stays, creates links for new prices
-  and deactivates the links of removed prices; deleting the table deactivates all of them. A price that leaves a table
+  and deactivates the links of removed prices; deleting the table deactivates all of them. The links are active
+  exactly when the table is: deactivating the table closes them too, reactivating it reopens them. A price that leaves a table
   and comes back gets a new link. The links are ordinary payment links (visible and editable under Payment links).
 - The view page shows the page URL, the embed code and a live preview.
 
@@ -117,8 +120,9 @@ Every other hosted page (checkout, invoice, portal, payment link and its confirm
 exception: `frame-ancestors 'self' <allowed origins>` and no `X-Frame-Options`, plus `default-src 'none'`, inline styles
 and a nonce for its one script (height reporting), `base-uri 'none'`, `form-action 'none'`.
 
-`allowed_origins` is set per table (up to 10, lower-cased): `https://host[:port]`, `https://*.example.com` for
-subdomains, and `http://localhost[:port]` / `http://127.0.0.1[:port]` for development. Anything else (paths, other
+`allowed_origins` is set per table (up to 10, trimmed, lower-cased, trailing `/` dropped): `https://host[:port]` with a
+dotted host, `https://*.example.com` for subdomains (not `https://*.com`), and `http(s)://localhost[:port]` /
+`http(s)://127.0.0.1[:port]` for development. Anything else (paths, other
 schemes, quotes, whitespace, `;`) is rejected, so the value can never inject another CSP directive. With no origin only
 the platform itself (the dashboard preview) can frame the table.
 

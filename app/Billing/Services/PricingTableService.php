@@ -21,7 +21,8 @@ class PricingTableService
 
     public const MAX_ORIGINS = 10;
 
-    private const ORIGIN = '~^(https://|http://(?=localhost|127\.0\.0\.1))(\*\.)?[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)*(:\d{1,5})?$~';
+    // https with a dotted host (a leading "*." needs at least two labels after it), or plain localhost for development.
+    private const ORIGIN = '~^(https://(\*\.)?([a-z0-9]([a-z0-9-]*[a-z0-9])?\.)+[a-z0-9]([a-z0-9-]*[a-z0-9])?|https?://(localhost|127\.0\.0\.1))(:\d{1,5})?$~';
 
     private const INTERVAL_RANK = ['day' => 0, 'week' => 1, 'month' => 2, 'year' => 3];
 
@@ -44,7 +45,7 @@ class PricingTableService
                 'columns' => [],
             ]);
 
-            $table->update(['columns' => $this->withLinks($table, $data['columns'], [])]);
+            $table->update(['columns' => $this->withLinks($table, $data, [], false)]);
 
             return $table;
         });
@@ -59,7 +60,7 @@ class PricingTableService
             $table = PricingTable::query()->lockForUpdate()->findOrFail($table->id);
             $previous = $table->columns;
 
-            $links = $this->withLinks($table, $data['columns'], $previous, $table->allow_promotion_codes !== $data['allow_promotion_codes'] ? $data['allow_promotion_codes'] : null);
+            $links = $this->withLinks($table, $data, $previous, $table->allow_promotion_codes !== $data['allow_promotion_codes']);
 
             $table->update([
                 'name' => $data['name'],
@@ -166,6 +167,10 @@ class PricingTableService
      */
     private function validated(array $input): array
     {
+        if (is_array($input['allowed_origins'] ?? null)) {
+            $input['allowed_origins'] = array_map(fn ($o) => is_string($o) ? rtrim(strtolower(trim($o)), '/') : $o, $input['allowed_origins']);
+        }
+
         $data = Validator::validate($input, [
             'name' => ['required', 'string', 'max:200'],
             'active' => ['nullable', 'boolean'],
@@ -196,7 +201,7 @@ class PricingTableService
             'name' => $data['name'],
             'active' => (bool) ($data['active'] ?? true),
             'allow_promotion_codes' => (bool) ($data['allow_promotion_codes'] ?? false),
-            'allowed_origins' => array_values(array_unique(array_map('strtolower', $data['allowed_origins'] ?? []))),
+            'allowed_origins' => array_values(array_unique($data['allowed_origins'] ?? [])),
             'columns' => $columns,
         ];
     }
@@ -246,29 +251,35 @@ class PricingTableService
     }
 
     /**
-     * Reuses the payment link of a price that stays in the table and creates one for every new price.
+     * Reuses the payment link of a price that stays in the table and creates one for every new price. The links are
+     * active exactly when the table is, so an inactive table sells nothing through links copied from it earlier.
      *
-     * @param  list<array<string, mixed>>  $columns  validated columns
+     * @param  array{active: bool, allow_promotion_codes: bool, columns: list<array<string, mixed>>}  $data  validated input
      * @param  list<array<string, mixed>>  $previous  stored columns before this change
-     * @param  bool|null  $promotionCodes  new allow_promotion_codes for the reused links, null when unchanged
+     * @param  bool  $syncPromotionCodes  push allow_promotion_codes to the reused links (the table setting changed)
      * @return list<array<string, mixed>> columns as stored
      */
-    private function withLinks(PricingTable $table, array $columns, array $previous, ?bool $promotionCodes = null): array
+    private function withLinks(PricingTable $table, array $data, array $previous, bool $syncPromotionCodes): array
     {
         $existing = collect($previous)->flatMap(fn ($c) => $c['prices'])->pluck('payment_link_id', 'price_id');
         $usable = PaymentLink::query()->whereIn('id', $existing->values()->all())->get()->keyBy('id');
+        ['active' => $active, 'allow_promotion_codes' => $promotionCodes] = $data;
 
-        return array_map(function (array $column) use ($table, $existing, $usable, $promotionCodes): array {
-            $column['prices'] = array_map(function (string $priceId) use ($table, $existing, $usable, $promotionCodes): array {
+        return array_map(function (array $column) use ($table, $existing, $usable, $active, $promotionCodes, $syncPromotionCodes): array {
+            $column['prices'] = array_map(function (string $priceId) use ($table, $existing, $usable, $active, $promotionCodes, $syncPromotionCodes): array {
                 $link = $usable[$existing[$priceId] ?? null] ?? null;
 
                 if ($link) {
-                    $changes = array_filter(['active' => $link->active ? null : true, 'allow_promotion_codes' => $promotionCodes], fn ($v) => $v !== null);
+                    $changes = array_filter([
+                        'active' => $link->active !== $active ? $active : null,
+                        'allow_promotion_codes' => $syncPromotionCodes && $link->allow_promotion_codes !== $promotionCodes ? $promotionCodes : null,
+                    ], fn ($v) => $v !== null);
                     $link = $changes ? $this->links->update($link, $changes) : $link;
                 } else {
                     $link = $this->links->create([
                         'line_items' => [['price' => $priceId]],
-                        'allow_promotion_codes' => $table->allow_promotion_codes,
+                        'active' => $active,
+                        'allow_promotion_codes' => $promotionCodes,
                         'metadata' => ['pricing_table' => $table->id],
                     ]);
                 }
@@ -277,7 +288,7 @@ class PricingTableService
             }, $column['prices']);
 
             return $column;
-        }, $columns);
+        }, $data['columns']);
     }
 
     /**

@@ -27,6 +27,11 @@ class PaymentLinkController extends Controller
                 return $this->unavailable($account);
             }
 
+            // Link checkers and unfurlers probe with HEAD: answer without opening a session that would only expire.
+            if ($request->isMethod('HEAD')) {
+                return $this->secure(response('', 200));
+            }
+
             try {
                 $session = $this->links->checkoutSession($link, $this->prefill($request));
             } catch (BillingException) {

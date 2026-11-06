@@ -103,8 +103,16 @@ class PricingTableTest extends TestCase
         $this->assertFalse($yearlyLink->fresh()->active);
         $this->get($table->url())->assertOk()->assertSee('Yearly');
 
-        app(PricingTableService::class)->update($table, ['active' => false] + $input([$basic['month']->id]));
+        // An inactive table also closes its links; turning it back on reopens them, and new links follow the table.
+        $table = app(PricingTableService::class)->update($table, ['active' => false] + $input([$basic['month']->id]));
         $this->get($table->url())->assertStatus(410)->assertSee('no longer available');
+        $this->assertSame(0, PaymentLink::query()->where('active', true)->count());
+        $this->get(PaymentLink::query()->findOrFail($monthlyLinkId)->url())->assertStatus(410);
+
+        $table = app(PricingTableService::class)->update($table, ['allow_promotion_codes' => true] + $input([$basic['month']->id, $basic['year']->id]));
+        $live = PaymentLink::query()->whereIn('id', $table->paymentLinkIds())->get();
+        $this->assertTrue($live->every(fn ($l) => $l->active && $l->allow_promotion_codes));
+        $this->assertSame(2, PaymentLink::query()->where('active', true)->count());
 
         app(PricingTableService::class)->delete($table->fresh());
         $this->assertSame(0, PaymentLink::query()->where('active', true)->count());
@@ -135,7 +143,8 @@ class PricingTableTest extends TestCase
 
     public function test_allowed_origins_are_validated_to_prevent_header_injection(): void
     {
-        foreach (['https://a.com; script-src *', 'http://evil.com', 'https://a.com/path', '*', 'javascript:alert(1)', "https://a.com\r\nX: y", 'https://a.com *', "'none'"] as $origin) {
+        foreach (['https://a.com; script-src *', 'http://evil.com', 'https://a.com/path', '*', 'javascript:alert(1)', "https://a.com\r\nX: y", 'https://a.com *', "'none'",
+            'http://localhost.evil.com', 'http://127.0.0.1.evil.com', 'https://*.com', 'https://*', 'https://com'] as $origin) {
             try {
                 $this->makeTable(['allowed_origins' => [$origin]]);
                 $this->fail("Accepted origin {$origin}");
@@ -146,6 +155,9 @@ class PricingTableTest extends TestCase
 
         $this->assertSame(0, PricingTable::query()->count());
         $this->assertSame(0, PaymentLink::query()->count());
+
+        $table = $this->makeTable(['allowed_origins' => [' https://Shop.Example.com/ ', 'https://shop.example.com', 'https://localhost:8443']]);
+        $this->assertSame(['https://shop.example.com', 'https://localhost:8443'], $table->allowed_origins);
     }
 
     public function test_column_rules(): void

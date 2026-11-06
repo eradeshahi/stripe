@@ -150,11 +150,21 @@ class PaymentLinkCheckoutTest extends TestCase
 
         $this->getJson('/v1/checkout/sessions', $this->apiHeaders())->assertJsonCount(1, 'data')->assertJsonPath('data.0.payment_link', $mine->id);
         $this->getJson('/v1/checkout/sessions', $this->apiHeaders(false, $other))->assertJsonCount(1, 'data')->assertJsonPath('data.0.payment_link', $theirs->id);
+        $this->getJson("/v1/checkout/sessions?payment_link={$mine->id}", $this->apiHeaders())->assertJsonCount(1, 'data');
+        $this->getJson("/v1/checkout/sessions?payment_link={$theirs->id}", $this->apiHeaders())->assertJsonCount(0, 'data');
 
         $this->get('/l/'.str_repeat('a', 32))->assertNotFound();
         $this->get('/l/'.$mine->id)->assertNotFound();
         $this->get('/l/'.substr($mine->public_token, 0, 31))->assertNotFound();
         $this->get('/l/'.strtoupper($mine->public_token))->assertNotFound();
+    }
+
+    public function test_head_requests_do_not_open_sessions(): void
+    {
+        $link = $this->makeLink();
+
+        $this->call('HEAD', $link->url())->assertOk()->assertHeader('X-Frame-Options', 'DENY');
+        $this->assertSame(0, CheckoutSession::query()->count());
     }
 
     public function test_public_route_is_rate_limited(): void
