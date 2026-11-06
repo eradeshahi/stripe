@@ -33,7 +33,8 @@ class EnforceDashboardSecurity
             return redirect()->to(Filament::getProfileUrl());
         }
 
-        if (! $user->must_change_password && ! $user->hasMultiFactor() && ! $request->routeIs($profile, $setUp) && $user->requiresMultiFactor()) {
+        // A self-service signup confirms its email first (Filament's verification prompt), then sets up MFA.
+        if (! $user->must_change_password && $user->hasVerifiedEmail() && ! $user->hasMultiFactor() && ! $request->routeIs($profile, $setUp) && $user->requiresMultiFactor()) {
             return redirect()->to(Filament::getSetUpRequiredMultiFactorAuthenticationUrl());
         }
 

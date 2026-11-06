@@ -12,7 +12,9 @@ use App\Models\Account;
 use App\Models\AuditLog;
 use App\Models\User;
 use App\Notifications\AccountAccessChanged;
+use App\Security\PasswordConfirmation;
 use Filament\Facades\Filament;
+use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Support\Facades\Notification;
 use Livewire\Livewire;
 use Symfony\Component\HttpKernel\Exception\HttpException;
@@ -118,6 +120,13 @@ class PlatformPanelTest extends TestCase
         $admin = $this->platformAdmin();
         $platform = app(PlatformAccounts::class);
 
+        try {
+            $platform->approveLive($admin, $account);
+            $this->fail('Platform actions need a recent password confirmation.');
+        } catch (AuthorizationException) {
+        }
+
+        app(PasswordConfirmation::class)->markConfirmed();
         $this->assertTrue($platform->approveLive($admin, $account));
         $approvedAt = $account->fresh()->live_approved_at;
         $this->travel(5)->minutes();

@@ -60,6 +60,10 @@ class SignupTest extends TestCase
         $this->get('/dashboard/api-keys')->assertRedirect('/dashboard/email-verification/prompt');
 
         $user->markEmailAsVerified();
+        $this->strictDashboardSecurity = true;
+        $this->actingAs($user->fresh())->get('/dashboard')->assertRedirect('/dashboard/multi-factor-authentication/set-up');
+
+        $this->strictDashboardSecurity = false;
         $this->actingAs($user->fresh())->get('/dashboard')->assertOk();
     }
 

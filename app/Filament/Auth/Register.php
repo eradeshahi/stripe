@@ -62,7 +62,7 @@ class Register extends BaseRegister
         return parent::getEmailFormComponent()->rule('email:rfc')->rule(new SignupEmail)
             ->rule(fn () => function (string $attribute, mixed $value, \Closure $fail): void {
                 if (User::query()->whereRaw('lower(email) = ?', [Str::lower(trim((string) $value))])->exists()) {
-                    $fail(__('validation.unique', ['attribute' => 'email']));
+                    $fail('validation.unique')->translate(['attribute' => 'email']);
                 }
             });
     }

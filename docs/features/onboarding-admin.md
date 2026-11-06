@@ -132,10 +132,17 @@ Stripe has no equivalent of a platform-level account lock for a standalone accou
 account `charges_enabled` for connected accounts and restricted accounts. The 403 codes follow the existing
 `api_key_*` naming instead.
 
+## Security
+
+- Platform sign-in uses the dashboard's security: the same throttled login with lockout, mandatory two-factor
+  authentication (platform admins always need it), session timeouts and security headers. Approve, revoke,
+  suspend and unsuspend need a recent password confirmation, checked again in `PlatformAccounts`.
+- A self-service owner confirms the email first, then is sent to set up two-factor authentication (owners
+  always need it), then reaches the dashboard. Live mode needs both platform approval and the per-session
+  password confirmation.
+
 ## Known gaps
 
-- The `/platform` login has no MFA of its own. When the dashboard-auth work (MFA, sessions) lands, enable the
-  same on `PlatformPanelProvider`; platform admins hold cross-tenant powers.
 - The accounts list computes live MRR per row (one `runAs` per account on the page); fine for an operator
   console, not for thousands of accounts per page.
 - There is no `/v1/account` resource, so live approval and suspension emit no `account.updated` event.

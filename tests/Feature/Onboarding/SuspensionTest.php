@@ -11,6 +11,7 @@ use App\Filament\Resources\Customers\Pages\ListCustomers;
 use App\Models\Invoice;
 use App\Models\User;
 use App\Models\WebhookDelivery;
+use App\Security\PasswordConfirmation;
 use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Facades\Queue;
 use Livewire\Livewire;
@@ -22,6 +23,7 @@ class SuspensionTest extends TestCase
     {
         $admin = User::create(['name' => 'Ops', 'email' => 'ops@platform.test', 'password' => 'secret-pass']);
         $admin->forceFill(['is_platform_admin' => true])->save();
+        app(PasswordConfirmation::class)->markConfirmed();
 
         app(PlatformAccounts::class)->suspend($admin, $this->billingAccount(), 'Policy violation');
     }
