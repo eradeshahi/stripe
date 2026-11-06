@@ -2,10 +2,11 @@
 
 namespace App\Http\Resources;
 
+use App\Models\Discount;
 use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\JsonResource;
 
-/** @mixin \App\Models\Discount */
+/** @mixin Discount */
 class DiscountResource extends JsonResource
 {
     public function toArray(Request $request): array

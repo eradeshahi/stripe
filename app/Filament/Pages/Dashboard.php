@@ -3,6 +3,7 @@
 namespace App\Filament\Pages;
 
 use App\Billing\Services\MetricsService;
+use App\Billing\Services\MetricsSnapshots;
 use App\Filament\Support\NavGroups;
 use App\Filament\Widgets\Overview\ArAging;
 use App\Filament\Widgets\Overview\MrrTrendChart;
@@ -28,6 +29,13 @@ class Dashboard extends BaseDashboard
     public function getWidgets(): array
     {
         return [OverviewStats::class, MrrTrendChart::class, UpcomingRenewals::class, OverdueInvoices::class, ArAging::class];
+    }
+
+    public function getSubheading(): ?string
+    {
+        $age = intdiv(max(0, now()->getTimestamp() - app(MetricsSnapshots::class)->get($this->filters['currency'] ?? null)['computed_at']), 60);
+
+        return $age < 1 ? 'Updated just now' : "Updated {$age} min ago";
     }
 
     public function filtersForm(Schema $schema): Schema

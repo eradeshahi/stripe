@@ -7,6 +7,7 @@ use App\Billing\Enums\PaymentStatus;
 use App\Billing\Payments\CallbackGuard;
 use App\Billing\Payments\PaymentManager;
 use App\Billing\Services\PaymentService;
+use App\Billing\Support\BillingContext;
 use App\Models\Account;
 use App\Models\Event;
 use App\Models\Invoice;
@@ -169,7 +170,7 @@ class PaymentsTest extends TestCase
         $this->assertSame(PaymentStatus::Succeeded, $stored->status);
         $this->assertSame($other->id, Event::withoutGlobalScopes()->where('type', 'payment.succeeded')->value('account_id'));
         $this->assertSame(0, Event::query()->where('type', 'payment.succeeded')->count());
-        $this->assertFalse(app(\App\Billing\Support\BillingContext::class)->livemode());
+        $this->assertFalse(app(BillingContext::class)->livemode());
 
         $this->getJson("/v1/payments/{$payment->id}", $this->apiHeaders())->assertStatus(404);
         $this->assertInstanceOf(Account::class, $other);

@@ -128,8 +128,7 @@ The dashboard (`/dashboard`) follows OWASP ASVS L2 / NIST 800-63B; full list and
 ## Operations: CI, deployment, load test
 
 - **CI** (`.github/workflows/ci.yml`): the suite on SQLite, on MySQL 8.4 (`phpunit.mysql.xml`) and on PostgreSQL 16
-  (`phpunit.pgsql.xml`), plus `docs:openapi --check` and Pint on the PHP files a change touches (a whole-app Pint
-  run is not clean yet). The Postgres job is the first real Postgres run: portability was reviewed (savepoint around
+  (`phpunit.pgsql.xml`), plus `docs:openapi --check` and Pint on the PHP files a change touches (the whole app is Pint-clean). The Postgres job is the first real Postgres run: portability was reviewed (savepoint around
   idempotency keys, NUL bytes refused with 400, 64-bit webhook signature timestamps, 63-character identifiers) but
   never executed on Postgres.
 - **Deployment samples** in `deploy/`: supervisor workers (`webhooks` and `default`), crontab, nginx (HTTPS, HSTS) and
@@ -166,11 +165,15 @@ The dashboard (`/dashboard`) follows OWASP ASVS L2 / NIST 800-63B; full list and
 - **Pause credit after a void**: if the merchant voids the paused period's unpaid invoice after the pause, the pause
   credit stays (upgrade/downgrade prorations behave the same, as in Stripe). The dashboard's pause preview shows the
   full pause credit even when it replaces an existing `cancel_at` credit.
-- **Team page**: pending invitations cannot be listed or revoked yet (they expire after 72 hours and die when the
-  inviter loses ownership). Two owners demoting each other at the same instant can both succeed (needs row locking).
+- **Team page**: pending invitations are listed with Revoke and Resend (password confirmation, owners only like the
+  rest of the page). Role changes and removals lock the account row and re-check "one owner remains" inside the
+  transaction (a real lock on MySQL/Postgres; SQLite serializes writers anyway).
 - **Engine throughput**: the gap-free invoice counter caps shard speed-up (a few deadlocks per 18,000 renewals, retried
-  next minute); the dashboard overview computes MRR from history on every load (8-20 s for 8,600 subscriptions) and
-  needs a cached snapshot before large accounts use it.
+  next minute); the dashboard overview serves `MetricsService::overview()` from a cached snapshot per account, mode and
+  currency (`MetricsSnapshots`), refreshed by `billing:metrics:refresh` every 10 minutes and outdated by a version
+  bump on every subscription, item or invoice write. After a write the page may show the previous snapshot for up to
+  `BILLING_METRICS_MAX_STALE` seconds (default 120, 0 = recompute at once) and says "Updated N min ago"; the first
+  load after that window still pays the full computation on a large account. Needs a shared cache (redis/database).
 - **aggregate_usage** on legacy metered prices is not supported (meters cover sum/count/last); `max` is not offered.
 - **Amount cap**: single amounts, invoice totals and customer balances above 10^15 minor units are refused (400).
 - **Metered renewals** wait one hour for late meter events, so their grace window starts at finalization, not at
@@ -192,8 +195,7 @@ The dashboard (`/dashboard`) follows OWASP ASVS L2 / NIST 800-63B; full list and
 
 ## Next steps to production
 
-1. **Push to GitHub and watch the first CI run**, especially the PostgreSQL job (first real Postgres run). Then one
-   whole-app Pint pass so CI can check every file.
+1. **Push to GitHub and watch the first CI run**, especially the PostgreSQL job (first real Postgres run).
 2. **Queue supervisor, cron, nginx**: adapt the samples in `deploy/`; monitor `/health` and `billing:health`, alert
    if `billing:advance` stops (it drives renewals and dunning). Set `BILLING_ENGINE_SHARDS` for large volumes.
 3. **Proxies and TLS**: set `TRUSTED_PROXIES`, serve hosted pages, callbacks and the dashboard only over HTTPS;
@@ -204,4 +206,4 @@ The dashboard (`/dashboard`) follows OWASP ASVS L2 / NIST 800-63B; full list and
    Rotate with `APP_PREVIOUS_KEYS`.
 6. **Mail**: configure a real mailer (password reset, unlock, invitations and security alerts depend on it).
 7. **First owner**: `billing:account` prints a one-time password; the owner must change it and enroll 2FA at first sign-in.
-8. Wire the real payment provider driver and its callback secrets; cache the dashboard MRR overview for large accounts.
+8. Wire the real payment provider driver and its callback secrets.

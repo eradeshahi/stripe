@@ -6,6 +6,7 @@ use App\Billing\Enums\UserRole;
 use App\Filament\Support\NavGroups;
 use App\Filament\Support\SensitiveAction;
 use App\Filament\Support\TeamManager;
+use App\Models\TeamInvitation;
 use App\Models\User;
 use BackedEnum;
 use Filament\Actions\Action;
@@ -14,6 +15,8 @@ use Filament\Forms\Components\TextInput;
 use Filament\Notifications\Notification;
 use Filament\Pages\Page;
 use Filament\Schemas\Components\EmbeddedTable;
+use Filament\Schemas\Components\Section;
+use Filament\Schemas\Components\View;
 use Filament\Schemas\Schema;
 use Filament\Support\Icons\Heroicon;
 use Filament\Tables\Columns\TextColumn;
@@ -52,7 +55,12 @@ class TeamSettingsPage extends Page implements HasTable
 
     public function content(Schema $schema): Schema
     {
-        return $schema->components([EmbeddedTable::make()]);
+        return $schema->components([
+            EmbeddedTable::make(),
+            Section::make('Pending invitations')
+                ->description('Links expire after '.config('security.invitation_hours').' hours and work once.')
+                ->schema([View::make('filament.team.invitations')]),
+        ]);
     }
 
     protected function getHeaderActions(): array
@@ -120,6 +128,37 @@ class TeamSettingsPage extends Page implements HasTable
                     ? Notification::make()->success()->title('Invitation sent')->body('We emailed an invitation link to '.$result['invitation']->email.'.')->send()
                     : Notification::make()->success()->title('Member added')->send();
             });
+    }
+
+    public function resendInvitationAction(): Action
+    {
+        return SensitiveAction::protect(Action::make('resendInvitation'))
+            ->label('Resend')->icon(Heroicon::OutlinedEnvelope)->size('sm')->color('gray')
+            ->requiresConfirmation()
+            ->modalDescription('A new single-use link is emailed and the previous one stops working.')
+            ->action(fn (Action $action) => $this->guarded(
+                fn () => app(TeamManager::class)->resendInvitation($this->invitation($action)),
+                'Invitation resent',
+            ));
+    }
+
+    public function revokeInvitationAction(): Action
+    {
+        return SensitiveAction::protect(Action::make('revokeInvitation'))
+            ->label('Revoke')->icon(Heroicon::OutlinedXMark)->size('sm')->color('danger')
+            ->requiresConfirmation()
+            ->modalDescription('The invitation link stops working immediately.')
+            ->action(fn (Action $action) => $this->guarded(
+                fn () => app(TeamManager::class)->revokeInvitation($this->invitation($action)),
+                'Invitation revoked',
+            ));
+    }
+
+    private function invitation(Action $action): TeamInvitation
+    {
+        return TeamInvitation::query()
+            ->where('account_id', app(TeamManager::class)->accountId())
+            ->findOrFail($action->getArguments()['invitation'] ?? null);
     }
 
     private function roleSelect(): Select

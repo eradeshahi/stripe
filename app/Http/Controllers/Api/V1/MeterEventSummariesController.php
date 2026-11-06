@@ -142,8 +142,8 @@ class MeterEventSummariesController extends Controller
 
     private function number(string $value): int|float
     {
-        if (str_contains($value, ".")) {
-            $value = rtrim(rtrim($value, "0"), ".");
+        if (str_contains($value, '.')) {
+            $value = rtrim(rtrim($value, '0'), '.');
         }
 
         return str_contains($value, '.') ? (float) $value : (int) $value;

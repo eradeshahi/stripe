@@ -5,8 +5,8 @@ namespace App\Http\Controllers\Api\V1;
 use App\Billing\Enums\InvoiceStatus;
 use App\Billing\Enums\SubscriptionStatus;
 use App\Billing\Exceptions\BillingException;
-use App\Billing\Services\UsageAggregator;
 use App\Billing\Services\SubscriptionService;
+use App\Billing\Services\UsageAggregator;
 use App\Http\Controllers\Controller;
 use App\Http\Resources\UsageRecordResource;
 use App\Models\InvoiceLineItem;
@@ -49,6 +49,7 @@ class UsageRecordsController extends Controller
 
         return (new UsageRecordResource($record))->response()->setStatusCode(200);
     }
+
     /** Newest first: the open period (invoice null), then one row per invoiced usage period. */
     public function summaries(Request $request, SubscriptionItem $subscriptionItem): JsonResponse
     {

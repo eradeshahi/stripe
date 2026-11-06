@@ -2,7 +2,7 @@
 
 namespace App\Filament\Widgets\Overview;
 
-use App\Billing\Services\MetricsService;
+use App\Billing\Services\MetricsSnapshots;
 use App\Billing\Support\Money;
 use Filament\Support\Icons\Heroicon;
 use Filament\Widgets\Concerns\InteractsWithPageFilters;
@@ -22,7 +22,7 @@ class OverviewStats extends StatsOverviewWidget
 
     protected function getStats(): array
     {
-        $data = app(MetricsService::class)->overview($this->pageFilters['currency'] ?? null);
+        $data = app(MetricsSnapshots::class)->overview($this->pageFilters['currency'] ?? null);
         $money = fn (int $amount) => Money::format($amount, $data['currency']);
         $trend = $data['mrr_trend'];
         $delta = $data['mrr'] - ($trend[count($trend) - 2]['mrr'] ?? 0);

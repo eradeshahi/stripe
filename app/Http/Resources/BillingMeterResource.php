@@ -2,10 +2,11 @@
 
 namespace App\Http\Resources;
 
+use App\Models\BillingMeter;
 use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\JsonResource;
 
-/** @mixin \App\Models\BillingMeter */
+/** @mixin BillingMeter */
 class BillingMeterResource extends JsonResource
 {
     public function toArray(Request $request): array

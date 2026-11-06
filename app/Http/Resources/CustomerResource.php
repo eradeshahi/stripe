@@ -3,11 +3,12 @@
 namespace App\Http\Resources;
 
 use App\Billing\Support\Expand;
+use App\Models\Customer;
 use App\Models\CustomerTaxId;
 use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\JsonResource;
 
-/** @mixin \App\Models\Customer */
+/** @mixin Customer */
 class CustomerResource extends JsonResource
 {
     public function toArray(Request $request): array

@@ -5,12 +5,14 @@ namespace App\Filament\Support;
 use App\Billing\Enums\UserRole;
 use App\Billing\Services\AuditLogger;
 use App\Billing\Support\BillingContext;
+use App\Models\Account;
 use App\Models\TeamInvitation;
 use App\Models\User;
 use App\Security\AccountLock;
 use App\Security\PasswordConfirmation;
 use App\Security\TeamInvitations;
 use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
@@ -38,6 +40,11 @@ class TeamManager
             ->where(fn (Builder $q) => $q->where('account_id', $id)
                 ->orWhereIn('id', DB::table('account_user')->where('account_id', $id)->select('user_id')))
             ->orderBy('name');
+    }
+
+    public function accountId(): ?string
+    {
+        return $this->context->accountId();
     }
 
     public function roleOf(User $user): ?UserRole
@@ -99,33 +106,40 @@ class TeamManager
     public function changeRole(User $user, UserRole $role): void
     {
         $this->confirmation->ensureRecent();
-        $current = $this->assertManageable($user);
 
-        if ($current === $role) {
-            return;
-        }
+        $current = DB::transaction(function () use ($user, $role): ?UserRole {
+            $this->lockAccount();
+            $current = $this->assertManageable($this->fresh($user));
 
-        if ($current === UserRole::Owner) {
-            $this->assertAnotherOwner($user);
-        }
+            if ($current === $role) {
+                return null;
+            }
 
-        $this->writeRole($user, $role);
+            if ($current === UserRole::Owner) {
+                $this->assertAnotherOwner($user);
+            }
 
-        $this->audit->record('team_member.role_changed', $user, ['role' => $current->value], ['role' => $role->value]);
+            $this->writeRole($user, $role);
+
+            return $current;
+        });
+
+        $current && $this->audit->record('team_member.role_changed', $user, ['role' => $current->value], ['role' => $role->value]);
     }
 
     public function remove(User $user): void
     {
         $this->confirmation->ensureRecent();
-        $current = $this->assertManageable($user);
-
-        if ($current === UserRole::Owner) {
-            $this->assertAnotherOwner($user);
-        }
-
         $accountId = $this->context->accountId();
 
-        DB::transaction(function () use ($user, $accountId): void {
+        $current = DB::transaction(function () use ($user, $accountId): UserRole {
+            $this->lockAccount();
+            $current = $this->assertManageable($this->fresh($user));
+
+            if ($current === UserRole::Owner) {
+                $this->assertAnotherOwner($user);
+            }
+
             if ($user->account_id === $accountId) {
                 $next = $user->memberships()->first();
 
@@ -143,9 +157,60 @@ class TeamManager
             }
 
             $user->save();
+
+            return $current;
         });
 
         $this->audit->record('team_member.removed', $user, ['email' => $user->email, 'role' => $current->value]);
+    }
+
+    /** @return Collection<int, TeamInvitation> */
+    public function pendingInvitations(): Collection
+    {
+        return TeamInvitation::query()->where('account_id', $this->context->accountId())->pending()
+            ->with('inviter')->orderBy('created_at')->get();
+    }
+
+    public function revokeInvitation(TeamInvitation $invitation): void
+    {
+        $this->confirmation->ensureRecent();
+        $this->assertPending($invitation);
+
+        $invitation->forceFill(['revoked_at' => now()])->save();
+        $this->audit->record('team_member.invitation_revoked', $invitation, null, ['email' => $invitation->email]);
+    }
+
+    /** Issues a new single-use link; the old one stops working. */
+    public function resendInvitation(TeamInvitation $invitation): TeamInvitation
+    {
+        $this->confirmation->ensureRecent();
+        $this->assertPending($invitation);
+
+        $new = $this->invitations->invite($this->context->account(), $invitation->email, $invitation->role, Auth::user());
+        $this->audit->record('team_member.invitation_resent', $new, null, ['email' => $new->email, 'role' => $new->role->value]);
+
+        return $new;
+    }
+
+    private function assertPending(TeamInvitation $invitation): void
+    {
+        $stillPending = $invitation->account_id === $this->context->accountId()
+            && TeamInvitation::query()->pending()->whereKey($invitation->getKey())->exists();
+
+        if (! $stillPending) {
+            throw ValidationException::withMessages(['invitation' => 'This invitation is no longer pending.']);
+        }
+    }
+
+    /** Serializes owner-affecting changes on the account so two of them cannot both pass the "another owner" check. */
+    private function lockAccount(): void
+    {
+        Account::query()->whereKey($this->context->accountId())->lockForUpdate()->first();
+    }
+
+    private function fresh(User $user): User
+    {
+        return $user->refresh()->unsetRelation('memberships');
     }
 
     private function assertManageable(User $user): UserRole

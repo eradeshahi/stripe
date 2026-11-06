@@ -29,6 +29,9 @@ return [
     // billing:advance processes per minute (1 = one process). Raise it when a pass over all due renewals gets slow.
     'engine_shards' => (int) env('BILLING_ENGINE_SHARDS', 1),
 
+    // The dashboard overview may show a metrics snapshot this old when newer writes have outdated it.
+    'metrics' => ['max_stale_seconds' => (int) env('BILLING_METRICS_MAX_STALE', 120)],
+
     'invoice_number_prefix' => env('BILLING_INVOICE_PREFIX', 'INV'),
 
     'default_days_until_due' => (int) env('BILLING_DAYS_UNTIL_DUE', 7),

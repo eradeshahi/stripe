@@ -8,7 +8,9 @@ use App\Billing\Services\WebhookEndpointService;
 use App\Billing\Services\WebhookSigner;
 use App\Billing\Support\DnsResolver;
 use App\Billing\Support\SafeWebhookTransport;
+use App\Billing\Support\UnsafeWebhookDestination;
 use App\Billing\Support\WebhookUrlGuard;
+use App\Models\AuditLog;
 use App\Models\Event;
 use App\Models\WebhookDelivery;
 use App\Models\WebhookDeliveryAttempt;
@@ -283,7 +285,7 @@ class WebhooksTest extends TestCase
         config(['billing.webhooks.allow_private_in_test' => true]);
         $this->app['env'] = 'production';
 
-        $this->expectException(\App\Billing\Support\UnsafeWebhookDestination::class);
+        $this->expectException(UnsafeWebhookDestination::class);
         (new WebhookUrlGuard($this->dns))->validate('http://169.254.169.254/latest/meta-data', false);
     }
 
@@ -291,7 +293,7 @@ class WebhooksTest extends TestCase
     {
         $this->postJson('/v1/webhook_endpoints', ['url' => 'https://hooks.example.com/a', 'enabled_events' => ['*']], $this->apiHeaders())->assertOk();
 
-        $log = \App\Models\AuditLog::withoutGlobalScopes()->where('action', 'webhook_endpoint.created')->firstOrFail();
+        $log = AuditLog::withoutGlobalScopes()->where('action', 'webhook_endpoint.created')->firstOrFail();
         $this->assertStringStartsWith('api_key:', $log->user_email);
         $this->assertNull($log->user_id);
         $this->assertNotNull($log->after['api_key_id']);

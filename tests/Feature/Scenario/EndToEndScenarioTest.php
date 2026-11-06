@@ -6,7 +6,6 @@ use App\Billing\Services\WebhookSigner;
 use App\Billing\Support\AccountProvisioner;
 use App\Billing\Support\DnsResolver;
 use Carbon\CarbonImmutable;
-use Illuminate\Http\Client\Request;
 use Illuminate\Support\Facades\Http;
 use Tests\TestCase;
 
