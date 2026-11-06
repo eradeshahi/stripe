@@ -34,7 +34,7 @@ class MetricsService
 
     private const COUNTED = [SubscriptionStatus::Active, SubscriptionStatus::PastDue];
 
-    private const SUBSCRIPTION_EVENTS = [
+    public const SUBSCRIPTION_EVENTS = [
         'customer.subscription.created', 'customer.subscription.updated', 'customer.subscription.deleted',
         'customer.subscription.paused', 'customer.subscription.resumed',
     ];
@@ -281,13 +281,75 @@ class MetricsService
     }
 
     /**
+     * MRR movements by month: new, expansion, contraction, churn (losses as positive numbers) and reactivation,
+     * classified per customer like the subscriber counts of overview(). $from and $to bound the months listed.
+     *
+     * @return list<array{month: string, new: int, expansion: int, contraction: int, churn: int, reactivation: int, net_new: int, mrr: int}>
+     */
+    public function mrrMovements(string $currency, CarbonImmutable $from, CarbonImmutable $to): array
+    {
+        $currency = strtolower($currency);
+        $months = [];
+        $cursor = $from->startOfMonth();
+
+        while ($cursor <= $to) {
+            $months[$cursor->format('Y-m')] = ['month' => $cursor->format('Y-m'), 'new' => 0, 'expansion' => 0, 'contraction' => 0, 'churn' => 0, 'reactivation' => 0, 'net_new' => 0, 'mrr' => 0];
+            $cursor = $cursor->addMonthNoOverflow();
+        }
+
+        if ($months === []) {
+            return [];
+        }
+
+        $level = 0;
+        $levels = [];
+
+        $this->replay($currency, 0, [], function (int $at, int $before, int $after, bool $first) use (&$months, &$level, &$levels): void {
+            $key = CarbonImmutable::createFromTimestampUTC($at)->format('Y-m');
+            $level += $after - $before;
+            $levels[$key] = $level;
+
+            if (! isset($months[$key])) {
+                return;
+            }
+
+            $kind = match (true) {
+                $before === 0 => $first ? 'new' : 'reactivation',
+                $after === 0 => 'churn',
+                $after > $before => 'expansion',
+                default => 'contraction',
+            };
+
+            $months[$key][$kind] += abs($after - $before);
+        });
+
+        ksort($levels);
+        $carry = 0;
+
+        foreach ($levels as $key => $value) {
+            if ($key < array_key_first($months)) {
+                $carry = $value;
+            }
+        }
+
+        foreach ($months as $key => $row) {
+            $carry = $levels[$key] ?? $carry;
+            $months[$key]['mrr'] = $carry;
+            $months[$key]['net_new'] = $row['new'] + $row['expansion'] + $row['reactivation'] - $row['contraction'] - $row['churn'];
+        }
+
+        return array_values($months);
+    }
+
+    /**
      * Streams the events once, oldest first. Instead of keeping every subscription's history, the running total
      * is sampled at each of $trendEnds (ascending unix timestamps), so memory stays proportional to subscriptions.
      *
      * @param  list<int>  $trendEnds
+     * @param  (callable(int, int, int, bool): void)|null  $onChange  (event time, customer MRR before, after, first time positive) for each change
      * @return array{trend: list<int>, new: int, reactivated: int, churned: int, start_active: int}
      */
-    private function replay(string $currency, int $windowStart, array $trendEnds): array
+    private function replay(string $currency, int $windowStart, array $trendEnds, ?callable $onChange = null): array
     {
         $trend = [];
         $total = 0;
@@ -321,6 +383,10 @@ class MetricsService
             $total += $mrr - ($subscriptionMrr[$subscriptionId] ?? 0);
             $subscriptionMrr[$subscriptionId] = $mrr;
             $customerMrr[$customerId] = $after;
+
+            if ($onChange !== null && $before !== $after) {
+                $onChange($at, max(0, $before), max(0, $after), ! isset($everPositive[$customerId]));
+            }
 
             if ($before <= 0 && $after > 0) {
                 $positive++;

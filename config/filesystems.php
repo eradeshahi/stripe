@@ -38,6 +38,14 @@ return [
             'report' => false,
         ],
 
+        // Report run CSVs (POST /v1/reporting/report_runs), one folder per account.
+        'reports' => [
+            'driver' => 'local',
+            'root' => storage_path('app/reports'),
+            'throw' => false,
+            'report' => false,
+        ],
+
         'public' => [
             'driver' => 'local',
             'root' => storage_path('app/public'),

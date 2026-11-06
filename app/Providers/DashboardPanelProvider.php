@@ -84,6 +84,7 @@ class DashboardPanelProvider extends PanelProvider
             ->emailChangeVerification()
             ->multiFactorAuthentication([AppAuthentication::make()->recoverable()], isRequired: true)
             ->multiFactorAuthenticationRequiredMiddlewareName(EnforceDashboardSecurity::class)
+            ->databaseNotifications()
             ->brandName(config('billing.brand'))
             ->colors(['primary' => Color::Indigo])
             ->navigationGroups(array_map(NavigationGroup::make(...), NavGroups::ORDER))

@@ -2,6 +2,8 @@
 
 namespace App\Providers;
 
+use App\Billing\Exports\ExportPolicy;
+use App\Billing\Exports\TenantExport;
 use App\Billing\Services\MetricsSnapshots;
 use App\Billing\Support\BillingContext;
 use App\Billing\Support\DnsResolver;
@@ -10,11 +12,13 @@ use App\Billing\Support\TransactionGuard;
 use App\Models\Invoice;
 use App\Models\Subscription;
 use App\Models\SubscriptionItem;
+use Filament\Actions\Exports\Models\Export;
 use Illuminate\Http\Middleware\TrustProxies;
 use Illuminate\Http\Resources\Json\JsonResource;
 use Illuminate\Queue\Events\JobExceptionOccurred;
 use Illuminate\Queue\Events\Looping;
 use Illuminate\Support\Facades\Event;
+use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\ServiceProvider;
 
 class AppServiceProvider extends ServiceProvider
@@ -23,11 +27,13 @@ class AppServiceProvider extends ServiceProvider
     {
         $this->app->scoped(BillingContext::class);
         $this->app->bind(DnsResolver::class, SystemDnsResolver::class);
+        $this->app->bind(Export::class, TenantExport::class);
     }
 
     public function boot(): void
     {
         JsonResource::withoutWrapping();
+        Gate::policy(TenantExport::class, ExportPolicy::class);
 
         foreach ([Subscription::class, SubscriptionItem::class, Invoice::class] as $model) {
             $model::saved(fn ($row) => MetricsSnapshots::bump($row->account_id, (bool) $row->livemode));

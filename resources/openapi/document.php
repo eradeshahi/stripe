@@ -55,6 +55,7 @@ Prose reference: docs/api.md; webhooks: docs/webhooks.md; merchant walkthrough: 
         ['name' => 'Meter events'],
         ['name' => 'Payments'],
         ['name' => 'Refunds'],
+        ['name' => 'Reporting'],
         ['name' => 'Billing settings'],
         ['name' => 'Entitlements'],
         ['name' => 'Events'],

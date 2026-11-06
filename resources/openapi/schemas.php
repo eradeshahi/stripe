@@ -4106,6 +4106,62 @@ return [
         ],
         'required' => ['frozen_time'],
     ],
+    'ReportRun' => [
+        'type' => 'object',
+        'properties' => [
+            'id' => ['type' => 'string', 'example' => 'frr_01hx...'],
+            'object' => ['type' => 'string', 'enum' => ['reporting.report_run']],
+            'created' => ['type' => 'integer', 'format' => 'unix-time'],
+            'error' => ['type' => ['string', 'null'], 'description' => 'Set when status is failed.'],
+            'livemode' => ['type' => 'boolean'],
+            'parameters' => [
+                'type' => 'object',
+                'description' => 'The effective parameters: defaults are filled in.',
+                'properties' => [
+                    'interval_start' => ['type' => 'integer', 'format' => 'unix-time'],
+                    'interval_end' => ['type' => 'integer', 'format' => 'unix-time'],
+                    'currency' => ['type' => 'string'],
+                    'columns' => ['type' => 'array', 'items' => ['type' => 'string']],
+                ],
+            ],
+            'report_type' => ['type' => 'string', 'enum' => ['revenue.monthly', 'mrr.monthly', 'invoices.itemized', 'payments.itemized', 'subscriptions.itemized', 'customers.itemized']],
+            'result' => [
+                'type' => ['object', 'null'],
+                'description' => 'The CSV file, once the run succeeded. expires_at is when the signed url stops working (null in event snapshots, whose url needs an API key).',
+                'properties' => [
+                    'id' => ['type' => 'string'],
+                    'object' => ['type' => 'string', 'enum' => ['file']],
+                    'created' => ['type' => 'integer', 'format' => 'unix-time'],
+                    'expires_at' => ['type' => ['integer', 'null'], 'format' => 'unix-time'],
+                    'filename' => ['type' => 'string'],
+                    'purpose' => ['type' => 'string', 'enum' => ['finance_report_run']],
+                    'size' => ['type' => 'integer'],
+                    'title' => ['type' => 'string'],
+                    'type' => ['type' => 'string', 'enum' => ['csv']],
+                    'url' => ['type' => 'string', 'format' => 'uri'],
+                ],
+            ],
+            'status' => ['type' => 'string', 'enum' => ['pending', 'succeeded', 'failed']],
+            'succeeded_at' => ['type' => ['integer', 'null'], 'format' => 'unix-time'],
+        ],
+        'required' => ['id', 'object', 'report_type', 'status'],
+    ],
+    'ReportRunCreateParams' => [
+        'type' => 'object',
+        'properties' => [
+            'report_type' => ['type' => 'string', 'enum' => ['revenue.monthly', 'mrr.monthly', 'invoices.itemized', 'payments.itemized', 'subscriptions.itemized', 'customers.itemized']],
+            'parameters' => [
+                'type' => 'object',
+                'properties' => [
+                    'interval_start' => ['type' => 'integer', 'format' => 'unix-time', 'description' => 'Monthly reports default to 11 months before the month of interval_end; itemized reports to the beginning.'],
+                    'interval_end' => ['type' => 'integer', 'format' => 'unix-time', 'description' => 'Defaults to now. Must be later than interval_start.'],
+                    'currency' => ['type' => 'string', 'description' => 'Three-letter code. Without it itemized reports list every currency and monthly reports one row group per currency.'],
+                    'columns' => ['type' => 'array', 'items' => ['type' => 'string'], 'description' => 'Columns of the report type, in the order wanted. Defaults to all.'],
+                ],
+            ],
+        ],
+        'required' => ['report_type'],
+    ],
     'CheckoutSessionLineItem' => [
         'type' => 'object',
         'properties' => [
