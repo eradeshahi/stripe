@@ -104,11 +104,11 @@ Verified scenarios (round 7, real deliveries to a local receiver):
 
 ## How it was verified
 
-- **Automated suite** (round 11, after merging all branches): 761 tests, 6835 assertions on SQLite (745 passed,
-  16 skipped); the same suite on MySQL 8.4 (`phpunit.mysql.xml`): 761 tests, 757 passed, 4 skipped. Skips are the
+- **Automated suite** (round 12, after merging the payment gateway branches): 818 tests, 7440 assertions on SQLite
+  (802 passed, 16 skipped); the same suite on MySQL 8.4 (`phpunit.mysql.xml`): 818 tests, 814 passed, 4 skipped. Skips are the
   SQLite-only query-plan checks on MySQL, and on SQLite the MySQL-only collation throttle test and the thirteen concurrency
   tests (real parallel processes, MySQL only). The SDK has its own unit suite
-  (`vendor/bin/phpunit -c sdk/php/phpunit.xml`, 244 tests), and a route parity test keeps it in step with `/v1`.
+  (`vendor/bin/phpunit -c sdk/php/phpunit.xml`, 250 tests), and a route parity test keeps it in step with `/v1`.
   The OpenAPI spec is checked against the code (`docs:openapi --check`). CI runs all of it, plus PostgreSQL 16, on
   every push.
 - **Probe rounds**: each round, agents attacked one area at a time, wrote failing probe tests
