@@ -23,7 +23,10 @@ class PaymentGatewayManager
     {
         $this->authorize(sensitive: true);
 
-        return $this->gateways->create($data);
+        $gateway = $this->gateways->create($data);
+        $this->audit->record('payment_gateway.connected', $gateway, after: ['driver' => $gateway->driver, 'name' => $gateway->name]);
+
+        return $gateway;
     }
 
     /** @param  array<string, mixed>  $data  name, active, is_default, currencies (no credentials) */

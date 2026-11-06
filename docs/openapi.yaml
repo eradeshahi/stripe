@@ -3588,6 +3588,185 @@ paths:
         '404': {$ref: '#/components/responses/NotFound'}
         '409': {$ref: '#/components/responses/Conflict'}
         '429': {$ref: '#/components/responses/TooManyRequests'}
+  /v1/payment_gateways:
+    get:
+      tags: [Payment gateways]
+      summary: List payment gateways
+      operationId: getPaymentGateways
+      description: 'Restricted keys need scope `payment_gateways:read`.'
+      x-required-scope: 'payment_gateways:read'
+      parameters:
+        - {$ref: '#/components/parameters/Limit'}
+        - {$ref: '#/components/parameters/StartingAfter'}
+        - {$ref: '#/components/parameters/EndingBefore'}
+        - {$ref: '#/components/parameters/Created'}
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - {$ref: '#/components/schemas/ListObject'}
+                  - type: object
+                    properties:
+                      data:
+                        type: array
+                        items: {$ref: '#/components/schemas/PaymentGateway'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+    post:
+      tags: [Payment gateways]
+      summary: Connect a payment gateway
+      operationId: postPaymentGateways
+      description: |-
+        Stores your own credentials for an installed driver, encrypted. They are never returned: responses carry masked hints.
+
+        Restricted keys need scope `payment_gateways:write`.
+      x-required-scope: 'payment_gateways:write'
+      parameters:
+        - {$ref: '#/components/parameters/IdempotencyKey'}
+      requestBody:
+        required: true
+        content:
+          application/x-www-form-urlencoded:
+            schema: {$ref: '#/components/schemas/PaymentGatewayCreateParams'}
+          application/json:
+            schema: {$ref: '#/components/schemas/PaymentGatewayCreateParams'}
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/PaymentGateway'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+  /v1/payment_gateways/drivers:
+    get:
+      tags: [Payment gateways]
+      summary: List the installed gateway drivers
+      operationId: getPaymentGatewaysDrivers
+      description: |-
+        What each driver needs (credential fields), collects (currencies, minimum amounts) and can do (capabilities).
+
+        Restricted keys need scope `payment_gateways:read`.
+      x-required-scope: 'payment_gateways:read'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - {$ref: '#/components/schemas/ListObject'}
+                  - type: object
+                    properties:
+                      data:
+                        type: array
+                        items: {$ref: '#/components/schemas/PaymentGatewayDriver'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+  '/v1/payment_gateways/{paymentGateway}':
+    delete:
+      tags: [Payment gateways]
+      summary: Delete a payment gateway
+      operationId: deletePaymentGatewaysPaymentGateway
+      description: |-
+        409 while a payment of this gateway is pending or a redirect is younger than 24 hours; deactivate it instead.
+
+        Restricted keys need scope `payment_gateways:write`.
+      x-required-scope: 'payment_gateways:write'
+      parameters:
+        - name: paymentGateway
+          in: path
+          required: true
+          schema: {type: string}
+          description: Payment gateway id (pgw_...).
+        - {$ref: '#/components/parameters/IdempotencyKey'}
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - {$ref: '#/components/schemas/DeletedObject'}
+                  - type: object
+                    properties:
+                      object:
+                        type: string
+                        enum: [payment_gateway]
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+    get:
+      tags: [Payment gateways]
+      summary: Retrieve a payment gateway
+      operationId: getPaymentGatewaysPaymentGateway
+      description: 'Restricted keys need scope `payment_gateways:read`.'
+      x-required-scope: 'payment_gateways:read'
+      parameters:
+        - name: paymentGateway
+          in: path
+          required: true
+          schema: {type: string}
+          description: Payment gateway id (pgw_...).
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/PaymentGateway'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+    post:
+      tags: [Payment gateways]
+      summary: Update a payment gateway
+      operationId: postPaymentGatewaysPaymentGateway
+      description: 'Restricted keys need scope `payment_gateways:write`.'
+      x-required-scope: 'payment_gateways:write'
+      parameters:
+        - name: paymentGateway
+          in: path
+          required: true
+          schema: {type: string}
+          description: Payment gateway id (pgw_...).
+        - {$ref: '#/components/parameters/IdempotencyKey'}
+      requestBody:
+        required: true
+        content:
+          application/x-www-form-urlencoded:
+            schema: {$ref: '#/components/schemas/PaymentGatewayUpdateParams'}
+          application/json:
+            schema: {$ref: '#/components/schemas/PaymentGatewayUpdateParams'}
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/PaymentGateway'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
   /v1/payment_links:
     get:
       tags: [Payment links]
@@ -4050,7 +4229,7 @@ paths:
       summary: Start a customer-present payment
       operationId: postPayments
       description: |-
-        Asks the configured PaymentProvider for a payment page for an open invoice; send the customer to `redirect_url`. The provider settles it through its signed callback.
+        Asks a payment gateway for a payment page for an open invoice; send the customer to `redirect_url`. The result is verified server-to-server (return or signed webhook). Without a gateway able to collect it: 400 `payment_gateway_unavailable` (report the payment with POST /v1/invoices/{id}/pay instead).
 
         Restricted keys need scope `payments:write`.
       x-required-scope: 'payments:write'
@@ -4146,10 +4325,10 @@ paths:
         '429': {$ref: '#/components/responses/TooManyRequests'}
     post:
       tags: [Refunds]
-      summary: Record a refund
+      summary: Record or issue a refund
       operationId: postPaymentsPaymentRefunds
       description: |-
-        Records a refund you issued at your processor; no money moves.
+        With `reference`: records a refund you issued at your processor. Without it: issues the refund through the payment's gateway when that gateway has the refunds capability.
 
         Restricted keys need scope `payments:write`.
       x-required-scope: 'payments:write'
@@ -9945,7 +10124,13 @@ components:
         payment_method:
           type: [string, 'null']
           description: The payment method an off-session charge used (pm_...).
-        provider: {type: string, example: external}
+        provider:
+          type: string
+          example: zarinpal
+          description: 'The driver key: a connected gateway driver, or the platform provider (external, fake).'
+        payment_gateway:
+          type: [string, 'null']
+          description: 'The payment gateway connection that collects it (pgw_...); null for the platform provider.'
         provider_reference:
           type: [string, 'null']
         amount: {type: integer}
@@ -9957,7 +10142,7 @@ components:
           enum: [pending, requires_action, succeeded, failed, canceled]
         redirect_url:
           type: [string, 'null']
-          description: Send the customer here to pay (customer-present flow).
+          description: Send the customer here to pay (customer-present flow). For gateways that need a POST form this is a hosted page that submits it.
         failure_code:
           type: [string, 'null']
         failure_message:
@@ -9969,10 +10154,115 @@ components:
       type: object
       properties:
         invoice: {type: string}
-        provider: {type: string, description: 'Configured provider driver; defaults to BILLING_PAYMENT_PROVIDER.'}
+        provider: {type: string, description: 'An explicit platform provider (external, fake). Usually omitted.'}
+        payment_gateway:
+          type: string
+          description: 'The connection to collect with (pgw_...). Defaults to the default or only active connection able to collect the invoice, else the platform provider; with none: 400 payment_gateway_unavailable.'
+          maxLength: 40
         return_url: {type: string, maxLength: 2048, description: https only in live mode.}
         metadata: {$ref: '#/components/schemas/Metadata'}
       required: [invoice]
+    PaymentGateway:
+      type: object
+      description: A connection of this account to a payment gateway driver. Credentials are write-only.
+      properties:
+        id: {type: string, example: pgw_01hx...}
+        object:
+          type: string
+          enum: [payment_gateway]
+        livemode:
+          type: boolean
+          description: Test-mode connections use the gateway sandbox and only settle test payments.
+        driver: {type: string, example: zarinpal}
+        name: {type: string}
+        active: {type: boolean}
+        is_default: {type: boolean}
+        currencies:
+          type: [array, 'null']
+          items: {type: string}
+          description: 'Subset of the driver currencies; null = all of them.'
+        capabilities:
+          type: array
+          items:
+            type: string
+            enum: [redirect, return_verify, webhook, off_session, refunds]
+        credentials:
+          type: object
+          additionalProperties: {type: string}
+          description: 'Masked hints only: secret values as ••••1234, non-secret ones in full.'
+        webhook_url:
+          type: [string, 'null']
+          description: Register this URL at the gateway (drivers with the webhook capability).
+        return_url:
+          type: [string, 'null']
+          description: 'Prefix of the per-payment return URLs (drivers with return_verify); some gateways ask you to allow it.'
+        metadata: {$ref: '#/components/schemas/Metadata'}
+        created: {type: integer, format: unix-time}
+      required: [id, object, driver, name, active]
+    PaymentGatewayCreateParams:
+      type: object
+      properties:
+        driver: {type: string, description: 'An installed driver, see GET /v1/payment_gateways/drivers.'}
+        name: {type: string, maxLength: 100}
+        credentials:
+          type: object
+          additionalProperties: {type: string, maxLength: 4096}
+          description: 'The fields the driver lists; required ones must be present.'
+        active: {type: boolean}
+        is_default: {type: boolean, description: Setting it clears the flag on the other connections of this mode.}
+        currencies:
+          type: array
+          items: {type: string, minLength: 3, maxLength: 3}
+        metadata: {$ref: '#/components/schemas/Metadata'}
+      required: [driver, credentials]
+    PaymentGatewayUpdateParams:
+      type: object
+      properties:
+        name: {type: string, maxLength: 100}
+        credentials:
+          type: object
+          additionalProperties: {type: string, maxLength: 4096}
+          description: 'Merged: a given field replaces the stored value, an empty one removes it.'
+        active: {type: boolean}
+        is_default: {type: boolean}
+        currencies:
+          type: array
+          items: {type: string, minLength: 3, maxLength: 3}
+        metadata: {$ref: '#/components/schemas/Metadata'}
+    PaymentGatewayDriver:
+      type: object
+      properties:
+        object:
+          type: string
+          enum: [payment_gateway_driver]
+        id: {type: string, example: zarinpal}
+        label: {type: string}
+        description:
+          type: [string, 'null']
+        credentials:
+          type: array
+          items:
+            type: object
+            properties:
+              name: {type: string}
+              label: {type: string}
+              secret: {type: boolean}
+              required: {type: boolean}
+              help:
+                type: [string, 'null']
+        currencies:
+          type: [array, 'null']
+          items: {type: string}
+          description: 'null = any currency.'
+        minimum_amounts:
+          type: object
+          additionalProperties: {type: integer}
+          description: Smallest amount per currency, in minor units.
+        capabilities:
+          type: array
+          items:
+            type: string
+            enum: [redirect, return_verify, webhook, off_session, refunds]
     Refund:
       type: object
       properties:
@@ -10001,7 +10291,10 @@ components:
     RefundCreateParams:
       type: object
       properties:
-        reference: {type: string, maxLength: 255}
+        reference:
+          type: string
+          description: 'Your refund id at the processor. Omit it to issue the refund through the payment''s gateway (capability refunds).'
+          maxLength: 255
         amount: {type: integer, minimum: 1, description: Defaults to the unrefunded remainder.}
         status:
           type: string
@@ -10010,7 +10303,6 @@ components:
           type: string
           enum: [duplicate, fraudulent, requested_by_customer, other]
         metadata: {$ref: '#/components/schemas/Metadata'}
-      required: [reference]
     RefundUpdateParams:
       type: object
       properties:
@@ -11151,6 +11443,9 @@ components:
           type: string
           enum: [card, external]
         provider: {type: string, example: external}
+        payment_gateway:
+          type: [string, 'null']
+          description: 'The connection whose token this is (pgw_...); off-session charges go through it.'
         provider_reference: {type: string, description: The provider token that is charged for off-session payments.}
         card:
           type: object
@@ -11213,6 +11508,10 @@ components:
           type: string
           pattern: '^[a-z0-9][a-z0-9_.-]{0,39}$'
           description: 'Required for external; defaults to BILLING_PAYMENT_PROVIDER for card. Only the `external` gateway can charge a token off session.'
+        payment_gateway:
+          type: string
+          maxLength: 40
+          description: 'A payment gateway connection (pgw_...) that issued the token; sets provider to its driver.'
         provider_reference:
           type: string
           maxLength: 191

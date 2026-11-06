@@ -312,32 +312,37 @@ Each `advance` call returns once the clock is `ready` again, so the next step ca
 `dunning_max_days` to exercise the final action. Deleting the clock deletes its customers. Test-mode webhook
 endpoints receive the events as usual; `GET /v1/events?type=invoice.*` shows what was emitted.
 
-## 10. Later: plug in an in-house payment provider
+## 10. Optional: let customers pay through a payment gateway
 
-Everything above uses merchant-reported payments. The platform also has a provider seam for customer-present payments
-(hosted invoice page, Checkout, `POST /v1/payments`) and, optionally, off-session renewals. All money goes through one
-interface: `App\Billing\Payments\PaymentProvider` in [app/Billing/Payments](../app/Billing/Payments).
+Everything above uses merchant-reported payments, and it keeps working whether or not a gateway is connected. A
+gateway only adds customer-present payments (hosted invoice page, Checkout, payment links, portal,
+`POST /v1/payments`) and, where the gateway supports it, off-session renewals.
 
-| Method | Purpose |
-|---|---|
-| `name()` | driver name, used in `payment.provider` and the callback URL |
-| `createPayment($payment, $invoice, $options)` | customer-present: usually returns `RequiresAction` with a `redirectUrl` to your payment page |
-| `chargeOffSession($payment, $invoice)` | customer-absent charge of a saved method for renewals and dunning retries |
-| `supportsOffSession()` | `true` makes the engine call `chargeOffSession` for open `charge_automatically` invoices; `false` keeps relying on your `/pay` reports |
-| `callbackSecrets()`, `allowedIps()` | secrets (several while rotating) and optional IP allowlist for inbound callbacks |
-| `parseWebhook($request)` | decode an already authenticated callback into a `PaymentResult` |
+1. See which gateways this installation has: `GET /v1/payment_gateways/drivers` (credential fields, currencies,
+   minimum amounts, capabilities).
+2. Connect yours with your own merchant credentials, per mode (test-mode connections use the gateway's sandbox):
 
-Steps:
+   ```bash
+   curl https://billing.example.com/v1/payment_gateways -u "$KEY:" \
+     -d driver=zarinpal -d name="Zarinpal" -d "credentials[merchant_id]=..." -d is_default=true
+   ```
 
-1. Write a driver in `app/Billing/Payments/Providers`. Extending `SignedCallbackProvider` gives you the standard
-   signed callback contract (JSON body `{callback_id, payment_id, reference, status, amount, currency, failure_code,
-   failure_message}`) and secret/IP handling; `ExternalGatewayProvider` is a complete example.
-2. Add its config under `billing.payments.providers` in `config/billing.php` (live credentials at the top level,
-   test credentials under `test`), and construct it in `PaymentManager::driver()`.
-3. Set `BILLING_PAYMENT_PROVIDER=<name>` to make it the default.
-4. Your processor calls back `POST /webhooks/payments/<name>` with `X-Timestamp` (unix seconds, 300 s tolerance) and
-   `X-Signature: hex(hmac_sha256("<X-Timestamp>.<raw body>", secret))`. Callbacks are replay-protected by `callback_id`;
-   a success marks the payment and invoice paid and emits `payment.succeeded`.
+   or in the dashboard, Settings > Payment gateways. Credentials are write-only: responses show `••••1234`.
+3. If the connection has a `webhook_url`, register it at the gateway. Gateways that send the customer back
+   (`return_verify`) get a per-payment `/pay/return/{token}` URL automatically; allow your billing domain there if the
+   gateway asks.
+4. Start payments as before. `POST /v1/payments` picks `payment_gateway` (explicit), else the default or only
+   active connection that collects the invoice currency and amount; with several and no default, pass
+   `payment_gateway`. Hosted pages let the customer choose. Send the customer to `redirect_url`.
+5. The result is always verified server-to-server (the return verification or the gateway's signed webhook) and
+   reported to you as `payment.succeeded` / `payment.failed` and `invoice.paid`. The customer lands back on your
+   `return_url` with `?payment=pay_...&payment_status=succeeded|failed|requires_action|...`.
 
-No other part of billing changes: invoices, subscriptions and dunning react to the `PaymentResult` exactly as they react
-to your `/pay` and `/payment_failed` reports today.
+Without any gateway, `POST /v1/payments`, checkout sessions with something due now and payment links without a trial
+answer `400 payment_gateway_unavailable`; report payments with `/pay` as in section 5.
+
+A gateway that is not supported yet is one driver class plus one config line: see
+[features/payment-gateways.md](features/payment-gateways.md). The older env-configured `external` provider
+(`BILLING_EXTERNAL_PAYMENT_*`, callbacks to `POST /webhooks/payments/external` signed with `X-Timestamp` /
+`X-Signature: hex(hmac_sha256("<X-Timestamp>.<raw body>", secret))`) still works the same way, as a platform-wide
+fallback used only when the account has no connection of its own that can collect.

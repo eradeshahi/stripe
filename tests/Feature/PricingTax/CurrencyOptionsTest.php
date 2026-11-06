@@ -10,6 +10,14 @@ use Tests\TestCase;
 
 class CurrencyOptionsTest extends TestCase
 {
+    protected function setUp(): void
+    {
+        parent::setUp();
+
+        // Sessions and links that take a payment now need a gateway (docs/features/payment-gateways.md).
+        config(['billing.payments.default' => 'fake']);
+    }
+
     /** @return array<string, mixed> */
     private function price(array $params = []): array
     {

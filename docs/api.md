@@ -4,8 +4,8 @@ Base URL `https://<host>/v1`. The API mirrors Stripe's shapes and naming: prefix
 unix timestamps, `metadata`, list objects, expandable fields, idempotent POSTs.
 
 The platform **never moves money**. Collection is reported to it: `POST /v1/invoices/{id}/pay` and
-`POST /v1/invoices/{id}/payment_failed` (merchant-collected), or a signed provider callback
-(`POST /webhooks/payments/{provider}`, customer-present). Events and webhook signing are in
+`POST /v1/invoices/{id}/payment_failed` (merchant-collected), or by a payment gateway the merchant connected
+(customer-present, verified server-to-server). Without any gateway everything keeps working on the reports. Events and webhook signing are in
 [webhooks.md](webhooks.md); setup and renewal/dunning behavior are in the [README](../README.md).
 
 - [Conventions](#conventions)
@@ -14,10 +14,10 @@ The platform **never moves money**. Collection is reported to it: `POST /v1/invo
 - [Invoices](#invoices) · [Invoice items](#invoice-items) · [Credit notes](#credit-notes)
 - [Subscriptions](#subscriptions) · [Subscription items](#subscription-items) · [Usage records](#usage-records) · [Subscription schedules](#subscription-schedules)
 - [Billing meters](#billing-meters) · [Meter events](#meter-events) · [Meter event summaries](#meter-event-summaries)
-- [Payments and refunds](#payments-and-refunds) · [Billing settings](#billing-settings)
+- [Payments and refunds](#payments-and-refunds) · [Payment gateways](#payment-gateways) · [Billing settings](#billing-settings)
 - [Events](#events) · [Webhook endpoints and deliveries](#webhook-endpoints-and-deliveries)
 - [Test clocks](#test-clocks) · [Checkout sessions](#checkout-sessions) · [Customer portal](#customer-portal)
-- [Inbound payment callbacks](#inbound-payment-callbacks)
+- [Inbound payment callbacks](#inbound-payment-callbacks) · [Inbound gateway calls](#inbound-gateway-calls)
 - [Restricted key scopes](#restricted-key-scopes)
 
 ## Conventions
@@ -415,19 +415,39 @@ plus the usual list cursors. Returns aggregated values per window.
 
 ## Payments and refunds
 
-Scopes: `payments`. Object `payment` (`pay_`), `refund` (`re_`). Payments exist for customer-present collection
-(hosted invoice, Checkout, `send_invoice`) and are completed by the provider's signed callback.
+Scopes: `payments`. Object `payment` (`pay_`), `refund` (`re_`). Payments exist for collection through a payment
+gateway (hosted invoice, Checkout, portal, `POST /v1/payments`, off-session renewals) and are settled only after the
+gateway confirms them server-to-server (return verification or signed webhook). `payment_gateway` is the connection
+(`pgw_`), null for the platform provider; `provider` is the driver key.
 Status: `pending`, `requires_action`, `succeeded`, `failed`, `canceled`.
 
 | Method and path | Description |
 |---|---|
-| `GET /v1/payments` | List. Filters: `invoice`, `customer`, `provider`, `status`. Expand `data.invoice`, `data.customer`. |
-| `POST /v1/payments` | Start a payment for an open invoice: `invoice` (required), `provider`, `return_url` (https only in live mode), `metadata`. The response carries `redirect_url` for the customer. |
+| `GET /v1/payments` | List. Filters: `invoice`, `customer`, `provider`, `payment_gateway`, `status`. Expand `data.invoice`, `data.customer`. |
+| `POST /v1/payments` | Start a payment for an open invoice: `invoice` (required), `payment_gateway` (defaults to the default or only active connection that collects the currency and amount), `provider` (an explicit platform provider), `return_url` (https only in live mode), `metadata`. The response carries `redirect_url` for the customer (a hosted auto-submitting form for gateways that need a POST). No gateway able to collect, several without a default, or an unusable `payment_gateway`: `400 payment_gateway_unavailable`. |
 | `GET /v1/payments/{id}` | Retrieve. Expand `invoice`, `customer`. |
 | `GET /v1/payments/{id}/refunds` | List refunds. |
-| `POST /v1/payments/{id}/refunds` | **Record** a refund you issued: `reference` (required), `amount` (defaults to the remainder), `status` (`pending|succeeded`), `reason` (`duplicate|fraudulent|requested_by_customer|other`), `metadata`. |
+| `POST /v1/payments/{id}/refunds` | **Record** a refund you issued: `reference`, `amount` (defaults to the remainder), `status` (`pending|succeeded`), `reason` (`duplicate|fraudulent|requested_by_customer|other`), `metadata`. Without `reference` the refund is **issued** through the payment's gateway when it has the `refunds` capability (else 400); a gateway refusal is `400 gateway_refund_failed`. |
 | `GET /v1/payments/{id}/refunds/{re}` | Retrieve. |
 | `POST /v1/payments/{id}/refunds/{re}` | Update `status` (`succeeded|failed|canceled`). |
+
+## Payment gateways
+
+Scopes: `payment_gateways`. Object `payment_gateway` (`pgw_`): this account's own connection to an installed gateway
+driver, per mode (test-mode connections use the gateway sandbox). Guide: [features/payment-gateways.md](features/payment-gateways.md).
+
+| Method and path | Description |
+|---|---|
+| `GET /v1/payment_gateways/drivers` | The installed drivers: `id`, `label`, `credentials[{name, label, secret, required, help}]`, `currencies` (null = any), `minimum_amounts`, `capabilities` (`redirect`, `return_verify`, `webhook`, `off_session`, `refunds`). |
+| `GET /v1/payment_gateways` | List. |
+| `POST /v1/payment_gateways` | Connect: `driver` (required), `credentials{...}` (the driver's fields), `name`, `active`, `is_default` (clears the other defaults), `currencies` (subset of the driver's), `metadata`. |
+| `GET /v1/payment_gateways/{id}` | Retrieve. |
+| `POST /v1/payment_gateways/{id}` | Update the same fields except `driver`; `credentials` merge (an empty value removes one, required ones must stay). |
+| `DELETE /v1/payment_gateways/{id}` | Delete. 409 while a payment is pending or a redirect is younger than 24 hours. |
+
+Credentials are encrypted and write-only: responses carry `credentials` hints (`••••1234` for secret fields, the value
+for non-secret ones), events `payment_gateway.created|updated|deleted` carry none. `webhook_url` is the URL to register
+at the gateway; `return_url` is the prefix of the per-payment return URLs.
 
 ## Billing settings
 
@@ -512,6 +532,9 @@ Create: `mode` (required), `line_items[{price, quantity, adjustable_quantity{ena
 `discounts[{coupon|promotion_code}]` (max 1), `subscription_data{trial_period_days, trial_end, trial_settings, metadata, description, billing_cycle_anchor, proration_behavior}`,
 `payment_method_collection`, `billing_address_collection`, `expires_at`, `locale`, `metadata`.
 Lapsed sessions are expired by `billing:checkout:expire`.
+A session with something to pay now needs a payment gateway that collects its currency, else creation answers
+`400 payment_gateway_unavailable` (a trial session with nothing due is allowed). With several gateways the hosted page
+lets the customer choose. Payment links follow the same rule at creation (links with a trial are allowed).
 
 ## Customer portal
 
@@ -528,7 +551,8 @@ invoice, cancel, switch price, according to a configuration.
 
 ## Inbound payment callbacks
 
-`POST /webhooks/payments/{provider}` (providers: `external`, `fake`). **Unauthenticated by key**; each call is
+`POST /webhooks/payments/{provider}` (the env-configured platform providers `external` and `fake`; merchant
+connections use [their own URL](#inbound-gateway-calls)). **Unauthenticated by key**; each call is
 verified before any data is touched, and is limited to 600 requests per minute per IP.
 
 Headers: `X-Timestamp` (unix seconds, within 300 seconds of server time) and
@@ -549,6 +573,18 @@ A processed `callback_id` (or, when absent, a hash of timestamp and body) can ne
 `409 callback_replayed`. Success returns `{"received": true}`; the invoice is marked paid and a
 `payment.succeeded` / `payment.failed` event is recorded.
 
+## Inbound gateway calls
+
+- `POST /webhooks/gateways/{pgw_id}`: a connection's webhook (600 per minute per IP). The driver authenticates it with
+  that connection's credentials (for example Stripe-Signature, PayPal verify-webhook-signature) before any data is
+  touched; a bad signature is `401 invalid_signature`. Replays (same gateway event id) and events about payments that
+  are not this connection's answer `200 {"received": true, "ignored": true}` and change nothing.
+- `GET|POST /pay/return/{token}`: the customer coming back from the gateway (60 per minute per IP; no session, no
+  CSRF, so a bank's cross-site POST works). `token` is single-purpose and stored on the payment. The driver verifies
+  the outcome server-to-server; the browser's query or form values are never trusted. Then a redirect to the page that
+  started the payment with `?payment=pay_...&payment_status=...`, or a small result page.
+- `GET /pay/redirect/{pay_id}?signature=...`: signed hosted page that auto-submits the POST form some gateways need.
+
 ## Restricted key scopes
 
 A restricted key (`rk_...`) carries a map of resource to `read` or `write` (`write` includes `read`; `*` is a
@@ -563,6 +599,7 @@ wildcard default). Any route that declares no scope is closed to restricted keys
 | `subscriptions`, `subscription_items`, `subscription_schedules` | subscriptions (usage records need `subscription_items` write) |
 | `billing_meters`, `billing_meter_events` | usage-based billing (`billing_meter_events` is write-only) |
 | `payments` | payments, refunds |
+| `payment_gateways` | payment gateway connections and the driver list |
 | `billing_settings` | renewal and dunning settings |
 | `events` | events (resend needs `webhook_endpoints` write) |
 | `webhook_endpoints` | endpoints, deliveries, rotate, test, resend |

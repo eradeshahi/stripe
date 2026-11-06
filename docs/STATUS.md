@@ -22,7 +22,7 @@ described in the generated OpenAPI 3.1 spec, plus a Filament dashboard at `/dash
 | Subscription schedules: phases, iterations, end_behavior, release/cancel | yes | yes |
 | Usage billing: billing meters (sum/count/last), meter events, summaries, legacy usage records | yes | meters |
 | Renewal and dunning: engine, grace window, payment requests, past_due, retry days, final action, incomplete expiry, billing settings | yes | billing settings |
-| Payments: payment objects, provider drivers (external redirect gateway, fake), signed callbacks, refunds as references, invoice_payments | yes | yes |
+| Payments: payment objects, refunds as references or issued at the gateway, invoice_payments; [payment gateways](features/payment-gateways.md): merchant connections (`pgw_`) to pluggable drivers (GatewayDriver contract, server-side return verification, driver-signed webhooks, POST redirects), platform providers (external, fake) as fallback, billing unchanged with no gateway | yes | yes (Settings > Payment gateways) |
 | Events and webhooks: event catalog, endpoints, signing, rotation, SSRF guard, retries, auto-disable, deliveries, resend, test event | yes | yes (deliveries, resend, rotate, reveal secret audited) |
 | Test clocks | yes | yes |
 | Checkout sessions and customer portal (hosted pages, portal configurations) | yes | yes |

@@ -53,7 +53,6 @@ class PaymentLinkService
         $mode = $this->checkout->modeFor($this->checkoutLines($items));
         $this->assertModeData($mode, $data);
         $this->checkout->validateLineItems($this->checkoutLines($items), $mode, $currency);
-        $this->assertCollectable($items, $currency, $mode === 'payment' || empty($data['subscription_data']['trial_period_days']));
 
         return DB::transaction(function () use ($data, $items, $currency, $mode): PaymentLink {
             $link = PaymentLink::create([
@@ -74,6 +73,8 @@ class PaymentLinkService
                 PaymentLinkItem::create($item + ['payment_link_id' => $link->id, 'position' => $position]);
             }
 
+            // After the other validation (inside the transaction, so a refusal stores nothing).
+            $this->assertCollectable($items, $currency, $mode === 'payment' || empty($data['subscription_data']['trial_period_days']));
             $this->events->record('payment_link.created', $link->load('items'));
 
             return $link;

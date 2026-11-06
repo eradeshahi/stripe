@@ -3704,7 +3704,11 @@ return [
                 'type' => ['string', 'null'],
                 'description' => 'The payment method an off-session charge used (pm_...).',
             ],
-            'provider' => ['type' => 'string', 'example' => 'external'],
+            'provider' => ['type' => 'string', 'example' => 'zarinpal', 'description' => 'The driver key: a connected gateway driver, or the platform provider (external, fake).'],
+            'payment_gateway' => [
+                'type' => ['string', 'null'],
+                'description' => 'The payment gateway connection that collects it (pgw_...); null for the platform provider.',
+            ],
             'provider_reference' => [
                 'type' => ['string', 'null'],
             ],
@@ -3724,7 +3728,7 @@ return [
             ],
             'redirect_url' => [
                 'type' => ['string', 'null'],
-                'description' => 'Send the customer here to pay (customer-present flow).',
+                'description' => 'Send the customer here to pay (customer-present flow). For gateways that need a POST form this is a hosted page that submits it.',
             ],
             'failure_code' => [
                 'type' => ['string', 'null'],
@@ -3743,7 +3747,11 @@ return [
             'invoice' => ['type' => 'string'],
             'provider' => [
                 'type' => 'string',
-                'description' => 'Configured provider driver; defaults to BILLING_PAYMENT_PROVIDER.',
+                'description' => 'An explicit platform provider (external, fake). Usually omitted.',
+            ],
+            'payment_gateway' => [
+                'type' => 'string',
+                'description' => 'The connection to collect with (pgw_...). Defaults to the default or only active connection able to collect the invoice, else the platform provider; with none: 400 payment_gateway_unavailable.',
             ],
             'return_url' => [
                 'type' => 'string',
@@ -3753,6 +3761,76 @@ return [
             'metadata' => ['$ref' => '#/components/schemas/Metadata'],
         ],
         'required' => ['invoice'],
+    ],
+    'PaymentGateway' => [
+        'type' => 'object',
+        'description' => 'A connection of this account to a payment gateway driver. Credentials are write-only.',
+        'properties' => [
+            'id' => ['type' => 'string', 'example' => 'pgw_01hx...'],
+            'object' => ['type' => 'string', 'enum' => ['payment_gateway']],
+            'livemode' => ['type' => 'boolean', 'description' => 'Test-mode connections use the gateway sandbox and only settle test payments.'],
+            'driver' => ['type' => 'string', 'example' => 'zarinpal'],
+            'name' => ['type' => 'string'],
+            'active' => ['type' => 'boolean'],
+            'is_default' => ['type' => 'boolean'],
+            'currencies' => ['type' => ['array', 'null'], 'items' => ['type' => 'string'], 'description' => 'Subset of the driver currencies; null = all of them.'],
+            'capabilities' => ['type' => 'array', 'items' => ['type' => 'string', 'enum' => ['redirect', 'return_verify', 'webhook', 'off_session', 'refunds']]],
+            'credentials' => ['type' => 'object', 'additionalProperties' => ['type' => 'string'], 'description' => 'Masked hints only: secret values as ••••1234, non-secret ones in full.'],
+            'webhook_url' => ['type' => ['string', 'null'], 'description' => 'Register this URL at the gateway (drivers with the webhook capability).'],
+            'return_url' => ['type' => ['string', 'null'], 'description' => 'Prefix of the per-payment return URLs (drivers with return_verify); some gateways ask you to allow it.'],
+            'metadata' => ['$ref' => '#/components/schemas/Metadata'],
+            'created' => ['type' => 'integer', 'format' => 'unix-time'],
+        ],
+        'required' => ['id', 'object', 'driver', 'name', 'active'],
+    ],
+    'PaymentGatewayCreateParams' => [
+        'type' => 'object',
+        'properties' => [
+            'driver' => ['type' => 'string', 'description' => 'An installed driver, see GET /v1/payment_gateways/drivers.'],
+            'name' => ['type' => 'string', 'maxLength' => 100],
+            'credentials' => ['type' => 'object', 'additionalProperties' => ['type' => 'string', 'maxLength' => 4096], 'description' => 'The fields the driver lists; required ones must be present.'],
+            'active' => ['type' => 'boolean'],
+            'is_default' => ['type' => 'boolean', 'description' => 'Setting it clears the flag on the other connections of this mode.'],
+            'currencies' => ['type' => 'array', 'items' => ['type' => 'string', 'minLength' => 3, 'maxLength' => 3]],
+            'metadata' => ['$ref' => '#/components/schemas/Metadata'],
+        ],
+        'required' => ['driver', 'credentials'],
+    ],
+    'PaymentGatewayUpdateParams' => [
+        'type' => 'object',
+        'properties' => [
+            'name' => ['type' => 'string', 'maxLength' => 100],
+            'credentials' => ['type' => 'object', 'additionalProperties' => ['type' => 'string', 'maxLength' => 4096], 'description' => 'Merged: a given field replaces the stored value, an empty one removes it.'],
+            'active' => ['type' => 'boolean'],
+            'is_default' => ['type' => 'boolean'],
+            'currencies' => ['type' => 'array', 'items' => ['type' => 'string', 'minLength' => 3, 'maxLength' => 3]],
+            'metadata' => ['$ref' => '#/components/schemas/Metadata'],
+        ],
+    ],
+    'PaymentGatewayDriver' => [
+        'type' => 'object',
+        'properties' => [
+            'object' => ['type' => 'string', 'enum' => ['payment_gateway_driver']],
+            'id' => ['type' => 'string', 'example' => 'zarinpal'],
+            'label' => ['type' => 'string'],
+            'description' => ['type' => ['string', 'null']],
+            'credentials' => [
+                'type' => 'array',
+                'items' => [
+                    'type' => 'object',
+                    'properties' => [
+                        'name' => ['type' => 'string'],
+                        'label' => ['type' => 'string'],
+                        'secret' => ['type' => 'boolean'],
+                        'required' => ['type' => 'boolean'],
+                        'help' => ['type' => ['string', 'null']],
+                    ],
+                ],
+            ],
+            'currencies' => ['type' => ['array', 'null'], 'items' => ['type' => 'string'], 'description' => 'null = any currency.'],
+            'minimum_amounts' => ['type' => 'object', 'additionalProperties' => ['type' => 'integer'], 'description' => 'Smallest amount per currency, in minor units.'],
+            'capabilities' => ['type' => 'array', 'items' => ['type' => 'string', 'enum' => ['redirect', 'return_verify', 'webhook', 'off_session', 'refunds']]],
+        ],
     ],
     'Refund' => [
         'type' => 'object',
@@ -3795,7 +3873,7 @@ return [
     'RefundCreateParams' => [
         'type' => 'object',
         'properties' => [
-            'reference' => ['type' => 'string'],
+            'reference' => ['type' => 'string', 'description' => "Your refund id at the processor. Omit it to issue the refund through the payment's gateway (capability refunds)."],
             'amount' => [
                 'type' => 'integer',
                 'minimum' => 1,
@@ -3811,7 +3889,6 @@ return [
             ],
             'metadata' => ['$ref' => '#/components/schemas/Metadata'],
         ],
-        'required' => ['reference'],
     ],
     'RefundUpdateParams' => [
         'type' => 'object',
@@ -5241,6 +5318,7 @@ return [
             'livemode' => ['type' => 'boolean'],
             'type' => ['type' => 'string', 'enum' => ['card', 'external']],
             'provider' => ['type' => 'string', 'example' => 'external'],
+            'payment_gateway' => ['type' => ['string', 'null'], 'description' => 'The connection whose token this is (pgw_...); off-session charges go through it.'],
             'provider_reference' => ['type' => 'string', 'description' => 'The provider token that is charged for off-session payments.'],
             'card' => [
                 'type' => 'object',
@@ -5293,6 +5371,7 @@ return [
                 'pattern' => '^[a-z0-9][a-z0-9_.-]{0,39}$',
                 'description' => 'Required for external; defaults to BILLING_PAYMENT_PROVIDER for card. Only the `external` gateway can charge a token off session.',
             ],
+            'payment_gateway' => ['type' => 'string', 'maxLength' => 40, 'description' => 'A payment gateway connection (pgw_...) that issued the token; sets provider to its driver.'],
             'provider_reference' => ['type' => 'string', 'maxLength' => 191, 'description' => 'The provider token (card token, bank mandate). Unique per provider.'],
             'card' => [
                 'type' => 'object',

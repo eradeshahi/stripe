@@ -7,7 +7,9 @@ invoices, discounts, usage metering, renewals, dunning and signed outbound webho
 **It never moves money.** Your own systems (or a pluggable payment provider) charge the customer. The platform tells
 you when to charge (`invoice.payment_requested` webhook) and you report the result back
 (`POST /v1/invoices/{id}/pay` or `/payment_failed`). Customer-present payments (`collection_method=send_invoice`,
-hosted invoice, Checkout) go through a `PaymentProvider` driver whose signed callback reports the outcome.
+hosted invoice, Checkout) go through a payment gateway the merchant connected (Zarinpal, Shaparak banks, Stripe,
+PayPal, ... as drivers are added: [docs/features/payment-gateways.md](docs/features/payment-gateways.md)); without one,
+billing keeps working on the merchant's reports.
 
 Project status, verification and open decisions: [docs/STATUS.md](docs/STATUS.md).
 
