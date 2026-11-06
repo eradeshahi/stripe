@@ -26,6 +26,7 @@ class CoreServiceFactory extends AbstractServiceFactory
         'checkout' => Checkout\CheckoutServiceFactory::class,
         'billingPortal' => BillingPortal\BillingPortalServiceFactory::class,
         'billing' => Billing\BillingServiceFactory::class,
+        'entitlements' => Entitlements\EntitlementsServiceFactory::class,
         'testHelpers' => TestHelpers\TestHelpersServiceFactory::class,
     ];
 }

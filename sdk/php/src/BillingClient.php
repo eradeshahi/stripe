@@ -41,6 +41,7 @@ use InvalidArgumentException;
  * @property-read Service\Checkout\CheckoutServiceFactory $checkout
  * @property-read Service\BillingPortal\BillingPortalServiceFactory $billingPortal
  * @property-read Service\Billing\BillingServiceFactory $billing
+ * @property-read Service\Entitlements\EntitlementsServiceFactory $entitlements
  * @property-read Service\TestHelpers\TestHelpersServiceFactory $testHelpers
  */
 class BillingClient

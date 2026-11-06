@@ -168,6 +168,18 @@ final class RouteManifest
             ['POST', '/v1/billing/meter_events', fn ($c) => $c->billing->meterEvents->create(['event_name' => 'api_call', 'payload' => ['value' => '1']])],
             ['POST', '/v1/billing/meter_event_adjustments', fn ($c) => $c->billing->meterEventAdjustments->create(['event_name' => 'api_call', 'type' => 'cancel'])],
 
+            // entitlements
+            ['GET', '/v1/entitlements/features', fn ($c) => $c->entitlements->features->all()],
+            ['GET', '/v1/entitlements/features/feat_1', fn ($c) => $c->entitlements->features->retrieve('feat_1')],
+            ['POST', '/v1/entitlements/features', fn ($c) => $c->entitlements->features->create(['name' => 'SSO', 'lookup_key' => 'sso'])],
+            ['POST', '/v1/entitlements/features/feat_1', fn ($c) => $c->entitlements->features->update('feat_1', ['name' => 'n'])],
+            ['GET', '/v1/entitlements/active_entitlements', fn ($c) => $c->entitlements->activeEntitlements->all(['customer' => 'cus_1'])],
+            ['GET', '/v1/entitlements/active_entitlements/ent_1', fn ($c) => $c->entitlements->activeEntitlements->retrieve('ent_1')],
+            ['GET', '/v1/products/prod_1/features', fn ($c) => $c->products->allFeatures('prod_1')],
+            ['GET', '/v1/products/prod_1/features/prodft_1', fn ($c) => $c->products->retrieveFeature('prod_1', 'prodft_1')],
+            ['POST', '/v1/products/prod_1/features', fn ($c) => $c->products->createFeature('prod_1', ['entitlement_feature' => 'feat_1'])],
+            ['DELETE', '/v1/products/prod_1/features/prodft_1', fn ($c) => $c->products->deleteFeature('prod_1', 'prodft_1')],
+
             // test clocks
             ['GET', '/v1/test_helpers/test_clocks', fn ($c) => $c->testHelpers->testClocks->all()],
             ['GET', '/v1/test_helpers/test_clocks/clock_1', fn ($c) => $c->testHelpers->testClocks->retrieve('clock_1')],
