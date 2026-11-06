@@ -52,7 +52,8 @@ class EntitlementService
             // Serializes concurrent syncs of one customer.
             Customer::withTrashed()->whereKey($customer->id)->lockForUpdate()->first();
 
-            $stored = ActiveEntitlement::query()->where('customer_id', $customer->id)->with('feature')->get();
+            // A locking read sees rows committed after an enclosing transaction's snapshot, so no insert collides.
+            $stored = ActiveEntitlement::query()->where('customer_id', $customer->id)->lockForUpdate()->with('feature')->get();
             $wanted = $this->entitledFeatureIds($customer);
             $gone = $stored->reject(fn (ActiveEntitlement $e) => in_array($e->feature_id, $wanted, true));
             $added = array_values(array_diff($wanted, $stored->pluck('feature_id')->all()));

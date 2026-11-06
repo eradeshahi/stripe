@@ -67,6 +67,16 @@ class FeatureApiTest extends TestCase
         $this->getJson('/v1/entitlements/features', $read)->assertOk();
         $this->getJson('/v1/entitlements/features', $products)->assertStatus(403);
         $this->getJson('/v1/entitlements/active_entitlements?customer='.$this->makeCustomer()->id, $products)->assertStatus(403);
+
+        // Product features belong to the entitlements scope, not products.
+        $product = $this->makeProduct();
+        $feature = $this->postJson('/v1/entitlements/features', ['name' => 'Audit', 'lookup_key' => 'audit'], $write)->json('id');
+        $this->postJson("/v1/products/{$product->id}/features", ['entitlement_feature' => $feature], $products)->assertStatus(403);
+        $this->getJson("/v1/products/{$product->id}/features", $products)->assertStatus(403);
+        $this->postJson("/v1/products/{$product->id}/features", ['entitlement_feature' => $feature], $read)->assertStatus(403);
+        $link = $this->postJson("/v1/products/{$product->id}/features", ['entitlement_feature' => $feature], $write)->assertOk()->json('id');
+        $this->getJson("/v1/products/{$product->id}/features", $read)->assertOk()->assertJsonCount(1, 'data');
+        $this->deleteJson("/v1/products/{$product->id}/features/{$link}", [], $read)->assertStatus(403);
     }
 
     public function test_product_features_attach_list_and_detach(): void

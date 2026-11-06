@@ -230,6 +230,16 @@ class ActiveEntitlementTest extends TestCase
         $this->assertSame(['sso'], $this->keys($one));
         $this->assertSame([], $this->keys($two));
 
+        // Ids of this account resolve nowhere else.
+        $other = $this->createAccount('Other Co');
+        $entitlement = ActiveEntitlement::query()->value('id');
+        $link = $this->getJson("/v1/products/{$price->product_id}/features", $this->apiHeaders())->json('data.0.id');
+        $this->getJson("/v1/entitlements/active_entitlements/{$entitlement}", $this->apiHeaders(account: $other))->assertStatus(404);
+        $this->getJson("/v1/entitlements/active_entitlements/{$entitlement}", $this->apiHeaders(livemode: true))->assertStatus(404);
+        $this->getJson("/v1/products/{$price->product_id}/features/{$link}", $this->apiHeaders(account: $other))->assertStatus(404);
+        $this->deleteJson("/v1/products/{$price->product_id}/features/{$link}", [], $this->apiHeaders(account: $other))->assertStatus(404);
+        $this->getJson("/v1/entitlements/active_entitlements?customer={$one->id}", $this->apiHeaders(livemode: true))->assertStatus(400);
+
         // Live mode and other accounts neither see nor receive it.
         $this->assertSame(0, $this->inMode(true, fn () => ActiveEntitlement::query()->count()));
         $this->assertSame(0, $this->inMode(false, fn () => ActiveEntitlement::query()->count(), $this->createAccount('Other Co')));
