@@ -314,10 +314,12 @@ class StripeDriverTest extends TestCase
 
         $this->postJson($url, ['amount' => 400, 'reason' => 'requested_by_customer'], $this->apiHeaders())->assertOk()->assertJsonPath('reference', 're_1')->assertJsonPath('status', 'succeeded');
         Http::assertSent(fn (HttpRequest $r) => $r->url() === self::API.'/v1/refunds' && $r['payment_intent'] === 'pi_paid' && $r['amount'] === 400
-            && $r['reason'] === 'requested_by_customer' && $r->hasHeader('Idempotency-Key', "refund_{$payment->id}_0_400"));
+            && $r['reason'] === 'requested_by_customer' && $r->hasHeader('Idempotency-Key', "refund_{$payment->id}_1000_400"));
 
         $this->postJson($url, ['amount' => 100], $this->apiHeaders())->assertOk()->assertJsonPath('status', 'pending');
         $this->postJson($url, [], $this->apiHeaders())->assertStatus(400)->assertJsonPath('error.code', 'gateway_refund_failed');
+        // A pending refund still counts: the next refund gets its own key instead of replaying an earlier one.
+        Http::assertSent(fn (HttpRequest $r) => $r->url() === self::API.'/v1/refunds' && $r->hasHeader('Idempotency-Key', "refund_{$payment->id}_500_500"));
         $this->assertSame(400, $payment->fresh()->refunded_amount);
     }
 

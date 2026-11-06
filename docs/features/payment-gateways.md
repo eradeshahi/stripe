@@ -207,7 +207,7 @@ Capabilities: redirect, return verification, webhook, off-session, refunds.
 - **Amounts**: Stripe's smallest unit equals ours; only currencies where that holds are offered (two-decimal and the
   zero-decimal jpy, krw, vnd, clp). A collected amount or currency that differs from the payment is refunded at Stripe
   and the payment fails with `amount_mismatch`. Minimums follow Stripe's per-currency minimum charge (usd 0.50 ...).
-- **Refunds**: `POST /v1/refunds` on the PaymentIntent (idempotency key per payment and refunded total).
+- **Refunds**: `POST /v1/refunds` on the PaymentIntent (idempotency key per payment, amount still refundable and refund amount).
 
 ## PayPal (`paypal`)
 

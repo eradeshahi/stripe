@@ -212,7 +212,7 @@ class StripeDriver extends AbstractGatewayDriver
         }
 
         // A repeat of the same refund (same payment, same refunded total) never refunds twice at Stripe.
-        $response = $this->http()->withHeaders(['Idempotency-Key' => "refund_{$payment->id}_{$payment->refunded_amount}_{$amount}"])->post('/v1/refunds', array_filter([
+        $response = $this->http()->withHeaders(['Idempotency-Key' => $this->refundKey($payment, $amount)])->post('/v1/refunds', array_filter([
             'payment_intent' => $reference,
             'amount' => $amount,
             'reason' => in_array($reason, ['duplicate', 'fraudulent', 'requested_by_customer'], true) ? $reason : null,

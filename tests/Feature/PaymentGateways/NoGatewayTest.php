@@ -25,7 +25,7 @@ class NoGatewayTest extends TestCase
     {
         parent::setUp();
 
-        config(['billing.payments.drivers' => ['acme' => AcmeDriver::class]]);
+        config(['billing.payments.drivers.acme' => AcmeDriver::class]);
         Http::preventStrayRequests();
     }
 

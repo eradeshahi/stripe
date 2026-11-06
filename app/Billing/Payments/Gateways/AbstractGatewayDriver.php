@@ -3,6 +3,7 @@
 namespace App\Billing\Payments\Gateways;
 
 use App\Billing\Payments\PaymentResult;
+use App\Billing\Payments\RefundRecorder;
 use App\Models\Payment;
 use App\Models\PaymentMethod;
 use Illuminate\Http\Request;
@@ -40,5 +41,14 @@ abstract class AbstractGatewayDriver implements GatewayDriver
     public function refund(Payment $payment, int $amount, ?string $reason = null): RefundResult
     {
         throw GatewayException::unsupported(GatewayCapability::Refunds);
+    }
+
+    /**
+     * Idempotency key of a gateway refund: a retry of an unrecorded refund (a timeout) repeats it, while a second
+     * refund of the same amount gets a new key once the first is recorded, pending or not.
+     */
+    protected function refundKey(Payment $payment, int $amount): string
+    {
+        return "refund_{$payment->id}_".app(RefundRecorder::class)->refundable($payment)."_{$amount}";
     }
 }

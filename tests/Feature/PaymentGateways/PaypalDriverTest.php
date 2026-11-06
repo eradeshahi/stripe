@@ -168,9 +168,11 @@ class PaypalDriverTest extends TestCase
         [$id, $token] = $this->start($invoice);
         $this->fake([
             self::API.'/v2/checkout/orders/ORD-1/capture' => Http::response($this->order('ORD-1', 'COMPLETED', $this->capture('COMPLETED', '9.99')), 201),
-            self::API.'/v2/payments/captures/CAP-1/refund' => Http::response(['id' => 'RF-1', 'status' => 'COMPLETED'], 201),
+            self::API.'/v2/payments/captures/CAP-1/refund' => Http::sequence()->push(['name' => 'INTERNAL_SERVER_ERROR'], 500)->push(['id' => 'RF-1', 'status' => 'COMPLETED'], 201),
         ]);
 
+        // PayPal refuses the refund at first: nothing is decided, the reload repeats it.
+        $this->get("/pay/return/{$token}?token=ORD-1")->assertRedirect("https://shop.test/done?payment={$id}&payment_status=requires_action");
         $this->get("/pay/return/{$token}?token=ORD-1")->assertRedirect("https://shop.test/done?payment={$id}&payment_status=failed");
 
         Http::assertSent(fn (HttpRequest $r) => $r->url() === self::API.'/v2/payments/captures/CAP-1/refund');
@@ -249,7 +251,7 @@ class PaypalDriverTest extends TestCase
         $this->postJson($url, [], $this->apiHeaders())->assertStatus(400)->assertJsonPath('error.code', 'gateway_refund_failed');
 
         Http::assertSent(fn (HttpRequest $r) => str_ends_with($r->url(), '/refund') && $r['amount'] === ['currency_code' => 'USD', 'value' => '4.00']
-            && $r->hasHeader('PayPal-Request-Id', "{$id}-r0-400"));
+            && $r->hasHeader('PayPal-Request-Id', "refund_{$id}_1000_400"));
         $this->assertSame(400, Payment::query()->find($id)->refunded_amount);
     }
 

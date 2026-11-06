@@ -161,7 +161,7 @@ class PaypalDriver extends AbstractGatewayDriver
         $response = $this->send('post', "/v2/payments/captures/{$capture['id']}/refund", array_filter([
             'amount' => ['currency_code' => strtoupper($payment->currency), 'value' => $value],
             'note_to_payer' => $reason ? Str::limit($reason, 255, '') : null,
-        ]), ['PayPal-Request-Id' => "{$payment->id}-r{$payment->refunded_amount}-{$amount}"]);
+        ]), ['PayPal-Request-Id' => $this->refundKey($payment, $amount)]);
 
         $id = $response->json('id');
 
@@ -190,7 +190,14 @@ class PaypalDriver extends AbstractGatewayDriver
                 $amount = GatewayAmount::fromDecimal((string) ($capture['amount']['value'] ?? ''), $currency);
 
                 if ($amount !== $payment->amount || $currency !== $payment->currency) {
-                    is_string($capture['id'] ?? null) && $this->send('post', "/v2/payments/captures/{$capture['id']}/refund", null, ['PayPal-Request-Id' => "{$payment->id}-mismatch"]);
+                    // Money we will not keep must go back; if PayPal refuses now, throw so a reload or webhook retry repeats it.
+                    $refund = is_string($capture['id'] ?? null)
+                        ? $this->send('post', "/v2/payments/captures/{$capture['id']}/refund", null, ['PayPal-Request-Id' => "{$payment->id}-mismatch"])
+                        : null;
+
+                    if (! $refund?->successful()) {
+                        throw new RuntimeException('PayPal refund of a mismatched capture failed.');
+                    }
 
                     return PaymentResult::failed('amount_mismatch', 'PayPal collected another amount; it was refunded.', $order, $custom, $callback);
                 }
