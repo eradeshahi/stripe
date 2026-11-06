@@ -41,6 +41,7 @@ class CheckoutSessionResource extends JsonResource
             ],
             'discounts' => $this->discounts ?? [],
             'allow_promotion_codes' => $this->allow_promotion_codes,
+            'payment_link' => $this->payment_link_id,
             'payment_method_collection' => $this->payment_method_collection,
             'billing_address_collection' => $this->billing_address_collection,
             'automatic_tax' => ['enabled' => false, 'status' => null, 'liability' => null],

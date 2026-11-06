@@ -2,8 +2,13 @@
 
 use App\Http\Controllers\HostedCheckoutController;
 use App\Http\Controllers\HostedQuoteController;
+use App\Http\Controllers\PaymentLinkController;
 use App\Http\Controllers\PortalController;
+use App\Http\Controllers\PricingTableController;
+use Illuminate\Foundation\Http\Middleware\PreventRequestForgery;
+use Illuminate\Session\Middleware\StartSession;
 use Illuminate\Support\Facades\Route;
+use Illuminate\View\Middleware\ShareErrorsFromSession;
 
 // Customer-facing pages. The URL secret (checkout) or the access cookie (portal) is the only credential; the
 // tenant context always comes from the stored session row, never from the request.
@@ -30,4 +35,12 @@ Route::middleware('throttle:60,1')->group(function (): void {
     Route::get('/portal/customer', [PortalController::class, 'customerForm']);
     Route::post('/portal/customer', [PortalController::class, 'customerUpdate']);
     Route::post('/portal/subscriptions/{subscription}/promotion_code', [PortalController::class, 'promotionCode'])->middleware('throttle:10,1,portal-promo');
+});
+
+// Payment links and embeddable pricing tables: the public token only selects the row; tenant context comes from it.
+// Read-only pages embedded on merchant sites: no session, so a page view stores nothing and sets no cookie.
+Route::middleware('throttle:30,1,payment-links')->withoutMiddleware([StartSession::class, ShareErrorsFromSession::class, PreventRequestForgery::class])->group(function (): void {
+    Route::get('/l/{token}', [PaymentLinkController::class, 'show']);
+    Route::get('/l/{token}/confirmation', [PaymentLinkController::class, 'confirmation']);
+    Route::get('/pricing-table/{token}', [PricingTableController::class, 'show']);
 });

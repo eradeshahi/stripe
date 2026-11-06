@@ -62,6 +62,8 @@ Prose reference: docs/api.md; webhooks: docs/webhooks.md; merchant walkthrough: 
         ['name' => 'Webhook endpoints'],
         ['name' => 'Test clocks'],
         ['name' => 'Checkout sessions'],
+        ['name' => 'Payment links'],
+        ['name' => 'Pricing tables'],
         ['name' => 'Quotes'],
         ['name' => 'Customer portal'],
     ],

@@ -39,7 +39,8 @@ class CheckoutSessionsController extends Controller
             ->when($request->query('subscription'), fn ($q, $id) => $q->where('subscription_id', $id))
             ->when($request->query('status'), fn ($q, $status) => $q->where('status', $status))
             ->when($request->query('payment_status'), fn ($q, $status) => $q->where('payment_status', $status))
-            ->when($request->query('client_reference_id'), fn ($q, $ref) => $q->where('client_reference', $ref));
+            ->when($request->query('client_reference_id'), fn ($q, $ref) => $q->where('client_reference', $ref))
+            ->when($request->query('payment_link'), fn ($q, $id) => $q->where('payment_link_id', $id));
 
         return response()->json(Page::of($query, $request, CheckoutSessionResource::class));
     }

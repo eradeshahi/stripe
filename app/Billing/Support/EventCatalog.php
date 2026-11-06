@@ -34,6 +34,7 @@ final class EventCatalog
         'reporting.report_run.succeeded', 'reporting.report_run.failed',
         'checkout.session.completed', 'checkout.session.expired', 'checkout.session.async_payment_succeeded',
         'checkout.session.async_payment_failed',
+        'payment_link.created', 'payment_link.updated',
         'billing_portal.configuration.created', 'billing_portal.configuration.updated', 'billing_portal.session.created',
         'entitlements.active_entitlement_summary.updated',
         'quote.created', 'quote.finalized', 'quote.accepted', 'quote.canceled', 'quote.will_expire',
