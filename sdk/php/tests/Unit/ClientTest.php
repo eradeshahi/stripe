@@ -7,6 +7,7 @@ use BillingPlatform\Sdk\BillingClient;
 use BillingPlatform\Sdk\BillingObject;
 use BillingPlatform\Sdk\ListObject;
 use BillingPlatform\Sdk\Tests\Support\FakeTransport;
+use BillingPlatform\Sdk\Transport\HttpResponse;
 use InvalidArgumentException;
 use PHPUnit\Framework\TestCase;
 
@@ -139,6 +140,23 @@ class ClientTest extends TestCase
         $this->assertSame('req_1', $sub->getLastResponse()->requestId());
         $this->assertSame('in_1', $sub->toArray()['latest_invoice']['id']);
         $this->assertSame('sub_1', json_decode((string) $sub, true)['id']);
+    }
+
+    public function test_empty_json_objects_stay_objects_and_empty_lists_stay_lists(): void
+    {
+        $http = new FakeTransport(new HttpResponse(200, [], '{"id":"cus_1","object":"customer","metadata":{},"address":{"line1":null},"tax_ids":[],"invoice_settings":{"custom_fields":[]}}'));
+
+        $customer = $this->client($http)->customers->retrieve('cus_1');
+
+        $this->assertInstanceOf(BillingObject::class, $customer->metadata);
+        $this->assertCount(0, $customer->metadata);
+        $this->assertNull($customer->metadata->crm);
+        $this->assertSame([], $customer->tax_ids);
+        $this->assertSame(['line1' => null], $customer->address->toArray());
+        $this->assertSame(
+            '{"id":"cus_1","object":"customer","metadata":{},"address":{"line1":null},"tax_ids":[],"invoice_settings":{"custom_fields":[]}}',
+            $customer->toJson(JSON_UNESCAPED_SLASHES),
+        );
     }
 
     public function test_objects_are_read_only(): void

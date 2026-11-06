@@ -130,15 +130,15 @@ class BillingClient
 
         $method = strtoupper($method);
         $response = $this->send($method, $path, $params, $opts);
-        $data = json_decode($response->body, true);
+        $data = json_decode($response->body);
 
-        if (! is_array($data)) {
+        if (! $data instanceof \stdClass) {
             throw $this->error($response, 'The API returned a response that is not a JSON object.');
         }
 
         // Nested lists page with the same key and headers, never with this call's idempotency key.
         unset($opts['idempotency_key']);
-        $object = BillingObject::constructFrom($data, $this, $response, $opts);
+        $object = BillingObject::constructFromJson($data, $this, $response, $opts);
 
         if ($object instanceof ListObject && $method === 'GET') {
             $object->setRequest($this, $path, $params, $opts);

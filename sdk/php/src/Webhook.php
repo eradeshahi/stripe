@@ -26,13 +26,13 @@ final class Webhook
     {
         self::verifyHeader($payload, $header, $secret, $tolerance, $now);
 
-        $data = json_decode($payload, true);
+        $data = json_decode($payload);
 
-        if (! is_array($data) || ! isset($data['id'], $data['type'])) {
+        if (! $data instanceof \stdClass || ! isset($data->id, $data->type)) {
             throw new InvalidPayloadException('The webhook body is not a valid event.');
         }
 
-        return BillingObject::constructFrom($data);
+        return BillingObject::constructFromJson($data);
     }
 
     /** @throws SignatureVerificationException */

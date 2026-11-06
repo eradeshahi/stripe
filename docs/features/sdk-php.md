@@ -37,8 +37,9 @@ No application code, route, event or migration was added: the SDK is a client of
   keeps working.
 - **`Billing-Version`.** The platform pins one `api_version` (shown on events) and ignores a request header, so the SDK
   sends `Billing-Version` only when the `apiVersion` option is set. It is forward compatible, not enforced today.
-- **Result objects** are read-only (`$o->x`, `$o['x']`, `toArray()`, JSON); every nested associative array is an object,
-  lists of items stay arrays. `ListObject` pages with `starting_after` (or `next_page` for search results) and keeps the
+- **Result objects** are read-only (`$o->x`, `$o['x']`, `toArray()`, JSON); every nested JSON object is an object,
+  lists of items stay arrays. Bodies are decoded with objects, so an empty `{}` (blank `metadata`) is an empty object, not
+  `[]`, and re-encodes as `{}`. `ListObject` pages with `starting_after` (or `next_page` for search results) and keeps the
   original filters; lists nested in objects page through their `url`. `ending_before` is not auto-paged on purpose.
 - **Webhook verification** copies `WebhookSigner::verify`: header split on `,`, `t` must be all digits, any `v1` may match
   (`hash_equals`), `abs(now - t) > tolerance` is rejected (both directions). The SDK adds `tolerance: null` to skip the

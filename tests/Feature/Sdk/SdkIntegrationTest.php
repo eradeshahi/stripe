@@ -189,7 +189,10 @@ class SdkIntegrationTest extends TestCase
     {
         $customer = $this->billing->customers->create(['email' => 'form@example.com', 'metadata' => ['a' => '1', 'b' => '2']]);
         $this->assertSame(['b' => '2'], $this->billing->customers->update($customer->id, ['metadata' => ['a' => null]])->metadata->toArray());
-        $this->assertSame([], $this->billing->customers->update($customer->id, ['metadata' => null])->metadata);
+        $cleared = $this->billing->customers->update($customer->id, ['metadata' => null]);
+        $this->assertInstanceOf(BillingObject::class, $cleared->metadata);
+        $this->assertCount(0, $cleared->metadata);
+        $this->assertSame('{}', json_encode($cleared->metadata));
 
         $product = $this->billing->products->create(['name' => 'Seats']);
         $this->assertFalse($this->billing->products->update($product->id, ['active' => false])->active);

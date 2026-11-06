@@ -49,9 +49,24 @@ class BillingObject implements ArrayAccess, Countable, IteratorAggregate, JsonSe
         return $object;
     }
 
+    /**
+     * Hydrates a JSON body decoded with objects (`json_decode($body)`), so an empty `{}` such as blank metadata
+     * stays an object and `[]` stays a list.
+     *
+     * @param  array<string, mixed>  $opts
+     */
+    public static function constructFromJson(object $decoded, ?BillingClient $client = null, ?HttpResponse $response = null, array $opts = []): self
+    {
+        return self::constructFrom(get_object_vars($decoded), $client, $response, $opts);
+    }
+
     /** @param  array<string, mixed>  $opts */
     private static function hydrate(mixed $value, ?BillingClient $client, array $opts): mixed
     {
+        if ($value instanceof \stdClass) {
+            return self::constructFromJson($value, $client, null, $opts);
+        }
+
         if (! is_array($value)) {
             return $value;
         }
@@ -94,11 +109,10 @@ class BillingObject implements ArrayAccess, Countable, IteratorAggregate, JsonSe
         return is_array($value) ? array_map(fn ($item) => self::dehydrate($item), $value) : $value;
     }
 
+    /** Nested objects serialize themselves, so an empty one is `{}` at any depth. */
     public function jsonSerialize(): mixed
     {
-        $array = $this->toArray();
-
-        return $array === [] ? new \stdClass : $array;
+        return $this->values === [] ? new \stdClass : $this->values;
     }
 
     public function toJson(int $flags = JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES): string
