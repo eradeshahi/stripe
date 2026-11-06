@@ -8,6 +8,7 @@ use App\Billing\Exceptions\BillingException;
 use App\Billing\Support\BelongsToAccount;
 use App\Billing\Support\HasPrefixedId;
 use App\Billing\Support\PriceCalculator;
+use App\Billing\Support\QuoteTerms;
 use Illuminate\Database\Eloquent\Attributes\Unguarded;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
@@ -96,9 +97,13 @@ class Price extends Model
         return $copy;
     }
 
-    /** Archived prices, and prices of archived products, cannot be put on anything new. */
+    /** Archived prices, and prices of archived products, cannot be put on anything new (except a quote that locked them). */
     public function assertUsable(): void
     {
+        if (QuoteTerms::covers($this->id)) {
+            return;
+        }
+
         if (! $this->active) {
             throw BillingException::invalid('The price specified is inactive. This field only accepts active prices.', 'price');
         }

@@ -148,6 +148,7 @@
     "Api version": "نسخه API",
     "Applies to": "اعمال بر",
     "Applies to dates, amounts and numbers when the language is Persian.": "وقتی زبان فارسی است برای تاریخ‌ها، مبالغ و اعداد اعمال می‌شود.",
+    "Needs a tax location on the customer when the quote is finalized.": "هنگام نهایی‌سازی پیشنهاد، مشتری باید نشانی مالیاتی داشته باشد.",
     "Applies to the subscription started on acceptance.": "برای اشتراکی که هنگام پذیرش شروع می‌شود اعمال می‌شود.",
     "Apply": "اعمال",
     "Apply a coupon to this customer": "اعمال یک کوپن برای این مشتری",

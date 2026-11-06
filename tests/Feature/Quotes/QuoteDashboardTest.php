@@ -7,6 +7,8 @@ use App\Billing\Services\TestClockService;
 use App\Filament\Resources\Quotes\Pages\ListQuotes;
 use App\Filament\Resources\Quotes\Pages\ViewQuote;
 use App\Models\Quote;
+use App\Models\TaxRegistration;
+use App\Models\TaxRule;
 use App\Models\User;
 use Carbon\CarbonImmutable;
 use Livewire\Livewire;
@@ -94,6 +96,32 @@ class QuoteDashboardTest extends TestCase
         $accepted = Quote::query()->findOrFail($quote['id']);
         $this->assertSame('accepted', $accepted->status);
         $this->assertSame($clock->frozen_time->getTimestamp(), $accepted->accepted_at->getTimestamp());
+    }
+
+    public function test_form_sets_and_clears_automatic_tax(): void
+    {
+        $customer = $this->makeCustomer(['address' => ['country' => 'IR', 'city' => 'Tehran', 'line1' => 'Valiasr 1']]);
+        $price = $this->makePrice(['unit_amount' => 1000]);
+        TaxRegistration::create(['country' => 'IR', 'active_from' => now()->subDay()]);
+        TaxRule::create(['country' => 'IR', 'percentage' => '10', 'display_name' => 'VAT', 'tax_type' => 'vat', 'active' => true]);
+        $this->actAs(UserRole::Admin);
+        $form = [
+            'customer' => $customer->id, 'items' => [['price' => $price->id, 'quantity' => 2]], 'collection_method' => 'charge_automatically',
+            'expires_at' => now()->addDays(10)->toDateTimeString(),
+        ];
+
+        Livewire::test(ListQuotes::class)->callAction('createQuote', $form + ['automatic_tax' => true])->assertHasNoActionErrors();
+        $quote = Quote::query()->firstOrFail();
+        $this->assertTrue($quote->automatic_tax_enabled);
+
+        // 2 x 1000 = 2000 + 10% = 200 once finalized.
+        Livewire::test(ViewQuote::class, ['record' => $quote->id])->callAction('finalize');
+        $quote = $quote->fresh();
+        $this->assertSame([200, 2200], [$quote->amount_tax, $quote->amount_total]);
+
+        $draft = Quote::create(['customer_id' => $customer->id, 'currency' => 'usd', 'collection_method' => 'charge_automatically', 'expires_at' => now()->addDays(5), 'automatic_tax_enabled' => true]);
+        Livewire::test(ViewQuote::class, ['record' => $draft->id])->callAction('edit', $form + ['automatic_tax' => false])->assertHasNoActionErrors();
+        $this->assertFalse((bool) $draft->fresh()->automatic_tax_enabled);
     }
 
     public function test_cancel_and_read_only_roles(): void

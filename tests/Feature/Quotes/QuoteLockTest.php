@@ -149,4 +149,56 @@ class QuoteLockTest extends TestCase
         $this->postJson("/v1/quotes/{$quote['id']}/accept", [], $this->apiHeaders())->assertStatus(400)->assertJsonPath('error.code', 'quote_tax_status_changed');
         $this->assertSame('open', Quote::query()->findOrFail($quote['id'])->status);
     }
+
+    public function test_archived_prices_and_products_still_accept_and_bill_the_locked_terms(): void
+    {
+        $quote = $this->open(['line_items' => $this->subscriptionLines()]);
+        $this->assertSame(2500, $quote['amount_total']);
+
+        // The recurring price is archived, the one-time price's product is archived.
+        $this->monthly->update(['active' => false]);
+        $this->setup->product->update(['active' => false]);
+
+        $invoice = $this->accept($quote);
+
+        // 2 x 1000 + 1 x 500 = 2500.
+        $this->assertSame([2500, 2500, 2500], [$invoice->subtotal, $invoice->total, $invoice->amount_due]);
+        $this->assertEqualsCanonicalizing([2000, 500], $invoice->lines->pluck('amount')->all());
+        $this->assertSame(1, $invoice->customer->subscriptions()->count());
+    }
+
+    public function test_archived_price_accepts_a_one_time_quote(): void
+    {
+        $quote = $this->open(['line_items' => [['price' => $this->setup->id, 'quantity' => 3]]]);
+        $this->setup->update(['active' => false]);
+
+        $invoice = $this->accept($quote);
+
+        $this->assertSame([1500, 1500], [$invoice->total, $invoice->amount_due]);
+    }
+
+    public function test_archived_price_still_cannot_be_used_outside_the_quote(): void
+    {
+        $quote = $this->open(['line_items' => $this->subscriptionLines()]);
+        $this->monthly->update(['active' => false]);
+        $this->accept($quote);
+
+        $this->postJson('/v1/quotes', ['customer' => $this->customer->id, 'line_items' => [['price' => $this->monthly->id]]], $this->apiHeaders())
+            ->assertStatus(400);
+        $this->postJson('/v1/subscriptions', ['customer' => $this->customer->id, 'items' => [['price' => $this->monthly->id]]], $this->apiHeaders())
+            ->assertStatus(400);
+    }
+
+    public function test_acceptance_is_refused_when_a_price_row_or_the_customer_is_gone(): void
+    {
+        $gonePrice = $this->open(['line_items' => [['price' => $this->setup->id]]]);
+        $goneCustomer = $this->open(['line_items' => [['price' => $this->setup->id]]]);
+
+        Price::query()->whereKey($this->setup->id)->delete();
+        $this->postJson("/v1/quotes/{$gonePrice['id']}/accept", [], $this->apiHeaders())->assertStatus(400)->assertJsonPath('error.code', 'quote_price_unavailable');
+
+        $this->customer->delete();
+        $this->postJson("/v1/quotes/{$goneCustomer['id']}/accept", [], $this->apiHeaders())->assertStatus(400)->assertJsonPath('error.code', 'quote_customer_unavailable');
+        $this->assertSame('open', Quote::query()->findOrFail($goneCustomer['id'])->status);
+    }
 }
