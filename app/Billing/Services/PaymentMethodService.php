@@ -13,6 +13,7 @@ use App\Models\PaymentMethod;
 use App\Models\Subscription;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\UniqueConstraintViolationException;
+use Illuminate\Support\Arr;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Validator;
 
@@ -23,6 +24,10 @@ use Illuminate\Support\Facades\Validator;
 class PaymentMethodService
 {
     public const MAX_PER_CUSTOMER = 50;
+
+    private const CARD_FIELDS = ['brand', 'last4', 'exp_month', 'exp_year'];
+
+    private const ADDRESS_FIELDS = ['city', 'country', 'line1', 'line2', 'postal_code', 'state'];
 
     private const ENDED = [SubscriptionStatus::Canceled, SubscriptionStatus::IncompleteExpired];
 
@@ -35,7 +40,7 @@ class PaymentMethodService
             'type' => ['required', 'in:'.implode(',', PaymentMethod::TYPES)],
             'provider' => ['nullable', 'string', 'regex:/^[a-z0-9][a-z0-9_.-]{0,39}$/'],
             'provider_reference' => ['required', 'string', 'max:191'],
-            'card' => ['nullable', 'array'],
+            'card' => ['nullable', 'array:'.implode(',', self::CARD_FIELDS)],
             'card.brand' => ['required_with:card', 'string', 'max:20', 'regex:/^[A-Za-z0-9_ -]+$/'],
             'card.last4' => ['required_with:card', 'string', 'regex:/^\d{4}$/'],
             'card.exp_month' => ['required_with:card', 'integer', 'between:1,12'],
@@ -48,11 +53,11 @@ class PaymentMethodService
     public static function detailRules(): array
     {
         return [
-            'billing_details' => ['nullable', 'array'],
+            'billing_details' => ['nullable', 'array:name,email,phone,address'],
             'billing_details.name' => ['nullable', 'string', 'max:256'],
             'billing_details.email' => ['nullable', 'string', 'max:512', 'regex:/^[^@\s]+@[^@\s]+$/'],
             'billing_details.phone' => ['nullable', 'string', 'max:20'],
-            'billing_details.address' => ['nullable', 'array'],
+            'billing_details.address' => ['nullable', 'array:'.implode(',', self::ADDRESS_FIELDS)],
             'billing_details.address.city' => ['nullable', 'string', 'max:100'],
             'billing_details.address.country' => ['nullable', 'string', 'alpha', 'size:2'],
             'billing_details.address.line1' => ['nullable', 'string', 'max:200'],
@@ -252,9 +257,13 @@ class PaymentMethodService
             'type' => $details['type'] ?? (isset($details['card']) ? 'card' : 'external'),
             'provider' => $provider,
             'provider_reference' => $details['token'] ?? null,
-            'card' => $details['card'] ?? null,
-            'billing_details' => $details['billing_details'] ?? null,
+            'card' => is_array($details['card'] ?? null) ? Arr::only($details['card'], self::CARD_FIELDS) : null,
+            'billing_details' => is_array($details['billing_details'] ?? null) ? Arr::only($details['billing_details'], ['name', 'email', 'phone', 'address']) : null,
         ];
+
+        if (is_array($data['billing_details']['address'] ?? null)) {
+            $data['billing_details']['address'] = Arr::only($data['billing_details']['address'], self::ADDRESS_FIELDS);
+        }
 
         $customer = Customer::query()->find($payment->customer_id);
 

@@ -14,6 +14,7 @@ use App\Models\Payment;
 use App\Models\PaymentMethod;
 use App\Models\ProviderCallback;
 use App\Models\Subscription;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -62,15 +63,12 @@ class PaymentService
      */
     public function collectOffSession(Invoice $invoice): Payment
     {
-        $charges = Payment::query()->where('invoice_id', $invoice->id)->where('status', PaymentStatus::Pending)->whereNotNull('provider_reference');
-        $inFlight = (clone $charges)->where('created_at', '>', now()->subHours(self::STALE_CHARGE_HOURS))->latest('id')->first();
-
-        if ($inFlight) {
+        if ($inFlight = $this->inFlightCharge($invoice->id)) {
             return $inFlight;
         }
 
         // Given up on: canceled, so money that still arrives for it pays the invoice or is flagged for a refund.
-        $charges->update(['status' => PaymentStatus::Canceled]);
+        $this->charges($invoice->id)->update(['status' => PaymentStatus::Canceled]);
 
         $provider = $this->providers->getDefaultDriver();
         $method = $this->methods->forInvoice($invoice);
@@ -249,6 +247,17 @@ class PaymentService
         return $this->apply($payment, $reused ? PaymentResult::failed('duplicate_reference', 'The provider reused a payment reference.') : $result, $countAttempt);
     }
 
+    /** @return Builder<Payment> payments the provider accepted (it returned a reference) but has not settled */
+    private function charges(string $invoiceId): Builder
+    {
+        return Payment::query()->where('invoice_id', $invoiceId)->where('status', PaymentStatus::Pending)->whereNotNull('provider_reference');
+    }
+
+    private function inFlightCharge(string $invoiceId): ?Payment
+    {
+        return $this->charges($invoiceId)->where('created_at', '>', now()->subHours(self::STALE_CHARGE_HOURS))->latest('id')->first();
+    }
+
     /**
      * Short transaction: lock the invoice, make sure it can still be paid, and record the attempt.
      */
@@ -262,6 +271,11 @@ class PaymentService
             }
 
             if ($reuse) {
+                // A charge the provider accepted but has not settled yet would be paid twice.
+                if ($this->inFlightCharge($invoice->id)) {
+                    throw BillingException::state('A payment for this invoice is still being processed by the provider.');
+                }
+
                 $active = Payment::query()
                     ->where('invoice_id', $invoice->id)
                     ->whereIn('status', [PaymentStatus::Pending, PaymentStatus::RequiresAction])

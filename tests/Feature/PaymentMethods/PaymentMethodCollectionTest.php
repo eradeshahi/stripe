@@ -83,9 +83,10 @@ class PaymentMethodCollectionTest extends TestCase
         $this->assertSame('ch_1', $payment->provider_reference);
         $this->assertSame(InvoiceStatus::Open, $invoice->status);
 
-        // A charge the gateway still has in flight is not repeated by later engine runs.
+        // A charge the gateway still has in flight is not repeated by later engine runs, nor paid again by the customer.
         $this->travelTo(now()->addHours(7));
         app(BillingEngine::class)->run();
+        $this->postJson('/v1/payments', ['invoice' => $invoice->id], $this->apiHeaders())->assertStatus(409)->assertJsonPath('error.code', 'state_conflict');
         Http::assertSentCount(1);
 
         $this->sendCallback(['callback_id' => 'cb1', 'payment_id' => $payment->id, 'status' => 'succeeded', 'amount' => 1000, 'currency' => 'usd'])->assertOk();
@@ -183,11 +184,12 @@ class PaymentMethodCollectionTest extends TestCase
         $invoice = Invoice::query()->where('subscription_id', $subscription->id)->firstOrFail();
         $payment = $this->postJson('/v1/payments', ['invoice' => $invoice->id, 'provider' => 'fake'], $this->apiHeaders())->assertOk()->json();
 
-        $details = ['type' => 'card', 'token' => 'tok_reusable', 'card' => ['brand' => 'visa', 'last4' => '4242', 'exp_month' => 1, 'exp_year' => 2031], 'billing_details' => ['name' => 'Jenny']];
+        $details = ['type' => 'card', 'token' => 'tok_reusable', 'card' => ['brand' => 'visa', 'last4' => '4242', 'exp_month' => 1, 'exp_year' => 2031, 'funding' => 'credit'], 'billing_details' => ['name' => 'Jenny', 'address' => ['country' => 'US', 'district' => 'x'], 'tax_id' => 'x']];
         $this->sendCallback(['callback_id' => 'cb1', 'payment_id' => $payment['id'], 'status' => 'succeeded', 'amount' => $invoice->amount_remaining, 'currency' => 'usd', 'payment_method_details' => $details], 'fake', 'fake_secret')->assertOk();
 
         $method = $customer->paymentMethods()->firstOrFail();
         $this->assertSame(['tok_reusable', 'fake', 'card'], [$method->provider_reference, $method->provider, $method->type]);
+        $this->assertSame([['brand' => 'visa', 'last4' => '4242', 'exp_month' => 1, 'exp_year' => 2031], ['name' => 'Jenny', 'address' => ['country' => 'US']]], [$method->card, $method->billing_details]);
         $this->assertSame($method->id, $customer->refresh()->invoiceSettings()['default_payment_method']);
         $this->assertSame($method->id, $subscription->refresh()->default_payment_method);
         $this->assertSame($method->id, Payment::query()->findOrFail($payment['id'])->payment_method_id);

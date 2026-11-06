@@ -66,6 +66,8 @@ class PaymentMethodsApiTest extends TestCase
         $this->postJson('/v1/payment_methods', ['type' => 'card', 'provider_reference' => 't', 'card' => ['brand' => 'visa', 'last4' => '4242424242424242', 'exp_month' => 13, 'exp_year' => 2030]], $headers)->assertStatus(400);
         $this->postJson('/v1/payment_methods', self::CARD + ['number' => '4242424242424242'], $headers)->assertStatus(400)->assertJsonPath('error.code', 'parameter_unknown');
         $this->postJson('/v1/payment_methods', ['card' => self::CARD['card'] + ['number' => '4242424242424242']] + self::CARD, $headers)->assertStatus(400)->assertJsonPath('error.param', 'card[number]');
+        $this->postJson('/v1/payment_methods', self::CARD + ['billing_details' => ['nickname' => 'x']], $headers)->assertStatus(400)->assertJsonPath('error.param', 'billing_details');
+        $this->postJson('/v1/payment_methods', self::CARD + ['billing_details' => ['address' => ['district' => 'x']]], $headers)->assertStatus(400)->assertJsonPath('error.param', 'billing_details.address');
         $this->assertSame(0, PaymentMethod::query()->count());
 
         $id = $this->postJson('/v1/payment_methods', self::CARD, $headers)->assertOk()->json('id');

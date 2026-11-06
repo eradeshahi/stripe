@@ -48,7 +48,8 @@ Scope for restricted keys: `payment_methods` (`read` / `write`). Expanding `cust
 
 Limits: at most 50 attached methods per customer. Unknown parameters are refused (`parameter_unknown`), including unknown
 `card[...]` keys, so a card number or CVC sent by mistake (`number`, `card[number]`, `card[cvc]`) is rejected rather than
-ignored.
+ignored. `billing_details` and `billing_details[address]` accept only the documented keys. In provider callbacks, unknown
+`card` / `billing_details` keys are dropped instead.
 
 ### Attach and detach
 
@@ -112,7 +113,9 @@ Response `{"reference": "...", "status": "succeeded|failed|pending", "failure_co
   status is a `provider_error` failure.
 * `pending` keeps the payment `pending` with the gateway's `reference`; the gateway settles it later through the
   normal signed callback (`status: succeeded|failed`, matched by `payment_id` or `reference`). While a pending charge
-  is younger than 72 hours the engine does not charge the invoice again. An older one is marked `canceled` before the
+  is younger than 72 hours the engine does not charge the invoice again and a customer-present payment of the invoice
+  (hosted invoice page, portal, checkout, `POST /v1/payments`) is refused with `409 state_conflict`, so the customer is
+  not charged twice. An older one is marked `canceled` before the
   next charge; if its money still arrives it pays the invoice, or `payment.requires_refund` fires when the invoice was
   paid meanwhile.
 
