@@ -36,6 +36,12 @@ final class QuoteTerms
         return self::$terms !== null;
     }
 
+    /** A price the quote being accepted locked: archived prices and products still bill (as Stripe allows). */
+    public static function covers(?string $priceId): bool
+    {
+        return isset(self::$terms['prices'][$priceId]);
+    }
+
     public static function name(?string $priceId): ?string
     {
         return self::$terms['prices'][$priceId]['name'] ?? null;

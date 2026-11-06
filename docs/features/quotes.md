@@ -82,6 +82,12 @@ The first invoice is what is locked; later invoices of the subscription use the 
 stays on for the subscription. If the customer became tax exempt (or stopped being) the quote cannot be accepted
 (`400 quote_tax_status_changed`): create a new one. Quotes finalized before this was added have no snapshot and accept as before.
 
+A price archived, or whose product was archived, after finalization still accepts and bills exactly the locked amounts (as in
+Stripe); only that quote bypasses the "active prices only" rule, new quotes, subscriptions and invoice items still refuse such
+prices. What cannot be billed is refused with `400`: a price row that no longer exists (`quote_price_unavailable`) or a deleted
+customer (`quote_customer_unavailable`); the quote stays open. (A product with prices cannot be deleted, so archiving is the
+only way a product leaves the catalog.)
+
 ## Accepting
 
 - **Recurring lines**: `SubscriptionService::create` with the recurring lines, `collection_method`, `days_until_due`,
@@ -116,7 +122,7 @@ its invoice; canceled or expired quotes answer `410`. Expiry is judged on the cu
 ## Dashboard
 
 Billing > Quotes: list with status tabs, view page, **Create quote** (customer, line items from the catalog, collection
-method, coupon or promotion code, trial days, expiry, header/description/footer), **Edit** (drafts made from catalog
+method, coupon or promotion code, trial days, automatic tax, expiry, header/description/footer), **Edit** (drafts made from catalog
 prices with at most one discount; the rest of `subscription_data` is kept), **Finalize**, **Send link** (shows the hosted
 link to copy; quotes are not emailed), **Accept** (on behalf of the customer), **Revise** (a draft revision), **Cancel**
 and **PDF**. Writes need the billing write role and are audited.
@@ -126,7 +132,7 @@ and **PDF**. Writes need the billing write role and are audited.
 - A quote needs a `customer` (Stripe also allows customer-less quotes).
 - `discounts` is the list of `{coupon | promotion_code}` you passed, not `di_` ids; line-level `discounts`, `tax_rates`,
   `default_tax_rates`, `application_fee*`, `on_behalf_of`, `transfer_data`, `test_clock`, `lines` and
-  `subscription_data_overrides` are not supported. Tax comes from the customer's default tax rates or `automatic_tax[enabled]` (no `liability`). The dashboard form does not set `automatic_tax`.
+  `subscription_data_overrides` are not supported. Tax comes from the customer's default tax rates or `automatic_tax[enabled]` (no `liability`).
 - `price_data` must reference an existing `product` (no `product_data`).
 - Stripe turns an accepted subscription quote into a subscription schedule; here accepting creates the subscription
   directly, and `effective_date` is a trial (see above). `from_quote` supports revisions of open quotes only.
@@ -137,7 +143,5 @@ and **PDF**. Writes need the billing write role and are audited.
 
 ## Known gaps
 
-- Locked terms cover names, tax and discounts. A price archived (or a product deleted) after finalization still refuses acceptance.
 - Credit grants and the customer balance are applied when the invoice is finalized, as for any invoice, so `amount_due` can be
   lower than the quote total for a customer who has them; the invoice `total` still equals the quote.
-- The dashboard quote form cannot turn `automatic_tax` on (the API can).

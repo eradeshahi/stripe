@@ -17,6 +17,7 @@ use Filament\Forms\Components\Repeater;
 use Filament\Forms\Components\Select;
 use Filament\Forms\Components\Textarea;
 use Filament\Forms\Components\TextInput;
+use Filament\Forms\Components\Toggle;
 use Filament\Schemas\Components\Utilities\Get;
 use Filament\Support\Icons\Heroicon;
 use Illuminate\Database\Eloquent\Builder;
@@ -148,6 +149,8 @@ final class QuoteActions
                 ->options(fn () => SubscriptionForm::discountOptions()),
             TextInput::make('trial_period_days')->label('Trial period (days)')->integer()->minValue(1)->maxValue(730)
                 ->helperText(__('Applies to the subscription started on acceptance.')),
+            Toggle::make('automatic_tax')->label('Calculate tax automatically')
+                ->helperText(__('Needs a tax location on the customer when the quote is finalized.')),
             // Bounds are checked by the service at the customer's clock time.
             DateTimePicker::make('expires_at')->required(),
             TextInput::make('header')->maxLength(50),
@@ -168,6 +171,7 @@ final class QuoteActions
             'days_until_due' => $quote->days_until_due,
             'discount' => $discount ? (isset($discount['coupon']) ? 'coupon:'.$discount['coupon'] : 'promotion_code:'.$discount['promotion_code']) : null,
             'trial_period_days' => $quote->subscription_data['trial_period_days'] ?? null,
+            'automatic_tax' => (bool) $quote->automatic_tax_enabled,
             'expires_at' => $quote->expires_at,
             'header' => $quote->header,
             'description' => $quote->description,
@@ -205,6 +209,8 @@ final class QuoteActions
         $trial = filled($data['trial_period_days'] ?? null) ? (int) $data['trial_period_days'] : null;
         // An edit only sets the trial: the rest of subscription_data (description, metadata) merges.
         $payload['subscription_data'] = $updating ? ['trial_period_days' => $trial] : array_filter(['trial_period_days' => $trial]);
+
+        $payload['automatic_tax'] = ['enabled' => (bool) ($data['automatic_tax'] ?? false)];
 
         foreach (['header', 'description', 'footer'] as $key) {
             $payload[$key] = filled($data[$key] ?? null) ? $data[$key] : null;

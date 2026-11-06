@@ -227,8 +227,17 @@ class QuoteService
                 throw new BillingException("Quote {$quote->id} is {$quote->status}; only open quotes can be accepted.", errorCode: 'quote_not_open');
             }
 
-            $customer = $this->customer($quote->customer_id);
+            $customer = Customer::query()->find($quote->customer_id)
+                ?? throw new BillingException("The customer of quote {$quote->id} no longer exists, so it cannot be accepted.", param: 'customer', errorCode: 'quote_customer_unavailable');
             $lines = $quote->lineItems()->get();
+
+            // Archived prices and products still bill their locked terms; only a price that is gone cannot.
+            $gone = $lines->pluck('price_id')->unique()->diff(Price::query()->whereIn('id', $lines->pluck('price_id'))->pluck('id'));
+
+            if ($gone->isNotEmpty()) {
+                throw new BillingException("Quote {$quote->id} cannot be accepted: price {$gone->first()} no longer exists.", param: 'line_items', errorCode: 'quote_price_unavailable');
+            }
+
             $inline = $lines->where('inline_price', true)->pluck('price_id')->all();
 
             // Throwaway prices are inactive so they stay out of the catalog; the services only take active ones.
