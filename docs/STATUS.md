@@ -1,6 +1,6 @@
 # Project status
 
-For the product owner. Snapshot after round 9 (2026-11-06): the feature branches are merged. Architecture and rules: [PLAN.md](PLAN.md).
+For the product owner. Snapshot after round 10 (2026-11-06): the group A branches (concurrency tests, platform and pending-update edges, quote locking, credits in previews and credit notes, multi-currency entry points, Persian UI) are merged. Architecture and rules: [PLAN.md](PLAN.md).
 Merchant integration: [integration-guide.md](integration-guide.md). API: [api.md](api.md), [openapi.yaml](openapi.yaml).
 
 ## What the platform does
@@ -102,9 +102,10 @@ Verified scenarios (round 7, real deliveries to a local receiver):
 
 ## How it was verified
 
-- **Automated suite** (round 9, after merging the feature branches): 694 tests, 6362 assertions on SQLite (691 passed, 3 skipped); the same suite on MySQL 8.4
-  (`phpunit.mysql.xml`, freshly created `utf8mb4_unicode_ci` database): 694 tests, 690 passed, 4 skipped. Skips are the SQLite-only
-  query-plan checks on MySQL and the MySQL-only collation throttle test on SQLite. The SDK has its own unit suite
+- **Automated suite** (round 10, after merging the group A branches): 736 tests, 6663 assertions on SQLite (724 passed,
+  12 skipped); the same suite on MySQL 8.4 (`phpunit.mysql.xml`): 736 tests, 732 passed, 4 skipped. Skips are the
+  SQLite-only query-plan checks on MySQL, and on SQLite the MySQL-only collation throttle test and the nine concurrency
+  tests (real parallel processes, MySQL only). The SDK has its own unit suite
   (`vendor/bin/phpunit -c sdk/php/phpunit.xml`, 244 tests), and a route parity test keeps it in step with `/v1`.
   The OpenAPI spec is checked against the code (`docs:openapi --check`). CI runs all of it, plus PostgreSQL 16, on
   every push.
@@ -214,10 +215,13 @@ The dashboard (`/dashboard`) follows OWASP ASVS L2 / NIST 800-63B; full list and
 - **Restricted keys** need read scope on every resource they `expand[]` (403 otherwise). Objects Stripe always embeds
   (a subscription item's price, a discount's coupon) are returned with the parent, as in Stripe.
 - **Feature limits** are listed per feature under "Known gaps" / "Not done" in `docs/features/*.md`; the ones that
-  matter most: report history replays events, which `billing:webhooks:prune` deletes after 30 days; quotes do not
-  lock tax rates between finalize and accept; previews and upcoming invoices do not show credit grants; schedules and
-  the portal bill a price's default currency only; the strings added by the dashboard security work (sign-in, MFA,
-  security page, invitations) and the newer feature pages are not yet translated to Persian.
+  matter most: report history replays events, which `billing:webhooks:prune` deletes after 30 days; a quote whose
+  price was archived (or product deleted) after finalization cannot be accepted; credit notes by flat amount do not
+  give credit back to grants; one-time payment links and checkout `mode=payment` have no tax and no dashboard form,
+  and their guest buyers are hidden `customers` rows (`guest`, left out of `/v1/customers` lists and search, no
+  `customer.created`); removing a currency option a schedule phase relies on is not blocked; signed-out pages
+  (sign-in, password reset, invitation accept) and invitation emails to new addresses stay English; the platform
+  accounts list computes live MRR per page instead of reading the snapshot cache.
 - Out of scope for v1: Stripe Tax as a service (automatic tax uses the account's own registrations and rules),
   multi-currency customer balances.
 

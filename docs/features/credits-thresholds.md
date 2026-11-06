@@ -159,6 +159,14 @@ lock, so its snapshot misses the credits a manual invoice applied meanwhile and 
 `tests/Feature/Concurrency`, fixed here). Two invoices of one customer finalized at once, and a renewal racing a manual
 invoice, now consume a grant exactly once and its balance never goes negative.
 
+## Known gaps
+
+- Credit notes by flat `amount` (custom lines) carry no credit share and give nothing back to the grants; they are
+  only capped by the invoice total after credits.
+- Voiding a credit note takes back the restored credit only as far as the grant still holds it: if the customer spent
+  it on another invoice meanwhile, they keep it.
+- The credit note PDF, hosted page and dashboard views do not show `pretax_credit_amounts` (the API does).
+
 ## Dashboard
 
 - Customer page, relation manager **Credit grants**: balance line (available, and including future grants), table of

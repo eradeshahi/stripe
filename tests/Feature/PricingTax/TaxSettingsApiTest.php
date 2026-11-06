@@ -42,7 +42,7 @@ class TaxSettingsApiTest extends TestCase
         // The rival request inserts its row right after our "no row yet" read.
         $raced = false;
         DB::listen(function ($query) use (&$raced): void {
-            if ($raced || ! str_starts_with($query->sql, 'select') || ! str_contains($query->sql, '"tax_settings"')) {
+            if ($raced || ! str_starts_with($query->sql, 'select') || ! preg_match('/["`]tax_settings["`]/', $query->sql)) {
                 return;
             }
 
