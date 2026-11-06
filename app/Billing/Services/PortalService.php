@@ -6,6 +6,7 @@ use App\Billing\Enums\InvoiceStatus;
 use App\Billing\Enums\RecurringInterval;
 use App\Billing\Enums\SubscriptionStatus;
 use App\Billing\Exceptions\BillingException;
+use App\Billing\Payments\Gateways\GatewayResolver;
 use App\Billing\Support\Clock;
 use App\Models\BillingPortalConfiguration;
 use App\Models\BillingPortalSession;
@@ -40,6 +41,7 @@ class PortalService
         private readonly EventRecorder $events,
         private readonly AuditLogger $audit,
         private readonly PaymentMethodService $paymentMethods,
+        private readonly GatewayResolver $gateways,
     ) {}
 
     public function customer(BillingPortalSession $session): Customer
@@ -119,7 +121,13 @@ class PortalService
             ?? throw BillingException::missing('No such subscription.');
     }
 
-    /** Pay-now on an open invoice: starts a provider payment and returns where to send the customer. */
+    /** Whether the portal offers "Pay now" for this invoice; without a gateway it shows the merchant-payment note. */
+    public function canPayOnline(Invoice $invoice): bool
+    {
+        return $invoice->isOpen() && $invoice->amount_remaining > 0 && $this->gateways->canCollect($invoice->currency, $invoice->amount_remaining);
+    }
+
+    /** Pay-now on an open invoice: starts a gateway payment and returns where to send the customer. */
     public function payUrl(BillingPortalSession $session, string $invoiceId, string $returnTo): string
     {
         $invoice = Invoice::query()->where('customer_id', $session->customer_id)->find($invoiceId) ?? throw BillingException::missing('No such invoice.');
@@ -128,7 +136,8 @@ class PortalService
             throw BillingException::state('This invoice cannot be paid.');
         }
 
-        if (! $this->checkout->providerConfigured()) {
+        // No gateway (the hosted page shows how to pay the merchant) or several (the customer picks one there).
+        if (count($this->gateways->choices($invoice->currency, $invoice->amount_remaining)) !== 1) {
             $invoice->hosted_token && $invoice->update(['hosted_link_renewed_at' => now()]);
 
             return $invoice->hostedUrl() ?? throw BillingException::state('This invoice cannot be paid online.');

@@ -98,7 +98,7 @@ class RefundRecorder
         });
     }
 
-    private function refundable(Payment $payment): int
+    public function refundable(Payment $payment): int
     {
         $held = (int) Refund::query()
             ->where('payment_id', $payment->id)

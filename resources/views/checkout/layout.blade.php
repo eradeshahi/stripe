@@ -18,6 +18,7 @@
         label { display: block; font-size: 14px; margin: 12px 0 4px; } input, select, textarea { width: 100%; box-sizing: border-box; padding: 8px; border: 1px solid #cbd2d9; border-radius: 6px; font-size: 15px; }
         .qty { width: 80px; }
         .btn { background: #1d4ed8; color: #fff; border: 0; border-radius: 6px; padding: 10px 18px; font-size: 15px; cursor: pointer; text-decoration: none; display: inline-block; }
+        .choices { border: 0; padding: 0; margin: 12px 0; display: grid; gap: 6px; } .choices legend { font-weight: 600; margin-bottom: 6px; }
         .btn.secondary { background: #e4e7eb; color: #1f2933; } .btn.danger { background: #b42318; }
         .muted { color: #52606d; font-size: 14px; } .row { display: flex; gap: 12px; flex-wrap: wrap; align-items: center; margin-top: 16px; }
         .status { display: inline-block; padding: 2px 10px; border-radius: 999px; font-size: 13px; background: #e4e7eb; }

@@ -6,7 +6,7 @@ use App\Billing\Enums\BillingReason;
 use App\Billing\Enums\InvoiceStatus;
 use App\Billing\Enums\SubscriptionStatus;
 use App\Billing\Exceptions\BillingException;
-use App\Billing\Payments\PaymentManager;
+use App\Billing\Payments\Gateways\GatewayResolver;
 use App\Billing\Support\Amount;
 use App\Billing\Support\Period;
 use App\Models\Invoice;
@@ -28,7 +28,7 @@ class BillingThresholdService
         private readonly SubscriptionLifecycle $lifecycle,
         private readonly EventRecorder $events,
         private readonly DunningService $dunning,
-        private readonly PaymentManager $providers,
+        private readonly GatewayResolver $gateways,
         private readonly PaymentService $payments,
         private readonly ProrationService $prorations,
     ) {}
@@ -178,11 +178,12 @@ class BillingThresholdService
     private function collect(Invoice $invoice): void
     {
         try {
-            if ($invoice->status === InvoiceStatus::Open && $this->dunning->process($invoice->id) && $this->providers->driver()->supportsOffSession()) {
+            if ($invoice->status === InvoiceStatus::Open && $this->dunning->process($invoice->id)) {
                 $open = Invoice::query()->find($invoice->id);
+                $target = $open?->isOpen() && $open->amount_remaining > 0 ? $this->gateways->offSession($open, app(PaymentMethodService::class)->forInvoice($open)) : null;
 
-                if ($open?->isOpen() && $open->amount_remaining > 0) {
-                    $this->payments->collectOffSession($open);
+                if ($target) {
+                    $this->payments->collectOffSession($open, $target);
                 }
             }
         } catch (Throwable $e) {

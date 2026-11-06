@@ -83,9 +83,12 @@
                     <td class="num">{{ Money::format($invoice->total, $invoice->currency) }}</td>
                     <td><span class="status">{{ \App\Billing\Support\Locale::value($invoice->status) }}</span></td>
                     <td>
-                        @if ($invoice->isOpen() && $invoice->amount_remaining > 0)
+                        @if ($portal->canPayOnline($invoice))
                             <form method="post" action="{{ url("/portal/invoices/{$invoice->id}/pay") }}">@csrf<button class="btn" type="submit">{{ __('Pay now') }}</button></form>
-                        @elseif ($invoice->hostedUrl())<a href="{{ $invoice->hostedUrl() }}">{{ __('View') }}</a>@endif
+                        @else
+                            @if ($invoice->isOpen() && $invoice->amount_remaining > 0)<span class="muted">{{ __('Pay through :name', ['name' => $account->name]) }}</span>@endif
+                            @if ($invoice->hostedUrl())<a href="{{ $invoice->hostedUrl() }}">{{ __('View') }}</a>@endif
+                        @endif
                     </td>
                 </tr>
             @endforeach

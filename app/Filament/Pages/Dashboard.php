@@ -10,6 +10,7 @@ use App\Filament\Widgets\Overview\MrrTrendChart;
 use App\Filament\Widgets\Overview\OnboardingChecklistWidget;
 use App\Filament\Widgets\Overview\OverdueInvoices;
 use App\Filament\Widgets\Overview\OverviewStats;
+use App\Filament\Widgets\Overview\PaymentGatewayNotice;
 use App\Filament\Widgets\Overview\UpcomingRenewals;
 use Filament\Forms\Components\Select;
 use Filament\Pages\Dashboard as BaseDashboard;
@@ -40,7 +41,7 @@ class Dashboard extends BaseDashboard
 
     public function getWidgets(): array
     {
-        return [OnboardingChecklistWidget::class, OverviewStats::class, MrrTrendChart::class, UpcomingRenewals::class, OverdueInvoices::class, ArAging::class];
+        return [OnboardingChecklistWidget::class, PaymentGatewayNotice::class, OverviewStats::class, MrrTrendChart::class, UpcomingRenewals::class, OverdueInvoices::class, ArAging::class];
     }
 
     public function getSubheading(): ?string

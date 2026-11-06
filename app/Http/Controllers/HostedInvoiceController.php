@@ -4,6 +4,8 @@ namespace App\Http\Controllers;
 
 use App\Billing\Enums\InvoiceStatus;
 use App\Billing\Exceptions\BillingException;
+use App\Billing\Payments\Gateways\GatewayResolver;
+use App\Billing\Payments\Gateways\GatewayTarget;
 use App\Billing\Services\PaymentService;
 use App\Billing\Support\BillingContext;
 use App\Billing\Support\Clock;
@@ -14,6 +16,7 @@ use App\Models\Invoice;
 use App\Models\TaxRate;
 use Barryvdh\DomPDF\Facade\Pdf;
 use Illuminate\Http\RedirectResponse;
+use Illuminate\Http\Request;
 use Illuminate\Http\Response;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\View;
@@ -24,15 +27,23 @@ use Illuminate\Support\Facades\View;
  */
 class HostedInvoiceController extends Controller
 {
-    public function __construct(private readonly BillingContext $context, private readonly PaymentService $payments, private readonly Clock $clock) {}
+    public function __construct(
+        private readonly BillingContext $context,
+        private readonly PaymentService $payments,
+        private readonly Clock $clock,
+        private readonly GatewayResolver $gateways,
+    ) {}
 
     public function show(string $token): Response
     {
         return $this->withInvoice($token, function (Invoice $invoice, Account $account): Response {
             $invoice->load(['lines', 'customer', 'creditNotes' => fn ($q) => $q->where('status', 'issued')]);
 
+            $choices = $this->choices($invoice);
+
             return $this->secure(response(View::make('hosted.invoice', $this->data($invoice, $account) + [
-                'canPay' => $invoice->status === InvoiceStatus::Open && $invoice->amount_remaining > 0 && $this->canPay(),
+                'canPay' => $choices !== [],
+                'choices' => $choices,
                 'payUrl' => url("/i/{$invoice->hosted_token}/pay"),
                 'pdfUrl' => $invoice->pdfUrl(),
             ])));
@@ -49,15 +60,25 @@ class HostedInvoiceController extends Controller
         });
     }
 
-    public function pay(string $token): RedirectResponse|Response
+    public function pay(Request $request, string $token): RedirectResponse|Response
     {
-        return $this->withInvoice($token, function (Invoice $invoice) {
-            if ($invoice->status !== InvoiceStatus::Open || ! $this->canPay()) {
+        return $this->withInvoice($token, function (Invoice $invoice) use ($request) {
+            $choices = $this->choices($invoice);
+            $chosen = $request->input('gateway');
+
+            if ($choices === []) {
                 return back()->with('error', __('This invoice cannot be paid online.'));
             }
 
+            if (count($choices) > 1 && ! in_array($chosen, array_map(fn (GatewayTarget $c) => $c->gatewayId(), $choices), true)) {
+                return back()->with('error', __('Choose how you want to pay.'));
+            }
+
             try {
-                $payment = $this->payments->start($invoice, null, ['return_url' => url("/i/{$invoice->hosted_token}")]);
+                $payment = $this->payments->start($invoice, null, [
+                    'return_url' => url("/i/{$invoice->hosted_token}"),
+                    'payment_gateway' => count($choices) > 1 ? $chosen : $choices[0]->gatewayId(),
+                ]);
             } catch (BillingException $e) {
                 return back()->with('error', $e->getMessage());
             }
@@ -105,14 +126,12 @@ class HostedInvoiceController extends Controller
         })));
     }
 
-    private function canPay(): bool
+    /** @return list<GatewayTarget> where this invoice can be paid online; none = pay the merchant directly */
+    private function choices(Invoice $invoice): array
     {
-        $default = config('billing.payments.default');
-
-        return match ($default) {
-            'fake' => ! app()->isProduction(),
-            default => filled(config("billing.payments.providers.{$default}.endpoint")),
-        };
+        return $invoice->status === InvoiceStatus::Open && $invoice->amount_remaining > 0
+            ? $this->gateways->choices($invoice->currency, $invoice->amount_remaining)
+            : [];
     }
 
     /** @return array<string, mixed> */

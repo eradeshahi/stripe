@@ -1,0 +1,64 @@
+<?php
+
+namespace App\Billing\Payments\Gateways;
+
+/** What a driver is: returned by GatewayDriver::definition(), never depends on a connection. */
+final readonly class GatewayDefinition
+{
+    /**
+     * @param  list<CredentialField>  $credentials
+     * @param  list<string>|null  $currencies  lowercase ISO codes the gateway collects; null = any
+     * @param  array<string, int>  $minimumAmounts  smallest amount per currency, in our minor units
+     * @param  list<GatewayCapability>  $capabilities
+     */
+    public function __construct(
+        public string $key,
+        public string $label,
+        public array $credentials = [],
+        public ?array $currencies = null,
+        public array $minimumAmounts = [],
+        public array $capabilities = [],
+        public ?string $description = null,
+    ) {}
+
+    public function supports(GatewayCapability $capability): bool
+    {
+        return in_array($capability, $this->capabilities, true);
+    }
+
+    public function supportsCurrency(string $currency): bool
+    {
+        return $this->currencies === null || in_array(strtolower($currency), $this->currencies, true);
+    }
+
+    public function minimum(string $currency): int
+    {
+        return $this->minimumAmounts[strtolower($currency)] ?? 1;
+    }
+
+    public function field(string $name): ?CredentialField
+    {
+        foreach ($this->credentials as $field) {
+            if ($field->name === $name) {
+                return $field;
+            }
+        }
+
+        return null;
+    }
+
+    /** @return array<string, mixed> the API shape (GET /v1/payment_gateways/drivers) */
+    public function toArray(): array
+    {
+        return [
+            'object' => 'payment_gateway_driver',
+            'id' => $this->key,
+            'label' => $this->label,
+            'description' => $this->description,
+            'credentials' => array_map(fn (CredentialField $field) => $field->toArray(), $this->credentials),
+            'currencies' => $this->currencies,
+            'minimum_amounts' => (object) $this->minimumAmounts,
+            'capabilities' => array_map(fn (GatewayCapability $c) => $c->value, $this->capabilities),
+        ];
+    }
+}

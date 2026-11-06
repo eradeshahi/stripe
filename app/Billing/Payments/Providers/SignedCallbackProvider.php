@@ -4,47 +4,40 @@ namespace App\Billing\Payments\Providers;
 
 use App\Billing\Enums\PaymentStatus;
 use App\Billing\Exceptions\BillingException;
-use App\Billing\Payments\PaymentProvider;
+use App\Billing\Payments\CallbackGuard;
+use App\Billing\Payments\Gateways\AbstractGatewayDriver;
 use App\Billing\Payments\PaymentResult;
-use App\Models\PaymentMethod;
 use Illuminate\Http\Request;
 
 /**
- * Shared callback contract (JSON body, signature checked by CallbackGuard):
+ * The env-configured platform providers (/webhooks/payments/{provider}). Shared callback contract (JSON body,
+ * X-Timestamp + X-Signature checked by CallbackGuard):
  *   {"callback_id": "...", "payment_id": "pay_...", "reference": "...", "status": "succeeded|failed|canceled|requires_action",
  *    "amount": 1000, "currency": "usd", "failure_code": "...", "failure_message": "...",
  *    "payment_method_details": {"type": "card|external", "token": "...", "card": {"brand", "last4", "exp_month", "exp_year"}, "billing_details": {}}}
  * payment_method_details is optional and only read on "succeeded": the reusable token is attached to the paying customer.
  */
-abstract class SignedCallbackProvider implements PaymentProvider
+abstract class SignedCallbackProvider extends AbstractGatewayDriver
 {
-    /** @param  array{webhook_secret?: string|array|null, allowed_ips?: array}  $config */
-    public function __construct(protected readonly array $config) {}
-
-    public function supportsOffSession(): bool
-    {
-        return false;
-    }
-
-    public function canChargeOffSession(?PaymentMethod $method): bool
-    {
-        return $this->supportsOffSession();
-    }
-
+    /** @return list<string> */
     public function callbackSecrets(): array
     {
-        $raw = implode(',', (array) ($this->config['webhook_secret'] ?? []));
+        $raw = implode(',', (array) ($this->connection->credentials()['webhook_secret'] ?? []));
 
         return array_values(array_filter(array_map('trim', explode(',', $raw))));
     }
 
+    /** @return list<string> */
     public function allowedIps(): array
     {
-        return array_values(array_filter((array) ($this->config['allowed_ips'] ?? [])));
+        return array_values(array_filter((array) ($this->connection->credentials()['allowed_ips'] ?? [])));
     }
 
-    public function parseWebhook(Request $request): PaymentResult
+    public function verifyWebhook(Request $request): PaymentResult
     {
+        (new CallbackGuard((int) config('billing.payments.callback_tolerance_seconds', 300)))
+            ->assertTrusted($request, $this->callbackSecrets(), $this->allowedIps());
+
         $body = json_decode($request->getContent(), true);
         $status = is_array($body) ? PaymentStatus::tryFrom((string) ($body['status'] ?? '')) : null;
 

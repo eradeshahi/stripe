@@ -41,16 +41,16 @@ class TenancyAuthFixesTest extends TestCase
         Http::fake(['*' => Http::response(['reference' => 'ref_1', 'redirect_url' => 'https://pay.test/x', 'status' => 'requires_action'])]);
 
         $invoice = Invoice::query()->where('subscription_id', $this->makeSubscription()->id)->firstOrFail();
-        $start = fn () => $this->postJson('/v1/payments', ['invoice' => $invoice->id, 'provider' => 'external'], $this->apiHeaders())->assertOk()->json();
+        $start = fn () => $this->postJson('/v1/payments', ['invoice' => $invoice->id, 'provider' => 'external'], $this->apiHeaders());
 
-        $this->assertSame('failed', $start()['status']);
+        $start()->assertStatus(400)->assertJsonPath('error.code', 'payment_gateway_unavailable');
         Http::assertNothingSent();
 
         config([
             'billing.payments.providers.external.test' => ['endpoint' => 'https://test-gateway.test', 'token' => 'test_tok', 'webhook_secret' => 'test_secret'],
         ]);
         Payment::query()->delete();
-        $payment = $start();
+        $payment = $start()->assertOk()->json();
 
         Http::assertSent(fn ($request) => str_starts_with($request->url(), 'https://test-gateway.test')
             && $request->hasHeader('Authorization', 'Bearer test_tok') && $request['livemode'] === false);

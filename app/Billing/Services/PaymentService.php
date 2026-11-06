@@ -5,21 +5,36 @@ namespace App\Billing\Services;
 use App\Billing\Enums\InvoiceStatus;
 use App\Billing\Enums\PaymentStatus;
 use App\Billing\Exceptions\BillingException;
+use App\Billing\Payments\Gateways\GatewayCapability;
+use App\Billing\Payments\Gateways\GatewayResolver;
+use App\Billing\Payments\Gateways\GatewayTarget;
+use App\Billing\Payments\Gateways\PaymentRequest;
 use App\Billing\Payments\PaymentManager;
 use App\Billing\Payments\PaymentResult;
+use App\Billing\Payments\RefundRecorder;
+use App\Billing\Payments\RefundStatus;
 use App\Billing\Support\BillingContext;
 use App\Models\Account;
 use App\Models\Invoice;
 use App\Models\Payment;
+use App\Models\PaymentGateway;
 use App\Models\PaymentMethod;
 use App\Models\ProviderCallback;
+use App\Models\Refund;
 use App\Models\Subscription;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\URL;
+use Illuminate\Support\Str;
 use Throwable;
 
+/**
+ * Every payment path (start, return, webhook, off-session) ends in settle()/apply(): amount and currency checks,
+ * row locks, the invoice paid once, events once. Drivers are only ever called with no transaction of ours open.
+ */
 class PaymentService
 {
     /** A payment row that never got a provider answer is considered abandoned after this many minutes. */
@@ -30,30 +45,40 @@ class PaymentService
 
     public function __construct(
         private readonly PaymentManager $providers,
+        private readonly GatewayResolver $gateways,
         private readonly InvoiceService $invoices,
         private readonly DunningService $dunning,
         private readonly EventRecorder $events,
         private readonly BillingContext $context,
         private readonly PaymentMethodService $methods,
+        private readonly RefundRecorder $refunds,
     ) {}
 
     /**
-     * Customer-present payment: returns the payment with a redirect_url to send the customer to.
-     * Calling it again for the same open invoice returns the still-valid payment instead of a second gateway session.
-     * Must be called outside a database transaction: the provider HTTP call runs between two short ones.
+     * Customer-present payment: returns the payment with a redirect_url to send the customer to. Calling it again for
+     * the same open invoice returns the still-valid payment instead of a second gateway session. Without a gateway
+     * able to collect it throws payment_gateway_unavailable. Must be called outside a database transaction.
      *
-     * @param  array{return_url?: string}  $options
+     * @param  ?string  $provider  an explicit platform provider (API `provider`)
+     * @param  array{return_url?: ?string, payment_gateway?: ?string}  $options
      */
     public function start(Invoice $invoice, ?string $provider = null, array $options = []): Payment
     {
-        $provider ??= $this->providers->getDefaultDriver();
-        $payment = $this->reserve($invoice, $provider, reuse: true);
+        if (! $invoice->isOpen() || $invoice->amount_remaining <= 0) {
+            throw BillingException::state('Only open invoices with an amount remaining can be paid.');
+        }
+
+        $target = $this->gateways->forPayment($invoice->currency, $invoice->amount_remaining, $options['payment_gateway'] ?? null, $provider);
+        $destination = $options['return_url'] ?? null;
+        $payment = $this->reserve($invoice, $target, reuse: true, returnUrl: $destination);
 
         if ($payment->status !== PaymentStatus::Pending) {
             return $payment;
         }
 
-        return $this->settle($payment, fn () => $this->providers->driver($provider, (bool) $payment->livemode)->createPayment($payment, $invoice, $options), countAttempt: false);
+        $returnUrl = $payment->return_token ? route('payments.return', ['token' => $payment->return_token]) : $destination;
+
+        return $this->settle($payment, fn () => $target->driver->createPayment(PaymentRequest::for($payment, $invoice, $returnUrl, $destination)), countAttempt: false);
     }
 
     /**
@@ -61,7 +86,7 @@ class PaymentService
      * subscription's default payment method, else the customer's. A charge the provider still has in flight is
      * not repeated: its callback settles it.
      */
-    public function collectOffSession(Invoice $invoice): Payment
+    public function collectOffSession(Invoice $invoice, ?GatewayTarget $target = null): Payment
     {
         if ($inFlight = $this->inFlightCharge($invoice->id)) {
             return $inFlight;
@@ -70,16 +95,22 @@ class PaymentService
         // Given up on: canceled, so money that still arrives for it pays the invoice or is flagged for a refund.
         $this->charges($invoice->id)->update(['status' => PaymentStatus::Canceled]);
 
-        $provider = $this->providers->getDefaultDriver();
         $method = $this->methods->forInvoice($invoice);
-        $payment = $this->reserve($invoice, $provider, reuse: false, method: $method);
+        $target ??= $this->gateways->offSession($invoice, $method) ?? $this->gateways->platformTarget();
+        $payment = $this->reserve($invoice, $target, reuse: false, method: $method);
 
-        return $this->settle($payment, fn () => $this->providers->driver($provider, (bool) $payment->livemode)->chargeOffSession($payment, $invoice, $method));
+        return $this->settle($payment, function () use ($target, $payment, $invoice, $method): PaymentResult {
+            $result = $target->driver->chargeOffSession(PaymentRequest::for($payment, $invoice), $method);
+
+            return $result->status === PaymentStatus::RequiresAction
+                ? PaymentResult::failed('authentication_required', 'The payment needs the customer; it cannot be charged off-session.', $result->reference)
+                : $result;
+        });
     }
 
     /**
-     * Inbound provider callback. Order matters: authenticate, decode, find the payment (unscoped, the only place
-     * that is allowed to), then do everything else inside that payment's own account and mode.
+     * Inbound platform provider callback (/webhooks/payments/{provider}). Order matters: authenticate, decode, find
+     * the payment (unscoped, the only place that is allowed to), then do everything else inside its account and mode.
      */
     public function handleWebhook(string $provider, Request $request): Payment
     {
@@ -88,30 +119,31 @@ class PaymentService
         }
 
         // The callback must be signed with the secret of the mode its payment belongs to.
-        $driver = null;
+        $result = null;
         $trustedModes = [];
         $failure = null;
 
         foreach ([true, false] as $mode) {
-            $candidate = $this->providers->driver($provider, $mode);
-
             try {
-                $this->providers->guard()->assertTrusted($request, $candidate);
+                $parsed = $this->providers->driver($provider, $mode)->verifyWebhook($request);
                 $trustedModes[] = $mode;
-                $driver ??= $candidate;
+                $result ??= $parsed;
             } catch (BillingException $e) {
+                if (! in_array($e->status, [401, 403], true)) {
+                    throw $e;
+                }
+
                 $failure ??= $e;
             }
         }
 
-        if ($driver === null) {
+        if ($result === null) {
             throw $failure;
         }
 
-        $result = $driver->parseWebhook($request);
-
         $found = Payment::withoutGlobalScopes()
             ->where('provider', $provider)
+            ->whereNull('payment_gateway_id')
             ->when(
                 $result->paymentId,
                 fn ($q, $id) => $q->where('id', $id),
@@ -127,23 +159,164 @@ class PaymentService
 
         $callbackId = $result->callbackId ?? hash('sha256', $request->header('X-Timestamp').'.'.$request->getContent());
 
-        return $this->context->runAs($account, (bool) $found->livemode, function () use ($provider, $result, $found, $callbackId): Payment {
-            return DB::transaction(function () use ($provider, $result, $found, $callbackId): Payment {
-                try {
-                    ProviderCallback::create([
-                        'provider' => $provider,
-                        'callback_id' => $callbackId,
-                        'account_id' => $found->account_id,
-                        'livemode' => $found->livemode,
-                        'payment_id' => $found->id,
-                    ]);
-                } catch (UniqueConstraintViolationException) {
-                    throw new BillingException('This callback was already processed.', status: 409, errorCode: 'callback_replayed');
-                }
+        return $this->context->runAs($account, (bool) $found->livemode, fn (): Payment => DB::transaction(function () use ($provider, $result, $found, $callbackId): Payment {
+            if (! $this->ledger($provider, $callbackId, $found)) {
+                throw new BillingException('This callback was already processed.', status: 409, errorCode: 'callback_replayed');
+            }
 
-                return $this->apply(Payment::query()->findOrFail($found->id), $result);
-            });
+            return $this->apply(Payment::query()->findOrFail($found->id), $result);
+        }));
+    }
+
+    /**
+     * Inbound webhook of a merchant connection (/webhooks/gateways/{pgw_id}), authenticated by its driver with the
+     * connection's own credentials. Events about payments that are not ours, and replays, are acknowledged and ignored.
+     */
+    public function handleGatewayWebhook(string $gatewayId, Request $request): ?Payment
+    {
+        $gateway = str_starts_with($gatewayId, 'pgw_') ? PaymentGateway::withoutGlobalScopes()->find($gatewayId) : null;
+        $account = $gateway ? Account::query()->find($gateway->account_id) : null;
+
+        if (! $gateway || ! $account) {
+            throw BillingException::missing('No such payment gateway.');
+        }
+
+        return $this->context->runAs($account, (bool) $gateway->livemode, function () use ($gateway, $request): ?Payment {
+            $gateway = PaymentGateway::query()->findOrFail($gateway->id);
+            $target = $gateway->definition() ? $this->gateways->target($gateway) : null;
+
+            if (! $target?->supports(GatewayCapability::Webhook)) {
+                throw BillingException::missing('No such payment gateway.');
+            }
+
+            $result = $target->driver->verifyWebhook($request);
+
+            if ($result === null || ($result->paymentId === null && $result->reference === null)) {
+                return null;
+            }
+
+            $payment = Payment::query()
+                ->where('payment_gateway_id', $gateway->id)
+                ->when($result->paymentId, fn ($q, $id) => $q->where('id', $id), fn ($q) => $q->where('provider_reference', $result->reference))
+                ->first();
+
+            if (! $payment || ($result->reference && $payment->provider_reference && $payment->provider_reference !== $result->reference)) {
+                return null;
+            }
+
+            $callbackId = $result->callbackId ?? hash('sha256', $request->getContent());
+
+            return DB::transaction(fn (): Payment => $this->ledger($gateway->id, $callbackId, $payment) ? $this->apply($payment, $result) : $payment->refresh());
         });
+    }
+
+    /**
+     * The customer is back from the gateway (/pay/return/{token}). The driver verifies server-to-server; a payment
+     * that is already final is returned as is, so a reload or a second return never settles twice.
+     */
+    public function handleReturn(string $token, Request $request): Payment
+    {
+        $found = strlen($token) >= 40 ? Payment::withoutGlobalScopes()->where('return_token', $token)->first() : null;
+        $account = $found ? Account::query()->find($found->account_id) : null;
+
+        if (! $found || ! $account) {
+            throw BillingException::missing('No such payment.');
+        }
+
+        return $this->context->runAs($account, (bool) $found->livemode, function () use ($found, $request): Payment {
+            $payment = Payment::query()->findOrFail($found->id);
+            $target = $this->gateways->forStoredPayment($payment);
+
+            if ($payment->status->isFinal() || ! $target?->supports(GatewayCapability::ReturnVerify)) {
+                return $payment;
+            }
+
+            try {
+                $result = $target->driver->verifyReturn($payment, $request);
+            } catch (BillingException $e) {
+                throw $e;
+            } catch (Throwable $e) {
+                report($e);
+
+                return $payment;
+            }
+
+            if (($result->paymentId && $result->paymentId !== $payment->id)
+                || ($result->reference && $payment->provider_reference && $result->reference !== $payment->provider_reference)) {
+                return $payment;
+            }
+
+            return $this->apply($payment, $result);
+        });
+    }
+
+    /**
+     * Issues a refund through the payment's own connection (capability `refunds`) and records it. The gateway call
+     * runs under a per-payment lock so two requests cannot both refund the same remainder.
+     *
+     * @param  array{amount?: ?int, reason?: ?string, metadata?: ?array}  $data
+     */
+    public function refundAtGateway(Payment $payment, array $data): Refund
+    {
+        $target = $this->gateways->forStoredPayment($payment);
+
+        if ($target?->gateway === null || ! $target->supports(GatewayCapability::Refunds)) {
+            throw BillingException::invalid("This payment's gateway cannot issue refunds: pass the reference of the refund you issued.", 'reference');
+        }
+
+        return Cache::lock("payment-refund:{$payment->id}", 60)->block(15, function () use ($payment, $target, $data): Refund {
+            $payment = Payment::query()->findOrFail($payment->id);
+
+            if ($payment->status !== PaymentStatus::Succeeded) {
+                throw new BillingException('Only succeeded payments can be refunded.', errorCode: 'payment_not_refundable');
+            }
+
+            $refundable = $this->refunds->refundable($payment);
+            $amount = $data['amount'] ?? $refundable;
+
+            if ($amount < 1 || $amount > $refundable) {
+                throw new BillingException("Refund amount must be between 1 and the refundable amount ({$refundable}).", param: 'amount', errorCode: 'amount_too_large');
+            }
+
+            try {
+                $result = $target->driver->refund($payment, $amount, $data['reason'] ?? null);
+            } catch (BillingException $e) {
+                throw $e;
+            } catch (Throwable $e) {
+                report($e);
+                $result = null;
+            }
+
+            if ($result === null || $result->status === RefundStatus::Failed || blank($result->reference)) {
+                throw new BillingException($result?->failureMessage ?? 'The payment gateway could not issue the refund.', errorCode: 'gateway_refund_failed');
+            }
+
+            return $this->refunds->record($payment, [
+                'reference' => $result->reference,
+                'amount' => $amount,
+                'status' => $result->status->value,
+                'reason' => $data['reason'] ?? null,
+                'metadata' => $data['metadata'] ?? null,
+            ]);
+        });
+    }
+
+    /** Replay ledger row; false when this callback was processed before. Runs inside the caller's transaction. */
+    private function ledger(string $provider, string $callbackId, Payment $payment): bool
+    {
+        try {
+            DB::transaction(fn () => ProviderCallback::create([
+                'provider' => $provider,
+                'callback_id' => $callbackId,
+                'account_id' => $payment->account_id,
+                'livemode' => $payment->livemode,
+                'payment_id' => $payment->id,
+            ]));
+        } catch (UniqueConstraintViolationException) {
+            return false;
+        }
+
+        return true;
     }
 
     /**
@@ -181,11 +354,17 @@ class PaymentService
             }
 
             $changed = $payment->status !== $result->status;
+            $redirect = $result->redirect;
 
             $payment->update([
                 'status' => $result->status,
                 'provider_reference' => $result->reference ?? $payment->provider_reference,
-                'redirect_url' => $result->redirectUrl ?? $payment->redirect_url,
+                'redirect' => $redirect ? $redirect->toArray() : $payment->redirect,
+                'redirect_url' => match (true) {
+                    $redirect === null => $payment->redirect_url,
+                    $redirect->isPost() => URL::signedRoute('payments.redirect', ['payment' => $payment->id]),
+                    default => $redirect->url,
+                },
                 'failure_code' => $result->failureCode,
                 'failure_message' => $result->failureMessage,
             ]);
@@ -217,14 +396,19 @@ class PaymentService
         });
     }
 
+    /** Connection drivers must report what they collected; the legacy platform callbacks may leave it out. */
     private function amountMismatch(Payment $payment, PaymentResult $result): bool
     {
+        if ($payment->payment_gateway_id !== null && ($result->amount === null || $result->currency === null)) {
+            return true;
+        }
+
         return ($result->amount !== null && $result->amount !== $payment->amount)
             || ($result->currency !== null && strtolower($result->currency) !== $payment->currency);
     }
 
     /**
-     * Run the provider call with no transaction or lock of ours open; a provider crash becomes a failed attempt.
+     * Run the driver call with no transaction or lock of ours open; a driver crash becomes a failed attempt.
      *
      * @param  callable(): PaymentResult  $call
      */
@@ -235,6 +419,10 @@ class PaymentService
         } catch (Throwable $e) {
             report($e);
             $result = PaymentResult::failed('provider_error', 'The payment provider could not process the request.');
+        }
+
+        if ($result->redirect && ! $result->redirect->isSafe()) {
+            $result = PaymentResult::failed('provider_error', 'Payment service returned an unsafe redirect URL.');
         }
 
         // Unscoped: the (provider, provider_reference) unique index spans every account and mode.
@@ -261,9 +449,9 @@ class PaymentService
     /**
      * Short transaction: lock the invoice, make sure it can still be paid, and record the attempt.
      */
-    private function reserve(Invoice $invoice, string $provider, bool $reuse, ?PaymentMethod $method = null): Payment
+    private function reserve(Invoice $invoice, GatewayTarget $target, bool $reuse, ?PaymentMethod $method = null, ?string $returnUrl = null): Payment
     {
-        return DB::transaction(function () use ($invoice, $provider, $reuse, $method): Payment {
+        return DB::transaction(function () use ($invoice, $target, $reuse, $method, $returnUrl): Payment {
             $invoice = Invoice::query()->lockForUpdate()->findOrFail($invoice->id);
 
             if (! $invoice->isOpen() || $invoice->amount_remaining <= 0) {
@@ -284,7 +472,8 @@ class PaymentService
 
                 if ($active) {
                     $reusable = $active->status === PaymentStatus::RequiresAction && $active->redirect_url
-                        && $active->provider === $provider && $active->amount === $invoice->amount_remaining;
+                        && $active->provider === $target->provider() && $active->payment_gateway_id === $target->gatewayId()
+                        && $active->amount === $invoice->amount_remaining;
 
                     if ($reusable) {
                         return $active;
@@ -302,7 +491,10 @@ class PaymentService
                 'invoice_id' => $invoice->id,
                 'customer_id' => $invoice->customer_id,
                 'payment_method_id' => $method?->id,
-                'provider' => $provider,
+                'provider' => $target->provider(),
+                'payment_gateway_id' => $target->gatewayId(),
+                'return_token' => $reuse && $target->supports(GatewayCapability::ReturnVerify) ? Str::random(48) : null,
+                'return_url' => $returnUrl,
                 'amount' => $invoice->amount_remaining,
                 'currency' => $invoice->currency,
                 'status' => PaymentStatus::Pending,

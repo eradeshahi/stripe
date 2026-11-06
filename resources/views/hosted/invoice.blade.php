@@ -18,6 +18,7 @@
         .totals { margin-top: 16px; } .strong td { font-weight: 600; border-top: 1px solid #e4e7eb; }
         .actions { margin-top: 24px; display: flex; gap: 12px; flex-wrap: wrap; align-items: center; }
         .btn { background: #1d4ed8; color: #fff; border: 0; border-radius: 6px; padding: 10px 18px; font-size: 15px; cursor: pointer; text-decoration: none; }
+        .choices { border: 0; padding: 0; margin: 0 0 12px; display: grid; gap: 6px; } .choices legend { font-weight: 600; margin-bottom: 6px; }
         .btn.secondary { background: #e4e7eb; color: #1f2933; } .footer { color: #52606d; font-size: 14px; margin-top: 24px; }
         @include('localization.dir-css')
     </style>
@@ -30,7 +31,16 @@
     @include('hosted._body')
     <div class="actions">
         @if ($canPay)
-            <form method="post" action="{{ $payUrl }}">@csrf<button class="btn" type="submit">{{ __('Pay :amount', ['amount' => \App\Billing\Support\Money::format($invoice->amount_remaining, $invoice->currency)]) }}</button></form>
+            <form method="post" action="{{ $payUrl }}">@csrf
+                @if (count($choices) > 1)
+                    <fieldset class="choices"><legend>{{ __('Choose how you want to pay.') }}</legend>
+                        @foreach ($choices as $choice)
+                            <label><input type="radio" name="gateway" value="{{ $choice->gatewayId() }}" @checked($loop->first) required> {{ $choice->label() }}</label>
+                        @endforeach
+                    </fieldset>
+                @endif
+                <button class="btn" type="submit">{{ __('Pay :amount', ['amount' => \App\Billing\Support\Money::format($invoice->amount_remaining, $invoice->currency)]) }}</button>
+            </form>
         @elseif ($invoice->status->value === 'open')
             <span>{{ __('Please pay this invoice using the instructions from :name.', ['name' => $account->name]) }}</span>
         @endif

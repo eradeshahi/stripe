@@ -21,6 +21,7 @@ class PaymentResource extends JsonResource
             'customer' => Expand::value($request, 'customer', $this->customer_id, Expand::has($request, 'customer') ? $this->customer : null, CustomerResource::class),
             'payment_method' => $this->payment_method_id,
             'provider' => $this->provider,
+            'payment_gateway' => $this->payment_gateway_id,
             'provider_reference' => $this->provider_reference,
             'amount' => $this->amount,
             'amount_received' => $this->status === PaymentStatus::Succeeded ? $this->amount : 0,

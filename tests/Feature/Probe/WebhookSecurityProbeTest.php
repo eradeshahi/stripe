@@ -44,7 +44,8 @@ class WebhookSecurityProbeTest extends TestCase
         Http::fake(['*' => Http::response(['reference' => 'ref_1', 'redirect_url' => 'https://pay.test/x', 'status' => 'requires_action'])]);
 
         $invoice = Invoice::query()->where('subscription_id', $this->makeSubscription()->id)->firstOrFail();
-        $this->postJson('/v1/payments', ['invoice' => $invoice->id, 'provider' => 'external'], $this->apiHeaders())->assertOk();
+        $this->postJson('/v1/payments', ['invoice' => $invoice->id, 'provider' => 'external'], $this->apiHeaders())
+            ->assertStatus(400)->assertJsonPath('error.code', 'payment_gateway_unavailable');
 
         Http::assertNotSent(fn ($request) => str_starts_with($request->url(), 'https://live-gateway.test'));
     }

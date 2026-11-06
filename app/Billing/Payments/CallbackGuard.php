@@ -19,15 +19,16 @@ final class CallbackGuard
         return hash_hmac('sha256', $timestamp.'.'.$body, $secret);
     }
 
-    public function assertTrusted(Request $request, PaymentProvider $provider): void
+    /**
+     * @param  list<string>  $secrets  several while rotating; empty = callbacks refused
+     * @param  list<string>  $ips  source IPs/CIDRs allowed; empty = no IP restriction
+     */
+    public function assertTrusted(Request $request, array $secrets, array $ips = []): void
     {
-        $ips = $provider->allowedIps();
-
         if ($ips !== [] && ! IpUtils::checkIp((string) $request->ip(), $ips)) {
             throw $this->reject('This source is not allowed to send callbacks.', 403, 'ip_not_allowed');
         }
 
-        $secrets = $provider->callbackSecrets();
         $timestamp = (string) $request->header('X-Timestamp');
         $signature = strtolower(trim((string) $request->header('X-Signature')));
 
