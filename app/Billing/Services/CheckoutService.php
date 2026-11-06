@@ -69,6 +69,8 @@ class CheckoutService
             'line_items.*' => ['array'],
             'line_items.*.price' => ['required', 'string'],
             'line_items.*.quantity' => ['nullable', 'integer', 'min:1', 'max:999999'],
+            'line_items.*.tax_rates' => ['nullable', 'array', 'max:5'],
+            'line_items.*.tax_rates.*' => ['string'],
             'line_items.*.adjustable_quantity' => ['nullable', 'array'],
             'line_items.*.adjustable_quantity.enabled' => ['required_with:line_items.*.adjustable_quantity', 'boolean'],
             'line_items.*.adjustable_quantity.minimum' => ['nullable', 'integer', 'min:0', 'max:999999'],
@@ -116,7 +118,12 @@ class CheckoutService
         $expiresAt = $this->expiry($data['expires_at'] ?? null);
         $automaticTax = (bool) ($data['automatic_tax']['enabled'] ?? false);
         // Tax needs a location: the page asks for the address unless the customer already has one.
-        $billingAddress = $data['billing_address_collection'] ?? ($automaticTax && ! app(AutomaticTaxService::class)->locationOf($customer) ? 'required' : 'auto');
+        $needsLocation = $automaticTax && app(AutomaticTaxService::class)->status($customer) === AutomaticTaxService::REQUIRES_LOCATION;
+        $billingAddress = $needsLocation ? 'required' : ($data['billing_address_collection'] ?? 'auto');
+
+        if ($automaticTax && array_filter(array_column($items, 'tax_rates'))) {
+            throw BillingException::invalid('tax_rates cannot be combined with automatic_tax.', 'line_items');
+        }
 
         [$token, $hash] = CheckoutSession::newSecret();
         $due = $this->dueToday($items, $subscriptionData);
@@ -165,6 +172,7 @@ class CheckoutService
                     'amount_total' => $item['amount'] - $itemDiscounts[$index],
                     'currency' => $currency,
                     'recurring' => $item['price']->isRecurring(),
+                    'tax_rates' => $item['tax_rates'] ?: null,
                 ]);
             }
 
@@ -304,7 +312,7 @@ class CheckoutService
                     'email' => $customer->email,
                     'name' => $customer->name,
                     'address' => $customer->address,
-                    'tax_exempt' => 'none',
+                    'tax_exempt' => $customer->tax_exempt ?? 'none',
                     'tax_ids' => [],
                 ],
                 'subscription_id' => $subscription?->id,
@@ -312,17 +320,19 @@ class CheckoutService
                 'amount_subtotal' => $invoice?->subtotal ?? $session->amount_subtotal,
                 'amount_total' => $invoice?->total ?? 0,
                 'amount_discount' => $invoice?->total_discount_amount ?? 0,
-                'amount_tax' => $invoice?->tax ?? 0,
+                'amount_tax' => $invoice ? (int) array_sum(array_column($invoice->total_taxes ?? [], 'amount')) : 0,
                 'automatic_tax_status' => $invoice?->automatic_tax_status,
                 'completed_at' => now(),
             ]);
 
             if ($invoice) {
-                $discounts = $invoice->lines()->get()->groupBy('price_id')->map(fn ($lines) => (int) $lines->sum('discount_amount'));
+                $lines = $invoice->lines()->get()->groupBy('price_id');
 
                 foreach ($session->items as $item) {
-                    $discount = min($discounts[$item->price_id] ?? 0, $item->amount_subtotal);
-                    $item->update(['amount_discount' => $discount, 'amount_total' => $item->amount_subtotal - $discount]);
+                    $group = $lines[$item->price_id] ?? collect();
+                    $discount = min((int) $group->sum('discount_amount'), $item->amount_subtotal);
+                    $tax = (int) $group->sum(fn ($line) => array_sum(array_column($line->taxes ?? [], 'amount')));
+                    $item->update(['amount_discount' => $discount, 'amount_tax' => $tax, 'amount_total' => $item->amount_subtotal - $discount + (int) $group->sum('tax_amount')]);
                 }
             }
 
@@ -471,7 +481,7 @@ class CheckoutService
                 $adjustable = null;
             }
 
-            $items[] = ['price' => $price, 'quantity' => $quantity, 'adjustable' => $adjustable, 'amount' => 0];
+            $items[] = ['price' => $price, 'quantity' => $quantity, 'adjustable' => $adjustable, 'amount' => 0, 'tax_rates' => $this->invoices->resolveTaxRates((array) ($line['tax_rates'] ?? []))];
 
             if ($price->isRecurring()) {
                 $recurring[] = $price;
@@ -666,9 +676,9 @@ class CheckoutService
             }
 
             if ($item->recurring) {
-                $recurring[] = ['price' => $item->price_id, 'quantity' => $quantity];
+                $recurring[] = ['price' => $item->price_id, 'quantity' => $quantity, 'tax_rates' => $item->tax_rates ?? []];
             } else {
-                $oneTime[] = ['price' => $item->price_id, 'quantity' => $quantity];
+                $oneTime[] = ['price' => $item->price_id, 'quantity' => $quantity, 'tax_rates' => $item->tax_rates ?? []];
             }
         }
 

@@ -26,7 +26,7 @@ class PaymentLinkResource extends JsonResource
                 'redirect' => $after['type'] === 'redirect' ? ['url' => $after['redirect']['url']] : null,
             ],
             'allow_promotion_codes' => $this->allow_promotion_codes,
-            'automatic_tax' => ['enabled' => false, 'liability' => null],
+            'automatic_tax' => ['enabled' => (bool) $this->automatic_tax_enabled, 'liability' => null],
             'billing_address_collection' => $this->billing_address_collection,
             'currency' => $this->currency ?? $items->first()?->price?->currency,
             'customer_creation' => $this->customer_creation,

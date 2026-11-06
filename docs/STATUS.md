@@ -217,9 +217,8 @@ The dashboard (`/dashboard`) follows OWASP ASVS L2 / NIST 800-63B; full list and
 - **Feature limits** are listed per feature under "Known gaps" / "Not done" in `docs/features/*.md`; the ones that
   matter most: report history replays events, which `billing:webhooks:prune` deletes after 30 days; a quote whose
   price was archived (or product deleted) after finalization cannot be accepted; credit notes by flat amount do not
-  give credit back to grants; one-time payment links and checkout `mode=payment` have no tax and no dashboard form,
-  and their guest buyers are hidden `customers` rows (`guest`, left out of `/v1/customers` lists and search, no
-  `customer.created`); removing a currency option a schedule phase relies on is not blocked; signed-out pages
+  give credit back to grants; one-time payment links and checkout `mode=payment` guest buyers are hidden `customers` rows (`guest`, left out of `/v1/customers` lists and search, no
+  `customer.created`); signed-out pages
   (sign-in, password reset, invitation accept) and invitation emails to new addresses stay English; the platform
   accounts list computes live MRR per page instead of reading the snapshot cache.
 - Out of scope for v1: Stripe Tax as a service (automatic tax uses the account's own registrations and rules),

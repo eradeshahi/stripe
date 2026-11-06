@@ -26,6 +26,7 @@ class CheckoutSessionItem extends Model
             'amount_tax' => 'integer',
             'amount_total' => 'integer',
             'recurring' => 'boolean',
+            'tax_rates' => 'array',
         ];
     }
 

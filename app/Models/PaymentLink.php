@@ -23,6 +23,7 @@ class PaymentLink extends Model
         return [
             'active' => 'boolean',
             'allow_promotion_codes' => 'boolean',
+            'automatic_tax_enabled' => 'boolean',
             'after_completion' => 'array',
             'subscription_data' => 'array',
             'metadata' => 'array',
