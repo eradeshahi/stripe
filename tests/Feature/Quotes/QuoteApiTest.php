@@ -8,8 +8,12 @@ use App\Models\Customer;
 use App\Models\Event;
 use App\Models\Invoice;
 use App\Models\Price;
+use App\Models\PromotionCode;
 use App\Models\Quote;
 use App\Models\Subscription;
+use App\Models\TaxRate;
+use App\Billing\Services\TestClockService;
+use Carbon\CarbonImmutable;
 use Tests\TestCase;
 
 class QuoteApiTest extends TestCase
@@ -87,14 +91,14 @@ class QuoteApiTest extends TestCase
             ->assertJsonPath('metadata', ['stage' => 'x'])->assertJsonPath('computed.recurring.amount_total', 5000);
 
         $open = $this->postJson("/v1/quotes/{$quote['id']}/finalize", [], $this->apiHeaders())->assertOk()
-            ->assertJsonPath('status', 'open')->assertJsonPath('number', 'QT-INV-0001')->json();
+            ->assertJsonPath('status', 'open')->assertJsonPath('number', 'QT-INV-0001-1')->json();
         $this->assertStringContainsString('/q/', $open['hosted_quote_url']);
         $this->assertNotNull($open['status_transitions']['finalized_at']);
 
         $this->postJson("/v1/quotes/{$quote['id']}", ['footer' => 'Late'], $this->apiHeaders())->assertStatus(400)->assertJsonPath('error.code', 'quote_not_draft');
         $this->postJson("/v1/quotes/{$quote['id']}/finalize", [], $this->apiHeaders())->assertStatus(400);
         $this->assertSame(['quote.created', 'quote.finalized'], $this->events());
-        $this->assertSame('QT-INV-0002', $this->open()['number']);
+        $this->assertSame('QT-INV-0002-1', $this->open()['number']);
     }
 
     public function test_accept_starts_the_subscription_with_one_time_items_discount_and_trial(): void
@@ -213,16 +217,87 @@ class QuoteApiTest extends TestCase
         $this->travelBack();
 
         $original = $this->open();
-        $revision = $this->makeQuote(['from_quote' => ['quote' => $original['id'], 'is_revision' => 'true'], 'line_items' => [['price' => $this->monthly->id, 'quantity' => 1]]], null)
+        $revise = fn (string $id, array $params = []) => $this->postJson('/v1/quotes', ['from_quote' => ['quote' => $id, 'is_revision' => 'true']] + $params, $this->apiHeaders());
+        $revision = $revise($original['id'], ['line_items' => [['price' => $this->monthly->id, 'quantity' => 1]]])
             ->assertOk()->assertJsonPath('from_quote.quote', $original['id'])->assertJsonPath('from_quote.is_revision', true)->json();
         $this->assertSame(1000, $revision['amount_total']);
+        $sibling = $revise($original['id'])->assertOk()->assertJsonPath('amount_total', 2500)->json();
 
-        $this->postJson("/v1/quotes/{$revision['id']}/finalize", [], $this->apiHeaders())->assertOk();
-        $this->postJson("/v1/quotes/{$revision['id']}/accept", [], $this->apiHeaders())->assertOk();
+        // Finalizing a revision cancels the open quote of the chain, so the original can no longer be accepted.
+        $this->postJson("/v1/quotes/{$revision['id']}/finalize", [], $this->apiHeaders())->assertOk()->assertJsonPath('number', 'QT-INV-0002-2');
         $this->assertSame('canceled', Quote::query()->findOrFail($original['id'])->status);
+        $this->postJson("/v1/quotes/{$original['id']}/accept", [], $this->apiHeaders())->assertStatus(400)->assertJsonPath('error.code', 'quote_not_open');
 
+        $second = $revise($revision['id'])->assertOk()->json();
+        $this->postJson("/v1/quotes/{$second['id']}/finalize", [], $this->apiHeaders())->assertOk()->assertJsonPath('number', 'QT-INV-0002-3');
+        $this->assertSame('canceled', Quote::query()->findOrFail($revision['id'])->status);
+
+        // Accepting a quote of the chain cancels the other revisions, drafts included.
+        $this->postJson("/v1/quotes/{$second['id']}/accept", [], $this->apiHeaders())->assertOk();
+        $this->assertSame('canceled', Quote::query()->findOrFail($sibling['id'])->status);
+        $this->assertSame(1, Subscription::query()->count());
+
+        // Plain copies: any quote that is not canceled; revisions only of open quotes.
         $draft = $this->makeQuote()->assertOk()->json();
-        $this->makeQuote(['from_quote' => ['quote' => $draft['id']]])->assertStatus(400);
+        $this->postJson('/v1/quotes', ['from_quote' => ['quote' => $second['id']]], $this->apiHeaders())->assertOk()
+            ->assertJsonPath('status', 'draft')->assertJsonPath('from_quote.is_revision', false)->assertJsonPath('amount_total', 1000);
+        $this->postJson('/v1/quotes', ['from_quote' => ['quote' => $draft['id']]], $this->apiHeaders())->assertOk();
+        $revise($draft['id'])->assertStatus(400)->assertJsonPath('error.code', 'quote_not_open');
+        $this->postJson('/v1/quotes', ['from_quote' => ['quote' => $original['id']]], $this->apiHeaders())->assertStatus(400);
+    }
+
+    public function test_drafts_expire_too_and_the_customer_and_discounts_are_checked(): void
+    {
+        $draft = $this->makeQuote(['expires_at' => now()->addDay()->getTimestamp()])->assertOk()->json();
+        $this->postJson("/v1/quotes/{$draft['id']}", ['customer' => $this->makeCustomer()->id], $this->apiHeaders())
+            ->assertStatus(400)->assertJsonPath('error.param', 'customer');
+        $this->travel(2)->days();
+        app(BillingEngine::class)->run();
+        $this->assertSame('canceled', Quote::query()->findOrFail($draft['id'])->status);
+        $this->postJson("/v1/quotes/{$draft['id']}/finalize", [], $this->apiHeaders())->assertStatus(400)->assertJsonPath('error.code', 'quote_expired');
+
+        $other = $this->makeCustomer(['email' => 'other@example.com']);
+        $coupon = Coupon::create(['public_id' => 'VIP', 'name' => 'VIP', 'percent_off' => 20, 'duration' => 'forever']);
+        $code = PromotionCode::create(['coupon_id' => $coupon->id, 'code' => 'VIP20', 'customer_id' => $other->id]);
+        $this->makeQuote(['discounts' => [['promotion_code' => $code->id]]])->assertStatus(400)->assertJsonPath('error.code', 'promotion_code_customer_mismatch');
+        Coupon::create(['public_id' => 'EUR5', 'name' => 'Five euro', 'amount_off' => 500, 'currency' => 'eur', 'duration' => 'once']);
+        $this->makeQuote(['discounts' => [['coupon' => 'EUR5']]])->assertStatus(400)->assertJsonPath('error.code', 'coupon_currency_mismatch');
+        $this->makeQuote(['header' => str_repeat('h', 51)])->assertStatus(400);
+    }
+
+    public function test_tax_and_the_trial_invoice_match_the_computed_amounts(): void
+    {
+        $tax = TaxRate::create(['display_name' => 'VAT', 'percentage' => '10', 'inclusive' => false]);
+        $this->customer->update(['default_tax_rates' => [$tax->id]]);
+        Coupon::create(['public_id' => 'FIVE', 'name' => 'Five off', 'amount_off' => 500, 'currency' => 'usd', 'duration' => 'once']);
+
+        // 2 x 1000 + 500 = 2500, 500 off once = 2000, +10% = 2200; recurring 2000 +10% = 2200.
+        $quote = $this->open(['discounts' => [['coupon' => 'FIVE']]]);
+        $this->assertSame([2500, 2200, 200, 500], [$quote['amount_subtotal'], $quote['amount_total'], $quote['total_details']['amount_tax'], $quote['total_details']['amount_discount']]);
+        $this->assertSame(2200, $quote['computed']['recurring']['amount_total']);
+        $accepted = $this->postJson("/v1/quotes/{$quote['id']}/accept", [], $this->apiHeaders())->assertOk()->json();
+        $this->assertSame(2200, Invoice::query()->findOrFail($accepted['invoice'])->total);
+
+        // A trial defers the recurring lines: only the one-time line is due now (500 + 10% = 550).
+        $trial = $this->open(['subscription_data' => ['trial_period_days' => 7]]);
+        $this->assertSame(550, $trial['computed']['upfront']['amount_total']);
+        $accepted = $this->postJson("/v1/quotes/{$trial['id']}/accept", [], $this->apiHeaders())->assertOk()->json();
+        $this->assertSame(550, Invoice::query()->findOrFail($accepted['invoice'])->total);
+    }
+
+    public function test_quotes_of_test_clock_customers_run_at_the_clock_time(): void
+    {
+        $clock = app(TestClockService::class)->create(CarbonImmutable::now()->subDays(20), 'Quotes');
+        $this->customer->update(['test_clock_id' => $clock->id]);
+
+        // Already past on the wall clock, still ahead on the test clock: the quote stays open.
+        $quote = $this->open(['expires_at' => $clock->frozen_time->addDays(5)->getTimestamp()]);
+        $this->getJson("/v1/quotes/{$quote['id']}", $this->apiHeaders())->assertOk()->assertJsonPath('status', 'open');
+        $this->assertSame($clock->frozen_time->addDays(30)->getTimestamp(), $this->makeQuote()->json('expires_at'));
+
+        $accepted = $this->postJson("/v1/quotes/{$quote['id']}/accept", [], $this->apiHeaders())->assertOk()->json();
+        $this->assertSame($clock->frozen_time->getTimestamp(), $accepted['status_transitions']['accepted_at']);
+        $this->assertSame($clock->frozen_time->getTimestamp(), Subscription::query()->findOrFail($accepted['subscription'])->start_date->getTimestamp());
     }
 
     public function test_restricted_keys_need_the_quotes_scope_and_accounts_are_isolated(): void

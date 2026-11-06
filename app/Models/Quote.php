@@ -78,7 +78,7 @@ class Quote extends Model
 
     public function hasLapsed(): bool
     {
-        return $this->isOpen() && ! $this->expires_at->isFuture();
+        return ($this->isDraft() || $this->isOpen()) && ! $this->expires_at->isFuture();
     }
 
     public function hostedUrl(): ?string

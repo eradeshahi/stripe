@@ -48,16 +48,22 @@ class QuoteDashboardTest extends TestCase
 
         $view->assertActionHidden('link')->callAction('finalize');
         $quote = $quote->fresh();
-        $this->assertSame(['open', 'QT-INV-0001'], [$quote->status, $quote->number]);
+        $this->assertSame(['open', 'QT-INV-0001-1'], [$quote->status, $quote->number]);
 
-        $this->get("/dashboard/quotes/{$quote->id}")->assertOk()->assertSee('QT-INV-0001');
+        $this->get("/dashboard/quotes/{$quote->id}")->assertOk()->assertSee('QT-INV-0001-1');
         Livewire::test(ViewQuote::class, ['record' => $quote->id])
             ->assertActionVisible('link')->assertActionVisible('pdf')->assertActionHidden('edit')
-            ->callAction('link')->assertSee($quote->hostedUrl())
-            ->callAction('accept');
+            ->callAction('link')->assertSee($quote->hostedUrl());
+
+        Livewire::test(ViewQuote::class, ['record' => $quote->id])->callAction('revise')->assertHasNoActionErrors();
+        $revision = Quote::query()->where('root_quote_id', $quote->id)->firstOrFail();
+        $this->assertSame(['draft', 4500], [$revision->status, $revision->amount_total]);
+
+        Livewire::test(ViewQuote::class, ['record' => $quote->id])->callAction('accept');
 
         $quote = $quote->fresh();
         $this->assertSame('accepted', $quote->status);
+        $this->assertSame('canceled', $revision->fresh()->status);
         $this->assertNotNull($quote->subscription_id);
         $this->assertDatabaseHas('audit_logs', ['action' => 'quote.accepted', 'object_id' => $quote->id]);
     }

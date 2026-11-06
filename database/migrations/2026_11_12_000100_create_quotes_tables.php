@@ -33,6 +33,8 @@ return new class extends Migration
             $table->string('invoice_id', 40)->nullable()->index();
             $table->string('from_quote_id', 40)->nullable()->index();
             $table->boolean('from_quote_is_revision')->default(false);
+            // First quote of a revision chain (null on the first quote itself): the chain shares one number and one open quote.
+            $table->string('root_quote_id', 40)->nullable()->index();
             $table->string('hosted_token', 100)->nullable()->unique();
             $table->dateTime('expires_at');
             $table->dateTime('finalized_at')->nullable();

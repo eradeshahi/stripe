@@ -28,7 +28,7 @@ final class QuoteActions
     /** @return list<Action> */
     public static function all(): array
     {
-        return [self::edit(), self::finalize(), self::link(), self::accept(), self::cancel(), self::pdf()];
+        return [self::edit(), self::finalize(), self::link(), self::accept(), self::revise(), self::cancel(), self::pdf()];
     }
 
     public static function create(): Action
@@ -90,6 +90,22 @@ final class QuoteActions
             ));
     }
 
+    /** A revision is a draft copy; finalizing it cancels this quote, accepting either cancels the other. */
+    public static function revise(): Action
+    {
+        return Action::make('revise')->icon(Heroicon::OutlinedDocumentDuplicate)->requiresConfirmation()
+            ->modalDescription('Creates a draft revision of this quote. Finalizing the revision cancels this quote.')
+            ->visible(fn (Quote $record) => BillingActions::canWrite() && $record->isOpen())
+            ->action(function (Quote $record, Action $action): void {
+                $revision = null;
+                $done = BillingActions::run('quote.created', function () use ($record, &$revision): Quote {
+                    return $revision = app(QuoteService::class)->create(['from_quote' => ['quote' => $record->id, 'is_revision' => true]]);
+                }, 'Revision created');
+
+                $done && $revision ? $action->redirect(QuoteResource::getUrl('view', ['record' => $revision])) : $action->halt();
+            });
+    }
+
     public static function cancel(): Action
     {
         return Action::make('cancel')->icon(Heroicon::OutlinedXCircle)->color('danger')->requiresConfirmation()
@@ -110,7 +126,7 @@ final class QuoteActions
     public static function schema(?Quote $quote): array
     {
         return [
-            Select::make('customer')->label('Customer')->required()->searchable()
+            Select::make('customer')->label('Customer')->required()->searchable()->disabled($quote !== null)
                 ->getSearchResultsUsing(fn (string $search) => Customer::query()
                     ->where(fn (Builder $q) => $q->whereLike('email', "%{$search}%")->orWhereLike('name', "%{$search}%"))
                     ->limit(50)->get()->mapWithKeys(fn (Customer $c) => [$c->id => self::customerLabel($c)])->all())
@@ -130,9 +146,9 @@ final class QuoteActions
             TextInput::make('trial_period_days')->label('Trial period (days)')->integer()->minValue(1)->maxValue(730)
                 ->helperText('Applies to the subscription started on acceptance.'),
             DateTimePicker::make('expires_at')->required()->minDate(now()->addMinute())->maxDate(now()->addYear()),
-            TextInput::make('header')->maxLength(255),
-            Textarea::make('description')->maxLength(2000)->rows(2),
-            Textarea::make('footer')->maxLength(2000)->rows(2),
+            TextInput::make('header')->maxLength(50),
+            Textarea::make('description')->maxLength(500)->rows(2),
+            Textarea::make('footer')->maxLength(500)->rows(2),
         ];
     }
 
@@ -164,7 +180,7 @@ final class QuoteActions
         $prices = Price::query()->whereIn('id', array_column($data['items'], 'price'))->get()->keyBy('id');
         $sendInvoice = $data['collection_method'] === 'send_invoice';
         $payload = [
-            'customer' => $data['customer'],
+            'customer' => $updating ? null : $data['customer'],
             'line_items' => array_map(fn (array $row) => array_filter([
                 'price' => $row['price'],
                 'quantity' => $prices->get($row['price'])?->isMetered() ? null : (int) ($row['quantity'] ?? 1),

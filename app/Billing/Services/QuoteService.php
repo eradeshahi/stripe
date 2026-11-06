@@ -62,7 +62,8 @@ class QuoteService
     public function create(array $input): Quote
     {
         $data = $this->validated($input);
-        $source = $this->revisionSource($data);
+        $revision = $this->isRevision($data);
+        $source = $this->revisionSource($data, $revision);
         $customerId = $data['customer'] ?? $source?->customer_id
             ?? throw new BillingException('Missing required param: customer.', param: 'customer', errorCode: 'parameter_missing');
 
@@ -78,7 +79,7 @@ class QuoteService
             throw new BillingException('Missing required param: line_items.', param: 'line_items', errorCode: 'parameter_missing');
         }
 
-        return DB::transaction(function () use ($customer, $expiresAt, $state, $source, $data): Quote {
+        return DB::transaction(function () use ($customer, $expiresAt, $state, $source, $revision): Quote {
             $built = $this->build($customer, $state);
 
             $quote = Quote::create($this->attributes($state, $built) + [
@@ -86,7 +87,8 @@ class QuoteService
                 'status' => 'draft',
                 'expires_at' => $expiresAt,
                 'from_quote_id' => $source?->id,
-                'from_quote_is_revision' => $source !== null && $this->isRevision($data),
+                'from_quote_is_revision' => $source !== null && $revision,
+                'root_quote_id' => $source && $revision ? ($source->root_quote_id ?? $source->id) : null,
             ]);
 
             $this->storeLines($quote, $built);
@@ -105,11 +107,17 @@ class QuoteService
             throw BillingException::invalid('from_quote can only be set when a quote is created.', 'from_quote');
         }
 
+        $quote = $this->live($quote);
+
         return DB::transaction(function () use ($quote, $data): Quote {
             $quote = $this->lock($quote);
             $this->assertDraft($quote, 'updated');
 
-            $customer = $this->customer($data['customer'] ?? $quote->customer_id);
+            if (isset($data['customer']) && $data['customer'] !== $quote->customer_id) {
+                throw BillingException::invalid('The customer of a quote cannot be changed.', 'customer');
+            }
+
+            $customer = $this->customer($quote->customer_id);
             $state = $this->state($this->stateOf($quote), $data);
             $built = $this->build($customer, $state);
 
@@ -136,23 +144,20 @@ class QuoteService
     {
         CouponService::rejectUnknownParameters($input, ['expires_at']);
         $data = Validator::validate($input, ['expires_at' => ['nullable', 'integer']]);
+        $quote = $this->live($quote);
 
         return DB::transaction(function () use ($quote, $data): Quote {
+            $root = $this->lockFamily($quote);
             $quote = $this->lock($quote);
             $this->assertDraft($quote, 'finalized');
 
             $expiresAt = isset($data['expires_at']) ? $this->expiry($data['expires_at']) : $quote->expires_at;
-
-            if (! $expiresAt->isFuture()) {
-                throw new BillingException('This quote has passed its expires_at; pass a new expires_at to finalize it.', param: 'expires_at', errorCode: 'quote_expired');
-            }
-
             $state = $this->stateOf($quote);
             $built = $this->build($this->customer($quote->customer_id), $state);
 
             $quote->update($this->attributes($state, $built) + [
                 'status' => 'open',
-                'number' => $this->nextNumber(),
+                'number' => $root ? $this->revisionNumber($root) : $this->nextNumber(),
                 'hosted_token' => rtrim(strtr(base64_encode(random_bytes(48)), '+/', '-_'), '='),
                 'expires_at' => $expiresAt,
                 'finalized_at' => now(),
@@ -161,6 +166,8 @@ class QuoteService
             $this->storeLines($quote, $built);
 
             $this->events->record('quote.finalized', $quote->refresh());
+            // Only one quote of a revision chain is open at a time.
+            $root && $this->cancelFamily($root, $quote, ['open']);
 
             return $quote->load('lineItems');
         });
@@ -179,7 +186,7 @@ class QuoteService
         });
     }
 
-    /** Cancels an open quote whose expires_at has passed (a quote has no separate expired status); a no-op otherwise. */
+    /** Cancels a draft or open quote whose expires_at has passed (a quote has no separate expired status); a no-op otherwise. */
     public function refresh(Quote $quote): Quote
     {
         if (! $quote->hasLapsed()) {
@@ -199,17 +206,14 @@ class QuoteService
      */
     public function accept(Quote $quote): Quote
     {
-        $quote = $this->refresh($quote);
-
-        if ($quote->status === 'canceled' && $quote->canceled_at && $quote->expires_at->lte($quote->canceled_at)) {
-            throw new BillingException('This quote has expired.', errorCode: 'quote_expired');
-        }
+        $quote = $this->live($quote);
 
         if (! $quote->isOpen()) {
             throw new BillingException("Quote {$quote->id} is {$quote->status}; only open quotes can be accepted.", errorCode: 'quote_not_open');
         }
 
         return DB::transaction(function () use ($quote): Quote {
+            $root = $this->lockFamily($quote);
             $quote = $this->lock($quote);
 
             if (! $quote->isOpen()) {
@@ -238,20 +242,17 @@ class QuoteService
                 'invoice_id' => $invoice?->id,
             ]);
             $this->events->record('quote.accepted', $quote->refresh());
-
-            if ($quote->from_quote_is_revision && $quote->from_quote_id) {
-                $previous = Quote::query()->lockForUpdate()->find($quote->from_quote_id);
-                $previous?->isOpen() && $this->markCanceled($previous);
-            }
+            // Accepting one quote of a revision chain cancels every other revision, drafts included.
+            $this->cancelFamily($root ?? $quote, $quote, ['draft', 'open']);
 
             return $quote->load('lineItems');
         });
     }
 
-    /** Engine step (inside a billing context): open quotes past expires_at become canceled. */
+    /** Engine step (inside a billing context): draft and open quotes past expires_at become canceled. */
     public function expireDue(): int
     {
-        $due = Quote::query()->where('status', 'open')->where('expires_at', '<=', now())->pluck('id');
+        $due = Quote::query()->whereIn('status', ['draft', 'open'])->where('expires_at', '<=', now())->pluck('id');
 
         foreach ($due as $id) {
             try {
@@ -350,6 +351,32 @@ class QuoteService
         return Quote::query()->lockForUpdate()->findOrFail($quote->id);
     }
 
+    /** Lapsed quotes are canceled on touch; acting on one answers quote_expired. */
+    private function live(Quote $quote): Quote
+    {
+        $quote = $this->refresh($quote);
+
+        if ($quote->status === 'canceled' && $quote->canceled_at && $quote->expires_at->lte($quote->canceled_at)) {
+            throw new BillingException('This quote has expired.', errorCode: 'quote_expired');
+        }
+
+        return $quote;
+    }
+
+    /** Locks the first quote of the revision chain (null when $quote is not a revision), which serializes the chain. */
+    private function lockFamily(Quote $quote): ?Quote
+    {
+        return $quote->root_quote_id ? Quote::query()->lockForUpdate()->find($quote->root_quote_id) : null;
+    }
+
+    /** @param  list<string>  $statuses */
+    private function cancelFamily(Quote $root, Quote $keep, array $statuses): void
+    {
+        Quote::query()->where(fn ($q) => $q->whereKey($root->id)->orWhere('root_quote_id', $root->id))
+            ->whereKeyNot($keep->id)->whereIn('status', $statuses)->lockForUpdate()->get()
+            ->each(fn (Quote $quote) => $this->markCanceled($quote));
+    }
+
     private function assertDraft(Quote $quote, string $verb): void
     {
         if (! $quote->isDraft()) {
@@ -390,9 +417,9 @@ class QuoteService
             'subscription_data.trial_period_days' => ['nullable', 'integer', 'min:1', 'max:730'],
             'subscription_data.effective_date' => ['nullable', 'integer'],
             'subscription_data.metadata' => ['nullable', new Metadata],
-            'header' => ['nullable', 'string', 'max:255'],
-            'description' => ['nullable', 'string', 'max:2000'],
-            'footer' => ['nullable', 'string', 'max:2000'],
+            'header' => ['nullable', 'string', 'max:50'],
+            'description' => ['nullable', 'string', 'max:500'],
+            'footer' => ['nullable', 'string', 'max:500'],
             'expires_at' => ['nullable', 'integer'],
             'metadata' => ['nullable', new Metadata],
             'from_quote' => ['nullable', 'array'],
@@ -439,18 +466,26 @@ class QuoteService
         return filter_var($data['from_quote']['is_revision'] ?? false, FILTER_VALIDATE_BOOLEAN);
     }
 
-    /** @param  array<string, mixed>  $data */
-    private function revisionSource(array $data): ?Quote
+    /**
+     * A revision needs an open quote; a plain copy can be made of any quote that is not canceled.
+     *
+     * @param  array<string, mixed>  $data
+     */
+    private function revisionSource(array $data, bool $revision): ?Quote
     {
         if (! isset($data['from_quote'])) {
             return null;
         }
 
-        $source = Quote::query()->find($data['from_quote']['quote'])
-            ?? throw BillingException::missing("No such quote: '{$data['from_quote']['quote']}'", 'from_quote');
+        $source = $this->refresh(Quote::query()->find($data['from_quote']['quote'])
+            ?? throw BillingException::missing("No such quote: '{$data['from_quote']['quote']}'", 'from_quote'));
 
-        if (! $source->isOpen()) {
+        if ($revision && ! $source->isOpen()) {
             throw new BillingException("Quote {$source->id} is {$source->status}; only open quotes can be revised.", param: 'from_quote', errorCode: 'quote_not_open');
+        }
+
+        if ($source->status === 'canceled') {
+            throw new BillingException("Quote {$source->id} is canceled and cannot be copied.", param: 'from_quote', errorCode: 'quote_not_open');
         }
 
         return $source;
@@ -570,7 +605,7 @@ class QuoteService
             throw BillingException::invalid('effective_date must be in the future and at most two years away.', 'subscription_data[effective_date]');
         }
 
-        $discounts = $this->resolveDiscounts($state['discounts']);
+        $discounts = $this->resolveDiscounts($state['discounts'], $customer, $currency);
         $deferred = isset($data['trial_period_days']) || isset($data['effective_date']);
         $taxExempt = $this->invoices->isTaxExempt($customer);
         $rates = $this->invoices->defaultTaxRates(null, $customer);
@@ -667,7 +702,7 @@ class QuoteService
      * @param  list<array{coupon?: string, promotion_code?: string}>  $entries
      * @return list<Discount>
      */
-    private function resolveDiscounts(array $entries): array
+    private function resolveDiscounts(array $entries, Customer $customer, string $currency): array
     {
         $list = [];
 
@@ -679,7 +714,17 @@ class QuoteService
                 throw new BillingException('This discount can no longer be redeemed.', param: 'discounts', errorCode: $source instanceof PromotionCode ? 'promotion_code_invalid' : 'coupon_expired');
             }
 
-            $list[] = (new Discount(['id' => 'di_quote_'.($i + 1), 'start' => now()]))->setRelation('coupon', $source instanceof PromotionCode ? $source->coupon : $source);
+            if ($source instanceof PromotionCode && $source->customer_id !== null && $source->customer_id !== $customer->id) {
+                throw new BillingException("Promotion code '{$source->code}' is not available for this customer.", param: 'discounts', errorCode: 'promotion_code_customer_mismatch');
+            }
+
+            $coupon = $source instanceof PromotionCode ? $source->coupon : $source;
+
+            if ($coupon->amount_off !== null && strcasecmp((string) $coupon->currency, $currency) !== 0) {
+                throw new BillingException("Coupon '{$coupon->public_id}' is in {$coupon->currency}, not {$currency}.", param: 'discounts', errorCode: 'coupon_currency_mismatch');
+            }
+
+            $list[] = (new Discount(['id' => 'di_quote_'.($i + 1), 'start' => now()]))->setRelation('coupon', $coupon);
         }
 
         return $list;
@@ -801,7 +846,7 @@ class QuoteService
         return $at;
     }
 
-    /** Gap-free: the counter is bumped inside the finalize transaction. */
+    /** QT-<prefix>-<quote sequence>-<revision>, as Stripe. Gap-free: the counter is bumped inside the finalize transaction. */
     private function nextNumber(): string
     {
         $prefix = BillingSettings::current()->invoice_prefix
@@ -809,9 +854,17 @@ class QuoteService
             ?? config('billing.invoice_number_prefix');
 
         do {
-            $number = sprintf('QT-%s-%04d', $prefix, Sequences::next('quote'));
+            $number = sprintf('QT-%s-%04d-1', $prefix, Sequences::next('quote'));
         } while (Quote::query()->where('number', $number)->exists());
 
         return $number;
+    }
+
+    /** A finalized revision keeps the chain's number with the next revision suffix (the root row is locked). */
+    private function revisionNumber(Quote $root): string
+    {
+        $finalized = Quote::query()->where(fn ($q) => $q->whereKey($root->id)->orWhere('root_quote_id', $root->id))->whereNotNull('number')->count();
+
+        return preg_replace('/-\d+$/', '', (string) $root->number).'-'.($finalized + 1);
     }
 }
