@@ -24,7 +24,7 @@ class PaymentLinkService
 
     private const FIELDS = [
         'line_items', 'active', 'allow_promotion_codes', 'after_completion', 'customer_creation',
-        'billing_address_collection', 'payment_method_collection', 'subscription_data', 'metadata', 'currency',
+        'billing_address_collection', 'payment_method_collection', 'subscription_data', 'metadata', 'currency', 'automatic_tax',
     ];
 
     public function __construct(
@@ -59,6 +59,7 @@ class PaymentLinkService
                 'after_completion' => $this->afterCompletion($data['after_completion'] ?? null),
                 'customer_creation' => $data['customer_creation'] ?? 'if_required',
                 'currency' => $currency,
+                'automatic_tax_enabled' => (bool) ($data['automatic_tax']['enabled'] ?? false),
                 'billing_address_collection' => $data['billing_address_collection'] ?? 'auto',
                 'payment_method_collection' => $data['payment_method_collection'] ?? 'always',
                 'subscription_data' => $mode === 'payment' ? null : ($this->subscriptionData($data['subscription_data'] ?? []) ?: null),
@@ -100,6 +101,10 @@ class PaymentLinkService
                 if (isset($data[$field])) {
                     $link->{$field} = (bool) $data[$field];
                 }
+            }
+
+            if (isset($data['automatic_tax']['enabled'])) {
+                $link->automatic_tax_enabled = (bool) $data['automatic_tax']['enabled'];
             }
 
             foreach (['customer_creation', 'billing_address_collection', 'payment_method_collection'] as $field) {
@@ -167,6 +172,7 @@ class PaymentLinkService
                 'success_url' => $after['type'] === 'redirect' ? $after['redirect']['url'] : $link->url().'/confirmation',
                 'cancel_url' => $link->url(),
                 'allow_promotion_codes' => $link->allow_promotion_codes,
+                'automatic_tax' => $link->automatic_tax_enabled ? ['enabled' => true] : null,
                 'billing_address_collection' => $link->billing_address_collection,
                 'payment_method_collection' => $mode === 'payment' ? null : $link->payment_method_collection,
                 'subscription_data' => $mode === 'payment' ? null : ($link->subscription_data ?: null),
@@ -227,6 +233,8 @@ class PaymentLinkService
             'line_items.*.adjustable_quantity.minimum' => ['nullable', 'integer', 'min:0', 'max:999'],
             'line_items.*.adjustable_quantity.maximum' => ['nullable', 'integer', 'min:1', 'max:999'],
             'active' => ['nullable', 'boolean'],
+            'automatic_tax' => ['nullable', 'array'],
+            'automatic_tax.enabled' => ['required_with:automatic_tax', 'boolean'],
             'allow_promotion_codes' => ['nullable', 'boolean'],
             'after_completion' => ['nullable', 'array'],
             'after_completion.type' => ['required_with:after_completion', Rule::in(['redirect', 'hosted_confirmation'])],

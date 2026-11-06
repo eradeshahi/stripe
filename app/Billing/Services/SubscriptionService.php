@@ -877,6 +877,7 @@ class SubscriptionService
                 'customer_id' => $subscription->customer_id,
                 'subscription_id' => $subscription->id,
                 'price_id' => $price->id,
+                'tax_rate_ids' => $this->taxRateIds((array) ($entry['tax_rates'] ?? [])) ?: null,
                 'description' => $quantity.' × '.(QuoteTerms::name($price->id) ?? $price->product->name),
                 'quantity' => 1,
                 'unit_amount' => $amount,

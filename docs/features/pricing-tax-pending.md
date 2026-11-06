@@ -43,7 +43,7 @@ The customer's currency (set by their first subscription or invoice) always wins
 `400 currency_mismatch`. A subscription for a customer without a currency, created with `currency=eur`, sets the
 customer's currency to `eur`.
 
-Not covered: removing a currency option that a schedule phase still relies on is not blocked (only subscriptions block it); the portal has no flow that creates new subscriptions, only plan switches. Quotes are priced with the customer's default tax rates or, with `automatic_tax[enabled]`, automatic tax (see [quotes](quotes.md)).
+A currency option cannot be removed while a subscription bills the price in that currency, nor while a not started or active schedule in that currency uses the price (as a phase item or in `add_invoice_items`) in its current or a future phase (`400`, `param: currency_options[eur]`). Not covered: the portal has no flow that creates new subscriptions, only plan switches. Quotes are priced with the customer's default tax rates or, with `automatic_tax[enabled]`, automatic tax (see [quotes](quotes.md)).
 
 ## 2. Automatic tax
 

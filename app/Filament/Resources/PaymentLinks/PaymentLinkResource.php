@@ -47,6 +47,7 @@ class PaymentLinkResource extends Resource
     public static function createForm(): array
     {
         $redirect = fn (Get $get) => $get('after_completion_type') === 'redirect';
+        $oneTimeOnly = fn (Get $get) => self::sellsOneTimeOnly((array) $get('line_items'));
 
         return [
             Repeater::make('line_items')->columnSpanFull()->minItems(1)->maxItems(20)->required()->columns(4)
@@ -59,7 +60,12 @@ class PaymentLinkResource extends Resource
                     TextInput::make('maximum')->numeric()->integer()->minValue(1)->maxValue(999)->default(10)->visible(fn (Get $get) => (bool) $get('adjustable')),
                 ]),
             TextInput::make('currency')->length(3)->alpha()->helperText(__('Optional. Every price needs an amount in it (currency options); visitors can ask for another with ?currency=.')),
-            TextInput::make('trial_period_days')->numeric()->integer()->minValue(1)->maxValue(730)->helperText(__('Free trial before the first charge.')),
+            TextInput::make('trial_period_days')->numeric()->integer()->minValue(1)->maxValue(730)->helperText(__('Free trial before the first charge.'))
+                ->hidden($oneTimeOnly),
+            Select::make('customer_creation')->label('Create a customer')->default('if_required')->visible($oneTimeOnly)
+                ->options(['if_required' => __('Only when needed (guest checkout)'), 'always' => __('Always')]),
+            Toggle::make('automatic_tax')->label('Collect tax automatically')->inline(false)
+                ->helperText(__('Uses your tax registrations and rules; asks the buyer for an address.')),
             Toggle::make('allow_promotion_codes')->label('Allow promotion codes')->inline(false),
             Select::make('billing_address_collection')->options(['auto' => __('Only when needed'), 'required' => __('Always collect')])->default('auto')->required(),
             Select::make('after_completion_type')->label('After payment')->live()->required()->default('hosted_confirmation')
@@ -84,16 +90,28 @@ class PaymentLinkResource extends Resource
             'adjustable_quantity' => ! empty($line['adjustable']) ? ['enabled' => true, 'minimum' => $line['minimum'] ?? 1, 'maximum' => $line['maximum'] ?? 10] : null,
         ], fn ($v) => $v !== null), $data['line_items']);
 
+        $oneTimeOnly = self::sellsOneTimeOnly($data['line_items']);
+
         return array_filter([
             'line_items' => $lines,
+            'automatic_tax' => ! empty($data['automatic_tax']) ? ['enabled' => true] : null,
+            'customer_creation' => $oneTimeOnly ? ($data['customer_creation'] ?? 'if_required') : null,
             'allow_promotion_codes' => ! empty($data['allow_promotion_codes']),
             'billing_address_collection' => $data['billing_address_collection'] ?? 'auto',
             'currency' => filled($data['currency'] ?? null) ? $data['currency'] : null,
-            'subscription_data' => filled($data['trial_period_days'] ?? null) ? ['trial_period_days' => (int) $data['trial_period_days']] : null,
+            'subscription_data' => ! $oneTimeOnly && filled($data['trial_period_days'] ?? null) ? ['trial_period_days' => (int) $data['trial_period_days']] : null,
             'after_completion' => ($data['after_completion_type'] ?? '') === 'redirect'
                 ? ['type' => 'redirect', 'redirect' => ['url' => $data['redirect_url']]]
                 : ['type' => 'hosted_confirmation', 'hosted_confirmation' => ['custom_message' => filled($data['custom_message'] ?? null) ? $data['custom_message'] : null]],
         ], fn ($v) => $v !== null);
+    }
+
+    /** @param  array<int|string, mixed>  $lines  the form's line_items rows */
+    private static function sellsOneTimeOnly(array $lines): bool
+    {
+        $ids = array_filter(array_column($lines, 'price'));
+
+        return $ids !== [] && ! Price::query()->whereIn('id', $ids)->where('type', 'recurring')->exists();
     }
 
     public static function table(Table $table): Table
@@ -145,7 +163,7 @@ class PaymentLinkResource extends Resource
     /** @return array<string, string> */
     private static function priceOptions(): array
     {
-        return Price::query()->with('product')->where('active', true)->where('type', 'recurring')
+        return Price::query()->with('product')->where('active', true)
             ->whereHas('product', fn (Builder $q) => $q->where('active', true))
             ->latest('id')->limit(300)->get()
             ->mapWithKeys(fn (Price $p) => [$p->id => $p->product->name.' - '.PriceForm::describe($p)])->all();

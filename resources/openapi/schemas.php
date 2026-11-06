@@ -4499,6 +4499,7 @@ return [
                     'properties' => [
                         'price' => ['type' => 'string'],
                         'quantity' => ['type' => 'integer', 'minimum' => 1],
+                        'tax_rates' => ['type' => 'array', 'items' => ['type' => 'string'], 'maxItems' => 5, 'description' => 'Manual tax rates of this item; cannot be combined with automatic_tax.'],
                         'adjustable_quantity' => [
                             'type' => 'object',
                             'properties' => [
@@ -5053,6 +5054,11 @@ return [
                 ],
                 'required' => ['type'],
             ],
+            'automatic_tax' => [
+                'type' => 'object',
+                'properties' => ['enabled' => ['type' => 'boolean']],
+                'description' => 'Taxes every checkout session the link opens with the account\x27s tax registrations and rules; the buyer is asked for an address.',
+            ],
             'customer_creation' => [
                 'type' => 'string',
                 'enum' => ['always', 'if_required'],
@@ -5140,6 +5146,11 @@ return [
                     ],
                 ],
                 'required' => ['type'],
+            ],
+            'automatic_tax' => [
+                'type' => 'object',
+                'properties' => ['enabled' => ['type' => 'boolean']],
+                'description' => 'Taxes every checkout session the link opens with the account\x27s tax registrations and rules; the buyer is asked for an address.',
             ],
             'customer_creation' => [
                 'type' => 'string',

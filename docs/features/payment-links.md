@@ -27,7 +27,8 @@ Code: `app/Billing/Services/PaymentLinkService.php`, `app/Billing/Services/Prici
 | `subscription_data` | `{trial_period_days (1-730), description, metadata, trial_settings}`, applied to the subscription. |
 | `metadata` | Copied to every checkout session the link creates. |
 | `currency` | Optional on create/update (`currency=eur`): every price needs an amount in it (price currency or `currency_options`), else `400`. Without it the object shows the first price's currency. |
-| `automatic_tax`, `livemode` | Derived / fixed (`automatic_tax.enabled` is always false). |
+| `automatic_tax` | `{enabled}` (create/update). Every session the link opens has `automatic_tax[enabled]` and asks the buyer for an address unless an existing customer already has a tax location. See [Tax](#tax). |
+| `livemode` | Fixed. |
 
 `adjustable_quantity` is `{enabled, minimum, maximum}` (Stripe's names; `minimum` defaults to 0, `maximum` to 99, at most
 999). The quantity must lie inside the range. It cannot be used on metered prices, which take no quantity at all.
@@ -55,6 +56,8 @@ subscription's first invoice; `checkout.session.payment_status` follows that inv
 stays a subscription link (its one-time prices become first-invoice items). `subscription_data` and
 `payment_method_collection` are rejected on one-time links.
 
+The dashboard form (Payment links > New payment link) lists one-time and recurring prices; when every chosen price is one-time it hides the trial field and offers `customer_creation`.
+
 `customer_creation` decides who the buyer is, as in Stripe:
 
 - `if_required` (default): a buyer without a `customer` is kept as a hidden **guest** customer (`customers.guest`). The session
@@ -62,6 +65,14 @@ stays a subscription link (its one-time prices become first-invoice items). `sub
   `customer.created` event is sent. The invoice still needs a customer row, so it points at the guest.
 - `always`: a regular customer is created, listed, and `customer.created` is sent.
 - A session created with an existing `customer` always uses that customer.
+
+### Tax
+
+One-time (`mode=payment`) sessions and links are taxed through the same paths as invoices and subscriptions:
+
+- `automatic_tax[enabled]` (checkout sessions and payment links): `AutomaticTaxService` decides from the buyer's address, the account's registrations, rules and `tax_behavior`, and tax-exempt customers pay none. The hosted page always collects the address when the buyer has no tax location (also when `billing_address_collection` is `auto`). Example: 2 x 5000 at 10% exclusive VAT is subtotal 10 000, tax 1 000, total 11 000; an inclusive price of 11 000 stays 11 000 with `amount_tax` 1 000.
+- `line_items[][tax_rates]` (checkout sessions, both modes, up to 5 ids per item): manual rates on that item only (1500 x 2 at 20% = tax 600). Cannot be combined with `automatic_tax` (`400`, `param: line_items`). Payment links take `automatic_tax` only, as in Stripe; a customer's `default_tax_rates` still apply to an existing customer.
+- After completion the session and each of its line items carry `amount_tax` (inclusive tax counts) and `amount_total`; `customer_details.tax_exempt` shows the customer's status. Before completion the session's amounts are the untaxed estimate.
 
 ### Currency
 
@@ -160,6 +171,6 @@ the platform itself (the dashboard preview) can frame the table.
 ## Not done
 
 Payment links: `restrictions.completed_sessions`, `inactive_message`, `custom_text`, `shipping_address_collection`,
-`phone_number_collection`, tax on one-time links, a dashboard form for one-time links, deleting a link (deactivate it instead). Pricing tables: a public
+`phone_number_collection`, tax rate IDs on payment link items, tax in the open session's estimated totals, deleting a link (deactivate it instead). Pricing tables: a public
 create/update API, per-price button text, custom colors, trial days per table (set them on the generated payment links
 through the API), usage analytics.

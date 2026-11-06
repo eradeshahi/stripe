@@ -12,6 +12,7 @@ use App\Models\BillingMeter;
 use App\Models\Price;
 use App\Models\Product;
 use App\Models\SubscriptionItem;
+use App\Models\SubscriptionSchedule;
 use Closure;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Validator;
@@ -332,7 +333,28 @@ class PriceService
         return SubscriptionItem::query()->where('price_id', $price->id)
             ->whereHas('subscription', fn ($q) => $q->where('currency', $currency)
                 ->whereNotIn('status', [SubscriptionStatus::Canceled, SubscriptionStatus::IncompleteExpired]))
-            ->exists();
+            ->exists() || $this->scheduledIn($price, $currency);
+    }
+
+    /** A schedule that has not finished still bills the price in its currency in its current or a future phase. */
+    private function scheduledIn(Price $price, string $currency): bool
+    {
+        $schedules = SubscriptionSchedule::query()->where('currency', $currency)
+            ->whereIn('status', [SubscriptionSchedule::NOT_STARTED, SubscriptionSchedule::ACTIVE])->get();
+
+        foreach ($schedules as $schedule) {
+            $phases = $schedule->phases()->where('position', '>=', $schedule->current_phase_position ?? 0)->get();
+
+            foreach ($phases as $phase) {
+                $used = array_merge(array_column($phase->items ?? [], 'price'), array_column($phase->add_invoice_items ?? [], 'price'));
+
+                if (in_array($price->id, $used, true)) {
+                    return true;
+                }
+            }
+        }
+
+        return false;
     }
 
     /** @return array<string, mixed> */
