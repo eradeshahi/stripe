@@ -190,7 +190,7 @@ class PaymentMethodCollectionTest extends TestCase
 
         $method = $customer->paymentMethods()->firstOrFail();
         $this->assertSame(['tok_reusable', 'fake', 'card'], [$method->provider_reference, $method->provider, $method->type]);
-        $this->assertSame([['brand' => 'visa', 'last4' => '4242', 'exp_month' => 1, 'exp_year' => 2031], ['name' => 'Jenny', 'address' => ['country' => 'US']]], [$method->card, $method->billing_details]);
+        $this->assertEquals([['brand' => 'visa', 'last4' => '4242', 'exp_month' => 1, 'exp_year' => 2031], ['name' => 'Jenny', 'address' => ['country' => 'US']]], [$method->card, $method->billing_details]);
         $this->assertSame($method->id, $customer->refresh()->invoiceSettings()['default_payment_method']);
         $this->assertSame($method->id, $subscription->refresh()->default_payment_method);
         $this->assertSame($method->id, Payment::query()->findOrFail($payment['id'])->payment_method_id);

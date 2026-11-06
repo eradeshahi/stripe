@@ -72,7 +72,7 @@ driver; nothing else changes.
 - `payment_behavior=allow_incomplete`: subscription is `active` immediately; the first invoice follows the
   normal renewal/dunning rules.
 - Trials: `trialing` with a $0 invoice; first paid invoice at trial end.
-- `pending_if_incomplete` for updates (see Stripe) is out of scope for v1.
+- `pending_if_incomplete` for updates: see [features/pricing-tax-pending.md](features/pricing-tax-pending.md).
 
 ### 2.5 Renewal, grace window and dunning (the merchant reports payments)
 At `current_period_end` the engine:
@@ -134,6 +134,11 @@ Priority: **P0** = must ship in this run, **P1** = should ship, **P2** = stretch
 | M14 | Dashboard | auth, account switcher, test/live toggle, overview (MRR, ARR, active subs, new/churned, past_due, revenue last 30d), customers, products/prices, coupons/promo codes, subscriptions (actions: cancel, pause, change items), invoices/credit notes (actions: finalize, mark paid, void), meters, events, webhooks (+deliveries, resend, rotate), API keys, billing settings, request logs, audit log | P0 |
 | M15 | Notifications | customer emails (invoice finalized, payment requested, payment failed, trial ending in 3 days, subscription canceled) — toggle per account; `customer.subscription.trial_will_end` event | P2 |
 | M16 | Hardening & docs | security review (tenancy, webhooks, auth), rate limiting per key, end-to-end scenario test, `docs/api.md`, `docs/webhooks.md`, README with run instructions | P0 |
+
+Later modules, each with its own guide in `docs/features/`: entitlements, payment methods, reports, quotes, payment
+links and pricing tables, credit grants and billing thresholds, currency options / automatic tax / pending updates,
+self-service onboarding and the platform console, Persian localization, and the PHP SDK (`sdk/php`). A new `/v1`
+route needs a matching SDK method and a line in `sdk/php/tests/Support/RouteManifest.php` (route parity test).
 
 ## 4. Event catalog (initial)
 

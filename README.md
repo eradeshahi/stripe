@@ -14,9 +14,28 @@ Project status, verification and open decisions: [docs/STATUS.md](docs/STATUS.md
 Docs: [docs/integration-guide.md](docs/integration-guide.md) (merchant integration, step by step),
 [docs/api.md](docs/api.md) (API reference), [docs/openapi.yaml](docs/openapi.yaml) (OpenAPI 3.1 spec),
 [docs/webhooks.md](docs/webhooks.md) (events, signing, verification), [docs/PLAN.md](docs/PLAN.md) (architecture and rules).
-Persian localization and RTL: [docs/features/persian.md](docs/features/persian.md).
+Feature guides: see [Features](#features) below.
 The OpenAPI file is generated: edit `resources/openapi/*.php` (descriptions, object schemas) or the code, then run
 `php artisan docs:openapi`; `--check` exits non-zero when the file is stale (the test suite runs it).
+
+## Features
+
+Beyond the core (customers, catalog, discounts, invoices, credit notes, subscriptions and schedules, usage billing,
+renewal and dunning, payments, events and webhooks, test clocks, Checkout and the customer portal), each of these
+has its own guide with the API, dashboard, events and known gaps:
+
+| Feature | Guide |
+|---|---|
+| Entitlements: features, product features, active entitlements | [docs/features/entitlements.md](docs/features/entitlements.md) |
+| Saved payment methods and off-session charges | [docs/features/payment-methods.md](docs/features/payment-methods.md) |
+| Reports (report runs as CSV) and dashboard exports | [docs/features/reports.md](docs/features/reports.md) |
+| Quotes with a hosted accept page and PDF | [docs/features/quotes.md](docs/features/quotes.md) |
+| Payment links and embeddable pricing tables | [docs/features/payment-links.md](docs/features/payment-links.md) |
+| Credit grants and billing thresholds | [docs/features/credits-thresholds.md](docs/features/credits-thresholds.md) |
+| Multi-currency prices, automatic tax, pending updates | [docs/features/pricing-tax-pending.md](docs/features/pricing-tax-pending.md) |
+| Self-service signup, live access review, `/platform` console | [docs/features/onboarding-admin.md](docs/features/onboarding-admin.md) |
+| Persian localization and RTL | [docs/features/persian.md](docs/features/persian.md) |
+| PHP SDK (`sdk/php`) | [docs/features/sdk-php.md](docs/features/sdk-php.md) |
 
 ## Requirements
 
@@ -404,7 +423,7 @@ PostgreSQL works the same way with `php vendor/bin/phpunit -c phpunit.pgsql.xml`
 127.0.0.1:5432, user `postgres`, no password; `DB_HOST`, `DB_PORT`, `DB_USERNAME`, `DB_PASSWORD` override them).
 
 GitHub Actions ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)) runs the suite on SQLite, MySQL 8.4 and
-PostgreSQL 16, `docs:openapi --check`, and Pint on the PHP files a change touches (the whole app is Pint-clean).
+PostgreSQL 16, the SDK unit suite, `docs:openapi --check`, and Pint over the whole tree.
 `.gitattributes` forces LF line endings for PHP files.
 
 ## Tests
@@ -412,6 +431,7 @@ PostgreSQL 16, `docs:openapi --check`, and Pint on the PHP files a change touche
 ```bash
 php artisan test
 php artisan test tests/Feature/Invoices      # one module
+vendor/bin/phpunit -c sdk/php/phpunit.xml    # PHP SDK unit suite
 ```
 
 Time-based behavior is tested with `$this->travelTo()`. Tests use an in-memory SQLite database.

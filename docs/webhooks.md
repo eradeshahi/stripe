@@ -213,6 +213,22 @@ Sent when a payment provider reports back (hosted invoice, Checkout); not sent f
 |---|---|---|
 | `entitlements.active_entitlement_summary.updated` | The set of features a customer has changed (subscription status or items, product features, feature archived). `previous_attributes.entitlements` holds the old set. See `docs/features/entitlements.md`. | entitlements.active_entitlement_summary |
 
+### Payment methods, quotes, payment links, credits, tax and reports
+
+Details in the matching guide under `docs/features/`.
+
+| Type | Fires when | `data.object` |
+|---|---|---|
+| `payment_method.attached` / `detached` / `updated` | A saved payment method was attached to a customer, detached or changed. | payment_method |
+| `quote.created` / `finalized` / `accepted` / `canceled` | A quote was created, finalized (sent), accepted (its subscription or invoice exists) or canceled (also when it expires). | quote |
+| `quote.will_expire` | An open quote expires in three days. | quote |
+| `payment_link.created` / `updated` | A payment link was created or changed. | payment_link |
+| `billing.credit_grant.created` / `updated` | A credit grant was created, changed, expired or voided. | billing.credit_grant |
+| `billing.credit_balance_transaction.created` | Credit was granted, applied to an invoice, given back or expired. | billing.credit_balance_transaction |
+| `customer.subscription.pending_update_applied` / `pending_update_expired` | A `pending_if_incomplete` update was paid and applied, or lapsed unpaid. | subscription |
+| `tax.settings.updated` | The account's tax settings changed. | tax.settings |
+| `reporting.report_run.succeeded` / `failed` | A report run finished. The event carries the plain file URL, which needs a key with `report_runs` access. | reporting.report_run |
+
 ### Test clocks (test mode only)
 
 | Type | Fires when | `data.object` |

@@ -1,13 +1,13 @@
 # Project status
 
-For the product owner. Snapshot after round 8 (2026-11-01). Architecture and rules: [PLAN.md](PLAN.md).
+For the product owner. Snapshot after round 9 (2026-11-06): the feature branches are merged. Architecture and rules: [PLAN.md](PLAN.md).
 Merchant integration: [integration-guide.md](integration-guide.md). API: [api.md](api.md), [openapi.yaml](openapi.yaml).
 
 ## What the platform does
 
 A Stripe Billing-style subscription platform that **never moves money**. It owns the catalog, subscriptions,
 invoices, discounts, usage, renewals and dunning, tells the merchant when to charge (`invoice.payment_requested`)
-and records the result the merchant (or a payment provider's signed callback) reports back. 141 `/v1` routes, all
+and records the result the merchant (or a payment provider's signed callback) reports back. 193 `/v1` routes, all
 described in the generated OpenAPI 3.1 spec, plus a Filament dashboard at `/dashboard`.
 
 | Module | API | Dashboard |
@@ -27,7 +27,17 @@ described in the generated OpenAPI 3.1 spec, plus a Filament dashboard at `/dash
 | Test clocks | yes | yes |
 | Checkout sessions and customer portal (hosted pages, portal configurations) | yes | yes |
 | Notifications: customer emails, toggles per account | settings | yes |
-| Dashboard overview: MRR, ARR, active/new/churned, past_due, revenue; developers overview | - | yes |
+| Dashboard overview: MRR, ARR, active/new/churned, past_due, revenue (cached snapshot); developers overview | - | yes |
+| [Entitlements](features/entitlements.md): features, product features, active entitlements per customer | yes | yes |
+| [Payment methods](features/payment-methods.md): saved provider tokens, attach/detach, defaults, off-session charges | yes | yes (customer page, portal) |
+| [Reports and exports](features/reports.md): report runs (MRR, revenue, subscriptions, failed payments) as CSV, dashboard exports | yes | yes |
+| [Quotes](features/quotes.md): drafts, finalize, hosted accept page and PDF, revisions, expiry | yes | yes |
+| [Payment links and pricing tables](features/payment-links.md): public links that open Checkout, embeddable pricing tables | yes | yes |
+| [Credits and thresholds](features/credits-thresholds.md): credit grants applied before tax, credit balance, billing thresholds | yes | yes |
+| [Currencies, tax, pending updates](features/pricing-tax-pending.md): currency_options, automatic tax (settings, registrations, rules), `pending_if_incomplete` | yes | yes |
+| [Self-service onboarding and platform admin](features/onboarding-admin.md): signup, live access review, suspension, `/platform` console | 403 codes | yes |
+| [Persian localization](features/persian.md): fa/RTL dashboard, hosted pages and emails, Jalali dates, rial/toman display | - | yes |
+| [PHP SDK](features/sdk-php.md) (`sdk/php`): every `/v1` route, retries, idempotency, webhook verification | - | - |
 
 ## The three core requirements
 
@@ -92,10 +102,12 @@ Verified scenarios (round 7, real deliveries to a local receiver):
 
 ## How it was verified
 
-- **Automated suite** (round 8): 490 tests, 3750 assertions on SQLite (487 passed, 3 skipped); the same suite on
-  MySQL 8.4 (`phpunit.mysql.xml`): 490 tests, 486 passed, 4 skipped (SQLite-only query-plan checks; the MySQL-only
-  collation throttle test runs there), on a freshly created `utf8mb4_unicode_ci` database. The OpenAPI spec is
-  checked against the code (`docs:openapi --check`). CI runs all of it, plus PostgreSQL 16, on every push.
+- **Automated suite** (round 9, after merging the feature branches): 694 tests, 6362 assertions on SQLite (691 passed, 3 skipped); the same suite on MySQL 8.4
+  (`phpunit.mysql.xml`, freshly created `utf8mb4_unicode_ci` database): 694 tests, 690 passed, 4 skipped. Skips are the SQLite-only
+  query-plan checks on MySQL and the MySQL-only collation throttle test on SQLite. The SDK has its own unit suite
+  (`vendor/bin/phpunit -c sdk/php/phpunit.xml`, 244 tests), and a route parity test keeps it in step with `/v1`.
+  The OpenAPI spec is checked against the code (`docs:openapi --check`). CI runs all of it, plus PostgreSQL 16, on
+  every push.
 - **Probe rounds**: each round, agents attacked one area at a time, wrote failing probe tests
   (`tests/Feature/Probe`, 25 files, 123 tests kept as regression tests) and the bugs were fixed.
 
@@ -128,7 +140,7 @@ The dashboard (`/dashboard`) follows OWASP ASVS L2 / NIST 800-63B; full list and
 ## Operations: CI, deployment, load test
 
 - **CI** (`.github/workflows/ci.yml`): the suite on SQLite, on MySQL 8.4 (`phpunit.mysql.xml`) and on PostgreSQL 16
-  (`phpunit.pgsql.xml`), plus `docs:openapi --check` and Pint on the PHP files a change touches (the whole app is Pint-clean). The Postgres job is the first real Postgres run: portability was reviewed (savepoint around
+  (`phpunit.pgsql.xml`), plus the SDK unit suite, `docs:openapi --check` and Pint over the whole tree. The Postgres job is the first real Postgres run: portability was reviewed (savepoint around
   idempotency keys, NUL bytes refused with 400, 64-bit webhook signature timestamps, 63-character identifiers) but
   never executed on Postgres.
 - **Deployment samples** in `deploy/`: supervisor workers (`webhooks` and `default`), crontab, nginx (HTTPS, HSTS) and
@@ -190,8 +202,13 @@ The dashboard (`/dashboard`) follows OWASP ASVS L2 / NIST 800-63B; full list and
 - **A `/payment_failed` report during grace** makes the subscription `past_due` at once (documented, by design).
 - **Restricted keys** need read scope on every resource they `expand[]` (403 otherwise). Objects Stripe always embeds
   (a subscription item's price, a discount's coupon) are returned with the parent, as in Stripe.
-- Out of scope for v1: Stripe Tax, `pending_if_incomplete`, multi-currency balances, `currency_options`, billing
-  thresholds and credit grants.
+- **Feature limits** are listed per feature under "Known gaps" / "Not done" in `docs/features/*.md`; the ones that
+  matter most: report history replays events, which `billing:webhooks:prune` deletes after 30 days; quotes do not
+  lock tax rates between finalize and accept; previews and upcoming invoices do not show credit grants; schedules and
+  the portal bill a price's default currency only; the strings added by the dashboard security work (sign-in, MFA,
+  security page, invitations) and the newer feature pages are not yet translated to Persian.
+- Out of scope for v1: Stripe Tax as a service (automatic tax uses the account's own registrations and rules),
+  multi-currency customer balances.
 
 ## Next steps to production
 
@@ -207,3 +224,7 @@ The dashboard (`/dashboard`) follows OWASP ASVS L2 / NIST 800-63B; full list and
 6. **Mail**: configure a real mailer (password reset, unlock, invitations and security alerts depend on it).
 7. **First owner**: `billing:account` prints a one-time password; the owner must change it and enroll 2FA at first sign-in.
 8. Wire the real payment provider driver and its callback secrets.
+9. **Onboarding**: decide whether self-service signup is open (`BILLING_SIGNUP_ENABLED`, off in production by
+   default) and grant the operators `/platform` with `billing:platform-admin` (they must enroll 2FA there).
+10. **Report history**: keep subscription and payment-failure events longer than 30 days (or add monthly snapshots)
+    if the 12-month reports must be complete.

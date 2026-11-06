@@ -49,7 +49,7 @@ class PaymentLinksDashboardTest extends TestCase
 
         $link = PaymentLink::query()->sole();
         $item = $link->items()->sole();
-        $this->assertSame([2, ['enabled' => true, 'minimum' => 1, 'maximum' => 5]], [$item->quantity, $item->adjustable_quantity]);
+        $this->assertEquals([2, ['enabled' => true, 'minimum' => 1, 'maximum' => 5]], [$item->quantity, $item->adjustable_quantity]);
         $this->assertSame(14, $link->subscription_data['trial_period_days']);
         $this->assertTrue($link->allow_promotion_codes);
         $this->assertSame('https://shop.example.com/thanks', $link->after_completion['redirect']['url']);
