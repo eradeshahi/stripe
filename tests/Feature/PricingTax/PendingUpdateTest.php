@@ -116,6 +116,44 @@ class PendingUpdateTest extends TestCase
         $this->assertSame(1, $subscription->items()->value('quantity'));
     }
 
+    public function test_an_unpaid_pending_invoice_never_makes_the_subscription_past_due(): void
+    {
+        // A grace window shorter than the 23 hours of the update, and a failed payment report.
+        $this->postJson('/v1/billing_settings', ['renewal_grace_hours' => 2, 'payment_request_interval_hours' => 1], $this->apiHeaders())->assertOk();
+        $subscription = $this->subscription();
+        $this->travelTo('2026-11-16 00:00:00');
+        $invoiceId = $this->pending($subscription, ['items' => [['id' => $this->itemId($subscription), 'quantity' => 2]]])->assertOk()->json('latest_invoice');
+
+        $this->postJson("/v1/invoices/{$invoiceId}/payment_failed", [], $this->apiHeaders())->assertOk();
+        $this->travelTo('2026-11-16 05:00:00');
+        app(BillingEngine::class)->run();
+
+        $this->assertSame('active', $subscription->refresh()->status->value);
+        $this->assertNotContains('invoice.overdue', $this->events());
+        $this->assertSame(2, Event::query()->where('type', 'invoice.payment_requested')->where('object_id', $invoiceId)->count());
+
+        $this->postJson("/v1/invoices/{$invoiceId}/pay", ['payment_reference' => 'retry'], $this->apiHeaders())->assertOk();
+        $this->assertSame([2, 'active'], [$subscription->items()->value('quantity'), $subscription->refresh()->status->value]);
+    }
+
+    public function test_a_pending_update_expires_at_the_period_end_at_the_latest(): void
+    {
+        $subscription = $this->subscription();
+        $this->travelTo('2026-11-30 12:00:00');
+        $invoiceId = $this->pending($subscription, ['items' => [['id' => $this->itemId($subscription), 'quantity' => 2]]])->assertOk()
+            ->assertJsonPath('pending_update.expires_at', $this->timestamp('2026-12-01 00:00:00'))->json('latest_invoice');
+
+        $this->travelTo('2026-12-01 00:00:00');
+        app(BillingEngine::class)->run();
+
+        $subscription->refresh();
+        $this->assertNull($subscription->pending_update);
+        $this->assertSame('void', Invoice::query()->findOrFail($invoiceId)->status->value);
+        // The renewal bills the items as they are.
+        $renewal = Invoice::query()->findOrFail($subscription->latest_invoice_id);
+        $this->assertSame(['subscription_cycle', 3000], [$renewal->billing_reason->value, $renewal->total]);
+    }
+
     public function test_voiding_the_invoice_or_requesting_another_update_drops_the_pending_one(): void
     {
         $subscription = $this->subscription();

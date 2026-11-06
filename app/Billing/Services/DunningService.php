@@ -58,7 +58,7 @@ class DunningService
 
             // A failed customer-present payment on a send_invoice invoice is not overdue yet; the due date decides.
             if (! $invoice->isOpen() || ! $automatic || ! $subscription || $subscription->status->isTerminal()
-                || $subscription->status === SubscriptionStatus::Incomplete
+                || $subscription->status === SubscriptionStatus::Incomplete || $subscription->awaitsPendingUpdatePayment($invoice)
                 || $invoice->dunning_started_at || $invoice->dunning_ended_at) {
                 return;
             }
@@ -215,7 +215,7 @@ class DunningService
             if ($due['final']->lessThanOrEqualTo($now)) {
                 return 'final';
             }
-        } elseif ($subscription?->status !== SubscriptionStatus::Incomplete) {
+        } elseif ($subscription?->status !== SubscriptionStatus::Incomplete && ! $subscription?->awaitsPendingUpdatePayment($invoice)) {
             $due['escalate'] = $invoice->grace_ends_at;
 
             // A grace request missed until grace ended is stale; escalation schedules the dunning ones.
@@ -244,13 +244,17 @@ class DunningService
             return false;
         }
 
-        $graceEnd = $subscription?->status === SubscriptionStatus::Incomplete
-            ? $subscription->created_at->toImmutable()->addHours($settings->incomplete_expiry_hours)
-            : ($renewedAt?->min($now) ?? $now)->addHours($settings->renewal_grace_hours);
+        // A pending update's invoice is requested until the update expires, and never escalates.
+        $pendingUpdate = (bool) $subscription?->awaitsPendingUpdatePayment($invoice);
+        $graceEnd = match (true) {
+            $subscription?->status === SubscriptionStatus::Incomplete => $subscription->created_at->toImmutable()->addHours($settings->incomplete_expiry_hours),
+            $pendingUpdate => $subscription->pending_update_expires_at,
+            default => ($renewedAt?->min($now) ?? $now)->addHours($settings->renewal_grace_hours),
+        };
 
         $invoice->update(['grace_ends_at' => $graceEnd]);
 
-        if ($subscription?->status !== SubscriptionStatus::Incomplete && $graceEnd->lessThanOrEqualTo($now)) {
+        if ($subscription?->status !== SubscriptionStatus::Incomplete && ! $pendingUpdate && $graceEnd->lessThanOrEqualTo($now)) {
             return $this->startLate($invoice, $subscription, $settings, $now);
         }
 

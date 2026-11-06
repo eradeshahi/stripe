@@ -2,6 +2,7 @@
 
 namespace App\Billing\Services;
 
+use App\Billing\Enums\SubscriptionStatus;
 use App\Billing\Exceptions\BillingException;
 use App\Billing\Support\Patch;
 use App\Http\Resources\PriceResource;
@@ -10,6 +11,7 @@ use App\Http\Rules\TenantExists;
 use App\Models\BillingMeter;
 use App\Models\Price;
 use App\Models\Product;
+use App\Models\SubscriptionItem;
 use Closure;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Validator;
@@ -308,6 +310,10 @@ class PriceService
             $currency = strtolower((string) $currency);
 
             if ($option === null || $option === '' || $option === []) {
+                if (isset($current[$currency]) && $this->billsIn($price, $currency)) {
+                    throw BillingException::invalid("The {$currency} option is used by subscriptions billed in {$currency} and cannot be removed.", "currency_options[{$currency}]");
+                }
+
                 unset($current[$currency]);
 
                 continue;
@@ -319,6 +325,14 @@ class PriceService
         $merged = array_replace($current, $this->currencyOptions($replace, $price->currency, $price->billing_scheme ?? 'per_unit'));
 
         return $merged ?: null;
+    }
+
+    private function billsIn(Price $price, string $currency): bool
+    {
+        return SubscriptionItem::query()->where('price_id', $price->id)
+            ->whereHas('subscription', fn ($q) => $q->where('currency', $currency)
+                ->whereNotIn('status', [SubscriptionStatus::Canceled, SubscriptionStatus::IncompleteExpired]))
+            ->exists();
     }
 
     /** @return array<string, mixed> */

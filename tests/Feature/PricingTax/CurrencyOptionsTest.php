@@ -48,6 +48,19 @@ class CurrencyOptionsTest extends TestCase
         $this->assertSame(800, $options['gbp']['unit_amount']);
     }
 
+    public function test_an_option_that_subscriptions_bill_in_cannot_be_removed(): void
+    {
+        $price = $this->price();
+        $subscription = $this->makeSubscription($this->makeCustomer(['currency' => 'eur']), [['price' => $price['id'], 'quantity' => 1]]);
+
+        $this->postJson("/v1/prices/{$price['id']}", ['currency_options' => ['eur' => '']], $this->apiHeaders())
+            ->assertStatus(400)->assertJsonPath('error.param', 'currency_options[eur]');
+        $this->getJson("/v1/subscriptions/{$subscription->id}", $this->apiHeaders())->assertOk()->assertJsonPath('items.data.0.plan.amount', 900);
+
+        $this->deleteJson("/v1/subscriptions/{$subscription->id}", [], $this->apiHeaders())->assertOk();
+        $this->postJson("/v1/prices/{$price['id']}", ['currency_options' => ['eur' => '']], $this->apiHeaders())->assertOk();
+    }
+
     public function test_currency_options_are_validated(): void
     {
         $headers = $this->apiHeaders();

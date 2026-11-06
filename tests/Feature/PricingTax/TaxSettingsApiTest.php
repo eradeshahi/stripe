@@ -77,6 +77,9 @@ class TaxSettingsApiTest extends TestCase
         $this->getJson("/v1/tax/registrations/{$active['id']}", $headers)->assertJsonPath('status', 'expired');
         $this->getJson('/v1/tax/registrations?status=expired', $headers)->assertJsonCount(1, 'data');
         $this->getJson('/v1/tax/registrations?status=active', $headers)->assertJsonCount(0, 'data');
+        // Expired is final: reviving it could leave two live registrations for one place.
+        $this->postJson("/v1/tax/registrations/{$active['id']}", ['expires_at' => ''], $headers)->assertStatus(400);
+        $this->postJson("/v1/tax/registrations/{$scheduled['id']}", ['expires_at' => $now - 86400], $headers)->assertStatus(400)->assertJsonPath('error.param', 'expires_at');
 
         $this->getJson('/v1/tax/registrations/taxreg_missing', $headers)->assertStatus(404);
     }

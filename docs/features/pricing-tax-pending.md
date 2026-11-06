@@ -22,7 +22,8 @@ currency_options[eur][unit_amount]=900&currency_options[eur][tax_behavior]=exclu
 - The field is only returned when expanded: `GET /v1/prices/{id}?expand[]=currency_options` (lists: `expand[]=data.currency_options`).
   The shape per currency is `{unit_amount, unit_amount_decimal, tax_behavior, custom_unit_amount: null, tiers?}`.
 - `POST /v1/prices/{id}` accepts `currency_options` too: the currencies you send are added or replaced, an empty value
-  (`currency_options[eur]=` or `null`) removes one. Amounts of the price's own currency stay immutable. `price.updated`
+  (`currency_options[eur]=` or `null`) removes one, unless a subscription that is not canceled or expired bills the price
+  in that currency (`400`, `param: currency_options[eur]`). Amounts of the price's own currency stay immutable. `price.updated`
   carries the old options in `previous_attributes.currency_options`.
 
 ### Which currency is billed
@@ -102,7 +103,7 @@ otherwise `pending` with `status_details.pending.missing_fields`. `defaults[tax_
 
 `POST /v1/tax/registrations` (`tax.registration`, id `taxreg_...`): `country`, `state?` (or `country_options[<country>][state]`),
 `active_from` (`now` or a timestamp, required), `expires_at?`. `GET /v1/tax/registrations?status=all|active|scheduled|expired`,
-`GET /v1/tax/registrations/{id}`, `POST /v1/tax/registrations/{id}` (`expires_at`, and `active_from` while still scheduled).
+`GET /v1/tax/registrations/{id}`, `POST /v1/tax/registrations/{id}` (`expires_at`, never in the past, and `active_from` while still scheduled; an expired registration cannot be changed).
 `status` is computed: `scheduled`, `active` or `expired`. A second non-expired registration for the same country and state is a 400.
 
 Restricted keys use the scopes `tax_settings` and `tax_registrations` (`read` / `write`).
@@ -120,10 +121,11 @@ deleted items) and/or `trial_end` does not apply the change:
    "pending_update": {"billing_cycle_anchor": null, "expires_at": 1793000000, "subscription_items": [{"id": "si_...", "object": "subscription_item", "price": "price_...", "quantity": 2, "tax_rates": []}], "trial_end": null, "trial_from_plan": null}
    ```
 
-   `subscription_items` lists the items as they will be; `expires_at` is 23 hours away. `latest_invoice` is the prorations invoice.
+   `subscription_items` lists the items as they will be; `expires_at` is 23 hours away, or the end of the current period
+   when that comes first. `latest_invoice` is the prorations invoice.
 3. When that invoice is paid (`POST /v1/invoices/{id}/pay`, a provider callback, or a credit note that settles it) the update
    is applied without billing again: `customer.subscription.updated` then `customer.subscription.pending_update_applied`.
-4. When the 23 hours pass (billing engine) or the invoice is voided, the update is dropped, an unpaid invoice is voided, and
+4. When `expires_at` passes (billing engine) or the invoice is voided, the update is dropped, an unpaid invoice is voided, and
    `customer.subscription.pending_update_expired` is sent (`previous_attributes.pending_update` holds the dropped update).
    Requesting another items/`trial_end` change replaces the pending update the same way.
 
@@ -138,6 +140,9 @@ Rules (all 400 `parameter_unsupported` unless noted):
 - `trial_end=now` on a trialing subscription bills the first full period of the (new) items; the update applies and the trial
   ends when that invoice is paid, and the paid invoice is the first invoice of the new period.
 - A payment failure report does not drop the update; it stays until it expires, so the merchant can retry the payment.
+  The prorations invoice is requested every `payment_request_interval_hours` until `expires_at` (its grace window), and
+  neither a failure report nor an unpaid invoice makes the subscription `past_due` or sends `invoice.overdue`, whatever
+  `renewal_grace_hours` is.
 - If the update can no longer be applied when the invoice is paid (price archived meanwhile, subscription ended), the paid
   invoice stays and the update is dropped with `pending_update_expired`.
 
@@ -151,5 +156,6 @@ Rules (all 400 `parameter_unsupported` unless noted):
 - `automatic_tax.status` is limited to `complete` and `requires_location_inputs` (no `failed`).
 - Pending updates apply by running the normal subscription update with `proration_behavior=none`, so every validation and
   event of an update applies. `pending_update` shows a simplified `subscription_items` (`id`, `price`, `quantity`, `tax_rates`).
-  Stripe's 23 hour window is flat here (it is not capped at the period end).
+  The 23 hour window is capped at the current period end, so a renewal never bills the old items and then applies
+  prorations of a period that is already over.
 - Dashboard: Settings > Tax settings, Tax registrations and Tax rules (admins and owners edit; everyone in the account reads).

@@ -52,6 +52,15 @@ class TaxRegistrationService
             'expires_at' => ['nullable', $this->timestampRule()],
         ])->validate();
 
+        // An expired registration is history; register again instead (also keeps one live registration per place).
+        if ($registration->status() === 'expired') {
+            throw BillingException::invalid('An expired registration cannot be changed; create a new one.', 'expires_at');
+        }
+
+        if (isset($data['expires_at']) && $this->time($data['expires_at'])->lessThan(CarbonImmutable::now()->subMinute())) {
+            throw BillingException::invalid('expires_at cannot be in the past; use "now" to expire the registration.', 'expires_at');
+        }
+
         if (isset($data['active_from'])) {
             if ($registration->status() !== 'scheduled') {
                 throw BillingException::invalid('active_from can only be changed while the registration is scheduled.', 'active_from');

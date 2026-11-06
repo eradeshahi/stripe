@@ -15,6 +15,7 @@ use App\Models\Subscription;
 use Carbon\CarbonImmutable;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Validation\ValidationException;
 use Throwable;
 
 /**
@@ -22,7 +23,7 @@ use Throwable;
  *
  * The change is not applied. Its prorations are invoiced and payment is requested; the subscription keeps its items
  * and carries `pending_update` until that invoice is paid (the update is then applied) or the update expires after
- * 23 hours or the invoice is voided (the update is dropped). Nothing to pay means nothing to wait for: the update
+ * 23 hours (at the latest at the period end) or the invoice is voided (the update is dropped). Nothing to pay means nothing to wait for: the update
  * is applied straight away.
  */
 class PendingUpdateService
@@ -114,7 +115,8 @@ class PendingUpdateService
                     'trial_end' => $endsTrialNow ? $now->getTimestamp() : (is_numeric($trialEnd) ? (int) $trialEnd : null),
                     'skip_invoice' => $endsTrialNow,
                 ],
-                'pending_update_expires_at' => $now->addHours(self::TTL_HOURS),
+                // Never past the period end: a renewal must not bill the old items and then apply prorations of a period that is over.
+                'pending_update_expires_at' => $now->addHours(self::TTL_HOURS)->min($subscription->current_period_end),
                 'latest_invoice_id' => $draft->id,
             ]);
             $this->events->record('customer.subscription.updated', $subscription, ['pending_update' => $before]);
@@ -210,7 +212,7 @@ class PendingUpdateService
 
                 app(SubscriptionService::class)->update($subscription, $params);
             });
-        } catch (BillingException $e) {
+        } catch (BillingException|ValidationException) {
             // The world moved on (price archived, subscription ended): the paid invoice stays, the change is dropped.
             $this->events->record('customer.subscription.pending_update_expired', $subscription->refresh(), ['pending_update' => $visible]);
 

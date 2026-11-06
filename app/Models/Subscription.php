@@ -119,6 +119,12 @@ class Subscription extends Model
             ->setTime($this->billing_cycle_anchor->hour, $this->billing_cycle_anchor->minute, $this->billing_cycle_anchor->second);
     }
 
+    /** The invoice of a pending update decides whether the update applies, never the subscription's status. */
+    public function awaitsPendingUpdatePayment(Invoice $invoice): bool
+    {
+        return ($this->pending_update['invoice_id'] ?? null) === $invoice->id;
+    }
+
     /** @return array<string, mixed>|null the pending update as the API shows it (internal bookkeeping left out) */
     public function pendingUpdateOutput(): ?array
     {
