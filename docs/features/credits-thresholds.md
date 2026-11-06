@@ -144,6 +144,15 @@ closed), for trialing, past-due, unpaid and paused subscriptions, and once the p
 - Past-due and trialing subscriptions are never threshold-invoiced.
 - Meter events are checked at ingestion; legacy usage records are only picked up by the next engine run.
 
+## Concurrency
+
+Finalizing an invoice locks the customer row, then the customer's grants, and reads the ledger with a locking read
+(`CreditGrantService::remainingFor(..., locking: true)`; also used when a grant is written off). A plain `SUM` is not
+enough on MySQL's repeatable read: a renewal rolling a period has already read rows when it waits for the customer
+lock, so its snapshot misses the credits a manual invoice applied meanwhile and the same grant is spent twice (found by
+`tests/Feature/Concurrency`, fixed here). Two invoices of one customer finalized at once, and a renewal racing a manual
+invoice, now consume a grant exactly once and its balance never goes negative.
+
 ## Dashboard
 
 - Customer page, relation manager **Credit grants**: balance line (available, and including future grants), table of
@@ -159,4 +168,4 @@ closed), for trialing, past-due, unpaid and paused subscriptions, and once the p
 `app/Billing/Services/BillingThresholdService.php`, hooks in `InvoiceService::finalize` / `void`,
 `BillingEngine::runForContext` and `MeterEventIngestor::ingest`; `app/Http/Controllers/Api/V1/CreditGrantsController.php`,
 `CreditBalanceController.php`; `routes/api/credits.php`; migrations `2026_11_14_0001*`, `2026_11_14_0002*`.
-Tests: `tests/Feature/Credits`.
+Tests: `tests/Feature/Credits`, `tests/Feature/Concurrency` (MySQL only).

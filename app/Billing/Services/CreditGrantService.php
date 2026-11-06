@@ -240,9 +240,9 @@ class CreditGrantService
         return array_values($balances);
     }
 
-    public function remaining(CreditGrant $grant): int
+    public function remaining(CreditGrant $grant, bool $locking = false): int
     {
-        return $this->remainingFor([$grant->id])[$grant->id] ?? 0;
+        return $this->remainingFor([$grant->id], $locking)[$grant->id] ?? 0;
     }
 
     /** @return Collection<int, CreditGrant> grants with a `remaining` attribute, in the order they are consumed */
@@ -254,7 +254,7 @@ class CreditGrantService
             ->where(fn ($q) => $q->whereNull('expires_at')->orWhere('expires_at', '>', now()))
             ->lockForUpdate()->get();
 
-        $remaining = $this->remainingFor($grants->pluck('id')->all());
+        $remaining = $this->remainingFor($grants->pluck('id')->all(), locking: true);
 
         return $grants
             ->each(fn (CreditGrant $grant) => $grant->remaining = $remaining[$grant->id] ?? 0)
@@ -265,13 +265,23 @@ class CreditGrantService
     }
 
     /**
+     * A decision that spends or writes off credit must read the ledger with a locking read: on MySQL's repeatable read a
+     * plain SUM inside a transaction that already read something (a renewal rolling a period) uses an older snapshot
+     * and misses what a concurrent invoice just applied, spending the same credit twice.
+     *
      * @param  list<string>  $ids
      * @return array<string, int>
      */
-    public function remainingFor(array $ids): array
+    public function remainingFor(array $ids, bool $locking = false): array
     {
         if ($ids === []) {
             return [];
+        }
+
+        if ($locking) {
+            return CreditBalanceTransaction::query()->whereIn('credit_grant_id', $ids)->lockForUpdate()->get(['credit_grant_id', 'type', 'amount'])
+                ->groupBy('credit_grant_id')
+                ->map(fn ($rows) => (int) $rows->sum(fn ($row) => $row->type === 'credit' ? $row->amount : -$row->amount))->all();
         }
 
         return CreditBalanceTransaction::query()->whereIn('credit_grant_id', $ids)
@@ -307,7 +317,7 @@ class CreditGrantService
             return;
         }
 
-        $remaining = $this->remaining($grant);
+        $remaining = $this->remaining($grant, locking: true);
 
         if ($remaining > 0) {
             $this->ledger($grant, 'debit', $kind, $remaining);
