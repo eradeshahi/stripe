@@ -6,6 +6,7 @@ use App\Billing\Services\CreditGrantService;
 use App\Filament\Resources\Subscriptions\SubscriptionOperator;
 use App\Models\CreditBalanceTransaction;
 use App\Models\CreditGrant;
+use App\Models\CreditNote;
 use Tests\TestCase;
 
 class CreditPreviewTest extends TestCase
@@ -149,5 +150,71 @@ class CreditPreviewTest extends TestCase
         $this->postJson("/v1/invoices/{$invoice['id']}/void", [], $headers)->assertOk();
 
         $this->assertSame(1000, $this->available($customer->id));
+    }
+
+    public function test_flat_credit_notes_carry_a_proportional_credit_share_and_give_it_back(): void
+    {
+        [$customer, $invoice, $usage, $grant] = $this->creditedInvoice(); // total 2750 after 1000 of credit
+        $headers = $this->apiHeaders();
+        $grantModel = CreditGrant::findOrFail($grant['id']);
+
+        // half of what is left (1375 of 2750): half of the 1000 credit, so the line is 1375 + 500 gross
+        $first = $this->postJson('/v1/credit_notes', ['invoice' => $invoice['id'], 'amount' => 1375], $headers)->assertOk()->json();
+
+        $this->assertSame([1875, 1375], [$first['subtotal'], $first['total']]);
+        $this->assertSame([500], array_column($first['pretax_credit_amounts'], 'amount'));
+        $this->assertSame(500, $this->available($customer->id));
+
+        // a line note closing the usage line only gets the credit the flat note left (500), never the whole 1000
+        $second = $this->postJson('/v1/credit_notes', [
+            'invoice' => $invoice['id'], 'lines' => [['type' => 'invoice_line_item', 'invoice_line_item' => $usage['id'], 'quantity' => 150]],
+        ], $headers)->assertOk()->json();
+
+        $this->assertSame([500], array_column($second['pretax_credit_amounts'], 'amount')); // 1500 - 500 + tax 50 = 1050
+        $this->assertSame(1050, $second['total']);
+        $this->assertSame(1000, app(CreditGrantService::class)->remaining($grantModel));
+
+        // what is left to credit (2750 - 1375 - 1050 = 325) takes no credit: nothing is left on the applications
+        $third = $this->postJson('/v1/credit_notes', ['invoice' => $invoice['id'], 'amount' => 325], $headers)->assertOk()->json();
+        $this->assertSame([325, 325], [$third['subtotal'], $third['total']]);
+        $this->assertSame(1000, app(CreditGrantService::class)->remaining($grantModel));
+    }
+
+    public function test_voiding_a_credit_note_takes_back_only_what_the_grant_still_holds(): void
+    {
+        [$customer, $invoice, , $grant] = $this->creditedInvoice();
+        $headers = $this->apiHeaders();
+        $service = app(CreditGrantService::class);
+        $grantModel = CreditGrant::findOrFail($grant['id']);
+
+        $note = $this->postJson('/v1/credit_notes', ['invoice' => $invoice['id'], 'amount' => 1375], $headers)->assertOk()->json();
+        $this->assertSame(500, $service->remaining($grantModel));
+
+        // the customer spends 300 of the restored credit elsewhere
+        CreditBalanceTransaction::create([
+            'customer_id' => $customer->id, 'credit_grant_id' => $grantModel->id, 'type' => 'debit', 'kind' => 'applied',
+            'amount' => 300, 'currency' => 'usd', 'effective_at' => now(),
+        ]);
+
+        $this->postJson("/v1/credit_notes/{$note['id']}/void", [], $headers)->assertOk();
+        $this->assertSame(0, $service->remaining($grantModel)); // 200 taken back, not 500: never negative
+
+        // voiding the invoice gives back only what is neither restored nor spent: 1000 - (500 - 200) = 700
+        $this->postJson("/v1/invoices/{$invoice['id']}/void", [], $headers)->assertOk();
+        $this->assertSame(700, $service->remaining($grantModel));
+    }
+
+    public function test_credit_note_pdf_shows_the_credits_applied(): void
+    {
+        [, $invoice, $usage] = $this->creditedInvoice();
+        $note = $this->postJson('/v1/credit_notes', [
+            'invoice' => $invoice['id'], 'lines' => [['type' => 'invoice_line_item', 'invoice_line_item' => $usage['id'], 'quantity' => 75]],
+        ], $this->apiHeaders())->assertOk()->json();
+
+        $model = CreditNote::query()->with(['lines', 'invoice', 'customer'])->findOrFail($note['id']);
+        $html = view('hosted.pdf-credit-note', ['note' => $model, 'invoice' => $model->invoice, 'account' => $this->billingAccount(), 'rates' => collect()])->render();
+
+        $this->assertStringContainsString('Credits applied', $html);
+        $this->assertStringContainsString('-5.00 USD', $html);
     }
 }

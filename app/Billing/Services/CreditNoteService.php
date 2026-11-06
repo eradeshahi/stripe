@@ -176,7 +176,7 @@ class CreditNoteService
             throw new BillingException('A payment for this invoice is being processed; try again once it settles.', param: 'invoice', errorCode: 'invoice_payment_in_flight');
         }
 
-        $lines = isset($data['amount']) ? [$this->flatLine((int) $data['amount'])] : $this->lines($invoice, $data['lines']);
+        $lines = isset($data['amount']) ? [$this->flatLine($invoice, (int) $data['amount'])] : $this->lines($invoice, $data['lines']);
 
         $subtotal = array_sum(array_map(fn (CreditNoteLine $l) => $l->amount, $lines));
         $discount = array_sum(array_map(fn (CreditNoteLine $l) => $l->discount_amount, $lines));
@@ -251,6 +251,7 @@ class CreditNoteService
             ->whereHas('creditNote', fn ($q) => $q->where('invoice_id', $invoice->id)->where('status', 'issued'))
             ->get()
             ->groupBy('invoice_line_item_id');
+        $issuedTx = $this->issuedCredits($invoice);
         $pending = [];
         $lines = [];
 
@@ -265,7 +266,7 @@ class CreditNoteService
 
             $source = $invoiceLines[$spec['invoice_line_item'] ?? ''] ?? throw BillingException::noSuch("No such invoice line item: '".($spec['invoice_line_item'] ?? '')."'", "lines.{$i}.invoice_line_item");
             $done = $previous->get($source->id, collect());
-            $creditedTx = $this->creditsByTransaction($done);
+            $creditedTx = $issuedTx;
 
             foreach ($pending[$source->id]['credits'] ?? [] as $id => $value) {
                 $creditedTx[$id] = ($creditedTx[$id] ?? 0) + $value;
@@ -428,10 +429,54 @@ class CreditNoteService
         ]);
     }
 
-    /** A flat, tax-inclusive amount. */
-    private function flatLine(int $amount): CreditNoteLine
+    /**
+     * A flat amount: what the note credits in total, so the line also carries the credit share of the invoice's
+     * grant applications that this part of the invoice total stands for (its `amount` is gross of that credit).
+     */
+    private function flatLine(Invoice $invoice, int $total): CreditNoteLine
     {
-        return new CreditNoteLine(['type' => 'custom_line_item', 'description' => 'Credit', 'quantity' => 1, 'unit_amount' => $amount, 'amount' => $amount]);
+        $credits = $this->flatCredits($invoice, $total);
+        $amount = $total + array_sum(array_column($credits, 'amount'));
+
+        return new CreditNoteLine([
+            'type' => 'custom_line_item', 'description' => 'Credit', 'quantity' => 1, 'unit_amount' => $amount, 'amount' => $amount,
+            'pretax_credit_amounts' => $credits ?: null,
+        ]);
+    }
+
+    /**
+     * Each application of the invoice still holding credit gives the fraction `$total / left to credit` of what is
+     * left of it (rounded like line shares); a note crediting everything that is left takes all of it.
+     *
+     * @return list<array{amount: int, credit_balance_transaction: string, type: string}>
+     */
+    private function flatCredits(Invoice $invoice, int $total): array
+    {
+        $left = $invoice->total - (int) CreditNote::query()->where('invoice_id', $invoice->id)->where('status', 'issued')->sum('total');
+        $taken = $this->issuedCredits($invoice);
+        $entries = [];
+
+        if ($left < 1 || $total < 1) {
+            return [];
+        }
+
+        foreach ($invoice->lines()->orderBy('id')->get() as $line) {
+            foreach ($line->pretax_credit_amounts ?? [] as $entry) {
+                $rest = $entry['amount'] - ($taken[$entry['credit_balance_transaction']] ?? 0);
+                $share = $total >= $left ? $rest : min($rest, $this->scale($rest, $total, $left));
+
+                $share > 0 && $entries[] = ['amount' => $share] + $entry;
+            }
+        }
+
+        return $entries;
+    }
+
+    /** @return array<string, int> credit already given back per applied credit transaction by the invoice's issued notes */
+    private function issuedCredits(Invoice $invoice): array
+    {
+        return $this->creditsByTransaction(CreditNoteLine::query()
+            ->whereHas('creditNote', fn ($q) => $q->where('invoice_id', $invoice->id)->where('status', 'issued'))->get());
     }
 
     /** @return list<array{id: string, amount: int, status: string, reference: ?string}> */

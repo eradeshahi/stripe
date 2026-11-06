@@ -124,6 +124,9 @@ class CreditNoteResource extends Resource
             Section::make(__('Amounts'))->columns(4)->schema([
                 TextEntry::make('subtotal')->formatStateUsing($money),
                 TextEntry::make('discount_amount')->label('Discounts')->formatStateUsing(fn ($state, CreditNote $r) => self::money(-1 * (int) $state, $r)),
+                TextEntry::make('pretax_credit_amounts')->label('Credits applied')
+                    ->state(fn (CreditNote $r) => self::money(-array_sum(array_column($r->pretax_credit_amounts ?? [], 'amount')), $r))
+                    ->visible(fn (CreditNote $r) => ! empty($r->pretax_credit_amounts)),
                 TextEntry::make('tax')->formatStateUsing($money),
                 TextEntry::make('total')->weight('bold')->formatStateUsing($money),
                 TextEntry::make('pre_payment_amount')->label('Reduced amount due')->formatStateUsing($money),
@@ -138,10 +141,11 @@ class CreditNoteResource extends Resource
                         'quantity' => $l->quantity ?? '-',
                         'amount' => self::money($l->amount, $r),
                         'discount' => $l->discount_amount ? self::money(-$l->discount_amount, $r) : '-',
+                        'credits' => $l->pretax_credit_amounts ? self::money(-array_sum(array_column($l->pretax_credit_amounts, 'amount')), $r) : '-',
                         'tax' => $l->tax_amount ? self::money($l->tax_amount, $r) : '-',
                     ])->all())
-                    ->table([TableColumn::make(__('Description')), TableColumn::make('Qty'), TableColumn::make(__('Amount')), TableColumn::make(__('Discount')), TableColumn::make('Tax')])
-                    ->schema([TextEntry::make('description'), TextEntry::make('quantity'), TextEntry::make('amount'), TextEntry::make('discount'), TextEntry::make('tax')]),
+                    ->table([TableColumn::make(__('Description')), TableColumn::make('Qty'), TableColumn::make(__('Amount')), TableColumn::make(__('Discount')), TableColumn::make(__('Credits applied')), TableColumn::make('Tax')])
+                    ->schema([TextEntry::make('description'), TextEntry::make('quantity'), TextEntry::make('amount'), TextEntry::make('discount'), TextEntry::make('credits'), TextEntry::make('tax')]),
             ]),
             Section::make(__('Refund references'))->schema([
                 RepeatableEntry::make('refund_rows')->hiddenLabel()
