@@ -82,10 +82,10 @@ class MetricsService
             ->whereIn('account_id', $accountIds)->where('livemode', true)
             ->whereIn('status', self::COUNTED)
             ->with(['items' => $unscoped, 'items.price' => $unscoped, 'discounts' => $unscoped, 'discounts.coupon' => $unscoped])
-            ->chunkById(500, function (Collection $subscriptions) use (&$byAccount, $now): void {
+            ->chunkById(500, function (Collection $subscriptions) use (&$byAccount, $now, $unscoped): void {
                 $customerDiscounts = Discount::withoutGlobalScopes()->customerLevel()->activeAt($now)
                     ->whereIn('customer_id', $subscriptions->pluck('customer_id')->unique())
-                    ->with('coupon')->get()->groupBy('customer_id');
+                    ->with(['coupon' => $unscoped])->get()->groupBy('customer_id');
 
                 foreach ($subscriptions as $subscription) {
                     $byAccount[$subscription->account_id][$subscription->currency] = ($byAccount[$subscription->account_id][$subscription->currency] ?? 0)
@@ -306,7 +306,7 @@ class MetricsService
             ->chunkById(500, function (Collection $subscriptions) use (&$perCustomer, $now): void {
                 $customerDiscounts = Discount::query()->customerLevel()->activeAt($now)
                     ->whereIn('customer_id', $subscriptions->pluck('customer_id')->unique())
-                    ->with('coupon')->get()->groupBy('customer_id');
+                    ->with(['coupon' => $unscoped])->get()->groupBy('customer_id');
 
                 foreach ($subscriptions as $subscription) {
                     $perCustomer[$subscription->customer_id] = ($perCustomer[$subscription->customer_id] ?? 0)

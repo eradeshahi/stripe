@@ -3,6 +3,8 @@
 namespace Tests\Feature\Onboarding;
 
 use App\Billing\Enums\UserRole;
+use App\Billing\Services\CouponService;
+use App\Billing\Services\DiscountService;
 use App\Billing\Services\PlatformAccounts;
 use App\Billing\Services\SignupService;
 use App\Filament\Platform\Pages\SystemHealth;
@@ -115,6 +117,13 @@ class PlatformPanelTest extends TestCase
     public function test_accounts_list_computes_live_mrr_for_the_page_in_a_constant_number_of_queries(): void
     {
         $this->inMode(true, fn () => $this->makeSubscription(null, $this->makePrice(['unit_amount' => 1000])), $this->billingAccount());
+        // A customer-level coupon counts too, although the platform panel has no billing context for the coupon lookup.
+        $this->inMode(true, function () {
+            app(CouponService::class)->create(['id' => 'QUARTER', 'percent_off' => 25, 'duration' => 'forever']);
+            $customer = $this->makeCustomer();
+            app(DiscountService::class)->redeem(app(DiscountService::class)->resolve('QUARTER', null), $customer);
+            $this->makeSubscription($customer, $this->makePrice(['unit_amount' => 8000]));
+        }, $this->createAccount('Co discounted'));
         $this->actingAs($this->platformAdmin());
         Filament::setCurrentPanel('platform');
 
@@ -137,7 +146,7 @@ class PlatformPanelTest extends TestCase
         $many = $count();
 
         $this->assertSame($few, $many);
-        Livewire::test(ListAccounts::class)->assertSee('10.00 USD')->assertSee('20.00 USD')->assertSee('50.00 USD');
+        Livewire::test(ListAccounts::class)->assertSee('10.00 USD')->assertSee('20.00 USD')->assertSee('50.00 USD')->assertSee('60.00 USD')->assertDontSee('80.00 USD');
     }
 
     public function test_replayed_platform_actions_are_no_ops_and_membership_owners_are_told(): void
