@@ -13,11 +13,15 @@ return new class extends Migration
             $table->string('currency', 3)->nullable()->after('end_behavior');
         });
 
-        // Existing schedules billed prices in their default currency.
+        // A schedule bills in its subscription's currency; one not started yet billed its first price's default currency.
         DB::table('subscription_schedules')->orderBy('id')->each(function ($schedule) {
-            $phase = DB::table('subscription_schedule_phases')->where('schedule_id', $schedule->id)->orderBy('position')->first();
-            $price = $phase ? (json_decode($phase->items, true)[0]['price'] ?? null) : null;
-            $currency = $price ? DB::table('prices')->where('id', $price)->value('currency') : null;
+            $currency = $schedule->subscription_id ? DB::table('subscriptions')->where('id', $schedule->subscription_id)->value('currency') : null;
+
+            if (! $currency) {
+                $phase = DB::table('subscription_schedule_phases')->where('schedule_id', $schedule->id)->orderBy('position')->first();
+                $price = $phase ? (json_decode($phase->items, true)[0]['price'] ?? null) : null;
+                $currency = $price ? DB::table('prices')->where('id', $price)->value('currency') : null;
+            }
 
             if ($currency) {
                 DB::table('subscription_schedules')->where('id', $schedule->id)->update(['currency' => $currency]);
