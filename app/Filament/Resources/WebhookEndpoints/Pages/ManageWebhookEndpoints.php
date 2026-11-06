@@ -17,7 +17,7 @@ class ManageWebhookEndpoints extends ManageRecords
 
     public function getTitle(): string|Htmlable
     {
-        return 'Webhooks';
+        return __('Webhooks');
     }
 
     protected function getHeaderActions(): array
@@ -29,7 +29,7 @@ class ManageWebhookEndpoints extends ManageRecords
     {
         return SensitiveAction::protect(Action::make('createEndpoint'), WebhookEndpointResource::formFields(false))->label('Add endpoint')
             ->visible(fn () => Gate::allows('developers.write'))
-            ->modalHeading('Add webhook endpoint')
+            ->modalHeading(__('Add webhook endpoint'))
             ->action(function (array $data, Action $action): void {
                 $endpoint = ServiceCall::run($action, fn () => app(WebhookEndpointManager::class)->create($data));
 
@@ -40,9 +40,9 @@ class ManageWebhookEndpoints extends ManageRecords
     public function revealAction(): Action
     {
         return Action::make('reveal')
-            ->modalHeading('Signing secret')
+            ->modalHeading(__('Signing secret'))
             ->modalContent(fn (array $arguments) => view('filament.webhooks.reveal-secret', ['secret' => $arguments['secret'] ?? '']))
             ->modalSubmitAction(false)
-            ->modalCancelActionLabel('Done');
+            ->modalCancelActionLabel(__('Done'));
     }
 }

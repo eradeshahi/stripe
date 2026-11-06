@@ -8,6 +8,7 @@ use App\Billing\Services\DiscountService;
 use App\Billing\Services\InvoicePreviewService;
 use App\Billing\Services\ScheduleManager;
 use App\Billing\Services\SubscriptionService;
+use App\Billing\Support\LocalDate;
 use App\Models\Customer;
 use App\Models\Event;
 use App\Models\Invoice;
@@ -49,7 +50,7 @@ final class SubscriptionOperator
         }
 
         $this->audit->record('subscription.created', $subscription, null, $this->snapshot($subscription));
-        Notification::make()->success()->title('Subscription created')->send();
+        Notification::make()->success()->title(__('Subscription created'))->send();
 
         return $subscription;
     }
@@ -67,7 +68,7 @@ final class SubscriptionOperator
     {
         $details = array_filter(['feedback' => $feedback, 'comment' => $comment]);
 
-        return $this->mutate('cancel_scheduled', $subscription, 'Cancellation scheduled for '.$at->format('j M Y H:i'), function (Subscription $s) use ($at, $details) {
+        return $this->mutate('cancel_scheduled', $subscription, __('Cancellation scheduled for :date', ['date' => LocalDate::format($at, 'j M Y H:i')]), function (Subscription $s) use ($at, $details) {
             $this->assertNotManagedBySchedule($s);
 
             return $this->subscriptions->update($s, array_filter([
@@ -171,7 +172,7 @@ final class SubscriptionOperator
     {
         $details = array_filter(['feedback' => $feedback, 'comment' => $comment]);
 
-        return $this->mutate('cancel_scheduled', $subscription, 'Cancellation scheduled for the end of the period', function (Subscription $s) use ($details) {
+        return $this->mutate('cancel_scheduled', $subscription, __('Cancellation scheduled for the end of the period'), function (Subscription $s) use ($details) {
             $this->assertNotManagedBySchedule($s);
 
             return $this->subscriptions->cancel($s, atPeriodEnd: true, details: $details ?: null);
@@ -332,7 +333,7 @@ final class SubscriptionOperator
         }
 
         $this->audit->record("subscription.{$action}", $updated, $before, $this->snapshot($updated));
-        Notification::make()->success()->title($success)->send();
+        Notification::make()->success()->title(__($success))->send();
 
         return true;
     }

@@ -1,12 +1,12 @@
 <x-mail::message>
-# Credit note {{ $number }}
+# {{ __('Credit note :number', ['number' => $number]) }}
 
-Hi {{ $name }},
+{{ __('Hi :name,', ['name' => $name]) }}
 
-{{ $business }} issued a credit note of **{{ $amount }}**@if ($invoiceNumber) against invoice {{ $invoiceNumber }}@endif.@if ($memo) {{ $memo }}@endif
+{{ $invoiceNumber ? __(':business issued a credit note of **:amount** against invoice :invoice.', ['business' => $business, 'amount' => $amount, 'invoice' => $invoiceNumber]) : __(':business issued a credit note of **:amount**.', ['business' => $business, 'amount' => $amount]) }}@if ($memo) {{ $memo }}@endif
 
-[Download PDF]({{ $pdfUrl }})
+[{{ __('Download PDF') }}]({{ $pdfUrl }})
 
-Thanks,<br>
+{{ __('Thanks,') }}<br>
 {{ $business }}
 </x-mail::message>

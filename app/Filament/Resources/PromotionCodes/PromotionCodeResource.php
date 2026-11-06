@@ -3,7 +3,9 @@
 namespace App\Filament\Resources\PromotionCodes;
 
 use App\Billing\Services\PromotionCodeService;
+use App\Billing\Support\Locale;
 use App\Filament\Concerns\AuthorizesByRole;
+use App\Filament\Concerns\TranslatesResourceLabels;
 use App\Filament\Resources\Coupons\CouponResource;
 use App\Filament\Resources\PromotionCodes\Pages\ManagePromotionCodes;
 use App\Filament\Support\Currencies;
@@ -30,7 +32,7 @@ use UnitEnum;
 
 class PromotionCodeResource extends Resource
 {
-    use AuthorizesByRole;
+    use AuthorizesByRole, TranslatesResourceLabels;
 
     protected static ?string $model = PromotionCode::class;
 
@@ -58,7 +60,7 @@ class PromotionCodeResource extends Resource
         return [
             ...$fields,
             TextInput::make('code')->maxLength(500)->regex('/^[A-Za-z0-9-]+$/')
-                ->helperText('Customer-facing code. Generated when empty.'),
+                ->helperText(__('Customer-facing code. Generated when empty.')),
             Select::make('customer')->label('Restrict to customer')->searchable()
                 ->getSearchResultsUsing(fn (string $search) => Customer::query()
                     ->where(fn (Builder $q) => $q->whereLike('name', "%{$search}%")->orWhereLike('email', "%{$search}%"))
@@ -67,7 +69,7 @@ class PromotionCodeResource extends Resource
             DateTimePicker::make('expires_at')->minDate(now()),
             TextInput::make('max_redemptions')->numeric()->integer()->minValue(1),
             Toggle::make('first_time_transaction')->label('First-time customers only')->inline(false),
-            TextInput::make('minimum_amount')->numeric()->minValue(0.01)->helperText('Minimum first invoice subtotal.'),
+            TextInput::make('minimum_amount')->numeric()->minValue(0.01)->helperText(__('Minimum first invoice subtotal.')),
             Select::make('minimum_amount_currency')->label('Minimum amount currency')->options(Currencies::options())
                 ->default(Currencies::default())->searchable(),
         ];
@@ -106,19 +108,19 @@ class PromotionCodeResource extends Resource
             ->columns([
                 TextColumn::make('code')->searchable()->copyable()->fontFamily('mono'),
                 TextColumn::make('coupon')->state(fn (PromotionCode $p) => ($p->coupon->name ?? $p->coupon->public_id).' - '.CouponResource::discountLabel($p->coupon)),
-                TextColumn::make('customer')->state(fn (PromotionCode $p) => $p->customer ? ($p->customer->email ?? $p->customer->id) : 'Any customer'),
-                TextColumn::make('status')->badge()->state(fn (PromotionCode $p) => $p->isActive() ? 'Active' : 'Inactive')
+                TextColumn::make('customer')->state(fn (PromotionCode $p) => $p->customer ? ($p->customer->email ?? $p->customer->id) : __('Any customer')),
+                TextColumn::make('status')->badge()->formatStateUsing(fn ($state) => Locale::value($state))->state(fn (PromotionCode $p) => $p->isActive() ? 'Active' : 'Inactive')
                     ->color(fn (string $state) => $state === 'Active' ? 'success' : 'gray'),
-                TextColumn::make('redemptions')->state(fn (PromotionCode $p) => $p->times_redeemed.' / '.($p->max_redemptions ?? 'unlimited')),
-                TextColumn::make('expires_at')->dateTime()->placeholder('-'),
+                TextColumn::make('redemptions')->state(fn (PromotionCode $p) => Locale::digits($p->times_redeemed).' / '.(isset($p->max_redemptions) ? Locale::digits($p->max_redemptions) : __('unlimited'))),
+                TextColumn::make('expires_at')->localDateTime()->placeholder('-'),
                 TextColumn::make('restrictions')->state(fn (PromotionCode $p) => collect([
-                    $p->first_time_transaction ? 'First-time only' : null,
-                    $p->minimum_amount !== null ? 'Min '.Currencies::format($p->minimum_amount, $p->minimum_amount_currency) : null,
+                    $p->first_time_transaction ? __('First-time only') : null,
+                    $p->minimum_amount !== null ? __('Min :amount', ['amount' => Currencies::format($p->minimum_amount, $p->minimum_amount_currency)]) : null,
                 ])->filter()->implode(', ') ?: null)->placeholder('-'),
-                TextColumn::make('created_at')->dateTime()->toggleable(isToggledHiddenByDefault: true),
+                TextColumn::make('created_at')->localDateTime()->toggleable(isToggledHiddenByDefault: true),
             ])
             ->filters([
-                TernaryFilter::make('active')->trueLabel('Active')->falseLabel('Inactive')
+                TernaryFilter::make('active')->trueLabel(__('Active'))->falseLabel(__('Inactive'))
                     ->queries(
                         true: fn (Builder $q) => $q->active(),
                         false: fn (Builder $q) => $q->active(false),

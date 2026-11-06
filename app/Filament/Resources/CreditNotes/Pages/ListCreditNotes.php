@@ -17,9 +17,9 @@ class ListCreditNotes extends ListRecords
     public function getTabs(): array
     {
         return [
-            'all' => Tab::make('All'),
-            'issued' => Tab::make('Issued')->modifyQueryUsing(fn (Builder $query) => $query->where('status', 'issued')),
-            'void' => Tab::make('Void')->modifyQueryUsing(fn (Builder $query) => $query->where('status', 'void')),
+            'all' => Tab::make(__('All')),
+            'issued' => Tab::make(__('Issued'))->modifyQueryUsing(fn (Builder $query) => $query->where('status', 'issued')),
+            'void' => Tab::make(__('Void'))->modifyQueryUsing(fn (Builder $query) => $query->where('status', 'void')),
         ];
     }
 

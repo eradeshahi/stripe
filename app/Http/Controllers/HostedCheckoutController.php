@@ -7,6 +7,7 @@ use App\Billing\Exceptions\BillingException;
 use App\Billing\Services\CheckoutService;
 use App\Billing\Support\BillingContext;
 use App\Billing\Support\Clock;
+use App\Billing\Support\Locale;
 use App\Models\Account;
 use App\Models\CheckoutSession;
 use App\Models\Invoice;
@@ -27,7 +28,7 @@ class HostedCheckoutController extends Controller
     {
         return $this->withSession($token, function (CheckoutSession $session, Account $account) use ($token) {
             if ($session->status === 'expired') {
-                return $this->gone($account, 'This checkout session has expired.');
+                return $this->gone($account, __('This checkout session has expired.'));
             }
 
             if ($session->status === 'complete' && $session->payment_status !== 'unpaid') {
@@ -35,7 +36,7 @@ class HostedCheckoutController extends Controller
             }
 
             if ($session->status === 'complete' && $session->invoice_id && Invoice::query()->whereKey($session->invoice_id)->value('status') === InvoiceStatus::Void) {
-                return $this->gone($account, 'The payment for this checkout was not completed in time.');
+                return $this->gone($account, __('The payment for this checkout was not completed in time.'));
             }
 
             $session->load('items.price');
@@ -64,7 +65,7 @@ class HostedCheckoutController extends Controller
             $back = redirect("/c/pay/{$token}");
 
             if ($session->status === 'expired') {
-                return $this->gone($account, 'This checkout session has expired.');
+                return $this->gone($account, __('This checkout session has expired.'));
             }
 
             try {
@@ -93,11 +94,11 @@ class HostedCheckoutController extends Controller
 
         abort_unless($found && $account, 404);
 
-        return $this->context->runAs($account, (bool) $found->livemode, fn () => $this->clock->forCustomer($found->customer_id, function () use ($found, $account, $callback) {
+        return $this->context->runAs($account, (bool) $found->livemode, fn () => Locale::run(Locale::forCustomerId($found->customer_id, $account), fn () => $this->clock->forCustomer($found->customer_id, function () use ($found, $account, $callback) {
             $session = $this->checkout->refresh(CheckoutSession::query()->findOrFail($found->id));
 
             return $callback($session, $account);
-        }));
+        })));
     }
 
     private function gone(Account $account, string $message): Response

@@ -3,8 +3,11 @@
 namespace App\Filament\Resources\Invoices;
 
 use App\Billing\Enums\InvoiceStatus;
+use App\Billing\Support\LocalDate;
+use App\Billing\Support\Locale;
 use App\Billing\Support\Money;
 use App\Filament\Concerns\AuthorizesByRole;
+use App\Filament\Concerns\TranslatesResourceLabels;
 use App\Filament\Resources\Invoices\Pages\ListInvoices;
 use App\Filament\Resources\Invoices\Pages\ViewInvoice;
 use App\Filament\Support\NavGroups;
@@ -34,7 +37,7 @@ use UnitEnum;
 
 class InvoiceResource extends Resource
 {
-    use AuthorizesByRole;
+    use AuthorizesByRole, TranslatesResourceLabels;
 
     protected static ?string $model = Invoice::class;
 
@@ -96,7 +99,7 @@ class InvoiceResource extends Resource
 
     public static function title(Invoice $invoice): string
     {
-        return $invoice->number ?? 'Draft '.$invoice->id;
+        return $invoice->number ?? __('Draft :id', ['id' => $invoice->id]);
     }
 
     public static function customerName(Invoice $invoice): string
@@ -116,7 +119,7 @@ class InvoiceResource extends Resource
         return $table
             ->defaultSort('created_at', 'desc')
             ->columns([
-                TextColumn::make('number')->label('Invoice')->placeholder('Draft')
+                TextColumn::make('number')->label('Invoice')->placeholder(__('Draft'))
                     ->description(fn (Invoice $r) => $r->id)
                     ->searchable(['number', 'id']),
                 TextColumn::make('customer')->label('Customer')
@@ -126,7 +129,7 @@ class InvoiceResource extends Resource
                         ->whereLike('customer_email', "%{$search}%")
                         ->orWhereLike('customer_name', "%{$search}%")
                         ->orWhereHas('customer', fn (Builder $c) => $c->whereLike('email', "%{$search}%")->orWhereLike('name', "%{$search}%")))),
-                TextColumn::make('status')->badge()
+                TextColumn::make('status')->badge()->formatStateUsing(fn ($state) => Locale::value($state))
                     ->state(fn (Invoice $r) => static::statusLabel($r))
                     ->color(fn (string $state) => static::statusColor($state)),
                 TextColumn::make('total')->alignEnd()->sortable()
@@ -134,14 +137,14 @@ class InvoiceResource extends Resource
                 TextColumn::make('amount_remaining')->label('Remaining')->alignEnd()->sortable()
                     ->formatStateUsing(fn ($state, Invoice $r) => static::money($state, $r)),
                 TextColumn::make('collection_method')->label('Collection')->badge()->color('gray')
-                    ->formatStateUsing(fn ($state) => str_replace('_', ' ', $state->value ?? $state)),
-                TextColumn::make('due_date')->date()->placeholder('-')->sortable(),
-                TextColumn::make('created_at')->label('Created')->dateTime()->sortable(),
+                    ->formatStateUsing(fn ($state) => Locale::value($state->value ?? $state, true)),
+                TextColumn::make('due_date')->localDate()->placeholder('-')->sortable(),
+                TextColumn::make('created_at')->label('Created')->localDateTime()->sortable(),
             ])
             ->filters([
                 SelectFilter::make('collection_method')->options([
-                    'charge_automatically' => 'Charge automatically',
-                    'send_invoice' => 'Send invoice',
+                    'charge_automatically' => __('Charge automatically'),
+                    'send_invoice' => __('Send invoice'),
                 ]),
                 Filter::make('created')->schema([DatePicker::make('from'), DatePicker::make('until')])
                     ->query(fn (Builder $query, array $data) => $query
@@ -156,29 +159,29 @@ class InvoiceResource extends Resource
         $money = fn (string $field) => fn ($state, Invoice $r) => static::money($state, $r);
 
         return $schema->components([
-            Section::make('Summary')->columns(4)->schema([
-                TextEntry::make('number')->placeholder('Draft'),
-                TextEntry::make('status')->badge()
+            Section::make(__('Summary'))->columns(4)->schema([
+                TextEntry::make('number')->placeholder(__('Draft')),
+                TextEntry::make('status')->badge()->formatStateUsing(fn ($state) => Locale::value($state))
                     ->state(fn (Invoice $r) => static::statusLabel($r))
                     ->color(fn (string $state) => static::statusColor($state)),
                 TextEntry::make('customer')->state(fn (Invoice $r) => static::customerName($r))
                     ->helperText(fn (Invoice $r) => $r->customer_id),
-                TextEntry::make('collection_method')->label('Collection')->formatStateUsing(fn ($state) => str_replace('_', ' ', $state->value ?? $state)),
-                TextEntry::make('billing_reason')->label('Reason')->formatStateUsing(fn ($state) => str_replace('_', ' ', $state->value ?? (string) $state))->placeholder('-'),
+                TextEntry::make('collection_method')->label('Collection')->formatStateUsing(fn ($state) => Locale::value($state->value ?? $state, true)),
+                TextEntry::make('billing_reason')->label('Reason')->formatStateUsing(fn ($state) => Locale::value($state->value ?? (string) $state, true))->placeholder('-'),
                 TextEntry::make('subscription_id')->label('Subscription')->placeholder('-')->copyable(),
-                TextEntry::make('created_at')->label('Created')->dateTime(),
-                TextEntry::make('finalized_at')->label('Finalized')->dateTime()->placeholder('-'),
-                TextEntry::make('due_date')->date()->placeholder('-'),
-                TextEntry::make('paid_at')->label('Paid')->dateTime()->placeholder('-'),
-                TextEntry::make('voided_at')->label('Voided')->dateTime()->placeholder('-'),
-                TextEntry::make('marked_uncollectible_at')->label('Marked uncollectible')->dateTime()->placeholder('-'),
+                TextEntry::make('created_at')->label('Created')->localDateTime(),
+                TextEntry::make('finalized_at')->label('Finalized')->localDateTime()->placeholder('-'),
+                TextEntry::make('due_date')->localDate()->placeholder('-'),
+                TextEntry::make('paid_at')->label('Paid')->localDateTime()->placeholder('-'),
+                TextEntry::make('voided_at')->label('Voided')->localDateTime()->placeholder('-'),
+                TextEntry::make('marked_uncollectible_at')->label('Marked uncollectible')->localDateTime()->placeholder('-'),
                 TextEntry::make('description')->label('Memo')->placeholder('-')->columnSpanFull(),
                 TextEntry::make('last_payment_error')->label('Last payment error')->color('danger')
                     ->state(fn (Invoice $r) => $r->last_payment_error ? trim(($r->last_payment_error['code'] ?? '').' '.($r->last_payment_error['message'] ?? '')) : null)
                     ->visible(fn (Invoice $r) => ! empty($r->last_payment_error))->columnSpanFull(),
             ]),
 
-            Section::make('Amounts')->columns(4)->schema([
+            Section::make(__('Amounts'))->columns(4)->schema([
                 TextEntry::make('subtotal')->formatStateUsing($money('subtotal')),
                 TextEntry::make('total_discount_amount')->label('Discounts')->formatStateUsing(fn ($state, Invoice $r) => static::money(-1 * (int) $state, $r)),
                 TextEntry::make('total_pretax_credit_amounts')->label('Credits applied')
@@ -193,11 +196,11 @@ class InvoiceResource extends Resource
                     ->state(fn (Invoice $r) => static::money($r->pre_payment_credit_notes_amount + $r->post_payment_credit_notes_amount, $r)),
             ]),
 
-            Section::make('Line items')->schema([
+            Section::make(__('Line items'))->schema([
                 RepeatableEntry::make('line_rows')->hiddenLabel()
                     ->state(fn (Invoice $r) => $r->lines()->orderBy('created_at')->orderBy('id')->get()->map(fn ($l) => [
-                        'description' => $l->description.($l->proration ? ' (proration)' : ''),
-                        'period' => $l->period_start && $l->period_end ? $l->period_start->format('M j, Y').' - '.$l->period_end->format('M j, Y') : '-',
+                        'description' => $l->description.($l->proration ? ' '.__('(proration)') : ''),
+                        'period' => $l->period_start && $l->period_end ? LocalDate::date($l->period_start).' - '.LocalDate::date($l->period_end) : '-',
                         'quantity' => $l->quantity,
                         'unit_amount' => $l->unit_amount !== null ? static::money($l->unit_amount, $r) : '-',
                         'amount' => static::money($l->chargedAmount(), $r),
@@ -218,58 +221,58 @@ class InvoiceResource extends Resource
             ]),
 
             Grid::make(2)->schema([
-                Section::make('Discounts')->schema([
+                Section::make(__('Discounts'))->schema([
                     RepeatableEntry::make('discount_rows')->hiddenLabel()
                         ->state(fn (Invoice $r) => static::discountRows($r))
-                        ->placeholder('No discounts applied')
+                        ->placeholder(__('No discounts applied'))
                         ->table([TableColumn::make('Coupon'), TableColumn::make('Discount'), TableColumn::make('Amount')])
                         ->schema([TextEntry::make('coupon'), TextEntry::make('discount'), TextEntry::make('amount')]),
                 ]),
-                Section::make('Tax')->schema([
+                Section::make(__('Tax'))->schema([
                     RepeatableEntry::make('tax_rows')->hiddenLabel()
                         ->state(fn (Invoice $r) => static::taxRows($r))
-                        ->placeholder('No tax applied')
+                        ->placeholder(__('No tax applied'))
                         ->table([TableColumn::make('Tax rate'), TableColumn::make('Behavior'), TableColumn::make('Amount')])
                         ->schema([TextEntry::make('rate'), TextEntry::make('behavior'), TextEntry::make('amount')]),
                 ]),
             ]),
 
-            Section::make('Payment requests')
-                ->description('Collection requests sent to the merchant webhook, and where the invoice stands in the grace window and dunning schedule.')
+            Section::make(__('Payment requests'))
+                ->description(__('Collection requests sent to the merchant webhook, and where the invoice stands in the grace window and dunning schedule.'))
                 ->schema([
                     Grid::make(4)->schema([
                         TextEntry::make('payment_request_count')->label('Requests sent'),
-                        TextEntry::make('grace_ends_at')->label('Grace ends')->dateTime()->placeholder('-'),
-                        TextEntry::make('next_payment_request_at')->label('Next request')->dateTime()->placeholder('-'),
+                        TextEntry::make('grace_ends_at')->label('Grace ends')->localDateTime()->placeholder('-'),
+                        TextEntry::make('next_payment_request_at')->label('Next request')->localDateTime()->placeholder('-'),
                         TextEntry::make('dunning')->label('Dunning')
                             ->state(fn (Invoice $r) => match (true) {
-                                $r->dunning_started_at === null => 'Not started',
-                                $r->dunning_ended_at !== null => 'Ended '.$r->dunning_ended_at->diffForHumans(),
-                                default => 'Since '.$r->dunning_started_at->diffForHumans(),
+                                $r->dunning_started_at === null => __('Not started'),
+                                $r->dunning_ended_at !== null => __('Ended :when', ['when' => $r->dunning_ended_at->diffForHumans()]),
+                                default => __('Since :when', ['when' => $r->dunning_started_at->diffForHumans()]),
                             }),
                     ]),
                     RepeatableEntry::make('request_rows')->hiddenLabel()
                         ->state(fn (Invoice $r) => static::requestRows($r))
-                        ->placeholder('No payment requests yet')
+                        ->placeholder(__('No payment requests yet'))
                         ->table([TableColumn::make('Attempt'), TableColumn::make('Phase'), TableColumn::make('Requested'), TableColumn::make('Deadline'), TableColumn::make('Last error')])
                         ->schema([TextEntry::make('attempt'), TextEntry::make('phase'), TextEntry::make('requested_at'), TextEntry::make('deadline_at'), TextEntry::make('error')]),
                 ]),
 
-            Section::make('Payments')->schema([
+            Section::make(__('Payments'))->schema([
                 RepeatableEntry::make('payment_rows')->hiddenLabel()
                     ->state(fn (Invoice $r) => static::paymentRows($r))
-                    ->placeholder('No payments recorded')
+                    ->placeholder(__('No payments recorded'))
                     ->table([TableColumn::make('Date'), TableColumn::make('Source'), TableColumn::make('Reference'), TableColumn::make('Status'), TableColumn::make('Amount')])
                     ->schema([TextEntry::make('date'), TextEntry::make('source'), TextEntry::make('reference'), TextEntry::make('status'), TextEntry::make('amount')]),
             ]),
 
-            Section::make('Credit notes')->schema([
+            Section::make(__('Credit notes'))->schema([
                 RepeatableEntry::make('credit_note_rows')->hiddenLabel()
                     ->state(fn (Invoice $r) => $r->creditNotes()->latest('created_at')->get()->map(fn ($n) => [
-                        'number' => $n->number, 'status' => $n->status, 'reason' => $n->reason ? str_replace('_', ' ', $n->reason) : '-',
-                        'total' => static::money($n->total, $r), 'date' => $n->created_at->format('M j, Y H:i'),
+                        'number' => $n->number, 'status' => $n->status, 'reason' => $n->reason ? Locale::value($n->reason, true) : '-',
+                        'total' => static::money($n->total, $r), 'date' => LocalDate::dateTime($n->created_at),
                     ])->all())
-                    ->placeholder('No credit notes')
+                    ->placeholder(__('No credit notes'))
                     ->table([TableColumn::make('Number'), TableColumn::make('Status'), TableColumn::make('Reason'), TableColumn::make('Total'), TableColumn::make('Date')])
                     ->schema([TextEntry::make('number'), TextEntry::make('status'), TextEntry::make('reason'), TextEntry::make('total'), TextEntry::make('date')]),
             ]),
@@ -320,7 +323,7 @@ class InvoiceResource extends Resource
             ->orderByDesc('created_at')->orderByDesc('id')->limit(50)->get()
             ->map(function ($event): array {
                 $request = $event->data['payment_request'] ?? [];
-                $at = fn (?int $ts) => $ts ? CarbonImmutable::createFromTimestamp($ts)->format('M j, Y H:i') : '-';
+                $at = fn (?int $ts) => $ts ? LocalDate::dateTime(CarbonImmutable::createFromTimestamp($ts)) : '-';
 
                 return [
                     'attempt' => (string) ($request['attempt'] ?? '-'),
@@ -336,15 +339,15 @@ class InvoiceResource extends Resource
     private static function paymentRows(Invoice $invoice): array
     {
         $recorded = $invoice->invoicePayments()->orderBy('paid_at')->get()->map(fn ($p) => [
-            'at' => $p->paid_at, 'date' => $p->paid_at->format('M j, Y H:i'),
-            'source' => $p->out_of_band ? 'Out of band' : 'Reported', 'reference' => $p->reference ?? '-',
-            'status' => 'paid', 'amount' => static::money($p->amount, $invoice),
+            'at' => $p->paid_at, 'date' => LocalDate::dateTime($p->paid_at),
+            'source' => $p->out_of_band ? __('Out of band') : __('Reported'), 'reference' => $p->reference ?? '-',
+            'status' => Locale::value('paid'), 'amount' => static::money($p->amount, $invoice),
         ]);
 
         $attempts = $invoice->payments()->orderBy('created_at')->get()->map(fn ($p) => [
-            'at' => $p->created_at, 'date' => $p->created_at->format('M j, Y H:i'),
-            'source' => 'Provider: '.$p->provider, 'reference' => $p->provider_reference ?? $p->id,
-            'status' => $p->status->value.($p->failure_code ? " ({$p->failure_code})" : ''), 'amount' => static::money($p->amount, $invoice),
+            'at' => $p->created_at, 'date' => LocalDate::dateTime($p->created_at),
+            'source' => __('Provider: :name', ['name' => $p->provider]), 'reference' => $p->provider_reference ?? $p->id,
+            'status' => Locale::value($p->status).($p->failure_code ? " ({$p->failure_code})" : ''), 'amount' => static::money($p->amount, $invoice),
         ]);
 
         return $recorded->concat($attempts)->sortBy('at')->map(fn (array $row) => collect($row)->except('at')->all())->values()->all();

@@ -11,6 +11,7 @@ final class Currencies
     private const COMMON = [
         'usd', 'eur', 'gbp', 'cad', 'aud', 'chf', 'sek', 'nok', 'dkk', 'pln', 'czk', 'huf', 'ron', 'try', 'aed',
         'sar', 'inr', 'sgd', 'hkd', 'jpy', 'krw', 'cny', 'brl', 'mxn', 'zar', 'nzd', 'ils', 'thb', 'myr', 'idr',
+        'irr',
     ];
 
     /** @return array<string, string> */

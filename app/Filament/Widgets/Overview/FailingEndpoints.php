@@ -7,12 +7,16 @@ use Filament\Tables\Columns\TextColumn;
 use Filament\Tables\Table;
 use Filament\Widgets\Concerns\InteractsWithPageFilters;
 use Filament\Widgets\TableWidget;
+use Illuminate\Contracts\Support\Htmlable;
 
 class FailingEndpoints extends TableWidget
 {
     use InteractsWithPageFilters;
 
-    protected static ?string $heading = 'Webhook endpoints needing attention';
+    protected function getTableHeading(): string|Htmlable|null
+    {
+        return __('Webhook endpoints needing attention');
+    }
 
     protected int|string|array $columnSpan = 'full';
 
@@ -25,12 +29,12 @@ class FailingEndpoints extends TableWidget
                 TextColumn::make('url')->label('Endpoint')->description(fn (array $record) => $record['id']),
                 TextColumn::make('status')->badge()
                     ->color(fn (string $state) => $state === 'enabled' ? 'warning' : 'danger')
-                    ->formatStateUsing(fn (string $state, array $record) => $state === 'enabled' ? 'Failing' : 'Disabled'.($record['disabled_reason'] ? " ({$record['disabled_reason']})" : '')),
+                    ->formatStateUsing(fn (string $state, array $record) => $state === 'enabled' ? __('Failing') : __('Disabled').($record['disabled_reason'] ? " ({$record['disabled_reason']})" : '')),
                 TextColumn::make('deliveries')->label('Deliveries')->numeric(),
                 TextColumn::make('failed')->label('Failed')->numeric(),
                 TextColumn::make('pending')->label('Pending')->numeric(),
                 TextColumn::make('failing_since')->label('Failing since')->since()->placeholder('-'),
             ])
-            ->emptyStateHeading('All webhook endpoints are healthy');
+            ->emptyStateHeading(__('All webhook endpoints are healthy'));
     }
 }

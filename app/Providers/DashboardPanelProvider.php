@@ -14,6 +14,7 @@ use App\Filament\Pages\Dashboard;
 use App\Filament\Support\NavGroups;
 use App\Http\Controllers\Dashboard\ContextController;
 use App\Http\Controllers\Dashboard\UnlockAccountController;
+use App\Http\Middleware\ApplyLocale;
 use App\Http\Middleware\DashboardContext;
 use App\Http\Middleware\DashboardSecurityHeaders;
 use App\Http\Middleware\EnforceDashboardSecurity;
@@ -87,7 +88,7 @@ class DashboardPanelProvider extends PanelProvider
             ->databaseNotifications()
             ->brandName(config('billing.brand'))
             ->colors(['primary' => Color::Indigo])
-            ->navigationGroups(array_map(NavigationGroup::make(...), NavGroups::ORDER))
+            ->navigationGroups(array_combine(NavGroups::ORDER, array_map(fn (string $group) => NavigationGroup::make()->label(fn () => __($group)), NavGroups::ORDER)))
             ->discoverResources(in: app_path('Filament/Resources'), for: 'App\Filament\Resources')
             ->discoverPages(in: app_path('Filament/Pages'), for: 'App\Filament\Pages')
             ->discoverWidgets(in: app_path('Filament/Widgets'), for: 'App\Filament\Widgets')
@@ -104,7 +105,7 @@ class DashboardPanelProvider extends PanelProvider
                 DisableBladeIconComponents::class,
                 DispatchServingFilamentEvent::class,
             ])
-            ->authMiddleware([EnforceSessionTimeouts::class, Authenticate::class, EnforceDashboardSecurity::class, DashboardContext::class], isPersistent: true)
+            ->authMiddleware([EnforceSessionTimeouts::class, Authenticate::class, EnforceDashboardSecurity::class, DashboardContext::class, ApplyLocale::class], isPersistent: true)
             ->routes(function (): void {
                 Route::get('unlock/{user}', UnlockAccountController::class)->middleware(['signed', 'throttle:10,1'])->name('security.unlock');
                 Route::get('invitations/{token}', AcceptInvitation::class)->middleware('throttle:30,1')->name('invitations.accept');

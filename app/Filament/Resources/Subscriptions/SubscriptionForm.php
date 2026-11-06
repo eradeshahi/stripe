@@ -2,6 +2,7 @@
 
 namespace App\Filament\Resources\Subscriptions;
 
+use App\Billing\Support\Locale;
 use App\Billing\Support\Money;
 use App\Filament\Support\Currencies;
 use App\Models\Coupon;
@@ -29,7 +30,7 @@ final class SubscriptionForm
     {
         return Action::make('createSubscription')->label('Create subscription')->icon(Heroicon::OutlinedPlus)
             ->visible(fn () => Gate::allows('billing.write'))
-            ->modalHeading('Create subscription')->modalWidth('3xl')
+            ->modalHeading(__('Create subscription'))->modalWidth('3xl')
             ->schema(self::schema($customer))
             ->action(function (array $data, Action $action) use ($customer): void {
                 $target = $customer ?? Customer::query()->findOrFail($data['customer']);
@@ -61,19 +62,19 @@ final class SubscriptionForm
                         ->visible(fn (Get $get) => ! self::isMetered($get('price'))),
                 ]),
             Select::make('collection_method')->required()->live()->default('charge_automatically')
-                ->options(['charge_automatically' => 'Charge automatically (merchant collects)', 'send_invoice' => 'Send invoice']),
+                ->options(['charge_automatically' => __('Charge automatically (merchant collects)'), 'send_invoice' => __('Send invoice')]),
             TextInput::make('days_until_due')->integer()->minValue(1)->maxValue(365)->default((int) config('billing.default_days_until_due', 30))
                 ->visible(fn (Get $get) => $get('collection_method') === 'send_invoice'),
             Select::make('payment_behavior')->required()->default('default_incomplete')
-                ->options(['default_incomplete' => 'Default incomplete (active after the first invoice is paid)', 'allow_incomplete' => 'Allow incomplete (active immediately)'])
+                ->options(['default_incomplete' => __('Default incomplete (active after the first invoice is paid)'), 'allow_incomplete' => __('Allow incomplete (active immediately)')])
                 ->visible(fn (Get $get) => $get('collection_method') === 'charge_automatically'),
             Select::make('trial')->label('Trial')->live()->default('none')
-                ->options(['none' => 'No trial', 'days' => 'Trial period in days', 'end' => 'Trial until a date']),
+                ->options(['none' => __('No trial'), 'days' => __('Trial period in days'), 'end' => __('Trial until a date')]),
             TextInput::make('trial_period_days')->integer()->minValue(1)->maxValue(730)->required()
                 ->visible(fn (Get $get) => $get('trial') === 'days'),
             DateTimePicker::make('trial_end')->required()->minDate(now()->addMinute())->maxDate(now()->addYears(2))
                 ->visible(fn (Get $get) => $get('trial') === 'end'),
-            Select::make('discount')->label('Coupon or promotion code')->searchable()->placeholder('None')
+            Select::make('discount')->label('Coupon or promotion code')->searchable()->placeholder(__('None'))
                 ->options(fn () => self::discountOptions()),
             ...self::thresholdFields(),
             KeyValue::make('metadata')->keyLabel('Key')->valueLabel('Value'),
@@ -155,9 +156,9 @@ final class SubscriptionForm
 
     public static function priceLabel(Price $price): string
     {
-        $amount = $price->isMetered() ? 'metered' : Money::format($price->unit_amount, $price->currency);
+        $amount = $price->isMetered() ? __('metered') : Money::format($price->unit_amount, $price->currency);
 
-        return trim("{$price->product->name} {$price->nickname}").' - '.$amount.' / '.$price->recurring_interval->value;
+        return trim("{$price->product->name} {$price->nickname}").' - '.$amount.' / '.Locale::value($price->recurring_interval);
     }
 
     private static function isMetered(?string $priceId): bool

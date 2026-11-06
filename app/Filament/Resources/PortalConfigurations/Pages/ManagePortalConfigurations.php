@@ -17,7 +17,7 @@ class ManagePortalConfigurations extends ManageRecords
 
     public function getTitle(): string|Htmlable
     {
-        return 'Customer portal';
+        return __('Customer portal');
     }
 
     protected function getHeaderActions(): array

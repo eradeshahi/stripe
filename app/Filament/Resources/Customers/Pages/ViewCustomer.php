@@ -39,7 +39,7 @@ class ViewCustomer extends ViewRecord
 
         return [
             Action::make('edit')->icon('heroicon-o-pencil-square')->visible($write)
-                ->modalHeading('Edit customer')->modalWidth('3xl')
+                ->modalHeading(__('Edit customer'))->modalWidth('3xl')
                 ->schema([Grid::make(2)->schema(CustomerForm::schema())])
                 ->fillForm(fn (Customer $record) => CustomerForm::fill($record))
                 ->action(function (array $data, Customer $record, Action $action): void {
@@ -48,14 +48,14 @@ class ViewCustomer extends ViewRecord
                 }),
 
             Action::make('adjustBalance')->label('Adjust balance')->icon('heroicon-o-banknotes')->color('gray')->visible($write)
-                ->modalHeading('Adjust customer balance')
+                ->modalHeading(__('Adjust customer balance'))
                 ->schema([
-                    Radio::make('direction')->options(['credit' => 'Credit the customer (reduces next invoice)', 'debit' => 'Debit the customer (added to next invoice)'])
+                    Radio::make('direction')->options(['credit' => __('Credit the customer (reduces next invoice)'), 'debit' => __('Debit the customer (added to next invoice)')])
                         ->default('credit')->required(),
                     Select::make('currency')->options(Currencies::options())->default(Currencies::default())->required()->searchable()
                         ->visible(fn () => $this->record->currency === null),
                     TextInput::make('amount')->numeric()->minValue(0.01)->required()
-                        ->helperText(fn () => 'In '.strtoupper($this->record->currency ?? Currencies::default()).' major units, e.g. 10.50'),
+                        ->helperText(fn () => __('In :currency major units, e.g. 10.50', ['currency' => strtoupper($this->record->currency ?? Currencies::default())])),
                     TextInput::make('description')->maxLength(350),
                 ])
                 ->action(function (array $data, Customer $record, Action $action): void {
@@ -82,11 +82,11 @@ class ViewCustomer extends ViewRecord
                 }),
 
             Action::make('applyCoupon')->label('Apply coupon')->icon('heroicon-o-ticket')->color('gray')->visible($write)
-                ->modalHeading('Apply a coupon to this customer')
-                ->modalDescription('Replaces the customer-level discount, if there is one. Pick a coupon or enter a promotion code.')
+                ->modalHeading(__('Apply a coupon to this customer'))
+                ->modalDescription(__('Replaces the customer-level discount, if there is one. Pick a coupon or enter a promotion code.'))
                 ->schema([
                     Select::make('coupon')->options(fn () => $this->redeemableCoupons())->searchable()
-                        ->placeholder('Choose a coupon'),
+                        ->placeholder(__('Choose a coupon')),
                     TextInput::make('promotion_code')->label('Or promotion code')->maxLength(500),
                 ])
                 ->action(function (array $data, Customer $record, Action $action): void {
@@ -98,7 +98,7 @@ class ViewCustomer extends ViewRecord
                             ->first(fn (PromotionCode $p) => $p->isActive() && ($p->customer_id === null || $p->customer_id === $record->id));
 
                         if (! $promotion) {
-                            ServiceCall::fail($action, "No active promotion code '{$code}' is available for this customer.");
+                            ServiceCall::fail($action, __("No active promotion code ':code' is available for this customer.", ['code' => $code]));
 
                             return;
                         }
@@ -124,7 +124,7 @@ class ViewCustomer extends ViewRecord
 
             SensitiveAction::protect(Action::make('delete'))->icon('heroicon-o-trash')->color('danger')->visible($write)
                 ->requiresConfirmation()
-                ->modalDescription('Deleting a customer cancels all of their active subscriptions immediately.')
+                ->modalDescription(__('Deleting a customer cancels all of their active subscriptions immediately.'))
                 ->action(function (Customer $record, Action $action): void {
                     app(PasswordConfirmation::class)->ensureRecent();
                     ServiceCall::run($action, fn () => app(CustomerService::class)->delete($record), 'Customer deleted');

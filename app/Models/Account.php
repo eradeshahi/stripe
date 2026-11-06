@@ -14,9 +14,17 @@ class Account extends Model
 
     public const ID_PREFIX = 'acct';
 
+    protected $attributes = [
+        'locale' => 'en',
+        'timezone' => 'UTC',
+        'persian_digits' => true,
+        'irr_display' => 'irr',
+    ];
+
     protected function casts(): array
     {
         return [
+            'persian_digits' => 'boolean',
             'settings' => 'array',
             'metadata' => 'array',
         ];

@@ -22,8 +22,8 @@
 
         <form method="POST" action="{{ route('filament.dashboard.context.mode') }}" class="inline-flex overflow-hidden rounded-lg border border-gray-300 text-xs font-semibold dark:border-gray-700">
             @csrf
-            <button type="submit" name="mode" value="test" @class(['px-3 py-1', 'bg-amber-500 text-white' => ! $live, 'text-gray-600 dark:text-gray-300' => $live])>Test</button>
-            <button type="submit" name="mode" value="live" @class(['px-3 py-1', 'bg-emerald-600 text-white' => $live, 'text-gray-600 dark:text-gray-300' => ! $live])>Live</button>
+            <button type="submit" name="mode" value="test" @class(['px-3 py-1', 'bg-amber-500 text-white' => ! $live, 'text-gray-600 dark:text-gray-300' => $live])>{{ __('Test') }}</button>
+            <button type="submit" name="mode" value="live" @class(['px-3 py-1', 'bg-emerald-600 text-white' => $live, 'text-gray-600 dark:text-gray-300' => ! $live])>{{ __('Live') }}</button>
         </form>
     </div>
 @endif

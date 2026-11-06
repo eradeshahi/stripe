@@ -2,6 +2,8 @@
 
 namespace App\Filament\Resources\WebhookDeliveries;
 
+use App\Billing\Support\Locale;
+use App\Filament\Concerns\TranslatesResourceLabels;
 use App\Filament\Resources\WebhookDeliveries\Pages\ManageWebhookDeliveries;
 use App\Filament\Resources\WebhookEndpoints\WebhookEndpointManager;
 use App\Filament\Support\NavGroups;
@@ -26,6 +28,8 @@ use UnitEnum;
 
 class WebhookDeliveryResource extends Resource
 {
+    use TranslatesResourceLabels;
+
     protected static ?string $model = WebhookDelivery::class;
 
     protected static string|BackedEnum|null $navigationIcon = Heroicon::OutlinedQueueList;
@@ -67,7 +71,7 @@ class WebhookDeliveryResource extends Resource
             TextEntry::make('id')->label('Delivery'),
             TextEntry::make('event.type')->label('Event'),
             TextEntry::make('endpoint.url')->label('Endpoint'),
-            TextEntry::make('status')->badge(),
+            TextEntry::make('status')->badge()->formatStateUsing(fn ($state) => Locale::value($state)),
             TextEntry::make('trigger'),
             TextEntry::make('last_error')->placeholder('-'),
             ViewEntry::make('attempt_list')->label('Attempts')->columnSpanFull()
@@ -84,10 +88,10 @@ class WebhookDeliveryResource extends Resource
         return $table
             ->defaultSort('created_at', 'desc')
             ->columns([
-                TextColumn::make('created_at')->dateTime()->sortable(),
+                TextColumn::make('created_at')->localDateTime()->sortable(),
                 TextColumn::make('event.type')->label('Event')->searchable(),
                 TextColumn::make('endpoint.url')->label('Endpoint')->limit(40),
-                TextColumn::make('status')->badge()->color(fn (string $state) => match ($state) {
+                TextColumn::make('status')->badge()->formatStateUsing(fn ($state) => Locale::value($state))->color(fn (string $state) => match ($state) {
                     'succeeded' => 'success', 'failed' => 'danger', default => 'warning',
                 }),
                 TextColumn::make('attempts')->numeric(),
@@ -96,7 +100,7 @@ class WebhookDeliveryResource extends Resource
                 TextColumn::make('trigger')->toggleable(isToggledHiddenByDefault: true),
             ])
             ->filters([
-                SelectFilter::make('status')->options(['pending' => 'Pending', 'succeeded' => 'Succeeded', 'failed' => 'Failed']),
+                SelectFilter::make('status')->options(['pending' => __('Pending'), 'succeeded' => __('Succeeded'), 'failed' => __('Failed')]),
                 SelectFilter::make('webhook_endpoint_id')->label('Endpoint')
                     ->options(fn () => WebhookEndpoint::query()->pluck('url', 'id')->all()),
             ])
@@ -104,11 +108,11 @@ class WebhookDeliveryResource extends Resource
                 ViewAction::make(),
                 Action::make('resend')->icon(Heroicon::OutlinedArrowPath)
                     ->visible(fn () => Gate::allows('developers.write'))
-                    ->requiresConfirmation()->modalDescription('Sends the same event again to this endpoint.')
+                    ->requiresConfirmation()->modalDescription(__('Sends the same event again to this endpoint.'))
                     ->action(function (WebhookDelivery $record, Action $action): void {
                         ServiceCall::run($action, fn () => app(WebhookEndpointManager::class)->resend($record->event, $record->endpoint));
 
-                        Notification::make()->success()->title('Delivery queued')->send();
+                        Notification::make()->success()->title(__('Delivery queued'))->send();
                     }),
             ]);
     }

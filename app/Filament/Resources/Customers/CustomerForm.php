@@ -22,11 +22,11 @@ final class CustomerForm
             TextInput::make('phone')->maxLength(20),
             TextInput::make('external_id')->label('External ID')->maxLength(255),
             Textarea::make('description')->maxLength(5000)->columnSpanFull(),
-            Select::make('tax_exempt')->options(['none' => 'None', 'exempt' => 'Exempt', 'reverse' => 'Reverse charge'])->default('none')->required(),
+            Select::make('tax_exempt')->options(['none' => __('None'), 'exempt' => __('Exempt'), 'reverse' => __('Reverse charge')])->default('none')->required(),
             Select::make('currency')->options(Currencies::options())->searchable()->default(Currencies::default())
-                ->helperText('Fixed once the customer has a balance or subscription.')
+                ->helperText(__('Fixed once the customer has a balance or subscription.'))
                 ->visible($creating),
-            Fieldset::make('Address')->columns(2)->columnSpanFull()->schema([
+            Fieldset::make(__('Address'))->columns(2)->columnSpanFull()->schema([
                 TextInput::make('address.line1')->label('Line 1')->maxLength(200),
                 TextInput::make('address.line2')->label('Line 2')->maxLength(200),
                 TextInput::make('address.city')->label('City')->maxLength(100),

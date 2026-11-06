@@ -23,12 +23,12 @@ class ListMeters extends ListRecords
                 ->schema([
                     TextInput::make('display_name')->required()->maxLength(250),
                     TextInput::make('event_name')->required()->maxLength(100)->regex('/^[A-Za-z0-9_.\-]+$/')
-                        ->helperText('Sent as event_name in meter events.'),
+                        ->helperText(__('Sent as event_name in meter events.')),
                     Select::make('aggregation')->required()->default('sum')
-                        ->options(['sum' => 'Sum of values', 'count' => 'Count of events', 'last' => 'Last value']),
+                        ->options(['sum' => __('Sum of values'), 'count' => __('Count of events'), 'last' => __('Last value')]),
                     TextInput::make('customer_key')->label('Customer key in payload')->default('stripe_customer_id')->required()->maxLength(100),
                     TextInput::make('value_key')->label('Value key in payload')->default('value')->required()->maxLength(100),
-                    Select::make('event_time_window')->placeholder('None')->options(['hour' => 'Hour', 'day' => 'Day']),
+                    Select::make('event_time_window')->placeholder(__('None'))->options(['hour' => __('Hour'), 'day' => __('Day')]),
                 ])
                 ->action(fn (array $data) => MeterResource::mutate('created', null, 'Meter created', fn (BillingMeterService $s): BillingMeter => $s->create([
                     'display_name' => $data['display_name'],

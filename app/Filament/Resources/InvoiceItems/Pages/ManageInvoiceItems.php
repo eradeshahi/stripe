@@ -23,7 +23,7 @@ class ManageInvoiceItems extends ManageRecords
     {
         return [
             Action::make('createInvoiceItem')->label('New invoice item')->icon(Heroicon::OutlinedPlus)
-                ->modalHeading('Create pending invoice item')
+                ->modalHeading(__('Create pending invoice item'))
                 ->visible(fn () => BillingActions::canWrite())
                 ->schema([
                     Select::make('customer')->searchable()->required()
@@ -31,7 +31,7 @@ class ManageInvoiceItems extends ManageRecords
                             ->where(fn (Builder $q) => $q->whereLike('name', "%{$search}%")->orWhereLike('email', "%{$search}%"))
                             ->limit(50)->get()->mapWithKeys(fn (Customer $c) => [$c->id => $c->email ?? $c->name ?? $c->id])->all())
                         ->getOptionLabelUsing(fn ($value) => ($c = Customer::query()->find($value))?->email ?? $c?->name ?? $value),
-                    Select::make('currency')->options(Currencies::options())->searchable()->placeholder('Customer or account default'),
+                    Select::make('currency')->options(Currencies::options())->searchable()->placeholder(__('Customer or account default')),
                     ...InvoiceLineForm::fields(),
                 ])
                 ->action(fn (array $data) => BillingActions::run('invoiceitem.created', function () use ($data) {

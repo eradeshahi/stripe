@@ -4,11 +4,13 @@ namespace App\Filament\Pages;
 
 use App\Billing\Services\AuditLogger;
 use App\Billing\Support\BillingContext;
+use App\Billing\Support\Locale;
 use App\Filament\Support\NavGroups;
 use App\Filament\Support\SensitiveAction;
 use App\Security\PasswordConfirmation;
 use BackedEnum;
 use Filament\Actions\Action;
+use Filament\Forms\Components\Select;
 use Filament\Forms\Components\TextInput;
 use Filament\Forms\Components\Toggle;
 use Filament\Notifications\Notification;
@@ -22,6 +24,7 @@ use Filament\Schemas\Schema;
 use Filament\Support\Icons\Heroicon;
 use Illuminate\Contracts\Support\Htmlable;
 use Illuminate\Support\Facades\Gate;
+use Illuminate\Validation\Rule;
 use UnitEnum;
 
 /**
@@ -29,18 +32,23 @@ use UnitEnum;
  */
 class AccountSettingsPage extends Page
 {
+    private const FIELDS = ['name', 'email', 'locale', 'timezone', 'persian_digits', 'irr_display'];
+
     protected static string|BackedEnum|null $navigationIcon = Heroicon::OutlinedBuildingOffice2;
 
     protected static string|UnitEnum|null $navigationGroup = NavGroups::SETTINGS;
 
     protected static ?int $navigationSort = 15;
 
-    protected static ?string $navigationLabel = 'Account';
-
     protected static ?string $slug = 'account';
 
     /** @var array<string, mixed>|null */
     public ?array $data = [];
+
+    public static function getNavigationLabel(): string
+    {
+        return __('Account');
+    }
 
     public static function canAccess(): bool
     {
@@ -49,23 +57,36 @@ class AccountSettingsPage extends Page
 
     public function getTitle(): string|Htmlable
     {
-        return 'Account';
+        return __('Account');
     }
 
     public function mount(): void
     {
         $account = app(BillingContext::class)->account();
-        $this->form->fill($account->only(['name', 'email']) + ['require_mfa' => (bool) ($account->settings['require_mfa'] ?? false)]);
+        $this->form->fill($account->only(self::FIELDS) + ['require_mfa' => (bool) ($account->settings['require_mfa'] ?? false)]);
     }
 
     public function form(Schema $schema): Schema
     {
         return $schema->statePath('data')->components([
-            Section::make('Profile')
-                ->description('The name and support email appear as the sender of emails to your customers.')
+            Section::make(__('Profile'))
+                ->description(__('The name and support email appear as the sender of emails to your customers.'))
                 ->columns(2)->schema([
                     TextInput::make('name')->required()->maxLength(255),
                     TextInput::make('email')->label('Support email')->email()->required()->maxLength(255),
+                ]),
+            Section::make(__('Language and time'))
+                ->description(__('The default language of the dashboard, hosted pages and customer emails (customers can override it with preferred_locales), and the time zone dates are shown in.'))
+                ->columns(2)->schema([
+                    Select::make('locale')->label('Language')->required()->options(['en' => __('English'), 'fa' => 'فارسی']),
+                    Select::make('timezone')->label('Time zone')->required()->searchable()
+                        ->options(array_combine(timezone_identifiers_list(), timezone_identifiers_list())),
+                    Toggle::make('persian_digits')->label('Persian digits in Persian pages')->inline(false)
+                        ->helperText(__('Applies to dates, amounts and numbers when the language is Persian.')),
+                    Select::make('irr_display')->label('Iranian rial amounts')->required()->options([
+                        'irr' => __('Show in rials (IRR)'),
+                        'irt' => __('Show in tomans (IRT = IRR / 10)'),
+                    ])->helperText(__('Display only: amounts are always stored and sent through the API in rials.')),
                 ]),
             Section::make('Security')
                 ->description('Owners and admins always need two-factor authentication.')
@@ -96,8 +117,15 @@ class AccountSettingsPage extends Page
         Gate::authorize('account.manage');
 
         $state = $this->form->getState();
+
+        validator($state, [
+            'locale' => [Rule::in(Locale::SUPPORTED)],
+            'timezone' => [Rule::in(timezone_identifiers_list())],
+            'irr_display' => [Rule::in(['irr', 'irt'])],
+        ])->validate();
+
         $account = app(BillingContext::class)->account();
-        $before = $account->only(['name', 'email']);
+        $before = $account->only(self::FIELDS);
         $requireMfa = (bool) ($state['require_mfa'] ?? false);
         $mfaBefore = (bool) ($account->settings['require_mfa'] ?? false);
 
@@ -106,19 +134,24 @@ class AccountSettingsPage extends Page
         }
 
         $account->forceFill([
-            'name' => trim($state['name']), 'email' => trim($state['email']),
+            'name' => trim($state['name']),
+            'email' => trim($state['email']),
+            'locale' => $state['locale'],
+            'timezone' => $state['timezone'],
+            'persian_digits' => (bool) $state['persian_digits'],
+            'irr_display' => $state['irr_display'],
             'settings' => ['require_mfa' => $requireMfa] + ($account->settings ?? []),
         ])->save();
 
-        if ($account->wasChanged(['name', 'email'])) {
-            app(AuditLogger::class)->record('account.updated', $account, $before, $account->only(['name', 'email']));
+        if ($account->wasChanged(self::FIELDS)) {
+            app(AuditLogger::class)->record('account.updated', $account, $before, $account->only(self::FIELDS));
         }
 
         if ($requireMfa !== $mfaBefore) {
             app(AuditLogger::class)->record('account.mfa_requirement_changed', $account, ['require_mfa' => $mfaBefore], ['require_mfa' => $requireMfa]);
         }
 
-        Notification::make()->success()->title('Account saved')->send();
+        Notification::make()->success()->title(__('Account saved'))->send();
     }
 
     private function requiresMfa(): bool

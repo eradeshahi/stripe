@@ -3,6 +3,8 @@
 namespace App\Filament\Resources\CheckoutSessions;
 
 use App\Billing\Services\CheckoutService;
+use App\Billing\Support\Locale;
+use App\Filament\Concerns\TranslatesResourceLabels;
 use App\Filament\Resources\CheckoutSessions\Pages\ManageCheckoutSessions;
 use App\Filament\Support\Currencies;
 use App\Filament\Support\NavGroups;
@@ -23,6 +25,8 @@ use UnitEnum;
 
 class CheckoutSessionResource extends Resource
 {
+    use TranslatesResourceLabels;
+
     protected static ?string $model = CheckoutSession::class;
 
     protected static string|BackedEnum|null $navigationIcon = Heroicon::OutlinedShoppingCart;
@@ -59,16 +63,16 @@ class CheckoutSessionResource extends Resource
 
         return $schema->components([
             TextEntry::make('id')->copyable(),
-            TextEntry::make('status')->badge(),
-            TextEntry::make('payment_status')->badge(),
+            TextEntry::make('status')->badge()->formatStateUsing(fn ($state) => Locale::value($state)),
+            TextEntry::make('payment_status')->badge()->formatStateUsing(fn ($state) => Locale::value($state)),
             TextEntry::make('customer_email')->placeholder('-'),
             TextEntry::make('customer_id')->label('Customer')->placeholder('-'),
             TextEntry::make('subscription_id')->label('Subscription')->placeholder('-'),
             TextEntry::make('amount_total')->label('Total')->formatStateUsing($money),
             TextEntry::make('client_reference')->placeholder('-'),
             TextEntry::make('success_url'),
-            TextEntry::make('expires_at')->dateTime(),
-            TextEntry::make('completed_at')->dateTime()->placeholder('-'),
+            TextEntry::make('expires_at')->localDateTime(),
+            TextEntry::make('completed_at')->localDateTime()->placeholder('-'),
         ]);
     }
 
@@ -77,19 +81,19 @@ class CheckoutSessionResource extends Resource
         return $table
             ->defaultSort('created_at', 'desc')
             ->columns([
-                TextColumn::make('created_at')->dateTime()->sortable(),
+                TextColumn::make('created_at')->localDateTime()->sortable(),
                 TextColumn::make('id')->label('ID')->searchable()->copyable(),
                 TextColumn::make('customer_email')->label('Customer')->searchable()->placeholder('-'),
-                TextColumn::make('status')->badge()->color(fn (string $state) => match ($state) {
+                TextColumn::make('status')->badge()->formatStateUsing(fn ($state) => Locale::value($state))->color(fn (string $state) => match ($state) {
                     'complete' => 'success', 'expired' => 'gray', default => 'warning',
                 }),
-                TextColumn::make('payment_status')->badge(),
+                TextColumn::make('payment_status')->badge()->formatStateUsing(fn ($state) => Locale::value($state)),
                 TextColumn::make('amount_total')->label('Total')
                     ->formatStateUsing(fn (int $state, CheckoutSession $r) => Currencies::format($state, $r->currency)),
                 TextColumn::make('expires_at')->since(),
             ])
             ->filters([
-                SelectFilter::make('status')->options(['open' => 'Open', 'complete' => 'Complete', 'expired' => 'Expired']),
+                SelectFilter::make('status')->options(['open' => __('Open'), 'complete' => __('Complete'), 'expired' => __('Expired')]),
             ])
             ->recordActions([
                 ViewAction::make(),

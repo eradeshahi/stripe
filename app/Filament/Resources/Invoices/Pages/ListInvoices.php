@@ -28,10 +28,10 @@ class ListInvoices extends ListRecords
             ->badge(fn () => Invoice::query()->where('status', $status)->count() ?: null);
 
         return [
-            'all' => Tab::make('All'),
+            'all' => Tab::make(__('All')),
             'draft' => $status(InvoiceStatus::Draft),
             'open' => $status(InvoiceStatus::Open),
-            'past_due' => Tab::make('Past due')
+            'past_due' => Tab::make(__('Past due'))
                 ->modifyQueryUsing(fn (Builder $query) => $query->where('status', InvoiceStatus::Open)->where(fn (Builder $q) => $q
                     ->where(fn (Builder $d) => $d->whereNotNull('dunning_started_at')->whereNull('dunning_ended_at'))
                     ->orWhere('due_date', '<', now()))),

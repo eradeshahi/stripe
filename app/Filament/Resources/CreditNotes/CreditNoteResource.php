@@ -2,8 +2,10 @@
 
 namespace App\Filament\Resources\CreditNotes;
 
+use App\Billing\Support\Locale;
 use App\Billing\Support\Money;
 use App\Filament\Concerns\AuthorizesByRole;
+use App\Filament\Concerns\TranslatesResourceLabels;
 use App\Filament\Resources\CreditNotes\Pages\ListCreditNotes;
 use App\Filament\Resources\CreditNotes\Pages\ViewCreditNote;
 use App\Filament\Resources\Invoices\InvoiceResource;
@@ -26,7 +28,7 @@ use UnitEnum;
 
 class CreditNoteResource extends Resource
 {
-    use AuthorizesByRole;
+    use AuthorizesByRole, TranslatesResourceLabels;
 
     protected static ?string $model = CreditNote::class;
 
@@ -75,7 +77,7 @@ class CreditNoteResource extends Resource
 
     private static function humanize(?string $value): string
     {
-        return $value ? str_replace('_', ' ', $value) : '-';
+        return $value ? Locale::value($value, true) : '-';
     }
 
     public static function table(Table $table): Table
@@ -89,15 +91,15 @@ class CreditNoteResource extends Resource
                     ->searchable(),
                 TextColumn::make('customer')->state(fn (CreditNote $r) => $r->customer?->name ?? $r->customer?->email ?? $r->customer_id)
                     ->description(fn (CreditNote $r) => $r->customer?->email),
-                TextColumn::make('status')->badge()->color(fn (string $state) => self::statusColor($state)),
+                TextColumn::make('status')->badge()->formatStateUsing(fn ($state) => Locale::value($state))->color(fn (string $state) => self::statusColor($state)),
                 TextColumn::make('type')->badge()->color('gray')->formatStateUsing(fn ($state) => self::humanize($state)),
                 TextColumn::make('reason')->formatStateUsing(fn ($state) => self::humanize($state)),
                 TextColumn::make('total')->alignEnd()->sortable()->formatStateUsing(fn ($state, CreditNote $r) => self::money($state, $r)),
-                TextColumn::make('created_at')->label('Created')->dateTime()->sortable(),
+                TextColumn::make('created_at')->label('Created')->localDateTime()->sortable(),
             ])
             ->filters([
-                SelectFilter::make('status')->options(['issued' => 'Issued', 'void' => 'Void']),
-                SelectFilter::make('type')->options(['pre_payment' => 'Pre-payment', 'post_payment' => 'Post-payment', 'mixed' => 'Mixed']),
+                SelectFilter::make('status')->options(['issued' => __('Issued'), 'void' => __('Void')]),
+                SelectFilter::make('type')->options(['pre_payment' => __('Pre-payment'), 'post_payment' => __('Post-payment'), 'mixed' => __('Mixed')]),
             ])
             ->recordActions([ViewAction::make(), CreditNoteActions::void()]);
     }
@@ -107,19 +109,19 @@ class CreditNoteResource extends Resource
         $money = fn ($state, CreditNote $r) => self::money($state, $r);
 
         return $schema->components([
-            Section::make('Summary')->columns(4)->schema([
+            Section::make(__('Summary'))->columns(4)->schema([
                 TextEntry::make('number'),
-                TextEntry::make('status')->badge()->color(fn (string $state) => self::statusColor($state)),
+                TextEntry::make('status')->badge()->formatStateUsing(fn ($state) => Locale::value($state))->color(fn (string $state) => self::statusColor($state)),
                 TextEntry::make('type')->formatStateUsing(fn ($state) => self::humanize($state)),
                 TextEntry::make('reason')->formatStateUsing(fn ($state) => self::humanize($state)),
                 TextEntry::make('invoice.number')->label('Invoice')->placeholder('-')
                     ->url(fn (CreditNote $r) => InvoiceResource::getUrl('view', ['record' => $r->invoice_id])),
                 TextEntry::make('customer')->state(fn (CreditNote $r) => $r->customer?->name ?? $r->customer?->email ?? $r->customer_id),
-                TextEntry::make('created_at')->label('Created')->dateTime(),
-                TextEntry::make('voided_at')->label('Voided')->dateTime()->placeholder('-'),
+                TextEntry::make('created_at')->label('Created')->localDateTime(),
+                TextEntry::make('voided_at')->label('Voided')->localDateTime()->placeholder('-'),
                 TextEntry::make('memo')->placeholder('-')->columnSpanFull(),
             ]),
-            Section::make('Amounts')->columns(4)->schema([
+            Section::make(__('Amounts'))->columns(4)->schema([
                 TextEntry::make('subtotal')->formatStateUsing($money),
                 TextEntry::make('discount_amount')->label('Discounts')->formatStateUsing(fn ($state, CreditNote $r) => self::money(-1 * (int) $state, $r)),
                 TextEntry::make('tax')->formatStateUsing($money),
@@ -129,7 +131,7 @@ class CreditNoteResource extends Resource
                 TextEntry::make('credit_amount')->label('Credited to balance')->formatStateUsing($money),
                 TextEntry::make('out_of_band_amount')->label('Settled outside')->formatStateUsing(fn ($state, CreditNote $r) => self::money((int) $state, $r)),
             ]),
-            Section::make('Lines')->schema([
+            Section::make(__('Lines'))->schema([
                 RepeatableEntry::make('line_rows')->hiddenLabel()
                     ->state(fn (CreditNote $r) => $r->lines()->orderBy('created_at')->orderBy('id')->get()->map(fn ($l) => [
                         'description' => $l->description ?? $l->invoice_line_item_id ?? '-',
@@ -141,12 +143,12 @@ class CreditNoteResource extends Resource
                     ->table([TableColumn::make('Description'), TableColumn::make('Qty'), TableColumn::make('Amount'), TableColumn::make('Discount'), TableColumn::make('Tax')])
                     ->schema([TextEntry::make('description'), TextEntry::make('quantity'), TextEntry::make('amount'), TextEntry::make('discount'), TextEntry::make('tax')]),
             ]),
-            Section::make('Refund references')->schema([
+            Section::make(__('Refund references'))->schema([
                 RepeatableEntry::make('refund_rows')->hiddenLabel()
                     ->state(fn (CreditNote $r) => collect($r->refunds ?? [])->map(fn (array $refund) => [
                         'reference' => $refund['reference'] ?? '-', 'status' => $refund['status'] ?? '-', 'amount' => self::money((int) ($refund['amount'] ?? 0), $r),
                     ])->all())
-                    ->placeholder('No refunds recorded')
+                    ->placeholder(__('No refunds recorded'))
                     ->table([TableColumn::make('Reference'), TableColumn::make('Status'), TableColumn::make('Amount')])
                     ->schema([TextEntry::make('reference'), TextEntry::make('status'), TextEntry::make('amount')]),
             ]),

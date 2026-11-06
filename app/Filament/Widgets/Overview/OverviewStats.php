@@ -3,6 +3,7 @@
 namespace App\Filament\Widgets\Overview;
 
 use App\Billing\Services\MetricsSnapshots;
+use App\Billing\Support\Locale;
 use App\Billing\Support\Money;
 use Filament\Support\Icons\Heroicon;
 use Filament\Widgets\Concerns\InteractsWithPageFilters;
@@ -28,23 +29,23 @@ class OverviewStats extends StatsOverviewWidget
         $delta = $data['mrr'] - ($trend[count($trend) - 2]['mrr'] ?? 0);
 
         return [
-            Stat::make('MRR', $money($data['mrr']))
-                ->description(($delta >= 0 ? '+' : '-').$money(abs($delta)).' vs last month')
+            Stat::make(__('MRR'), $money($data['mrr']))
+                ->description(__(':amount vs last month', ['amount' => ($delta >= 0 ? '+' : '-').$money(abs($delta))]))
                 ->descriptionIcon($delta >= 0 ? Heroicon::ArrowTrendingUp : Heroicon::ArrowTrendingDown)
                 ->color($delta >= 0 ? 'success' : 'danger')
                 ->chart(array_column($trend, 'mrr')),
-            Stat::make('ARR', $money($data['arr']))->description('MRR x 12'),
-            Stat::make('Active subscribers', number_format($data['active_subscribers']))
-                ->description("{$data['new_subscribers']} new, {$data['churned_subscribers']} churned this month"),
-            Stat::make('Churn rate', $data['churn_rate'].'%')->description('Subscribers, this month')
+            Stat::make(__('ARR'), $money($data['arr']))->description(__('MRR x 12')),
+            Stat::make(__('Active subscribers'), Locale::number($data['active_subscribers']))
+                ->description(__(':new new, :churned churned this month', ['new' => Locale::digits($data['new_subscribers']), 'churned' => Locale::digits($data['churned_subscribers'])])),
+            Stat::make(__('Churn rate'), Locale::digits($data['churn_rate']).'%')->description(__('Subscribers, this month'))
                 ->color($data['churn_rate'] > 5 ? 'danger' : 'gray'),
-            Stat::make('ARPU', $money($data['arpu']))->description('MRR per active subscriber'),
-            Stat::make('Revenue collected', $money($data['revenue_30d']))->description('Paid invoices, last 30 days'),
-            Stat::make('Past due', number_format($data['past_due']['subscriptions']))
-                ->description($money($data['past_due']['amount']).' overdue in '.$data['past_due']['invoices'].' invoices')
+            Stat::make(__('ARPU'), $money($data['arpu']))->description(__('MRR per active subscriber')),
+            Stat::make(__('Revenue collected'), $money($data['revenue_30d']))->description(__('Paid invoices, last 30 days')),
+            Stat::make(__('Past due'), Locale::number($data['past_due']['subscriptions']))
+                ->description(__(':amount overdue in :count invoices', ['amount' => $money($data['past_due']['amount']), 'count' => Locale::digits($data['past_due']['invoices'])]))
                 ->color($data['past_due']['subscriptions'] > 0 ? 'danger' : 'gray'),
-            Stat::make('Renewals in 7 days', number_format($data['upcoming_renewals']['count']))
-                ->description($money($data['upcoming_renewals']['amount']).' expected'),
+            Stat::make(__('Renewals in 7 days'), Locale::number($data['upcoming_renewals']['count']))
+                ->description(__(':amount expected', ['amount' => $money($data['upcoming_renewals']['amount'])])),
         ];
     }
 }

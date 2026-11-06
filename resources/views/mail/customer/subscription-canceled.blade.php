@@ -1,10 +1,10 @@
 <x-mail::message>
-# Your subscription was canceled
+# {{ __('Your subscription was canceled') }}
 
-Hi {{ $name }},
+{{ __('Hi :name,', ['name' => $name]) }}
 
-Your subscription with {{ $business }} was canceled{{ $canceledAt ? ' on '.$canceledAt : '' }}.
+{{ $canceledAt ? __('Your subscription with :business was canceled on :date.', ['business' => $business, 'date' => $canceledAt]) : __('Your subscription with :business was canceled.', ['business' => $business]) }}
 
-Thanks,<br>
+{{ __('Thanks,') }}<br>
 {{ $business }}
 </x-mail::message>

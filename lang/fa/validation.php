@@ -1,0 +1,47 @@
+<?php
+
+return [
+    'accepted' => 'فیلد :attribute باید پذیرفته شود.',
+    'array' => 'فیلد :attribute باید آرایه باشد.',
+    'between' => [
+        'array' => 'فیلد :attribute باید بین :min و :max مورد داشته باشد.',
+        'numeric' => 'فیلد :attribute باید بین :min و :max باشد.',
+        'string' => 'فیلد :attribute باید بین :min و :max نویسه باشد.',
+    ],
+    'boolean' => 'فیلد :attribute باید صحیح یا غلط باشد.',
+    'confirmed' => 'تأییدیه فیلد :attribute مطابقت ندارد.',
+    'date' => 'فیلد :attribute تاریخ معتبری نیست.',
+    'email' => 'فیلد :attribute باید یک نشانی ایمیل معتبر باشد.',
+    'exists' => 'مقدار انتخاب‌شده برای :attribute معتبر نیست.',
+    'gt' => ['numeric' => 'فیلد :attribute باید بزرگ‌تر از :value باشد.'],
+    'gte' => ['numeric' => 'فیلد :attribute باید بزرگ‌تر یا مساوی :value باشد.'],
+    'in' => 'مقدار انتخاب‌شده برای :attribute معتبر نیست.',
+    'integer' => 'فیلد :attribute باید عدد صحیح باشد.',
+    'json' => 'فیلد :attribute باید یک رشته JSON معتبر باشد.',
+    'lt' => ['numeric' => 'فیلد :attribute باید کوچک‌تر از :value باشد.'],
+    'lte' => ['numeric' => 'فیلد :attribute باید کوچک‌تر یا مساوی :value باشد.'],
+    'max' => [
+        'array' => 'فیلد :attribute نباید بیش از :max مورد داشته باشد.',
+        'numeric' => 'فیلد :attribute نباید بزرگ‌تر از :max باشد.',
+        'string' => 'فیلد :attribute نباید بیش از :max نویسه باشد.',
+    ],
+    'min' => [
+        'array' => 'فیلد :attribute باید دست‌کم :min مورد داشته باشد.',
+        'numeric' => 'فیلد :attribute باید دست‌کم :min باشد.',
+        'string' => 'فیلد :attribute باید دست‌کم :min نویسه باشد.',
+    ],
+    'numeric' => 'فیلد :attribute باید عدد باشد.',
+    'regex' => 'قالب فیلد :attribute نامعتبر است.',
+    'required' => 'فیلد :attribute الزامی است.',
+    'same' => 'فیلد :attribute و :other باید یکسان باشند.',
+    'size' => [
+        'array' => 'فیلد :attribute باید :size مورد داشته باشد.',
+        'numeric' => 'فیلد :attribute باید :size باشد.',
+        'string' => 'فیلد :attribute باید :size نویسه باشد.',
+    ],
+    'string' => 'فیلد :attribute باید متن باشد.',
+    'timezone' => 'فیلد :attribute باید منطقه زمانی معتبری باشد.',
+    'unique' => 'مقدار :attribute پیش‌تر ثبت شده است.',
+    'url' => 'فیلد :attribute باید یک نشانی معتبر باشد.',
+    'attributes' => [],
+];

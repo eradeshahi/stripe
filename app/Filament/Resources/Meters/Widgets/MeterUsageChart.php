@@ -3,6 +3,8 @@
 namespace App\Filament\Resources\Meters\Widgets;
 
 use App\Billing\Services\UsageAggregator;
+use App\Billing\Support\JalaliDate;
+use App\Billing\Support\Locale;
 use App\Models\BillingMeter;
 use App\Models\Customer;
 use App\Models\MeterEvent;
@@ -32,8 +34,8 @@ class MeterUsageChart extends ChartWidget
     {
         return $schema->components([
             Select::make('days')->label('Range')->default(30)
-                ->options([7 => 'Last 7 days', 30 => 'Last 30 days', 90 => 'Last 90 days']),
-            Select::make('customer')->label('Customer')->placeholder('All customers')->searchable()
+                ->options([7 => __('Last 7 days'), 30 => __('Last 30 days'), 90 => __('Last 90 days')]),
+            Select::make('customer')->label('Customer')->placeholder(__('All customers'))->searchable()
                 ->options(fn () => $this->customerOptions()),
         ]);
     }
@@ -63,7 +65,7 @@ class MeterUsageChart extends ChartWidget
                 'label' => "{$meter->display_name} ({$meter->aggregation})",
                 'data' => array_map(fn (string $v) => (float) $v, $totals),
             ]],
-            'labels' => array_map(fn (int $i) => CarbonImmutable::createFromTimestampUTC($from + $i * self::DAY)->format('j M'), array_keys($totals)),
+            'labels' => array_map(fn (int $i) => Locale::isPersian() ? JalaliDate::format($from + $i * self::DAY, 'd MMM', 'UTC') : CarbonImmutable::createFromTimestampUTC($from + $i * self::DAY)->format('j M'), array_keys($totals)),
         ];
     }
 

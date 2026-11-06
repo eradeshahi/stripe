@@ -2,8 +2,11 @@
 
 namespace App\Filament\Resources\Subscriptions;
 
+use App\Billing\Support\LocalDate;
+use App\Billing\Support\Locale;
 use App\Billing\Support\Money;
 use App\Filament\Concerns\AuthorizesByRole;
+use App\Filament\Concerns\TranslatesResourceLabels;
 use App\Filament\Resources\Subscriptions\Pages\ListSubscriptions;
 use App\Filament\Resources\Subscriptions\Pages\ViewSubscription;
 use App\Filament\Support\NavGroups;
@@ -25,7 +28,7 @@ use UnitEnum;
 
 class SubscriptionResource extends Resource
 {
-    use AuthorizesByRole;
+    use AuthorizesByRole, TranslatesResourceLabels;
 
     protected static ?string $model = Subscription::class;
 
@@ -80,7 +83,7 @@ class SubscriptionResource extends Resource
 
     public static function describePlan(Subscription $subscription): string
     {
-        return $subscription->items->map(fn ($i) => $i->price->product->name.($i->quantity !== null ? " × {$i->quantity}" : ' (metered)'))->implode(', ');
+        return $subscription->items->map(fn ($i) => $i->price->product->name.($i->quantity !== null ? " × {$i->quantity}" : ' '.__('(metered)')))->implode(', ');
     }
 
     public static function describeAmount(Subscription $subscription): string
@@ -88,7 +91,7 @@ class SubscriptionResource extends Resource
         $licensed = $subscription->items->reject(fn ($i) => $i->price->isMetered());
         $total = $licensed->sum(fn ($i) => $i->price->amountForQuantity((int) $i->quantity, $subscription->currency));
         [$interval, $count] = $subscription->items->isEmpty() ? [null, 1] : $subscription->interval();
-        $every = $interval ? ($count > 1 ? " / {$count} {$interval->value}s" : " / {$interval->value}") : '';
+        $every = $interval ? ' / '.Locale::interval($interval->value, $count, short: true) : '';
 
         return Money::format($total, $subscription->currency).$every;
     }
@@ -107,34 +110,34 @@ class SubscriptionResource extends Resource
                     ))
                     ->wrap(),
                 TextColumn::make('status')->badge()
-                    ->formatStateUsing(fn ($state) => str_replace('_', ' ', $state->value))
+                    ->formatStateUsing(fn ($state) => Locale::value($state->value, true))
                     ->color(fn ($state) => self::STATUS_COLORS[$state->value] ?? 'gray'),
                 TextColumn::make('plan')->state(fn (Subscription $r) => static::describePlan($r))->wrap(),
                 TextColumn::make('amount')->state(fn (Subscription $r) => static::describeAmount($r)),
-                TextColumn::make('current_period_end')->label('Renews / ends')->dateTime()->sortable(),
+                TextColumn::make('current_period_end')->label('Renews / ends')->localDateTime()->sortable(),
                 TextColumn::make('flags')->label('')->badge()->color('warning')
                     ->state(fn (Subscription $r) => collect([
-                        $r->cancel_at_period_end || $r->cancel_at ? 'cancels' : null,
-                        $r->isCollectionPaused() ? 'collection paused' : null,
+                        $r->cancel_at_period_end || $r->cancel_at ? __('cancels') : null,
+                        $r->isCollectionPaused() ? __('collection paused') : null,
                     ])->filter()->values()->all()),
-                TextColumn::make('created_at')->dateTime()->sortable()->toggleable(isToggledHiddenByDefault: true),
+                TextColumn::make('created_at')->localDateTime()->sortable()->toggleable(isToggledHiddenByDefault: true),
             ])
             ->recordActions([ViewAction::make()]);
     }
 
     public static function infolist(Schema $schema): Schema
     {
-        $date = fn (string $name, ?string $label = null) => TextEntry::make($name)->label($label)->dateTime()->placeholder('-');
+        $date = fn (string $name, ?string $label = null) => TextEntry::make($name)->label($label)->localDateTime()->placeholder('-');
 
         return $schema->components([
-            Section::make('Subscription')->columns(3)->schema([
+            Section::make(__('Subscription'))->columns(3)->schema([
                 TextEntry::make('id')->label('ID')->copyable(),
                 TextEntry::make('status')->badge()
-                    ->formatStateUsing(fn ($state) => str_replace('_', ' ', $state->value))
+                    ->formatStateUsing(fn ($state) => Locale::value($state->value, true))
                     ->color(fn ($state) => self::STATUS_COLORS[$state->value] ?? 'gray'),
                 TextEntry::make('customer')->state(fn (Subscription $r) => static::describeCustomer($r)),
                 TextEntry::make('amount')->state(fn (Subscription $r) => static::describeAmount($r)),
-                TextEntry::make('collection_method')->formatStateUsing(fn ($state) => str_replace('_', ' ', $state->value)),
+                TextEntry::make('collection_method')->formatStateUsing(fn ($state) => Locale::value($state->value, true)),
                 TextEntry::make('latest_invoice_id')->label('Latest invoice')->placeholder('-')->copyable(),
                 $date('start_date', 'Started'),
                 $date('current_period_start', 'Period start'),
@@ -146,9 +149,9 @@ class SubscriptionResource extends Resource
                 $date('ended_at'),
                 TextEntry::make('pause_collection')->label('Collection paused')
                     ->state(fn (Subscription $r) => $r->isCollectionPaused()
-                        ? str_replace('_', ' ', $r->pause_collection_behavior).($r->pause_collection_resumes_at ? ' until '.$r->pause_collection_resumes_at->format('j M Y H:i') : '')
+                        ? Locale::value($r->pause_collection_behavior, true).($r->pause_collection_resumes_at ? ' '.__('until :date', ['date' => LocalDate::format($r->pause_collection_resumes_at, 'j M Y H:i')]) : '')
                         : null)
-                    ->placeholder('No'),
+                    ->placeholder(__('No')),
                 TextEntry::make('billing_thresholds')->label('Billing threshold')
                     ->state(fn (Subscription $r) => $r->billing_thresholds
                         ? Money::format($r->billing_thresholds['amount_gte'], $r->currency).($r->billing_thresholds['reset_billing_cycle_anchor'] ? ', restarts the period' : '')
@@ -157,22 +160,22 @@ class SubscriptionResource extends Resource
                 TextEntry::make('schedule_id')->label('Schedule')->placeholder('-')->copyable(),
                 TextEntry::make('description')->placeholder('-')->columnSpan(2),
             ]),
-            Section::make('Items')->schema([
+            Section::make(__('Items'))->schema([
                 RepeatableEntry::make('items')->hiddenLabel()->columns(4)->schema([
                     TextEntry::make('price.product.name')->label('Product'),
                     TextEntry::make('price_id')->label('Price')->copyable(),
-                    TextEntry::make('quantity')->placeholder('metered'),
+                    TextEntry::make('quantity')->placeholder(__('metered')),
                     TextEntry::make('amount')->state(fn ($record) => $record->price->isMetered()
-                        ? 'usage based'
+                        ? __('usage based')
                         : Money::format($record->price->amountForQuantity((int) $record->quantity, $record->subscription->currency), $record->subscription->currency)),
                 ]),
             ]),
             Grid::make(['default' => 1, 'xl' => 2])->schema([
-                Section::make('Upcoming invoice')->schema([
+                Section::make(__('Upcoming invoice'))->schema([
                     View::make('filament.subscriptions.upcoming-invoice')
                         ->viewData(fn (Subscription $record) => ['preview' => app(SubscriptionOperator::class)->upcoming($record)]),
                 ]),
-                Section::make('Timeline')->schema([
+                Section::make(__('Timeline'))->schema([
                     View::make('filament.subscriptions.timeline')
                         ->viewData(fn (Subscription $record) => ['events' => app(SubscriptionOperator::class)->timeline($record)]),
                 ]),

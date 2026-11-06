@@ -11,6 +11,7 @@ use Filament\Pages\Dashboard as BaseDashboard;
 use Filament\Pages\Dashboard\Concerns\HasFiltersForm;
 use Filament\Schemas\Schema;
 use Filament\Support\Icons\Heroicon;
+use Illuminate\Contracts\Support\Htmlable;
 use UnitEnum;
 
 /** Read-only for every role; developers.write only matters on the resources reached from here. */
@@ -32,6 +33,16 @@ class DevelopersOverview extends BaseDashboard
 
     protected static ?int $navigationSort = 0;
 
+    public function getTitle(): string|Htmlable
+    {
+        return __('Developers overview');
+    }
+
+    public static function getNavigationLabel(): string
+    {
+        return __('Overview');
+    }
+
     public function getWidgets(): array
     {
         return [DeveloperStats::class, FailingEndpoints::class];
@@ -46,7 +57,7 @@ class DevelopersOverview extends BaseDashboard
     {
         return $schema->components([
             Select::make('window')->label('Period')->selectablePlaceholder(false)->default('24h')
-                ->options(['24h' => 'Last 24 hours', '7d' => 'Last 7 days']),
+                ->options(['24h' => __('Last 24 hours'), '7d' => __('Last 7 days')]),
         ]);
     }
 }

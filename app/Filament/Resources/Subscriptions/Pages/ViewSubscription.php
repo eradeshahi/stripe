@@ -87,7 +87,7 @@ class ViewSubscription extends ViewRecord
     private function endTrialAction(): Action
     {
         return Action::make('endTrial')->label('End trial now')->icon(Heroicon::OutlinedForward)->requiresConfirmation()
-            ->modalDescription('Ends the trial immediately and bills the first period.')
+            ->modalDescription(__('Ends the trial immediately and bills the first period.'))
             ->visible(fn () => $this->can(fn (Subscription $s) => $s->status === SubscriptionStatus::Trialing && ! $s->schedule_id))
             ->action(fn () => $this->done($this->operator()->endTrialNow($this->record)));
     }
@@ -98,7 +98,7 @@ class ViewSubscription extends ViewRecord
             ->visible(fn () => $this->can(fn (Subscription $s) => ! $s->status->isTerminal() && ! $s->schedule_id))
             ->schema([
                 DateTimePicker::make('cancel_at')->label('Cancel at')->required()->minDate(now()->addMinute()),
-                Select::make('feedback')->options(self::FEEDBACK),
+                Select::make('feedback')->options(array_map(__(...), self::FEEDBACK)),
                 Textarea::make('comment')->maxLength(5000),
             ])
             ->action(fn (array $data) => $this->done($this->operator()->cancelAt(
@@ -113,7 +113,7 @@ class ViewSubscription extends ViewRecord
     {
         return Action::make('applyDiscount')->label('Apply coupon or promotion code')->icon(Heroicon::OutlinedTicket)
             ->visible(fn () => $this->can(fn (Subscription $s) => ! $s->status->isTerminal() && ! $s->schedule_id))
-            ->modalDescription('Replaces any discount currently applied to the whole subscription.')
+            ->modalDescription(__('Replaces any discount currently applied to the whole subscription.'))
             ->schema([
                 Select::make('discount')->label('Coupon or promotion code')->required()->searchable()
                     ->options(fn () => SubscriptionForm::discountOptions()),
@@ -139,7 +139,7 @@ class ViewSubscription extends ViewRecord
                 Select::make('price')->label('Price')->required()->searchable()->live()->options(fn () => $this->addablePrices()),
                 TextInput::make('quantity')->integer()->minValue(1)->default(1)->required()
                     ->visible(fn (Get $get) => ! ($get('price') && Price::query()->find($get('price'))?->isMetered())),
-                Select::make('proration')->label('Proration')->required()->default('create_prorations')->options(self::PRORATION),
+                Select::make('proration')->label('Proration')->required()->default('create_prorations')->options(array_map(__(...), self::PRORATION)),
             ])
             ->action(fn (array $data) => $this->done($this->operator()->addItem(
                 $this->record,
@@ -155,8 +155,8 @@ class ViewSubscription extends ViewRecord
             ->visible(fn () => $this->can(fn (Subscription $s) => in_array($s->status, self::LIVE, true) && $s->items->count() > 1 && ! $s->schedule_id))
             ->schema([
                 Select::make('item')->label('Item')->required()
-                    ->options(fn () => $this->record->items->mapWithKeys(fn ($i) => [$i->id => $i->price->product->name.($i->quantity !== null ? " × {$i->quantity}" : ' (metered)')])->all()),
-                Select::make('proration')->label('Proration')->required()->default('create_prorations')->options(self::PRORATION),
+                    ->options(fn () => $this->record->items->mapWithKeys(fn ($i) => [$i->id => $i->price->product->name.($i->quantity !== null ? " × {$i->quantity}" : ' '.__('(metered)'))])->all()),
+                Select::make('proration')->label('Proration')->required()->default('create_prorations')->options(array_map(__(...), self::PRORATION)),
             ])
             ->action(fn (array $data) => $this->done($this->operator()->removeItem($this->record, $data['item'], $data['proration'])));
     }
@@ -196,7 +196,7 @@ class ViewSubscription extends ViewRecord
     private function createScheduleAction(): Action
     {
         return Action::make('createSchedule')->label('Create schedule')->icon(Heroicon::OutlinedQueueList)->color('gray')->requiresConfirmation()
-            ->modalDescription('Wraps this subscription in a schedule so future phases can be planned. It is then managed by the schedule.')
+            ->modalDescription(__('Wraps this subscription in a schedule so future phases can be planned. It is then managed by the schedule.'))
             ->visible(fn () => $this->can(fn (Subscription $s) => in_array($s->status, [SubscriptionStatus::Active, SubscriptionStatus::Trialing], true) && ! $s->schedule_id))
             ->action(function (): void {
                 $schedule = $this->operator()->createSchedule($this->record);
@@ -228,15 +228,15 @@ class ViewSubscription extends ViewRecord
     {
         return Action::make('cancel')->label('Cancel subscription')->icon(Heroicon::OutlinedXCircle)->color('danger')
             ->visible(fn () => $this->can(fn (Subscription $s) => ! $s->status->isTerminal()))
-            ->modalHeading('Cancel subscription')
+            ->modalHeading(__('Cancel subscription'))
             ->schema([
                 Radio::make('when')->label('Cancel')->required()->live()->default('period_end')
-                    ->options(['period_end' => 'At the end of the current period', 'now' => 'Immediately']),
+                    ->options(['period_end' => __('At the end of the current period'), 'now' => __('Immediately')]),
                 Toggle::make('invoice_now')->label('Invoice unbilled usage and pending prorations now')
                     ->visible(fn (Get $get) => $get('when') === 'now')->live(),
                 Toggle::make('prorate')->label('Credit the unused part of the period')
                     ->visible(fn (Get $get) => $get('when') === 'now' && $get('invoice_now')),
-                Select::make('feedback')->options(self::FEEDBACK),
+                Select::make('feedback')->options(array_map(__(...), self::FEEDBACK)),
                 Textarea::make('comment')->maxLength(5000),
             ])
             ->action(function (array $data): void {
@@ -249,7 +249,7 @@ class ViewSubscription extends ViewRecord
     private function keepAction(): Action
     {
         return Action::make('keep')->label('Keep subscription')->icon(Heroicon::OutlinedArrowUturnLeft)->requiresConfirmation()
-            ->modalDescription('Removes the scheduled cancellation.')
+            ->modalDescription(__('Removes the scheduled cancellation.'))
             ->visible(fn () => $this->can(fn (Subscription $s) => ! $s->status->isTerminal() && ($s->cancel_at_period_end || $s->cancel_at)))
             ->action(fn () => $this->done($this->operator()->keepSubscription($this->record)));
     }
@@ -261,8 +261,8 @@ class ViewSubscription extends ViewRecord
             ->modalDescription('Periods keep renewing, but nothing is collected: new invoices follow the behavior below, and open invoices get no payment requests or dunning until collection resumes (the paused time does not count toward their grace or dunning).')
             ->schema([
                 Select::make('behavior')->label('Invoices created while paused')->required()->default('keep_as_draft')
-                    ->options(['keep_as_draft' => 'Keep as draft', 'mark_uncollectible' => 'Mark uncollectible', 'void' => 'Void']),
-                DateTimePicker::make('resumes_at')->label('Resume automatically')->minDate(now()->addMinute())->helperText('Optional.'),
+                    ->options(['keep_as_draft' => __('Keep as draft'), 'mark_uncollectible' => __('Mark uncollectible'), 'void' => __('Void')]),
+                DateTimePicker::make('resumes_at')->label('Resume automatically')->minDate(now()->addMinute())->helperText(__('Optional.')),
             ])
             ->action(fn (array $data) => $this->done($this->operator()->pauseCollection(
                 $this->record,
@@ -321,11 +321,11 @@ class ViewSubscription extends ViewRecord
     {
         return Action::make('changePlan')->label('Change plan or quantity')->icon(Heroicon::OutlinedArrowsRightLeft)
             ->visible(fn () => $this->can(fn (Subscription $s) => in_array($s->status, self::LIVE, true) && $s->items->isNotEmpty()))
-            ->modalHeading('Change plan or quantity')
+            ->modalHeading(__('Change plan or quantity'))
             ->fillForm(fn () => $this->changeDefaults($this->record->items->first()->id))
             ->schema([
                 Select::make('item')->label('Item')->required()->live()
-                    ->options(fn () => $this->record->items->mapWithKeys(fn ($i) => [$i->id => $i->price->product->name.($i->quantity !== null ? " × {$i->quantity}" : ' (metered)')])->all())
+                    ->options(fn () => $this->record->items->mapWithKeys(fn ($i) => [$i->id => $i->price->product->name.($i->quantity !== null ? " × {$i->quantity}" : ' '.__('(metered)'))])->all())
                     ->afterStateUpdated(function ($state, Set $set) {
                         foreach ($this->changeDefaults($state) as $key => $value) {
                             $set($key, $value);
@@ -337,9 +337,9 @@ class ViewSubscription extends ViewRecord
                     ->visible(fn (Get $get) => ! $this->itemIsMetered($get('item'))),
                 Select::make('proration')->label('Proration')->required()->live()->default('create_prorations')
                     ->options([
-                        'create_prorations' => 'Prorate and add to the next invoice',
-                        'always_invoice' => 'Prorate and invoice now',
-                        'none' => 'Do not prorate',
+                        'create_prorations' => __('Prorate and add to the next invoice'),
+                        'always_invoice' => __('Prorate and invoice now'),
+                        'none' => __('Do not prorate'),
                     ]),
                 View::make('filament.subscriptions.change-preview')
                     ->viewData(fn (Get $get) => ['preview' => $this->previewFor($get)]),
@@ -381,7 +381,7 @@ class ViewSubscription extends ViewRecord
         return Price::query()->with('product')->where('active', true)->where('type', 'recurring')
             ->where('currency', $reference->currency)->whereNotIn('id', $taken)->limit(200)->get()
             ->filter(fn (Price $p) => $p->sameIntervalAs($reference) && $p->isMetered() === (bool) $this->itemIsMetered($itemId))
-            ->mapWithKeys(fn (Price $p) => [$p->id => trim("{$p->product->name} {$p->nickname}").' - '.($p->isMetered() ? 'metered' : Money::format($p->unit_amount, $p->currency)).' / '.$p->recurring_interval->value])
+            ->mapWithKeys(fn (Price $p) => [$p->id => trim("{$p->product->name} {$p->nickname}").' - '.($p->isMetered() ? __('metered') : Money::format($p->unit_amount, $p->currency)).' / '.$p->recurring_interval->value])
             ->all();
     }
 

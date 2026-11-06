@@ -1,14 +1,14 @@
 <x-mail::message>
-# Payment due for invoice {{ $number }}
+# {{ __('Payment due for invoice :number', ['number' => $number]) }}
 
-Hi {{ $name }},
+{{ __('Hi :name,', ['name' => $name]) }}
 
-We are waiting for your payment of **{{ $amount }}** to {{ $business }}.
+{{ __('We are waiting for your payment of **:amount** to :business.', ['amount' => $amount, 'business' => $business]) }}
 
 <x-mail::button :url="$hostedUrl">
-Pay invoice
+{{ __('Pay invoice') }}
 </x-mail::button>
 
-Thanks,<br>
+{{ __('Thanks,') }}<br>
 {{ $business }}
 </x-mail::message>

@@ -29,16 +29,16 @@ final class PaymentActions
     public static function recordRefund(): Action
     {
         return Action::make('recordRefund')->label('Record refund')->icon(Heroicon::OutlinedArrowUturnLeft)
-            ->modalDescription('Record a refund that was already made outside this system. No money is moved.')
+            ->modalDescription(__('Record a refund that was already made outside this system. No money is moved.'))
             ->visible(fn (Payment $record) => BillingActions::canWrite()
                 && $record->status === PaymentStatus::Succeeded && self::refundable($record) > 0)
             ->fillForm(fn (Payment $record) => ['amount' => BillingActions::majorAmount(self::refundable($record), $record->currency)])
             ->schema([
                 TextInput::make('reference')->label('Refund reference')->required()->maxLength(255),
-                TextInput::make('amount')->numeric()->minValue(0.01)->required()->helperText('Defaults to the full refundable amount.'),
-                Select::make('status')->options(['succeeded' => 'Succeeded', 'pending' => 'Pending'])->default('succeeded')->required(),
+                TextInput::make('amount')->numeric()->minValue(0.01)->required()->helperText(__('Defaults to the full refundable amount.')),
+                Select::make('status')->options(['succeeded' => __('Succeeded'), 'pending' => __('Pending')])->default('succeeded')->required(),
                 Select::make('reason')->options([
-                    'duplicate' => 'Duplicate', 'fraudulent' => 'Fraudulent', 'requested_by_customer' => 'Requested by customer', 'other' => 'Other',
+                    'duplicate' => __('Duplicate'), 'fraudulent' => __('Fraudulent'), 'requested_by_customer' => __('Requested by customer'), 'other' => __('Other'),
                 ]),
             ])
             ->action(fn (Payment $record, array $data) => BillingActions::run(
@@ -61,7 +61,7 @@ final class PaymentActions
                 Select::make('refund')->required()
                     ->options(fn () => $record->refunds()->where('status', RefundStatus::Pending)->pluck('reference', 'id')->all()),
                 Select::make('status')->required()
-                    ->options(['succeeded' => 'Succeeded', 'failed' => 'Failed', 'canceled' => 'Canceled']),
+                    ->options(['succeeded' => __('Succeeded'), 'failed' => __('Failed'), 'canceled' => __('Canceled')]),
             ])
             ->action(fn (Payment $record, array $data) => BillingActions::run(
                 'payment.refund_updated',

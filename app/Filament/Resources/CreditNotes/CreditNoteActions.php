@@ -27,7 +27,7 @@ final class CreditNoteActions
     public static function create(): Action
     {
         return Action::make('createCreditNote')->label('Create credit note')->icon(Heroicon::OutlinedReceiptRefund)
-            ->modalHeading('Create credit note')
+            ->modalHeading(__('Create credit note'))
             ->visible(fn (?Model $record) => BillingActions::canWrite()
                 && ($record === null || ($record instanceof Invoice && in_array($record->status, self::CREDITABLE, true))))
             ->schema(fn (?Model $record) => [
@@ -40,16 +40,16 @@ final class CreditNoteActions
                         ->mapWithKeys(fn (Invoice $i) => [$i->id => self::label($i)])->all())
                     ->getOptionLabelUsing(fn (string $value) => ($i = Invoice::query()->find($value)) ? self::label($i) : $value),
                 TextInput::make('amount')->numeric()->minValue(0.01)->required()
-                    ->helperText('Total to credit, tax included. Cannot exceed what is left to credit on the invoice.'),
+                    ->helperText(__('Total to credit, tax included. Cannot exceed what is left to credit on the invoice.')),
                 Select::make('reason')->options([
-                    'duplicate' => 'Duplicate', 'fraudulent' => 'Fraudulent', 'order_change' => 'Order change',
-                    'product_unsatisfactory' => 'Product unsatisfactory',
+                    'duplicate' => __('Duplicate'), 'fraudulent' => __('Fraudulent'), 'order_change' => __('Order change'),
+                    'product_unsatisfactory' => __('Product unsatisfactory'),
                 ]),
                 Textarea::make('memo')->maxLength(5000)->rows(2),
                 Select::make('destination')->label('Already-paid part goes to')->required()->live()
-                    ->options(['balance' => 'Customer balance', 'refund' => 'A refund made elsewhere (reference)', 'out_of_band' => 'Settled outside the system'])
+                    ->options(['balance' => __('Customer balance'), 'refund' => __('A refund made elsewhere (reference)'), 'out_of_band' => __('Settled outside the system')])
                     ->default('balance')
-                    ->helperText('Only used for the part of the credit that the customer already paid.'),
+                    ->helperText(__('Only used for the part of the credit that the customer already paid.')),
                 TextInput::make('refund_reference')->maxLength(255)
                     ->visible(fn (Get $get) => $get('destination') === 'refund')
                     ->required(fn (Get $get) => $get('destination') === 'refund'),
@@ -58,7 +58,7 @@ final class CreditNoteActions
                 $invoice = $record instanceof Invoice ? $record : Invoice::query()->find($data['invoice'] ?? '');
 
                 if (! $invoice) {
-                    Notification::make()->danger()->title('Invoice not found')->send();
+                    Notification::make()->danger()->title(__('Invoice not found'))->send();
 
                     return;
                 }
@@ -76,7 +76,7 @@ final class CreditNoteActions
     public static function void(): Action
     {
         return Action::make('void')->icon(Heroicon::OutlinedXCircle)->color('danger')->requiresConfirmation()
-            ->modalDescription('The credited amount is added back to the amount due of the invoice.')
+            ->modalDescription(__('The credited amount is added back to the amount due of the invoice.'))
             ->visible(fn (CreditNote $record) => BillingActions::canWrite() && $record->status === 'issued' && $record->post_payment_amount === 0)
             ->action(fn (CreditNote $record) => BillingActions::run(
                 'credit_note.voided', fn () => app(CreditNoteService::class)->void($record), 'Credit note voided', $record, ['status', 'voided_at'],

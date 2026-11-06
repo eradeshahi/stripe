@@ -3,6 +3,7 @@
 namespace App\Filament\Pages;
 
 use App\Billing\Enums\UserRole;
+use App\Billing\Support\Locale;
 use App\Filament\Support\NavGroups;
 use App\Filament\Support\SensitiveAction;
 use App\Filament\Support\TeamManager;
@@ -43,6 +44,11 @@ class TeamSettingsPage extends Page implements HasTable
 
     protected static ?string $slug = 'team';
 
+    public static function getNavigationLabel(): string
+    {
+        return __('Team');
+    }
+
     public static function canAccess(): bool
     {
         return Gate::allows('account.manage');
@@ -50,7 +56,7 @@ class TeamSettingsPage extends Page implements HasTable
 
     public function getTitle(): string|Htmlable
     {
-        return 'Team';
+        return __('Team');
     }
 
     public function content(Schema $schema): Schema
@@ -77,9 +83,9 @@ class TeamSettingsPage extends Page implements HasTable
             ->query(fn () => $manager->members())
             ->paginated(false)
             ->columns([
-                TextColumn::make('name')->description(fn (User $user) => $self($user) ? 'You' : null),
+                TextColumn::make('name')->description(fn (User $user) => $self($user) ? __('You') : null),
                 TextColumn::make('email'),
-                TextColumn::make('role')->badge()->state(fn (User $user) => $manager->roleOf($user)?->value),
+                TextColumn::make('role')->badge()->formatStateUsing(fn ($state) => Locale::value($state))->state(fn (User $user) => $manager->roleOf($user)?->value),
                 TextColumn::make('security')->label('Security')->badge()
                     ->state(fn (User $user) => $user->isLocked() ? 'Locked' : ($user->hasMultiFactor() ? '2FA on' : '2FA off'))
                     ->color(fn (string $state) => match ($state) {
@@ -103,7 +109,7 @@ class TeamSettingsPage extends Page implements HasTable
                 SensitiveAction::protect(Action::make('remove'))->label('Remove')->icon(Heroicon::OutlinedTrash)->color('danger')
                     ->visible(fn (User $user) => ! $self($user))
                     ->requiresConfirmation()
-                    ->modalDescription('They lose access to this account immediately.')
+                    ->modalDescription(__('They lose access to this account immediately.'))
                     ->action(fn (User $user) => $this->guarded(fn () => $manager->remove($user), 'Member removed')),
             ]);
     }
@@ -115,7 +121,7 @@ class TeamSettingsPage extends Page implements HasTable
             $this->roleSelect()->default(UserRole::Viewer->value),
         ])
             ->label('Add member')->icon(Heroicon::OutlinedUserPlus)
-            ->modalHeading('Add a team member')
+            ->modalHeading(__('Add a team member'))
             ->modalDescription('A new email gets a single-use invitation link (valid '.config('security.invitation_hours').' hours) and chooses their own password. An existing user is given access to this account at once.')
             ->action(function (array $data): void {
                 $result = $this->guarded(fn () => app(TeamManager::class)->add($data['email'], UserRole::from($data['role'])));
@@ -126,7 +132,7 @@ class TeamSettingsPage extends Page implements HasTable
 
                 $result['invitation'] !== null
                     ? Notification::make()->success()->title('Invitation sent')->body('We emailed an invitation link to '.$result['invitation']->email.'.')->send()
-                    : Notification::make()->success()->title('Member added')->send();
+                    : Notification::make()->success()->title(__('Member added'))->send();
             });
     }
 
@@ -164,10 +170,10 @@ class TeamSettingsPage extends Page implements HasTable
     private function roleSelect(): Select
     {
         return Select::make('role')->required()->options([
-            UserRole::Owner->value => 'Owner - everything, including team and account',
-            UserRole::Admin->value => 'Admin - billing and settings',
-            UserRole::Developer->value => 'Developer - API keys and webhooks',
-            UserRole::Viewer->value => 'Viewer - read only',
+            UserRole::Owner->value => __('Owner - everything, including team and account'),
+            UserRole::Admin->value => __('Admin - billing and settings'),
+            UserRole::Developer->value => __('Developer - API keys and webhooks'),
+            UserRole::Viewer->value => __('Viewer - read only'),
         ]);
     }
 

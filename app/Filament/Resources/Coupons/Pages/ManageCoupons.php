@@ -19,7 +19,7 @@ class ManageCoupons extends ManageRecords
         return [
             Action::make('create')->label('New coupon')->icon('heroicon-o-plus')
                 ->visible(fn () => Gate::allows('billing.write'))
-                ->modalHeading('Create coupon')->modalWidth('3xl')
+                ->modalHeading(__('Create coupon'))->modalWidth('3xl')
                 ->schema([Grid::make(2)->schema(CouponResource::createForm())])
                 ->action(fn (array $data, Action $action) => ServiceCall::run(
                     $action, fn () => app(CouponService::class)->create(CouponResource::createPayload($data)), 'Coupon created',

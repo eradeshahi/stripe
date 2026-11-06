@@ -14,6 +14,7 @@ Project status, verification and open decisions: [docs/STATUS.md](docs/STATUS.md
 Docs: [docs/integration-guide.md](docs/integration-guide.md) (merchant integration, step by step),
 [docs/api.md](docs/api.md) (API reference), [docs/openapi.yaml](docs/openapi.yaml) (OpenAPI 3.1 spec),
 [docs/webhooks.md](docs/webhooks.md) (events, signing, verification), [docs/PLAN.md](docs/PLAN.md) (architecture and rules).
+Persian localization and RTL: [docs/features/persian.md](docs/features/persian.md).
 The OpenAPI file is generated: edit `resources/openapi/*.php` (descriptions, object schemas) or the code, then run
 `php artisan docs:openapi`; `--check` exits non-zero when the file is stale (the test suite runs it).
 

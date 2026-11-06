@@ -19,7 +19,7 @@ final class ProductForm
     {
         $fields = [
             TextInput::make('name')->required()->maxLength(250),
-            TextInput::make('unit_label')->maxLength(12)->helperText('Shown next to quantities, e.g. "seat".'),
+            TextInput::make('unit_label')->maxLength(12)->helperText(__('Shown next to quantities, e.g. "seat".')),
             Textarea::make('description')->maxLength(40000)->columnSpanFull(),
             TextInput::make('statement_descriptor')->maxLength(22),
             TextInput::make('url')->url()->maxLength(2048),
@@ -29,7 +29,7 @@ final class ProductForm
         if ($creating) {
             $fields[] = Repeater::make('prices')->columnSpanFull()->addActionLabel('Add another price')
                 ->default([[]])->itemLabel(fn (array $state) => $state['nickname'] ?? null)
-                ->helperText('The first price becomes the default price of the product.')
+                ->helperText(__('The first price becomes the default price of the product.'))
                 ->columns(2)->schema(PriceForm::schema());
         }
 

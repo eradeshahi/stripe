@@ -8,12 +8,16 @@ use Filament\Resources\RelationManagers\RelationManager;
 use Filament\Tables\Columns\TextColumn;
 use Filament\Tables\Table;
 use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Database\Eloquent\Model;
 
 class CustomersRelationManager extends RelationManager
 {
     protected static string $relationship = 'customers';
 
-    protected static ?string $title = 'Customers and subscriptions';
+    public static function getTitle(Model $ownerRecord, string $pageClass): string
+    {
+        return __('Customers and subscriptions');
+    }
 
     public function isReadOnly(): bool
     {
@@ -33,9 +37,9 @@ class CustomersRelationManager extends RelationManager
                     ->state(fn (Customer $record) => $record->subscriptions
                         ->map(fn ($s) => $s->id.': '.($s->status instanceof SubscriptionStatus ? $s->status->value : $s->status))
                         ->all())
-                    ->placeholder('None'),
-                TextColumn::make('deleted_at')->label('Deleted')->dateTime()->placeholder('-'),
+                    ->placeholder(__('None')),
+                TextColumn::make('deleted_at')->label('Deleted')->localDateTime()->placeholder('-'),
             ])
-            ->emptyStateHeading('No customers attached');
+            ->emptyStateHeading(__('No customers attached'));
     }
 }

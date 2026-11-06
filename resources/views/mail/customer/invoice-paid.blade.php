@@ -1,16 +1,16 @@
 <x-mail::message>
-# Receipt for invoice {{ $number }}
+# {{ __('Receipt for invoice :number', ['number' => $number]) }}
 
-Hi {{ $name }},
+{{ __('Hi :name,', ['name' => $name]) }}
 
-We received your payment of **{{ $amount }}** on {{ $paidAt }}. Thank you!
+{{ __('We received your payment of **:amount** on :date. Thank you!', ['amount' => $amount, 'date' => $paidAt]) }}
 
 <x-mail::button :url="$hostedUrl">
-View invoice
+{{ __('View invoice') }}
 </x-mail::button>
 
-[Download PDF]({{ $pdfUrl }})
+[{{ __('Download PDF') }}]({{ $pdfUrl }})
 
-Thanks,<br>
+{{ __('Thanks,') }}<br>
 {{ $business }}
 </x-mail::message>

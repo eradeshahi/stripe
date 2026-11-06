@@ -7,6 +7,7 @@ use App\Billing\Exceptions\BillingException;
 use App\Billing\Services\PaymentService;
 use App\Billing\Support\BillingContext;
 use App\Billing\Support\Clock;
+use App\Billing\Support\Locale;
 use App\Models\Account;
 use App\Models\CreditNote;
 use App\Models\Invoice;
@@ -52,7 +53,7 @@ class HostedInvoiceController extends Controller
     {
         return $this->withInvoice($token, function (Invoice $invoice) {
             if ($invoice->status !== InvoiceStatus::Open || ! $this->canPay()) {
-                return back()->with('error', 'This invoice cannot be paid online.');
+                return back()->with('error', __('This invoice cannot be paid online.'));
             }
 
             try {
@@ -63,7 +64,7 @@ class HostedInvoiceController extends Controller
 
             $target = $payment->redirect_url;
 
-            return $target && preg_match('#^https?://#i', $target) ? redirect()->away($target) : back()->with('error', 'The payment could not be started.');
+            return $target && preg_match('#^https?://#i', $target) ? redirect()->away($target) : back()->with('error', __('The payment could not be started.'));
         });
     }
 
@@ -74,7 +75,7 @@ class HostedInvoiceController extends Controller
 
         abort_unless($note && $account, 404);
 
-        return $this->context->runAs($account, (bool) $note->livemode, function () use ($note, $account): Response {
+        return $this->context->runAs($account, (bool) $note->livemode, fn () => Locale::run(Locale::forCustomerId($note->customer_id, $account), function () use ($note, $account): Response {
             $note = CreditNote::query()->with(['lines', 'invoice', 'customer'])->findOrFail($note->id);
 
             return $this->secure(Pdf::loadView('hosted.pdf-credit-note', [
@@ -83,7 +84,7 @@ class HostedInvoiceController extends Controller
                 'account' => $account,
                 'rates' => $this->rates($note->total_taxes ?? []),
             ])->download('credit-note-'.($note->number ?? $note->id).'.pdf'));
-        });
+        }));
     }
 
     /** @param  callable(Invoice, Account): mixed  $callback */
@@ -95,13 +96,13 @@ class HostedInvoiceController extends Controller
         abort_unless($found && $account, 404);
 
         // Expiry anchors (finalized_at, due_date, renewals) are on the customer's test clock time, so is the check.
-        return $this->context->runAs($account, (bool) $found->livemode, fn () => $this->clock->forCustomer($found->customer_id, function () use ($found, $account, $callback) {
+        return $this->context->runAs($account, (bool) $found->livemode, fn () => Locale::run(Locale::forCustomerId($found->customer_id, $account), fn () => $this->clock->forCustomer($found->customer_id, function () use ($found, $account, $callback) {
             if (now()->greaterThan($found->hostedLinkExpiresAt())) {
                 return $this->secure(response(View::make('hosted.gone', ['account' => $account]), 410));
             }
 
             return $callback(Invoice::query()->findOrFail($found->id), $account);
-        }));
+        })));
     }
 
     private function canPay(): bool

@@ -5,7 +5,9 @@ namespace App\Filament\Resources\Coupons;
 use App\Billing\Enums\CouponDuration;
 use App\Billing\Services\CouponService;
 use App\Billing\Services\PromotionCodeService;
+use App\Billing\Support\Locale;
 use App\Filament\Concerns\AuthorizesByRole;
+use App\Filament\Concerns\TranslatesResourceLabels;
 use App\Filament\Resources\Coupons\Pages\ManageCoupons;
 use App\Filament\Resources\PromotionCodes\PromotionCodeResource;
 use App\Filament\Support\Currencies;
@@ -33,7 +35,7 @@ use UnitEnum;
 
 class CouponResource extends Resource
 {
-    use AuthorizesByRole;
+    use AuthorizesByRole, TranslatesResourceLabels;
 
     protected static ?string $model = Coupon::class;
 
@@ -53,22 +55,22 @@ class CouponResource extends Resource
 
         return [
             TextInput::make('id')->label('Coupon code / ID')->maxLength(40)->regex('/^[A-Za-z0-9_.\-]+$/')
-                ->helperText('Optional. Generated when empty.'),
+                ->helperText(__('Optional. Generated when empty.')),
             TextInput::make('name')->maxLength(40),
-            Radio::make('kind')->options(['percent' => 'Percentage discount', 'amount' => 'Fixed amount discount'])
+            Radio::make('kind')->options(['percent' => __('Percentage discount'), 'amount' => __('Fixed amount discount')])
                 ->default('percent')->required()->live()->inline(),
             TextInput::make('percent_off')->label('Percent off')->numeric()->minValue(0.01)->maxValue(100)->required()->visible($percent),
             TextInput::make('amount_off')->label('Amount off')->numeric()->minValue(0.01)->required()->visible(fn (Get $get) => ! $percent($get)),
             Select::make('currency')->options(Currencies::options())->default(Currencies::default())->searchable()->required()
                 ->visible(fn (Get $get) => ! $percent($get)),
-            Select::make('duration')->options(['once' => 'Once', 'repeating' => 'Multiple months', 'forever' => 'Forever'])
+            Select::make('duration')->options(['once' => __('Once'), 'repeating' => __('Multiple months'), 'forever' => __('Forever')])
                 ->default('once')->required()->live(),
             TextInput::make('duration_in_months')->numeric()->integer()->minValue(1)->maxValue(1200)->required()->visible($repeating),
             TextInput::make('max_redemptions')->numeric()->integer()->minValue(1),
             DateTimePicker::make('redeem_by')->label('Redeem by')->minDate(now()),
             Select::make('products')->label('Limit to products')->multiple()->searchable()
                 ->options(fn () => Product::query()->orderBy('name')->pluck('name', 'id')->all())
-                ->helperText('Empty means it applies to everything.')->columnSpanFull(),
+                ->helperText(__('Empty means it applies to everything.'))->columnSpanFull(),
             KeyValue::make('metadata')->rule(new Metadata)->columnSpanFull(),
         ];
     }
@@ -102,8 +104,8 @@ class CouponResource extends Resource
     public static function discountLabel(Coupon $coupon): string
     {
         return $coupon->percent_off !== null
-            ? rtrim(rtrim(number_format($coupon->percent_off, 2), '0'), '.').'% off'
-            : Currencies::format($coupon->amount_off, $coupon->currency).' off';
+            ? __(':amount% off', ['amount' => Locale::digits(rtrim(rtrim(number_format($coupon->percent_off, 2), '0'), '.'))])
+            : __(':amount off', ['amount' => Currencies::format($coupon->amount_off, $coupon->currency)]);
     }
 
     public static function status(Coupon $coupon): string
@@ -122,8 +124,8 @@ class CouponResource extends Resource
 
         return [
             Action::make('edit')->icon('heroicon-o-pencil-square')->visible($write)
-                ->modalHeading('Edit coupon')
-                ->modalDescription('The discount itself is immutable. Create a new coupon to change it.')
+                ->modalHeading(__('Edit coupon'))
+                ->modalDescription(__('The discount itself is immutable. Create a new coupon to change it.'))
                 ->schema([
                     TextInput::make('name')->maxLength(40),
                     KeyValue::make('metadata')->rule(new Metadata),
@@ -140,7 +142,7 @@ class CouponResource extends Resource
 
             Action::make('createPromotionCode')->label('Create promotion code')->icon('heroicon-o-ticket')->color('gray')
                 ->visible(fn (Coupon $record) => Gate::allows('billing.write') && $record->isRedeemable())
-                ->modalHeading('Create promotion code')->modalWidth('3xl')
+                ->modalHeading(__('Create promotion code'))->modalWidth('3xl')
                 ->schema([Grid::make(2)->schema(PromotionCodeResource::createForm(withCoupon: false))])
                 ->action(fn (array $data, Coupon $record, Action $action) => ServiceCall::run(
                     $action,
@@ -149,7 +151,7 @@ class CouponResource extends Resource
                 )),
 
             Action::make('delete')->icon('heroicon-o-trash')->color('danger')->requiresConfirmation()
-                ->modalDescription('Existing discounts keep applying, but no new redemptions are possible and its promotion codes stop working.')
+                ->modalDescription(__('Existing discounts keep applying, but no new redemptions are possible and its promotion codes stop working.'))
                 ->visible($write)
                 ->action(fn (Coupon $record, Action $action) => ServiceCall::run($action, fn () => app(CouponService::class)->delete($record), 'Coupon deleted')),
         ];
@@ -163,10 +165,10 @@ class CouponResource extends Resource
                 TextColumn::make('name')->placeholder('-')->searchable(),
                 TextColumn::make('public_id')->label('ID')->searchable()->copyable(),
                 TextColumn::make('discount')->state(fn (Coupon $c) => static::discountLabel($c)),
-                TextColumn::make('duration')->state(fn (Coupon $c) => $c->duration->value.($c->duration_in_months ? " ({$c->duration_in_months} mo)" : '')),
-                TextColumn::make('redemptions')->state(fn (Coupon $c) => $c->times_redeemed.' / '.($c->max_redemptions ?? 'unlimited')),
-                TextColumn::make('redeem_by')->dateTime()->placeholder('-'),
-                TextColumn::make('status')->badge()->state(fn (Coupon $c) => static::status($c))
+                TextColumn::make('duration')->state(fn (Coupon $c) => Locale::value($c->duration).($c->duration_in_months ? ' ('.__(':count mo', ['count' => $c->duration_in_months]).')' : '')),
+                TextColumn::make('redemptions')->state(fn (Coupon $c) => Locale::digits($c->times_redeemed).' / '.(isset($c->max_redemptions) ? Locale::digits($c->max_redemptions) : __('unlimited'))),
+                TextColumn::make('redeem_by')->localDateTime()->placeholder('-'),
+                TextColumn::make('status')->badge()->formatStateUsing(fn ($state) => Locale::value($state))->state(fn (Coupon $c) => static::status($c))
                     ->color(fn (string $state) => $state === 'Valid' ? 'success' : 'gray'),
             ])
             ->recordActions(static::recordActions());
