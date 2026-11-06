@@ -146,7 +146,7 @@ class PaymentLinkService
      * A new open Checkout Session for the link, pointing back at it. Run inside the link's billing context.
      *
      * @param  array{prefilled_email?: string, client_reference_id?: string, currency?: string}  $prefill  currency: the visitor's choice,
-     *                                                                                                        used when every price has an amount in it
+     *                                                                                                     used when every price has an amount in it
      */
     public function checkoutSession(PaymentLink $link, array $prefill = []): CheckoutSession
     {

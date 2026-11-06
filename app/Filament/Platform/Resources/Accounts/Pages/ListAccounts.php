@@ -6,6 +6,9 @@ use App\Billing\Services\PlatformAccounts;
 use App\Filament\Platform\Resources\Accounts\AccountResource;
 use App\Models\Account;
 use Filament\Resources\Pages\ListRecords;
+use Illuminate\Contracts\Pagination\CursorPaginator;
+use Illuminate\Contracts\Pagination\Paginator;
+use Illuminate\Support\Collection;
 
 class ListAccounts extends ListRecords
 {
@@ -14,7 +17,7 @@ class ListAccounts extends ListRecords
     /** @var array<string, array<string, int>> live MRR of the rows shown, computed once per request for the whole page */
     private array $liveMrr = [];
 
-    public function getTableRecords(): \Illuminate\Support\Collection|\Illuminate\Contracts\Pagination\Paginator|\Illuminate\Contracts\Pagination\CursorPaginator
+    public function getTableRecords(): Collection|Paginator|CursorPaginator
     {
         $records = parent::getTableRecords();
         $missing = collect(method_exists($records, 'items') ? $records->items() : $records)->reject(fn (Account $a) => isset($this->liveMrr[$a->getKey()]))->values();

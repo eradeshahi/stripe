@@ -306,7 +306,7 @@ class MetricsService
             ->chunkById(500, function (Collection $subscriptions) use (&$perCustomer, $now): void {
                 $customerDiscounts = Discount::query()->customerLevel()->activeAt($now)
                     ->whereIn('customer_id', $subscriptions->pluck('customer_id')->unique())
-                    ->with(['coupon' => $unscoped])->get()->groupBy('customer_id');
+                    ->with('coupon')->get()->groupBy('customer_id');
 
                 foreach ($subscriptions as $subscription) {
                     $perCustomer[$subscription->customer_id] = ($perCustomer[$subscription->customer_id] ?? 0)
