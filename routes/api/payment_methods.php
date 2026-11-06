@@ -7,6 +7,7 @@ Route::middleware('billing.scope:payment_methods,read')->group(function (): void
     Route::get('payment_methods', [PaymentMethodsController::class, 'index']);
     Route::get('payment_methods/{payment_method}', [PaymentMethodsController::class, 'show']);
     Route::get('customers/{customer}/payment_methods', [PaymentMethodsController::class, 'forCustomer']);
+    Route::get('customers/{customer}/payment_methods/{payment_method}', [PaymentMethodsController::class, 'showForCustomer']);
 });
 
 Route::middleware('billing.scope:payment_methods,write')->group(function (): void {

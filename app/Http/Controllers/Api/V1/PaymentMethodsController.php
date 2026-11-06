@@ -40,9 +40,19 @@ class PaymentMethodsController extends Controller
         return new PaymentMethodResource($paymentMethod->load(Expand::relations($request)));
     }
 
+    public function showForCustomer(Request $request, Customer $customer, PaymentMethod $paymentMethod): PaymentMethodResource
+    {
+        if ($paymentMethod->customer_id !== $customer->id) {
+            throw BillingException::missing("No such PaymentMethod: '{$paymentMethod->id}'");
+        }
+
+        return $this->show($request, $paymentMethod);
+    }
+
     public function store(Request $request): JsonResponse
     {
         $this->rejectUnknown($request, ['type', 'provider', 'provider_reference', 'card', 'billing_details', 'metadata']);
+        $this->rejectUnknownCardFields($request, ['brand', 'last4', 'exp_month', 'exp_year']);
 
         return $this->respond($this->methods->create($request->validate(PaymentMethodService::rules())));
     }
@@ -50,6 +60,7 @@ class PaymentMethodsController extends Controller
     public function update(Request $request, PaymentMethod $paymentMethod): JsonResponse
     {
         $this->rejectUnknown($request, ['billing_details', 'metadata', 'card']);
+        $this->rejectUnknownCardFields($request, ['exp_month', 'exp_year']);
 
         $rules = PaymentMethodService::detailRules() + [
             'card' => ['nullable', 'array'],
@@ -91,6 +102,22 @@ class PaymentMethodsController extends Controller
         $query->with(Expand::relations($request))->when($type, fn ($q) => $q->where('type', $type));
 
         return response()->json(Page::of($query, $request, PaymentMethodResource::class, $url));
+    }
+
+    /**
+     * A card number or CVC sent by mistake is refused, not silently dropped.
+     *
+     * @param  list<string>  $allowed
+     */
+    private function rejectUnknownCardFields(Request $request, array $allowed): void
+    {
+        $card = $request->input('card');
+
+        foreach (is_array($card) ? array_keys($card) : [] as $key) {
+            if (! in_array($key, $allowed, true)) {
+                throw new BillingException("Received unknown parameter: card[{$key}]", param: "card[{$key}]", errorCode: 'parameter_unknown');
+            }
+        }
     }
 
     private function respond(PaymentMethod $method): JsonResponse

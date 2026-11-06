@@ -41,12 +41,14 @@ Scope for restricted keys: `payment_methods` (`read` / `write`). Expanding `cust
 | `GET /v1/payment_methods/{id}` | Retrieve. |
 | `GET /v1/payment_methods` | List, newest first. Filters `customer`, `type` (`card`, `external`); `limit`, `starting_after`, `ending_before`, `created`. |
 | `GET /v1/customers/{id}/payment_methods` | Same as `?customer=` (also `type`). |
+| `GET /v1/customers/{id}/payment_methods/{pm}` | Retrieve, `404 resource_missing` unless the method is attached to that customer. |
 | `POST /v1/payment_methods/{id}` | Update `billing_details` (keys merge, `null` clears a key), `metadata` (Stripe merge rules), `card[exp_month]`, `card[exp_year]` (card only). |
 | `POST /v1/payment_methods/{id}/attach` | `customer` (required). |
 | `POST /v1/payment_methods/{id}/detach` | No parameters. |
 
-Limits: at most 50 attached methods per customer. Unknown parameters are refused (`parameter_unknown`), so a card number
-sent by mistake is rejected rather than ignored.
+Limits: at most 50 attached methods per customer. Unknown parameters are refused (`parameter_unknown`), including unknown
+`card[...]` keys, so a card number or CVC sent by mistake (`number`, `card[number]`, `card[cvc]`) is rejected rather than
+ignored.
 
 ### Attach and detach
 
@@ -65,8 +67,11 @@ sent by mistake is rejected rather than ignored.
 `400 resource_missing` with the offending `param`. Consequences, and the difference from before:
 
 * Free-text values such as `pm_ref` that used to be accepted are now refused. A value equal to what is already stored
-  is left alone on update, so echoing an old record does not fail, but values that do not resolve to an attached method
-  are ignored when collecting (they do not count as "a payment method on file").
+  is left alone on update (customers, subscriptions, and every id a schedule already carries in `default_settings` or
+  its phases), so echoing an old record does not fail, but values that do not resolve to an attached method are
+  ignored when collecting (they do not count as "a payment method on file").
+* The check runs on API input. A schedule phase that starts after its method was detached still applies (the stale id
+  lands on the subscription and is ignored when collecting) instead of blocking the schedule.
 * A new customer cannot be created with a default (it has no methods yet): create it, attach, then update.
 * `null` clears a default.
 * Subscriptions and schedules are not expandable on `default_payment_method` yet (ids only).
@@ -107,7 +112,9 @@ Response `{"reference": "...", "status": "succeeded|failed|pending", "failure_co
   status is a `provider_error` failure.
 * `pending` keeps the payment `pending` with the gateway's `reference`; the gateway settles it later through the
   normal signed callback (`status: succeeded|failed`, matched by `payment_id` or `reference`). While a pending charge
-  is younger than 72 hours the engine does not charge the invoice again.
+  is younger than 72 hours the engine does not charge the invoice again. An older one is marked `canceled` before the
+  next charge; if its money still arrives it pays the invoice, or `payment.requires_refund` fires when the invoice was
+  paid meanwhile.
 
 ## Hosted checkout and provider callbacks
 
@@ -126,7 +133,7 @@ created (or reused when the token already belongs to this customer), attached to
 payment, and becomes the customer's default when they have none and the subscription's default when the invoice's
 subscription has none (each default change emits an update event, attaching emits `payment_method.attached`). A
 malformed field, a token that is detached or belongs to another customer, or the 50-method cap never fail the payment:
-the details are ignored. This covers hosted checkout, hosted invoice payments and `POST /v1/payments`.
+the details are ignored and nothing is left behind (the create and attach run in their own savepoint). This covers hosted checkout, hosted invoice payments and `POST /v1/payments`.
 
 ## Events
 
@@ -154,7 +161,8 @@ audit-log snapshots.
 
 * No client-side tokenization: methods are created server-side from a token your provider already issued, and `card`
   holds display data only.
-* `POST /v1/payment_methods` does not take `customer` (as in Stripe); attach is a separate call. Re-attaching a detached
+* `POST /v1/payment_methods` does not take `customer` (as in Stripe); attach is a separate call. Attaching again to
+  the same customer returns the method unchanged (no event). Re-attaching a detached
   method is refused for every type (Stripe allows it for some).
 * Detach removes the method from defaults instead of leaving dangling ids.
 * `GET /v1/payment_methods` works without `customer` (Stripe requires it and `type`).

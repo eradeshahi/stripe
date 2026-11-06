@@ -138,9 +138,17 @@ class PaymentMethodService
                 throw BillingException::invalid('A payment method that was detached cannot be attached again; create a new one.', 'payment_method');
             }
 
+            // Attaching again to the same customer is a no-op, as in Stripe.
+            if ($method->customer_id === $customer->id) {
+                return $method;
+            }
+
             if ($method->customer_id) {
                 throw BillingException::invalid('This payment method is already attached to a customer.', 'payment_method');
             }
+
+            // The customer row serializes concurrent attaches, so the cap holds.
+            Customer::query()->lockForUpdate()->find($customer->id);
 
             if (PaymentMethod::query()->where('customer_id', $customer->id)->count() >= self::MAX_PER_CUSTOMER) {
                 throw BillingException::invalid('A customer can have at most '.self::MAX_PER_CUSTOMER.' payment methods.', 'customer');
@@ -176,11 +184,12 @@ class PaymentMethodService
     /** Customer default; with $propagate also the subscriptions that carry a default of their own (portal, dashboard). */
     public function setDefault(Customer $customer, PaymentMethod $method, bool $propagate = false): void
     {
-        if ($method->customer_id !== $customer->id) {
-            throw BillingException::invalid('The payment method is not attached to this customer.', 'payment_method');
-        }
-
         DB::transaction(function () use ($customer, $method, $propagate): void {
+            // Locked so a concurrent detach cannot leave a default pointing at a detached method.
+            if (PaymentMethod::query()->lockForUpdate()->find($method->id)?->customer_id !== $customer->id) {
+                throw BillingException::invalid('The payment method is not attached to this customer.', 'payment_method');
+            }
+
             $this->setCustomerDefault($customer, $method->id);
 
             if ($propagate) {
@@ -200,13 +209,18 @@ class PaymentMethodService
         throw new BillingException("The customer does not have a payment method with the ID {$id}. The payment method must be attached to the customer.", param: $param, errorCode: 'resource_missing');
     }
 
-    /** @param  array<string, mixed>  $data  schedule input: default_settings and phases */
-    public function assertScheduleDefaults(string $customerId, array $data): void
+    /**
+     * @param  array<string, mixed>  $data  schedule input: default_settings and phases
+     * @param  list<string>  $stored  ids the schedule already carries: echoing them back on update does not fail
+     */
+    public function assertScheduleDefaults(string $customerId, array $data, array $stored = []): void
     {
-        $this->assertAttached($data['default_settings']['default_payment_method'] ?? null, $customerId, 'default_settings[default_payment_method]');
+        $check = fn (?string $id, string $param) => in_array($id, $stored, true) || $this->assertAttached($id, $customerId, $param);
+
+        $check($data['default_settings']['default_payment_method'] ?? null, 'default_settings[default_payment_method]');
 
         foreach (array_values($data['phases'] ?? []) as $index => $phase) {
-            $this->assertAttached($phase['default_payment_method'] ?? null, $customerId, "phases[{$index}][default_payment_method]");
+            $check($phase['default_payment_method'] ?? null, "phases[{$index}][default_payment_method]");
         }
     }
 
@@ -249,15 +263,23 @@ class PaymentMethodService
         }
 
         try {
-            $method = PaymentMethod::query()->where('provider', $provider)->where('provider_reference', $data['provider_reference'])->first();
+            // Savepoint: a failed create or attach (cap, unique race) rolls back alone, never the payment.
+            $method = DB::transaction(function () use ($data, $provider, $customer): ?PaymentMethod {
+                $method = PaymentMethod::query()->where('provider', $provider)->where('provider_reference', $data['provider_reference'])->first();
 
-            if ($method && $method->customer_id !== $customer->id && ($method->customer_id || $method->detached_at)) {
-                return null;
-            }
+                if ($method && $method->customer_id !== $customer->id && ($method->customer_id || $method->detached_at)) {
+                    return null;
+                }
 
-            $method ??= $this->create($data);
-            $method = $method->customer_id === $customer->id ? $method : $this->attach($method, $customer);
+                $method ??= $this->create($data);
+
+                return $method->customer_id === $customer->id ? $method : $this->attach($method, $customer);
+            });
         } catch (BillingException) {
+            return null;
+        }
+
+        if (! $method) {
             return null;
         }
 

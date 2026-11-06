@@ -469,6 +469,7 @@ Test mode only (live keys get `400`).',
             ],
         ],
         'GET /v1/payment_methods/{payment_method}' => ['summary' => 'Retrieve a payment method'],
+        'GET /v1/customers/{customer}/payment_methods/{payment_method}' => ['summary' => 'Retrieve a customer\'s payment method', 'description' => '404 unless the payment method is attached to that customer.'],
         'GET /v1/payments' => [
             'summary' => 'List payments',
             'query' => [

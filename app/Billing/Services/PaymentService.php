@@ -62,13 +62,15 @@ class PaymentService
      */
     public function collectOffSession(Invoice $invoice): Payment
     {
-        $inFlight = Payment::query()->where('invoice_id', $invoice->id)->where('status', PaymentStatus::Pending)
-            ->whereNotNull('provider_reference')->where('created_at', '>', now()->subHours(self::STALE_CHARGE_HOURS))
-            ->latest('id')->first();
+        $charges = Payment::query()->where('invoice_id', $invoice->id)->where('status', PaymentStatus::Pending)->whereNotNull('provider_reference');
+        $inFlight = (clone $charges)->where('created_at', '>', now()->subHours(self::STALE_CHARGE_HOURS))->latest('id')->first();
 
         if ($inFlight) {
             return $inFlight;
         }
+
+        // Given up on: canceled, so money that still arrives for it pays the invoice or is flagged for a refund.
+        $charges->update(['status' => PaymentStatus::Canceled]);
 
         $provider = $this->providers->getDefaultDriver();
         $method = $this->methods->forInvoice($invoice);

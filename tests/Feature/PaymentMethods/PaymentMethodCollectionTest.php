@@ -9,9 +9,12 @@ use App\Billing\Enums\SubscriptionStatus;
 use App\Billing\Payments\CallbackGuard;
 use App\Billing\Payments\Providers\FakeProvider;
 use App\Billing\Services\BillingEngine;
+use App\Billing\Services\PaymentMethodService;
+use App\Billing\Services\PaymentService;
 use App\Models\Customer;
 use App\Models\Invoice;
 use App\Models\Payment;
+use App\Models\PaymentMethod;
 use App\Models\Subscription;
 use Carbon\CarbonImmutable;
 use Illuminate\Support\Facades\Http;
@@ -89,6 +92,25 @@ class PaymentMethodCollectionTest extends TestCase
 
         $this->assertSame(InvoiceStatus::Paid, $invoice->refresh()->status);
         $this->assertSame(SubscriptionStatus::Active, $subscription->refresh()->status);
+    }
+
+    public function test_a_charge_still_pending_after_72_hours_is_canceled_and_charged_again(): void
+    {
+        Http::fakeSequence('gateway.test/charges')->push(['reference' => 'ch_1', 'status' => 'pending'])->push(['reference' => 'ch_2', 'status' => 'succeeded']);
+        $customer = $this->makeCustomer();
+        $customer->update(['invoice_settings' => ['default_payment_method' => $this->makePaymentMethod($customer)->id]]);
+        $invoice = $this->renewalInvoice($this->renewalDue($customer));
+        $first = Payment::query()->where('invoice_id', $invoice->id)->firstOrFail();
+
+        $this->assertSame($first->id, app(PaymentService::class)->collectOffSession($invoice)->id);
+
+        $this->travelTo(now()->addHours(73));
+        $second = app(PaymentService::class)->collectOffSession($invoice->refresh());
+
+        $this->assertSame(PaymentStatus::Canceled, $first->refresh()->status);
+        $this->assertSame([PaymentStatus::Succeeded, 1000], [$second->status, $second->amount]);
+        $this->assertSame(InvoiceStatus::Paid, $invoice->refresh()->status);
+        Http::assertSentCount(2);
     }
 
     public function test_a_declined_charge_goes_into_dunning_and_the_subscription_default_wins(): void
@@ -184,5 +206,21 @@ class PaymentMethodCollectionTest extends TestCase
         $this->assertSame(InvoiceStatus::Paid, $invoice->refresh()->status);
         $this->assertSame(0, $customer->paymentMethods()->count());
         $this->assertSame($foreign->customer_id, $foreign->refresh()->customer_id);
+    }
+
+    public function test_a_token_over_the_cap_leaves_no_orphan_payment_method(): void
+    {
+        $customer = $this->makeCustomer();
+        foreach (range(1, PaymentMethodService::MAX_PER_CUSTOMER) as $i) {
+            $this->makePaymentMethod($customer);
+        }
+        $invoice = Invoice::query()->where('subscription_id', $this->makeSubscription($customer)->id)->firstOrFail();
+        $payment = $this->postJson('/v1/payments', ['invoice' => $invoice->id, 'provider' => 'fake'], $this->apiHeaders())->assertOk()->json();
+
+        $this->sendCallback(['callback_id' => 'cb1', 'payment_id' => $payment['id'], 'status' => 'succeeded', 'payment_method_details' => ['token' => 'tok_new']], 'fake', 'fake_secret')->assertOk();
+
+        $this->assertSame(InvoiceStatus::Paid, $invoice->refresh()->status);
+        $this->assertSame(0, PaymentMethod::query()->where('provider_reference', 'tok_new')->count());
+        $this->assertNull(Payment::query()->findOrFail($payment['id'])->payment_method_id);
     }
 }

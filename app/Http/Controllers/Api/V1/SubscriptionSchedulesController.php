@@ -103,7 +103,8 @@ class SubscriptionSchedulesController extends Controller
             ...$this->commonRules(),
         ])->validate();
 
-        app(PaymentMethodService::class)->assertScheduleDefaults($subscriptionSchedule->customer_id, $data);
+        $stored = [$subscriptionSchedule->default_settings['default_payment_method'] ?? null, ...$subscriptionSchedule->phases->pluck('default_payment_method')];
+        app(PaymentMethodService::class)->assertScheduleDefaults($subscriptionSchedule->customer_id, $data, array_values(array_filter($stored)));
 
         return $this->respond($request, fn () => $this->schedules->update($subscriptionSchedule, $data));
     }

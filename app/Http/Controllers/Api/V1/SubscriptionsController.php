@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Api\V1;
 
 use App\Billing\Enums\SubscriptionStatus;
 use App\Billing\Exceptions\BillingException;
+use App\Billing\Services\PaymentMethodService;
 use App\Billing\Services\SubscriptionService;
 use App\Billing\Support\Expand;
 use App\Billing\Support\Page;
@@ -89,6 +90,7 @@ class SubscriptionsController extends Controller
 
         $data = validator($input, $this->createRules($input))->validate();
         $customer = Customer::query()->find($data['customer']) ?? throw BillingException::missing("No such customer: '{$data['customer']}'", 'customer');
+        app(PaymentMethodService::class)->assertAttached($data['default_payment_method'] ?? null, $customer->id, 'default_payment_method');
 
         $options = collect($data)->except(['customer', 'items'])->all();
         $options['metadata'] = Metadata::normalize($data['metadata'] ?? null);
@@ -111,6 +113,11 @@ class SubscriptionsController extends Controller
 
         if ($subscription->schedule_id && array_diff(array_keys($data), ['metadata', 'description', 'expand'])) {
             throw new BillingException("The subscription is managed by the subscription schedule {$subscription->schedule_id}; update the schedule instead.", errorCode: 'subscription_managed_by_schedule');
+        }
+
+        // Checked here, not in the service: schedule phase changes keep applying an id detached in the meantime.
+        if (($data['default_payment_method'] ?? null) !== $subscription->default_payment_method) {
+            app(PaymentMethodService::class)->assertAttached($data['default_payment_method'] ?? null, $subscription->customer_id, 'default_payment_method');
         }
 
         return $this->respond($request, fn () => $this->subscriptions->update($subscription, $data));

@@ -2,9 +2,12 @@
 
 namespace Tests\Feature\PaymentMethods;
 
-use App\Models\Customer;
+use App\Billing\Services\BillingEngine;
 use App\Models\Event;
 use App\Models\PaymentMethod;
+use App\Models\Subscription;
+use App\Models\SubscriptionSchedule;
+use Carbon\CarbonImmutable;
 use Tests\TestCase;
 
 class PaymentMethodsApiTest extends TestCase
@@ -62,9 +65,12 @@ class PaymentMethodsApiTest extends TestCase
         $this->postJson('/v1/payment_methods', ['type' => 'external', 'provider' => 'x', 'provider_reference' => 't', 'card' => self::CARD['card']], $headers)->assertStatus(400)->assertJsonPath('error.param', 'card');
         $this->postJson('/v1/payment_methods', ['type' => 'card', 'provider_reference' => 't', 'card' => ['brand' => 'visa', 'last4' => '4242424242424242', 'exp_month' => 13, 'exp_year' => 2030]], $headers)->assertStatus(400);
         $this->postJson('/v1/payment_methods', self::CARD + ['number' => '4242424242424242'], $headers)->assertStatus(400)->assertJsonPath('error.code', 'parameter_unknown');
+        $this->postJson('/v1/payment_methods', ['card' => self::CARD['card'] + ['number' => '4242424242424242']] + self::CARD, $headers)->assertStatus(400)->assertJsonPath('error.param', 'card[number]');
+        $this->assertSame(0, PaymentMethod::query()->count());
 
-        $this->postJson('/v1/payment_methods', self::CARD, $headers)->assertOk();
+        $id = $this->postJson('/v1/payment_methods', self::CARD, $headers)->assertOk()->json('id');
         $this->postJson('/v1/payment_methods', self::CARD, $headers)->assertStatus(400)->assertJsonPath('error.code', 'resource_already_exists');
+        $this->postJson("/v1/payment_methods/{$id}", ['card' => ['last4' => '1111']], $headers)->assertStatus(400)->assertJsonPath('error.param', 'card[last4]');
     }
 
     public function test_attach_and_detach_are_final_and_emit_events(): void
@@ -78,11 +84,14 @@ class PaymentMethodsApiTest extends TestCase
         $this->postJson("/v1/payment_methods/{$id}/detach", [], $headers)->assertStatus(400);
 
         $this->postJson("/v1/payment_methods/{$id}/attach", ['customer' => $customer->id], $headers)->assertOk()->assertJsonPath('customer', $customer->id);
+        $this->postJson("/v1/payment_methods/{$id}/attach", ['customer' => $customer->id], $headers)->assertOk();
         $this->postJson("/v1/payment_methods/{$id}/attach", ['customer' => $other->id], $headers)->assertStatus(400);
 
         $this->getJson("/v1/payment_methods?customer={$customer->id}", $headers)->assertJsonCount(1, 'data');
         $this->getJson("/v1/customers/{$customer->id}/payment_methods", $headers)->assertJsonCount(1, 'data');
         $this->getJson("/v1/customers/{$other->id}/payment_methods", $headers)->assertJsonCount(0, 'data');
+        $this->getJson("/v1/customers/{$customer->id}/payment_methods/{$id}", $headers)->assertOk()->assertJsonPath('id', $id);
+        $this->getJson("/v1/customers/{$other->id}/payment_methods/{$id}", $headers)->assertNotFound()->assertJsonPath('error.code', 'resource_missing');
         $this->getJson("/v1/payment_methods/{$id}?expand[]=customer", $headers)->assertJsonPath('customer.id', $customer->id);
 
         $this->postJson("/v1/payment_methods/{$id}/detach", [], $headers)->assertOk()->assertJsonPath('customer', null);
@@ -115,6 +124,35 @@ class PaymentMethodsApiTest extends TestCase
         $this->postJson('/v1/subscription_schedules', ['customer' => $customer->id, 'phases' => [['items' => [['price' => $this->makePrice()->id]], 'default_payment_method' => $theirs->id]]], $headers)->assertStatus(400);
 
         $this->postJson("/v1/subscriptions/{$subscription->id}", ['default_payment_method' => null], $headers)->assertOk()->assertJsonPath('default_payment_method', null);
+    }
+
+    public function test_schedules_keep_running_and_stay_editable_after_their_payment_method_is_detached(): void
+    {
+        $start = CarbonImmutable::parse('2026-11-01 12:00:00');
+        $this->travelTo($start);
+        $headers = $this->apiHeaders();
+        $customer = $this->makeCustomer();
+        [$first, $second] = [$this->makePaymentMethod($customer), $this->makePaymentMethod($customer)];
+        $phases = [
+            ['items' => [['price' => $this->makePrice()->id]], 'iterations' => 1, 'default_payment_method' => $first->id],
+            ['items' => [['price' => $this->makePrice(['unit_amount' => 2500])->id]], 'iterations' => 1, 'default_payment_method' => $second->id],
+        ];
+        $settings = ['collection_method' => 'send_invoice', 'invoice_settings' => ['days_until_due' => 7]];
+        $schedule = $this->postJson('/v1/subscription_schedules', ['customer' => $customer->id, 'phases' => $phases, 'default_settings' => $settings], $headers)->assertOk()->json();
+        $this->assertSame($first->id, Subscription::query()->findOrFail($schedule['subscription'])->default_payment_method);
+
+        $this->postJson("/v1/payment_methods/{$second->id}/detach", [], $headers)->assertOk();
+
+        // Echoing a stored id back is fine; a new one must still be attached.
+        $this->postJson("/v1/subscription_schedules/{$schedule['id']}", ['phases' => $phases], $headers)->assertOk();
+        $phases[1]['default_payment_method'] = $this->makePaymentMethod()->id;
+        $this->postJson("/v1/subscription_schedules/{$schedule['id']}", ['phases' => $phases], $headers)->assertStatus(400)->assertJsonPath('error.param', 'phases[1][default_payment_method]');
+
+        $this->travelTo($start->addMonth()->addMinute());
+        app(BillingEngine::class)->run();
+
+        $this->assertSame(1, SubscriptionSchedule::query()->findOrFail($schedule['id'])->current_phase_position);
+        $this->assertSame(2500, Subscription::query()->findOrFail($schedule['subscription'])->items()->firstOrFail()->price->unit_amount);
     }
 
     public function test_detaching_clears_the_defaults_that_pointed_at_it(): void
