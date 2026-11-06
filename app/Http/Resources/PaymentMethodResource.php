@@ -18,6 +18,7 @@ class PaymentMethodResource extends JsonResource
             'livemode' => $this->livemode,
             'type' => $this->type,
             'provider' => $this->provider,
+            'payment_gateway' => $this->payment_gateway_id,
             'provider_reference' => $this->provider_reference,
             'billing_details' => $this->billingDetails(),
             'customer' => Expand::value($request, 'customer', $this->customer_id, $this->customer_id && Expand::has($request, 'customer') ? $this->customer : null, CustomerResource::class),

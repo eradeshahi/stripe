@@ -65,6 +65,8 @@
             <input id="promotion_code" name="promotion_code" value="{{ old('promotion_code') }}" maxlength="100" autocomplete="off">
         @endif
 
+        @include('checkout._gateways')
+
         <div class="row">
             <button class="btn" type="submit">{{ $session->mode === 'payment' ? __('Pay now') : __('Subscribe') }}</button>
             @if ($session->cancel_url)<a class="muted" href="{{ $session->cancel_url }}">{{ __('Back to :name', ['name' => $account->name]) }}</a>@endif

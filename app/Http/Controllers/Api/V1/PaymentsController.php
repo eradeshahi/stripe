@@ -44,6 +44,7 @@ class PaymentsController extends Controller
             ->when($request->query('invoice'), fn ($q, $id) => $q->where('invoice_id', $id))
             ->when($request->query('customer'), fn ($q, $id) => $q->where('customer_id', $id))
             ->when($request->query('provider'), fn ($q, $name) => $q->where('provider', $name))
+            ->when($request->query('payment_gateway'), fn ($q, $id) => $q->where('payment_gateway_id', $id))
             ->when($status, fn ($q, $value) => $q->where('status', $value));
 
         return response()->json(Page::of($query, $request, PaymentResource::class));
@@ -56,12 +57,16 @@ class PaymentsController extends Controller
         return new PaymentResource($payment->load(Expand::relations($request)));
     }
 
-    /** Start a customer-present payment for an open invoice; the response carries the redirect_url. */
+    /**
+     * Start a customer-present payment for an open invoice; the response carries the redirect_url. Without a gateway
+     * able to collect it: 400 payment_gateway_unavailable.
+     */
     public function store(Request $request): PaymentResource
     {
         $data = $request->validate([
             'invoice' => ['required', 'string', new TenantExists(Invoice::class)],
             'provider' => ['nullable', 'string', Rule::in($this->providers->available())],
+            'payment_gateway' => ['nullable', 'string', 'max:40'],
             'return_url' => ['nullable', 'url:http,https', 'max:2048', $this->context->livemode() ? 'starts_with:https://' : 'string'],
             'metadata' => ['nullable', new Metadata],
         ]);
@@ -69,7 +74,7 @@ class PaymentsController extends Controller
         $payment = $this->payments->start(
             Invoice::query()->findOrFail($data['invoice']),
             $data['provider'] ?? null,
-            array_filter(['return_url' => $data['return_url'] ?? null]),
+            array_filter(['return_url' => $data['return_url'] ?? null, 'payment_gateway' => $data['payment_gateway'] ?? null]),
         );
 
         if (isset($data['metadata']) && $payment->metadata === null) {

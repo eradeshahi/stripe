@@ -59,12 +59,13 @@ Two ways an invoice gets paid:
    `invoice.payment_requested` webhooks; the merchant charges the customer however it wants and reports back:
    - `POST /v1/invoices/{id}/pay` `{payment_reference, amount?, paid_at?}` → invoice paid
    - `POST /v1/invoices/{id}/payment_failed` `{failure_code?, failure_message?}` → counts as a failed attempt
-2. **Customer-present (`collection_method=send_invoice`)**: the customer pays a hosted invoice / checkout via a
-   `PaymentProvider` driver (external redirect gateway today, in-house later); the provider's signed callback
-   marks the payment succeeded/failed.
+2. **Customer-present (`collection_method=send_invoice`)**: the customer pays a hosted invoice / checkout through a
+   payment gateway the merchant connected (`PaymentGateway`, `pgw_`), or the env-configured platform provider; the
+   driver verifies the result server-to-server (return or signed webhook) and the payment is settled.
 
-`PaymentProvider` (app/Billing/Payments) is the only seam to money. Adding the in-house processor later = a new
-driver; nothing else changes.
+`App\Billing\Payments\Gateways\GatewayDriver` is the only seam to money. Adding a gateway = one driver class + one
+line in `billing.payments.drivers`; nothing else changes. Having no gateway is a normal state: billing runs on the
+merchant's reports. See [features/payment-gateways.md](features/payment-gateways.md).
 
 ### 2.4 Activation (first invoice)
 - `payment_behavior=default_incomplete` (default): subscription is `incomplete` until its first invoice is paid

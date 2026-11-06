@@ -18,6 +18,14 @@ use Tests\TestCase;
 
 class PaymentLinksDashboardTest extends TestCase
 {
+    protected function setUp(): void
+    {
+        parent::setUp();
+
+        // Sessions and links that take a payment now need a gateway (docs/features/payment-gateways.md).
+        config(['billing.payments.default' => 'fake']);
+    }
+
     private function loginAs(UserRole $role): User
     {
         $user = User::create([

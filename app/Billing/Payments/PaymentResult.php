@@ -3,31 +3,59 @@
 namespace App\Billing\Payments;
 
 use App\Billing\Enums\PaymentStatus;
+use App\Billing\Payments\Gateways\PaymentRedirect;
 
 /**
- * What a provider tells us about a payment, either synchronously or via its webhook.
+ * What a driver tells us about a payment: synchronously (create, off-session charge, return verification) or
+ * from its webhook. Every path ends in PaymentService's settle logic.
  */
 final readonly class PaymentResult
 {
+    /**
+     * @param  array<string, mixed>|null  $paymentMethod  a reusable token returned with a successful payment:
+     *                                                    {type: card|external, token, card{brand,last4,exp_month,exp_year}, billing_details}
+     */
     public function __construct(
         public PaymentStatus $status,
+        // The gateway's unique id for this payment (authority, token, session/order id): globally unique per driver.
         public ?string $reference = null,
-        public ?string $redirectUrl = null,
+        public ?PaymentRedirect $redirect = null,
         public ?string $failureCode = null,
         public ?string $failureMessage = null,
-        // Our own payment id, when the provider echoes it back (webhooks).
+        // Our own payment id, when the gateway echoes it back (webhooks).
         public ?string $paymentId = null,
-        // The provider's unique id for the callback itself; the replay ledger key.
+        // The gateway's unique id for the callback itself; the replay ledger key.
         public ?string $callbackId = null,
-        // When the provider reports what it collected, a mismatch blocks marking the payment paid.
+        // What the gateway reports it collected, in our minor units; a mismatch blocks marking the payment paid.
         public ?int $amount = null,
         public ?string $currency = null,
-        // A reusable token the provider returned with a successful payment (callback payment_method_details).
         public ?array $paymentMethod = null,
     ) {}
 
-    public static function failed(string $code, string $message, ?string $reference = null): self
+    public static function requiresAction(PaymentRedirect $redirect, ?string $reference = null): self
     {
-        return new self(PaymentStatus::Failed, $reference, failureCode: $code, failureMessage: $message);
+        return new self(PaymentStatus::RequiresAction, $reference, $redirect);
+    }
+
+    /** @param  array<string, mixed>|null  $paymentMethod */
+    public static function succeeded(?string $reference, int $amount, string $currency, ?string $paymentId = null, ?string $callbackId = null, ?array $paymentMethod = null): self
+    {
+        return new self(PaymentStatus::Succeeded, $reference, amount: $amount, currency: strtolower($currency), paymentId: $paymentId, callbackId: $callbackId, paymentMethod: $paymentMethod);
+    }
+
+    /** The gateway accepted the payment but has not settled it; a later webhook or return settles it. */
+    public static function pending(string $reference): self
+    {
+        return new self(PaymentStatus::Pending, $reference);
+    }
+
+    public static function canceled(?string $reference = null, ?string $paymentId = null, ?string $callbackId = null): self
+    {
+        return new self(PaymentStatus::Canceled, $reference, paymentId: $paymentId, callbackId: $callbackId);
+    }
+
+    public static function failed(string $code, string $message, ?string $reference = null, ?string $paymentId = null, ?string $callbackId = null): self
+    {
+        return new self(PaymentStatus::Failed, $reference, failureCode: $code, failureMessage: $message, paymentId: $paymentId, callbackId: $callbackId);
     }
 }

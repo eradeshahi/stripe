@@ -3,43 +3,43 @@
 namespace App\Billing\Payments\Providers;
 
 use App\Billing\Enums\PaymentStatus;
+use App\Billing\Payments\Gateways\GatewayCapability;
+use App\Billing\Payments\Gateways\GatewayDefinition;
+use App\Billing\Payments\Gateways\PaymentRedirect;
+use App\Billing\Payments\Gateways\PaymentRequest;
 use App\Billing\Payments\PaymentResult;
-use App\Models\Invoice;
-use App\Models\Payment;
 use App\Models\PaymentMethod;
 
 /**
- * Local/test driver. Off-session charges succeed unless FakeProvider::$nextOutcome says otherwise
- * or the payment method token starts with tok_decline.
+ * Local/test platform provider (never in production). Off-session charges succeed unless FakeProvider::$nextOutcome
+ * says otherwise or the payment method token starts with tok_decline.
  */
 class FakeProvider extends SignedCallbackProvider
 {
     public static PaymentStatus $nextOutcome = PaymentStatus::Succeeded;
 
-    public function name(): string
+    public static function definition(): GatewayDefinition
     {
-        return 'fake';
+        return new GatewayDefinition('fake', 'Fake (local only)', capabilities: [GatewayCapability::Redirect, GatewayCapability::Webhook, GatewayCapability::OffSession]);
     }
 
-    public function supportsOffSession(): bool
+    public function createPayment(PaymentRequest $request): PaymentResult
+    {
+        return PaymentResult::requiresAction(PaymentRedirect::get('https://payments.test/checkout/'.$request->payment->id), 'fake_'.$request->payment->id);
+    }
+
+    public function canChargeOffSession(?PaymentMethod $method): bool
     {
         return true;
     }
 
-    public function createPayment(Payment $payment, Invoice $invoice, array $options = []): PaymentResult
+    public function chargeOffSession(PaymentRequest $request, ?PaymentMethod $method): PaymentResult
     {
-        return new PaymentResult(
-            PaymentStatus::RequiresAction,
-            reference: 'fake_'.$payment->id,
-            redirectUrl: 'https://payments.test/checkout/'.$payment->id,
-        );
-    }
+        $reference = 'fake_'.$request->payment->id;
 
-    public function chargeOffSession(Payment $payment, Invoice $invoice, ?PaymentMethod $method = null): PaymentResult
-    {
         // A token named tok_decline* is always declined, whatever nextOutcome says.
         return self::$nextOutcome === PaymentStatus::Succeeded && ! str_starts_with((string) $method?->provider_reference, 'tok_decline')
-            ? new PaymentResult(PaymentStatus::Succeeded, reference: 'fake_'.$payment->id)
-            : PaymentResult::failed('card_declined', 'The fake provider declined the charge.', 'fake_'.$payment->id);
+            ? new PaymentResult(PaymentStatus::Succeeded, reference: $reference)
+            : PaymentResult::failed('card_declined', 'The fake provider declined the charge.', $reference);
     }
 }

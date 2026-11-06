@@ -10,6 +10,14 @@ use Tests\TestCase;
 
 class CustomerPagesTest extends TestCase
 {
+    protected function setUp(): void
+    {
+        parent::setUp();
+
+        // Sessions and links that take a payment now need a gateway (docs/features/payment-gateways.md).
+        config(['billing.payments.default' => 'fake']);
+    }
+
     private function finalizedInvoice(Customer $customer, string $currency = 'irr', int $amount = 1250000): Invoice
     {
         $h = $this->apiHeaders();

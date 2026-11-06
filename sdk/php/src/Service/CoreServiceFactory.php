@@ -19,6 +19,7 @@ class CoreServiceFactory extends AbstractServiceFactory
         'invoicePayments' => InvoicePaymentService::class,
         'invoiceItems' => InvoiceItemService::class,
         'creditNotes' => CreditNoteService::class,
+        'paymentGateways' => PaymentGatewayService::class,
         'paymentMethods' => PaymentMethodService::class,
         'payments' => PaymentService::class,
         'refunds' => RefundService::class,

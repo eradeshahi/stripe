@@ -9,6 +9,7 @@ use App\Http\Rules\Metadata;
 use App\Models\Customer;
 use App\Models\Invoice;
 use App\Models\Payment;
+use App\Models\PaymentGateway;
 use App\Models\PaymentMethod;
 use App\Models\Subscription;
 use Illuminate\Database\Eloquent\Builder;
@@ -39,6 +40,7 @@ class PaymentMethodService
         return [
             'type' => ['required', 'in:'.implode(',', PaymentMethod::TYPES)],
             'provider' => ['nullable', 'string', 'regex:/^[a-z0-9][a-z0-9_.-]{0,39}$/'],
+            'payment_gateway' => ['nullable', 'string', 'max:40'],
             'provider_reference' => ['required', 'string', 'max:191'],
             'card' => ['nullable', 'array:'.implode(',', self::CARD_FIELDS)],
             'card.brand' => ['required_with:card', 'string', 'max:20', 'regex:/^[A-Za-z0-9_ -]+$/'],
@@ -86,10 +88,17 @@ class PaymentMethodService
             throw BillingException::invalid('provider is required when type is external.', 'provider');
         }
 
+        $gateway = null;
+
+        if (filled($data['payment_gateway'] ?? null)) {
+            $gateway = PaymentGateway::query()->find($data['payment_gateway']) ?? throw BillingException::noSuch("No such payment gateway: '{$data['payment_gateway']}'", 'payment_gateway');
+        }
+
         try {
             return PaymentMethod::create([
                 'type' => $type,
-                'provider' => $data['provider'] ?? config('billing.payments.default'),
+                'provider' => $gateway?->driver ?? $data['provider'] ?? config('billing.payments.default'),
+                'payment_gateway_id' => $gateway?->id ?? $data['payment_gateway_id'] ?? null,
                 'provider_reference' => $data['provider_reference'],
                 'card' => $card ? ['brand' => strtolower($card['brand']), 'last4' => (string) $card['last4'], 'exp_month' => (int) $card['exp_month'], 'exp_year' => (int) $card['exp_year']] : null,
                 'billing_details' => $this->details([], $data['billing_details'] ?? []) ?: null,
@@ -256,6 +265,7 @@ class PaymentMethodService
         $data = [
             'type' => $details['type'] ?? (isset($details['card']) ? 'card' : 'external'),
             'provider' => $provider,
+            'payment_gateway_id' => $payment->payment_gateway_id,
             'provider_reference' => $details['token'] ?? null,
             'card' => is_array($details['card'] ?? null) ? Arr::only($details['card'], self::CARD_FIELDS) : null,
             'billing_details' => is_array($details['billing_details'] ?? null) ? Arr::only($details['billing_details'], ['name', 'email', 'phone', 'address']) : null,

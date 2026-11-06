@@ -5,6 +5,9 @@ namespace App\Billing\Services;
 use App\Billing\Enums\InvoiceStatus;
 use App\Billing\Enums\SubscriptionStatus;
 use App\Billing\Exceptions\BillingException;
+use App\Billing\Payments\Gateways\GatewayException;
+use App\Billing\Payments\Gateways\GatewayResolver;
+use App\Billing\Payments\Gateways\GatewayTarget;
 use App\Billing\Support\Amount;
 use App\Billing\Support\BillingContext;
 use App\Billing\Support\Period;
@@ -54,6 +57,7 @@ class CheckoutService
         private readonly ProrationService $prorations,
         private readonly InvoiceService $invoices,
         private readonly InvoiceItemService $invoiceItems,
+        private readonly GatewayResolver $gateways,
     ) {}
 
     /** @param  array<string, mixed>  $input */
@@ -128,6 +132,11 @@ class CheckoutService
         [$token, $hash] = CheckoutSession::newSecret();
         $due = $this->dueToday($items, $subscriptionData);
         $itemDiscounts = $this->estimateDiscounts($items, $discountEntries, $due, $currency);
+
+        // Something to pay right away needs a gateway; a session with nothing due now (a trial) does not.
+        if (Amount::sum($due) - array_sum($itemDiscounts) > 0 && ! $this->gateways->canCollect($currency)) {
+            throw GatewayException::unavailable('No payment gateway can collect '.strtoupper($currency).' payments, so this session could not be paid. Connect a payment gateway, or bill the customer with an invoice and report the payment.');
+        }
 
         return DB::transaction(function () use ($data, $success, $cancel, $customer, $subscriptionData, $discountEntries, $items, $expiresAt, $currency, $token, $hash, $due, $itemDiscounts, $automaticTax, $billingAddress): CheckoutSession {
             $subtotal = Amount::sum($due);
@@ -342,10 +351,13 @@ class CheckoutService
         });
     }
 
-    /** Starts the provider payment for the session's first invoice; null when there is nothing to pay online. */
-    public function startPayment(CheckoutSession $session): ?Payment
+    /**
+     * Starts the gateway payment for the session's first invoice; null when there is nothing to pay online.
+     * $gatewayId is the customer's choice when several gateways can collect it.
+     */
+    public function startPayment(CheckoutSession $session, ?string $gatewayId = null): ?Payment
     {
-        if ($session->payment_status !== 'unpaid' || ! $session->invoice_id || ! $this->providerConfigured()) {
+        if ($session->payment_status !== 'unpaid' || ! $session->invoice_id) {
             return null;
         }
 
@@ -355,17 +367,36 @@ class CheckoutService
             return null;
         }
 
-        return $this->payments->start($invoice, null, ['return_url' => url('/c/pay/'.$session->secret)]);
+        $choices = $this->gateways->choices($invoice->currency, $invoice->amount_remaining);
+
+        if ($choices === []) {
+            return null;
+        }
+
+        return $this->payments->start($invoice, null, [
+            'return_url' => url('/c/pay/'.$session->secret),
+            'payment_gateway' => $gatewayId ?? $this->defaultChoice($choices),
+        ]);
     }
 
-    public function providerConfigured(): bool
+    /** @return list<GatewayTarget> where the customer of this session can pay (none = merchant-reported payment) */
+    public function paymentChoices(CheckoutSession $session): array
     {
-        $default = config('billing.payments.default');
+        $invoice = $session->invoice_id ? Invoice::query()->find($session->invoice_id) : null;
 
-        return match ($default) {
-            'fake' => ! app()->isProduction(),
-            default => filled(config("billing.payments.providers.{$default}.endpoint")),
-        };
+        return $this->gateways->choices($session->currency, $invoice?->amount_remaining ?? $session->amount_total);
+    }
+
+    /** @param  list<GatewayTarget>  $choices */
+    private function defaultChoice(array $choices): ?string
+    {
+        foreach ($choices as $choice) {
+            if ($choice->gateway?->is_default) {
+                return $choice->gatewayId();
+            }
+        }
+
+        return $choices[0]->gatewayId();
     }
 
     /** Invoice observer: the first invoice of a completed session was paid or voided later. */

@@ -3,6 +3,8 @@
 namespace App\Billing\Services;
 
 use App\Billing\Exceptions\BillingException;
+use App\Billing\Payments\Gateways\GatewayException;
+use App\Billing\Payments\Gateways\GatewayResolver;
 use App\Billing\Support\Patch;
 use App\Billing\Support\RedirectUrlGuard;
 use App\Http\Rules\Metadata;
@@ -31,6 +33,7 @@ class PaymentLinkService
         private readonly EventRecorder $events,
         private readonly CheckoutService $checkout,
         private readonly RedirectUrlGuard $redirects,
+        private readonly GatewayResolver $gateways,
     ) {}
 
     /** @param  array<string, mixed>  $input */
@@ -70,6 +73,8 @@ class PaymentLinkService
                 PaymentLinkItem::create($item + ['payment_link_id' => $link->id, 'position' => $position]);
             }
 
+            // After the other validation (inside the transaction, so a refusal stores nothing).
+            $this->assertCollectable($items, $currency, $mode === 'payment' || empty($data['subscription_data']['trial_period_days']));
             $this->events->record('payment_link.created', $link->load('items'));
 
             return $link;
@@ -338,6 +343,22 @@ class PaymentLinkService
      * @param  list<array{price_id: string, quantity: ?int, adjustable_quantity: ?array<string, mixed>}>  $items
      * @return list<array<string, mixed>>
      */
+    /**
+     * A link whose sessions take a payment right away needs a gateway for its currency; a trial link does not.
+     *
+     * @param  list<array<string, mixed>>  $items
+     */
+    private function assertCollectable(array $items, ?string $currency, bool $paysNow): void
+    {
+        $prices = Price::query()->whereIn('id', array_column($items, 'price_id'))->get();
+        $currency ??= $prices->firstWhere('id', $items[0]['price_id'] ?? null)?->currency;
+        $paysNow = $paysNow && $prices->contains(fn (Price $price) => ! $price->isMetered());
+
+        if ($paysNow && $currency !== null && ! $this->gateways->canCollect($currency)) {
+            throw GatewayException::unavailable('No payment gateway can collect '.strtoupper($currency).' payments, so this link could not be paid. Connect a payment gateway first, or add a trial.');
+        }
+    }
+
     private function checkoutLines(array $items): array
     {
         return array_map(fn (array $item) => array_filter([

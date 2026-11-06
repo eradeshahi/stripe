@@ -46,7 +46,7 @@ class HostedCheckoutController extends Controller
                     'session' => $session,
                     'account' => $account,
                     'payUrl' => url("/c/pay/{$token}"),
-                    'canPay' => $this->checkout->providerConfigured(),
+                    'choices' => $this->checkout->paymentChoices($session),
                 ])));
             }
 
@@ -55,6 +55,7 @@ class HostedCheckoutController extends Controller
                 'account' => $account,
                 'customer' => $session->customer,
                 'action' => url("/c/pay/{$token}"),
+                'choices' => $session->amount_total > 0 ? $this->checkout->paymentChoices($session) : [],
             ])));
         });
     }
@@ -74,7 +75,7 @@ class HostedCheckoutController extends Controller
                 }
 
                 if ($session->payment_status === 'unpaid') {
-                    $target = $this->checkout->startPayment($session)?->redirect_url;
+                    $target = $this->checkout->startPayment($session, is_string($request->input('gateway')) ? $request->input('gateway') : null)?->redirect_url;
 
                     return $target && preg_match('#^https?://#i', $target) ? redirect()->away($target) : $back;
                 }

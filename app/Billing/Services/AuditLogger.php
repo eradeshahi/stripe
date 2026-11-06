@@ -29,7 +29,7 @@ final class AuditLogger
         WebhookDeliveryAttempt::class, ActiveEntitlement::class,
     ];
 
-    private const SENSITIVE = ['secret', 'password', 'token', 'hash', 'provider_reference'];
+    private const SENSITIVE = ['secret', 'password', 'token', 'hash', 'provider_reference', 'credentials'];
 
     private ?User $user = null;
 

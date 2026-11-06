@@ -238,6 +238,8 @@ class AutomaticTaxTest extends TestCase
 
     public function test_checkout_collects_an_address_and_taxes_the_first_invoice(): void
     {
+        config(['billing.payments.default' => 'fake']); // checkout with a payment due needs a gateway
+
         $this->register();
         $this->rule();
         $price = $this->makePrice(['unit_amount' => 3000]);

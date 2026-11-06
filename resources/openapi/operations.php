@@ -31,6 +31,7 @@ return [
         'MeterEventSummariesController' => 'Billing meters',
         'MeterEventsController' => 'Meter events',
         'PaymentLinksController' => 'Payment links',
+        'PaymentGatewaysController' => 'Payment gateways',
         'PaymentMethodsController' => 'Payment methods',
         'PaymentsController' => 'Payments',
         'PricingTablesController' => 'Pricing tables',
@@ -68,6 +69,7 @@ return [
         'meter' => 'Billing meter id (mtr_...).',
         'note' => 'Credit note id (cn_...).',
         'payment' => 'Payment id (pay_...).',
+        'paymentGateway' => 'Payment gateway id (pgw_...).',
         'paymentLink' => 'Payment link id (plink_...).',
         'payment_method' => 'Payment method id (pm_...).',
         'price' => 'Price id (price_...).',
@@ -161,6 +163,10 @@ return [
             'description' => 'Also deletes the customers attached to it.
 
 Test mode only (live keys get `400`).',
+        ],
+        'DELETE /v1/payment_gateways/{paymentGateway}' => [
+            'summary' => 'Delete a payment gateway',
+            'description' => '409 while a payment of this gateway is pending or a redirect is younger than 24 hours; deactivate it instead.',
         ],
         'DELETE /v1/webhook_endpoints/{webhookEndpoint}' => ['summary' => 'Delete a webhook endpoint'],
         'GET /v1/billing/credit_balance_summary' => ['summary' => 'Retrieve a credit balance summary', 'description' => 'Per currency: `available_balance` (usable on invoices now) and `ledger_balance` (also counts grants that start later). `currency` and `filter[applicability_scope][price_type]` narrow it.', 'response' => ['$ref' => '#/components/schemas/CreditBalanceSummary']],
@@ -544,6 +550,19 @@ Test mode only (live keys get `400`).',
         'GET /v1/payment_links/{paymentLink}' => ['summary' => 'Retrieve a payment link'],
         'GET /v1/payment_links/{paymentLink}/line_items' => ['summary' => 'List payment link line items', 'list' => true],
         'GET /v1/customers/{customer}/payment_methods' => ['summary' => 'List a customer\'s payment methods', 'description' => 'Same as GET /v1/payment_methods?customer=.'],
+        'GET /v1/payment_gateways' => ['summary' => 'List payment gateways'],
+        'GET /v1/payment_gateways/drivers' => [
+            'summary' => 'List the installed gateway drivers',
+            'description' => 'What each driver needs (credential fields), collects (currencies, minimum amounts) and can do (capabilities).',
+            'list' => false,
+            'response' => [
+                'allOf' => [
+                    ['$ref' => '#/components/schemas/ListObject'],
+                    ['type' => 'object', 'properties' => ['data' => ['type' => 'array', 'items' => ['$ref' => '#/components/schemas/PaymentGatewayDriver']]]],
+                ],
+            ],
+        ],
+        'GET /v1/payment_gateways/{paymentGateway}' => ['summary' => 'Retrieve a payment gateway'],
         'GET /v1/payment_methods' => [
             'summary' => 'List payment methods',
             'query' => [
@@ -1156,6 +1175,12 @@ Test mode only (live keys get `400`).',
             'description' => 'Line items can only change quantity and adjustable_quantity of existing items (by id).',
             'body' => 'PaymentLinkUpdateParams',
         ],
+        'POST /v1/payment_gateways' => [
+            'summary' => 'Connect a payment gateway',
+            'description' => 'Stores your own credentials for an installed driver, encrypted. They are never returned: responses carry masked hints.',
+            'body' => 'PaymentGatewayCreateParams',
+        ],
+        'POST /v1/payment_gateways/{paymentGateway}' => ['summary' => 'Update a payment gateway', 'body' => 'PaymentGatewayUpdateParams'],
         'POST /v1/payment_methods' => [
             'summary' => 'Create a payment method from a provider token',
             'description' => 'Stores the provider token and display details only, never card numbers. Attach it to a customer with `/attach`.',
@@ -1173,12 +1198,12 @@ Test mode only (live keys get `400`).',
         ],
         'POST /v1/payments' => [
             'summary' => 'Start a customer-present payment',
-            'description' => 'Asks the configured PaymentProvider for a payment page for an open invoice; send the customer to `redirect_url`. The provider settles it through its signed callback.',
+            'description' => 'Asks a payment gateway for a payment page for an open invoice; send the customer to `redirect_url`. The result is verified server-to-server (return or signed webhook). Without a gateway able to collect it: 400 `payment_gateway_unavailable` (report the payment with POST /v1/invoices/{id}/pay instead).',
             'body' => 'PaymentCreateParams',
         ],
         'POST /v1/payments/{payment}/refunds' => [
-            'summary' => 'Record a refund',
-            'description' => 'Records a refund you issued at your processor; no money moves.',
+            'summary' => 'Record or issue a refund',
+            'description' => "With `reference`: records a refund you issued at your processor. Without it: issues the refund through the payment's gateway when that gateway has the refunds capability.",
             'body' => 'RefundCreateParams',
         ],
         'POST /v1/payments/{payment}/refunds/{refund}' => ['summary' => 'Update a refund status', 'body' => 'RefundUpdateParams'],

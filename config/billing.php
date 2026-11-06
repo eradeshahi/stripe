@@ -53,9 +53,17 @@ return [
     'payments' => [
         'default' => env('BILLING_PAYMENT_PROVIDER', 'external'),
 
+        // Gateway drivers merchants can connect (dashboard Settings > Payment gateways, /v1/payment_gateways).
+        // Adding a gateway = one GatewayDriver class + one line here, see docs/features/payment-gateways.md.
+        'drivers' => [
+            // 'zarinpal' => App\Billing\Payments\Gateways\Drivers\ZarinpalDriver::class,
+        ],
+
         // Inbound callbacks older or newer than this many seconds (X-Timestamp) are rejected.
         'callback_tolerance_seconds' => 300,
 
+        // Platform providers (env-configured, shared by all accounts): the fallback when an account has no
+        // connection of its own that can collect. 'default' above picks one.
         'providers' => [
             // A generic HTTP payment service: we ask it for a payment page, it calls our webhook back.
             'external' => [

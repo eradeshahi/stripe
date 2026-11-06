@@ -1,5 +1,6 @@
 <?php
 
+use App\Http\Controllers\Webhooks\GatewayWebhookController;
 use App\Http\Controllers\Webhooks\PaymentCallbackController;
 use Illuminate\Support\Facades\Route;
 
@@ -8,3 +9,8 @@ use Illuminate\Support\Facades\Route;
 Route::post('payments/{provider}', PaymentCallbackController::class)
     ->middleware('throttle:600,1')
     ->name('webhooks.payments');
+
+// A merchant connection's webhook: its driver authenticates it with that connection's credentials.
+Route::post('gateways/{gateway}', GatewayWebhookController::class)
+    ->middleware('throttle:600,1,gateway-webhooks')
+    ->name('webhooks.gateways');

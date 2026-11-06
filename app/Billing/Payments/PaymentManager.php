@@ -2,12 +2,18 @@
 
 namespace App\Billing\Payments;
 
+use App\Billing\Payments\Gateways\GatewayConnection;
+use App\Billing\Payments\Gateways\GatewayDriver;
 use App\Billing\Payments\Providers\ExternalGatewayProvider;
 use App\Billing\Payments\Providers\FakeProvider;
 use App\Billing\Support\BillingContext;
 use Illuminate\Support\Manager;
 use InvalidArgumentException;
 
+/**
+ * The platform providers: env-configured drivers shared by every account (`external`, and `fake` outside
+ * production), the fallback when an account has no connection of its own. They use the same GatewayDriver contract.
+ */
 class PaymentManager extends Manager
 {
     public function getDefaultDriver(): string
@@ -30,7 +36,7 @@ class PaymentManager extends Manager
      *
      * @param  string|null  $driver
      */
-    public function driver($driver = null, ?bool $livemode = null): PaymentProvider
+    public function driver($driver = null, ?bool $livemode = null): GatewayDriver
     {
         $driver ??= $this->getDefaultDriver();
         $livemode ??= $this->container->make(BillingContext::class)->livemode();
@@ -38,7 +44,7 @@ class PaymentManager extends Manager
         if ($driver === 'fake') {
             abort_if($this->container->isProduction(), 404);
 
-            return new FakeProvider($this->config->get('billing.payments.providers.fake', []));
+            return new FakeProvider(new GatewayConnection('fake', $livemode, $this->config->get('billing.payments.providers.fake', [])));
         }
 
         $config = $this->config->get("billing.payments.providers.{$driver}");
@@ -47,7 +53,21 @@ class PaymentManager extends Manager
             throw new InvalidArgumentException("Driver [{$driver}] not supported.");
         }
 
-        return new ExternalGatewayProvider($this->configFor($config, $livemode) + ['livemode' => $livemode]);
+        return new ExternalGatewayProvider(new GatewayConnection('external', $livemode, $this->configFor($config, $livemode)));
+    }
+
+    /** Whether the provider can take payments in that mode: `fake` outside production, `external` once its endpoint is set. */
+    public function configured(?string $name = null, ?bool $livemode = null): bool
+    {
+        $name ??= $this->getDefaultDriver();
+
+        if (! in_array($name, $this->available(), true)) {
+            return false;
+        }
+
+        $driver = $this->driver($name, $livemode);
+
+        return ! $driver instanceof ExternalGatewayProvider || $driver->configured();
     }
 
     public function guard(): CallbackGuard

@@ -85,11 +85,12 @@ unknown id counts as "no payment method".
 ## Off-session charging
 
 When the renewal engine finalizes a `charge_automatically` invoice (and on each payment request), it resolves the
-method above and asks the default payment provider whether it can charge it (`PaymentProvider::canChargeOffSession`).
+method above and asks the gateway that tokenized it (`payment_methods.payment_gateway_id`, else the platform
+provider for its own tokens) whether it can charge it (`GatewayResolver::offSession`, `GatewayDriver::canChargeOffSession`).
 If so, `PaymentService::collectOffSession` creates a `payment` with `payment_method` set (new `payments.payment_method_id`,
-returned as `payment_method` by the Payments API) and calls `chargeOffSession($payment, $invoice, ?PaymentMethod)`.
-If the provider cannot charge, nothing happens and the invoice waits for the merchant's `/pay` / `/payment_failed`
-reports, exactly as before.
+returned as `payment_method` by the Payments API) and calls `chargeOffSession(PaymentRequest, ?PaymentMethod)`.
+If no gateway can charge (none connected, inactive, no off_session capability), nothing happens and the invoice waits
+for the merchant's `/pay` / `/payment_failed` reports, exactly as before.
 
 | Provider | Behavior |
 |---|---|

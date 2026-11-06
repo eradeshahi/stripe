@@ -6,7 +6,7 @@ use App\Billing\Enums\BillingReason;
 use App\Billing\Enums\CollectionMethod;
 use App\Billing\Enums\InvoiceStatus;
 use App\Billing\Enums\SubscriptionStatus;
-use App\Billing\Payments\PaymentManager;
+use App\Billing\Payments\Gateways\GatewayResolver;
 use App\Billing\Support\BillingContext;
 use App\Billing\Support\Clock;
 use App\Billing\Support\Period;
@@ -35,7 +35,7 @@ class BillingEngine
     public function __construct(
         private readonly InvoiceService $invoices,
         private readonly PaymentService $payments,
-        private readonly PaymentManager $providers,
+        private readonly GatewayResolver $gateways,
         private readonly DunningService $dunning,
         private readonly SubscriptionLifecycle $lifecycle,
         private readonly ProrationService $prorations,
@@ -405,17 +405,20 @@ class BillingEngine
     }
 
     /**
-     * Only a provider that can charge the invoice's payment method without the customer takes part; everyone else
-     * pays through the merchant's report.
+     * Only a gateway that can charge the invoice's payment method without the customer takes part; with none, the
+     * invoice waits for the merchant's payment report and no driver is called.
      */
     private function attemptOffSession(string $invoiceId): void
     {
         $this->guarded(function () use ($invoiceId): void {
             $invoice = Invoice::query()->find($invoiceId);
 
-            if ($invoice?->isOpen() && $invoice->amount_remaining > 0
-                && $this->providers->driver()->canChargeOffSession(app(PaymentMethodService::class)->forInvoice($invoice))) {
-                $this->payments->collectOffSession($invoice);
+            $target = $invoice?->isOpen() && $invoice->amount_remaining > 0
+                ? $this->gateways->offSession($invoice, app(PaymentMethodService::class)->forInvoice($invoice))
+                : null;
+
+            if ($target) {
+                $this->payments->collectOffSession($invoice, $target);
             }
         });
     }

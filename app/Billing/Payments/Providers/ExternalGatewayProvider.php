@@ -3,54 +3,41 @@
 namespace App\Billing\Payments\Providers;
 
 use App\Billing\Enums\PaymentStatus;
+use App\Billing\Payments\Gateways\GatewayCapability;
+use App\Billing\Payments\Gateways\GatewayDefinition;
+use App\Billing\Payments\Gateways\PaymentRedirect;
+use App\Billing\Payments\Gateways\PaymentRequest;
 use App\Billing\Payments\PaymentResult;
-use App\Models\Invoice;
-use App\Models\Payment;
 use App\Models\PaymentMethod;
 use Illuminate\Http\Client\ConnectionException;
+use Illuminate\Http\Client\PendingRequest;
 use Illuminate\Support\Facades\Http;
 
 /**
- * Talks to an outside payment service over a small HTTP contract:
+ * Platform provider talking to an operator-configured payment service (env BILLING_EXTERNAL_PAYMENT_*):
  *
  *   POST {endpoint}/payments  -> {"reference": "...", "redirect_url": "...", "status": "requires_action"}
  *   POST {endpoint}/charges   -> {"reference": "...", "status": "succeeded|failed|pending", "failure_code": "...", "failure_message": "..."}
  *                                off-session charge of a payment method token (provider "external"); a pending charge is settled by callback.
  *   callback to /webhooks/payments/external, see SignedCallbackProvider and CallbackGuard.
  *
- * For a specific gateway, write a sibling class with the same interface and register it in PaymentManager.
+ * Its endpoint comes from the operator's env, never from a merchant: merchant gateways are GatewayDriver connections.
  */
 class ExternalGatewayProvider extends SignedCallbackProvider
 {
-    public function name(): string
+    public static function definition(): GatewayDefinition
     {
-        return 'external';
+        return new GatewayDefinition('external', 'External payment service', capabilities: [GatewayCapability::Redirect, GatewayCapability::Webhook, GatewayCapability::OffSession]);
     }
 
-    public function createPayment(Payment $payment, Invoice $invoice, array $options = []): PaymentResult
+    public function createPayment(PaymentRequest $request): PaymentResult
     {
-        if (blank($this->config['endpoint'] ?? null)) {
+        if (! $this->configured()) {
             return PaymentResult::failed('provider_not_configured', 'The payment service endpoint is not configured.');
         }
 
         try {
-            $response = Http::baseUrl((string) $this->config['endpoint'])
-                ->withToken((string) ($this->config['token'] ?? ''))
-                ->withHeaders(['Idempotency-Key' => $payment->id])
-                ->timeout($this->config['timeout'] ?? 10)
-                ->acceptJson()
-                ->post('/payments', [
-                    'payment_id' => $payment->id,
-                    'livemode' => (bool) ($this->config['livemode'] ?? $payment->livemode),
-                    'invoice_id' => $invoice->id,
-                    'invoice_number' => $invoice->number,
-                    'customer_id' => $invoice->customer_id,
-                    'amount' => $payment->amount,
-                    'currency' => $payment->currency,
-                    'description' => "Invoice {$invoice->number}",
-                    'return_url' => $options['return_url'] ?? null,
-                    'callback_url' => route('webhooks.payments', ['provider' => $this->name()]),
-                ]);
+            $response = $this->http($request)->post('/payments', $this->body($request) + ['return_url' => $request->returnUrl]);
         } catch (ConnectionException $e) {
             // The cURL message names the operator's endpoint: log it, never hand it to the tenant.
             report($e);
@@ -63,26 +50,21 @@ class ExternalGatewayProvider extends SignedCallbackProvider
         }
 
         $redirect = $response->json('redirect_url');
-        $schemes = app()->isProduction() ? ['https'] : ['https', 'http'];
-
-        if ($redirect !== null && ! in_array(strtolower((string) parse_url((string) $redirect, PHP_URL_SCHEME)), $schemes, true)) {
-            return PaymentResult::failed('provider_error', 'Payment service returned an unsafe redirect URL.');
-        }
 
         return new PaymentResult(
             status: PaymentStatus::tryFrom((string) $response->json('status')) ?? PaymentStatus::RequiresAction,
             reference: $response->json('reference'),
-            redirectUrl: $redirect,
+            redirect: is_string($redirect) ? PaymentRedirect::get($redirect) : null,
         );
     }
 
     /** Only methods holding a token of this gateway can be charged without the customer. */
     public function canChargeOffSession(?PaymentMethod $method): bool
     {
-        return $method?->provider === $this->name() && filled($this->config['endpoint'] ?? null);
+        return $method?->provider === 'external' && $method->payment_gateway_id === null && $this->configured();
     }
 
-    public function chargeOffSession(Payment $payment, Invoice $invoice, ?PaymentMethod $method = null): PaymentResult
+    public function chargeOffSession(PaymentRequest $request, ?PaymentMethod $method): PaymentResult
     {
         if (! $this->canChargeOffSession($method)) {
             return PaymentResult::failed(
@@ -92,25 +74,11 @@ class ExternalGatewayProvider extends SignedCallbackProvider
         }
 
         try {
-            $response = Http::baseUrl((string) $this->config['endpoint'])
-                ->withToken((string) ($this->config['token'] ?? ''))
-                ->withHeaders(['Idempotency-Key' => $payment->id])
-                ->timeout($this->config['timeout'] ?? 10)
-                ->acceptJson()
-                ->post('/charges', [
-                    'payment_id' => $payment->id,
-                    'livemode' => (bool) ($this->config['livemode'] ?? $payment->livemode),
-                    'invoice_id' => $invoice->id,
-                    'invoice_number' => $invoice->number,
-                    'customer_id' => $invoice->customer_id,
-                    'payment_method_id' => $method->id,
-                    'payment_method_type' => $method->type,
-                    'payment_method' => $method->provider_reference,
-                    'amount' => $payment->amount,
-                    'currency' => $payment->currency,
-                    'description' => "Invoice {$invoice->number}",
-                    'callback_url' => route('webhooks.payments', ['provider' => $this->name()]),
-                ]);
+            $response = $this->http($request)->post('/charges', $this->body($request) + [
+                'payment_method_id' => $method->id,
+                'payment_method_type' => $method->type,
+                'payment_method' => $method->provider_reference,
+            ]);
         } catch (ConnectionException $e) {
             report($e);
 
@@ -134,5 +102,35 @@ class ExternalGatewayProvider extends SignedCallbackProvider
             failureCode: $status === PaymentStatus::Failed ? ($response->json('failure_code') ?: 'payment_failed') : null,
             failureMessage: $status === PaymentStatus::Failed ? $response->json('failure_message') : null,
         );
+    }
+
+    public function configured(): bool
+    {
+        return filled($this->connection->credential('endpoint'));
+    }
+
+    private function http(PaymentRequest $request): PendingRequest
+    {
+        return Http::baseUrl((string) $this->connection->credential('endpoint'))
+            ->withToken((string) $this->connection->credential('token'))
+            ->withHeaders(['Idempotency-Key' => $request->idempotencyKey()])
+            ->timeout((int) ($this->connection->credential('timeout') ?? 10))
+            ->acceptJson();
+    }
+
+    /** @return array<string, mixed> */
+    private function body(PaymentRequest $request): array
+    {
+        return [
+            'payment_id' => $request->payment->id,
+            'livemode' => $this->connection->livemode,
+            'invoice_id' => $request->invoice->id,
+            'invoice_number' => $request->invoice->number,
+            'customer_id' => $request->invoice->customer_id,
+            'amount' => $request->amount,
+            'currency' => $request->currency,
+            'description' => "Invoice {$request->invoice->number}",
+            'callback_url' => $this->connection->webhookUrl(),
+        ];
     }
 }
