@@ -253,7 +253,8 @@ class SubscriptionService
             $this->assertPaymentBehavior($paymentBehavior, ['allow_incomplete', 'default_incomplete']);
             $suppressRequest = $paymentBehavior === 'default_incomplete';
 
-            $now = CarbonImmutable::now();
+            // A paid pending trial end starts its period when it was requested (the time its invoice covers).
+            $now = isset($params['_now']) ? CarbonImmutable::createFromTimestampUTC((int) $params['_now']) : CarbonImmutable::now();
             $behavior = ProrationBehavior::tryFrom($params['proration_behavior'] ?? 'create_prorations')
                 ?? throw BillingException::invalid('Invalid proration_behavior.', 'proration_behavior');
             $inTrial = $subscription->status === SubscriptionStatus::Trialing;

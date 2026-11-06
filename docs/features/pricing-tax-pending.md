@@ -99,7 +99,8 @@ As in Stripe, an invoice with `requires_location_inputs` cannot be finalized for
 
 `GET /v1/tax/settings`, `POST /v1/tax/settings` (`tax.settings`): `defaults[tax_behavior]`, `head_office[address][country|line1|line2|city|state|postal_code]`
 (country required when `head_office` is given). `status` is `active` once both a default behavior and a head office country exist,
-otherwise `pending` with `status_details.pending.missing_fields`. `defaults[tax_code]` is accepted and ignored. Each change records `tax.settings.updated`.
+otherwise `pending` with `status_details.pending.missing_fields`. `defaults[tax_code]` is accepted and ignored. Two concurrent first saves cannot fail on the unique key: the row is created with
+`insertOrIgnore` and read back under lock, so both saves apply (the later one on top of the first). Each change records `tax.settings.updated`.
 
 `POST /v1/tax/registrations` (`tax.registration`, id `taxreg_...`): `country`, `state?` (or `country_options[<country>][state]`),
 `active_from` (`now` or a timestamp, required), `expires_at?`. `GET /v1/tax/registrations?status=all|active|scheduled|expired`,
@@ -123,10 +124,13 @@ deleted items) and/or `trial_end` does not apply the change:
 
    `subscription_items` lists the items as they will be; `expires_at` is 23 hours away, or the end of the current period
    when that comes first. `latest_invoice` is the prorations invoice.
-3. When that invoice is paid (`POST /v1/invoices/{id}/pay`, a provider callback, or a credit note that settles it) the update
-   is applied without billing again: `customer.subscription.updated` then `customer.subscription.pending_update_applied`.
+3. When that invoice is paid (`POST /v1/invoices/{id}/pay`, a provider callback, or a credit note that settles it) **before
+   `expires_at`**, the update is applied without billing again: `customer.subscription.updated` then `customer.subscription.pending_update_applied`.
 4. When `expires_at` passes (billing engine) or the invoice is voided, the update is dropped, an unpaid invoice is voided, and
    `customer.subscription.pending_update_expired` is sent (`previous_attributes.pending_update` holds the dropped update).
+   The deadline is exact: a payment recorded at or after `expires_at` (judged at the time it is recorded, not a back-dated
+   `paid_at`) discards the update even if the billing engine has not yet run, as in Stripe. The invoice stays paid, the
+   subscription keeps its items, and `pending_update_expired` is sent once; refund or credit it as for any paid invoice.
    Requesting another items/`trial_end` change replaces the pending update the same way.
 
 Rules (all 400 `parameter_unsupported` unless noted):
@@ -138,7 +142,9 @@ Rules (all 400 `parameter_unsupported` unless noted):
   any change inside a trial (except `trial_end=now`), and changes whose invoice is a net credit or zero (the credit goes to the
   customer's balance and the invoice settles at finalization).
 - `trial_end=now` on a trialing subscription bills the first full period of the (new) items; the update applies and the trial
-  ends when that invoice is paid, and the paid invoice is the first invoice of the new period.
+  ends when that invoice is paid, and the paid invoice is the first invoice of the new period. The period starts when the trial end was requested (the time the invoice
+  covers), not when it was paid: paying three hours later does not move `current_period_start`, `billing_cycle_anchor` or
+  `current_period_end`.
 - A payment failure report does not drop the update; it stays until it expires, so the merchant can retry the payment.
   The prorations invoice is requested every `payment_request_interval_hours` until `expires_at` (its grace window), and
   neither a failure report nor an unpaid invoice makes the subscription `past_due` or sends `invoice.overdue`, whatever
