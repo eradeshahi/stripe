@@ -3,8 +3,8 @@
 namespace App\Security;
 
 use App\Billing\Enums\UserRole;
-use App\Models\Account;
 use App\Billing\Support\Locale;
+use App\Models\Account;
 use App\Models\TeamInvitation;
 use App\Models\User;
 use App\Notifications\Security\TeamInvitationNotification;

@@ -18,6 +18,10 @@ class GuestLanguageController
 
         Cookie::queue(GuestLocale::COOKIE, $locale, 60 * 24 * 365);
 
-        return redirect()->back(fallback: route('filament.dashboard.auth.login'));
+        // Back to the page the switch was on, never to another host.
+        $previous = url()->previous();
+        $sameHost = parse_url($previous, PHP_URL_HOST) === $request->getHost();
+
+        return redirect()->to($sameHost ? $previous : route('filament.dashboard.auth.login'));
     }
 }

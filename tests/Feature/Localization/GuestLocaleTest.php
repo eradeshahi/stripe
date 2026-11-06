@@ -43,6 +43,7 @@ class GuestLocaleTest extends TestCase
     {
         $this->post('/dashboard/language', ['locale' => 'fa'])->assertRedirect()->assertCookie(GuestLocale::COOKIE, 'fa');
         $this->post('/dashboard/language', ['locale' => 'de'])->assertStatus(422);
+        $this->from('https://evil.test/x')->post('/dashboard/language', ['locale' => 'en'])->assertRedirect('/dashboard/login');
 
         $this->get('/dashboard/login')->assertSee('name="locale" value="fa"', false);
     }

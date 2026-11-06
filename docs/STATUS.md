@@ -1,6 +1,6 @@
 # Project status
 
-For the product owner. Snapshot after round 10 (2026-11-06): the group A branches (concurrency tests, platform and pending-update edges, quote locking, credits in previews and credit notes, multi-currency entry points, Persian UI) are merged. Architecture and rules: [PLAN.md](PLAN.md).
+For the product owner. Snapshot after round 11 (2026-11-06): the group A branches (concurrency tests, platform and pending-update edges, quote locking, credits in previews and credit notes, multi-currency entry points, Persian UI) and the round 11 branches (more MySQL races, flat credit note credit shares, quotes with archived prices, tax on one-time checkout, Persian for signed-out pages) are merged. Architecture and rules: [PLAN.md](PLAN.md).
 Merchant integration: [integration-guide.md](integration-guide.md). API: [api.md](api.md), [openapi.yaml](openapi.yaml).
 
 ## What the platform does
@@ -102,8 +102,8 @@ Verified scenarios (round 7, real deliveries to a local receiver):
 
 ## How it was verified
 
-- **Automated suite** (round 10, after merging the group A branches): 736 tests, 6663 assertions on SQLite (724 passed,
-  12 skipped); the same suite on MySQL 8.4 (`phpunit.mysql.xml`): 736 tests, 732 passed, 4 skipped. Skips are the
+- **Automated suite** (round 11, after merging all branches): 761 tests, 6835 assertions on SQLite (745 passed,
+  16 skipped); the same suite on MySQL 8.4 (`phpunit.mysql.xml`): 761 tests, 757 passed, 4 skipped. Skips are the
   SQLite-only query-plan checks on MySQL, and on SQLite the MySQL-only collation throttle test and the thirteen concurrency
   tests (real parallel processes, MySQL only). The SDK has its own unit suite
   (`vendor/bin/phpunit -c sdk/php/phpunit.xml`, 244 tests), and a route parity test keeps it in step with `/v1`.
