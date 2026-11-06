@@ -147,3 +147,38 @@ record-only (Zarinpal's refund API needs a separate OAuth access token; not impl
   `failure_code` maps the Zarinpal code (`-50` amount_mismatch, `-51` payment_failed, `-54` authority_invalid, others
   `zarinpal_<n>`). An Authority that is not the payment's is ignored.
 - **Metadata**: `order_id` = invoice number, `email`, and `mobile` (only when it normalizes to `09xxxxxxxxx`).
+
+## Saman Electronic Payment (SEP, `sep`)
+
+Shaparak card gateway of Saman Bank (`app/Billing/Payments/Gateways/Drivers/SepDriver.php`). Capabilities: `redirect`
+(POST form), `return_verify`. No webhook, no off-session, no gateway refunds (see below). Rial (`irr`) only, minimum
+10,000 IRR. The amount is sent as an integer number of rials.
+
+- **Credential to enter**: `terminal_id` (the terminal number Saman issues). Nothing else is stored; SEP authenticates
+  by terminal plus the IP address whitelisted at the bank.
+- **To register at the bank**: the server's outbound IP for the token and verify calls. No callback URL: the return
+  URL is sent with every token request (`/pay/return/{token}`, unguessable, bound to one payment).
+- **Flow**: `POST /onlinepg/onlinepg {action: token, TerminalId, Amount, ResNum = pay_ id, RedirectUrl, CellNumber?}` ->
+  `{status: 1, token}` (the token is the payment's `provider_reference`) -> the customer is sent a POST form
+  `Token` to `/OnlinePG/OnlinePG` -> the bank POSTs `State, Status, RefNum, ResNum, TraceNo, Amount, SecurePan` to the
+  return URL -> `VerifyTransaction {RefNum, TerminalNumber}` decides: `ResultCode 0` and `OrginalAmount` equal to the
+  invoice amount settles. Browser values are never trusted: `State=OK` with an unconfirmed `RefNum` settles nothing;
+  `CanceledByUser` is a cancel (no dunning attempt); any other non-OK state is a decline.
+- **Amount mismatch**: a verified amount different from the invoice is reversed immediately with `ReverseTransaction`
+  and the payment fails with `amount_mismatch` (`amount_mismatch_not_reversed` if the reversal call itself was
+  refused: the merchant must reverse it in the SEP panel). Verification code 2 (already verified) leaves the payment
+  untouched, and an unreachable bank leaves it unchanged so the customer's reload retries.
+- **Refunds**: SEP's reverse works only on unsettled transactions and fully, so the driver does not declare `refunds`;
+  refunds are recorded as for any gateway without that capability.
+- **Hosts**: live `https://sep.shaparak.ir`; test connections use a separate constant (`SepDriver::TEST_BASE`), see
+  the assumptions in the changelog of this driver. Hosts are never taken from credentials.
+
+### Adding another Shaparak bank (Mellat/Behpardakht, Parsian, Pasargad)
+
+They share SEP's shape: a server-side token/payment request, a POST-form or GET redirect, the bank's POST-back to
+`returnUrl`, then a server-side verify (and settle/reverse) call. Copy `SepDriver`, change `definition()` (key,
+credential fields such as terminal, username, password or merchant code, sandbox/live hosts), `createPayment()`
+(the bank's request signing and field names, often SOAP: build the envelope with Http), and the field names read in
+`verifyReturn()` (Mellat `RefId/ResCode/SaleReferenceId`, Parsian `Token/status/RRN`). Keep the rules: the reference
+is the bank's unique token, the verified amount must equal `$payment->amount` (reverse otherwise), `canceled()` for
+a customer who gave up, and register one line in `config/billing.php`. No other code changes.
