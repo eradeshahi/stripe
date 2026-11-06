@@ -58,10 +58,10 @@ class Register extends BaseRegister
 
     protected function getEmailFormComponent(): Component
     {
-        // Emails are stored lowercased, so uniqueness is checked the same way (SQLite and Postgres compare case-sensitively).
+        // Case-insensitive on every driver (SQLite and Postgres compare case-sensitively; older users may be mixed case).
         return parent::getEmailFormComponent()->rule('email:rfc')->rule(new SignupEmail)
             ->rule(fn () => function (string $attribute, mixed $value, \Closure $fail): void {
-                if (User::query()->where('email', Str::lower(trim((string) $value)))->exists()) {
+                if (User::query()->whereRaw('lower(email) = ?', [Str::lower(trim((string) $value))])->exists()) {
                     $fail(__('validation.unique', ['attribute' => 'email']));
                 }
             });

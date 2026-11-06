@@ -27,7 +27,7 @@ Rules on the form:
 | Email verification | Filament `emailVerification()`. A self-service owner is redirected to the verification prompt until `email_verified_at` is set. Operator-created users (`billing:account`, team invites into non-self-service accounts) are treated as verified: `User::hasVerifiedEmail()` only insists for users whose home account is `self_service`. |
 | Throttle | `max_per_hour` (5) successful signups per IP per hour, on top of Filament's 2 attempts per minute. |
 | Password | `Password::defaults()` (so a stronger app-wide policy is picked up) **and** at least `password_min_length` (12) characters. |
-| Email | RFC format, unique, and not in `blocked_email_domains` (a short list of disposable providers, subdomains included). Uniqueness is checked on the lowercased address, which is how emails are stored. `BILLING_SIGNUP_CHECK_MX=true` additionally requires an MX or A record for the domain (needs outbound DNS). |
+| Email | RFC format, unique, and not in `blocked_email_domains` (a short list of disposable providers, subdomains included). Uniqueness compares `lower(email)`, so an older mixed-case user also blocks the address; new emails are stored lowercased. `BILLING_SIGNUP_CHECK_MX=true` additionally requires an MX or A record for the domain (needs outbound DNS). |
 
 ## Live mode is locked until approved
 
@@ -49,7 +49,8 @@ Existing live data is not deleted when access is revoked, and the engine keeps r
 ### Onboarding checklist
 
 The overview shows a "Get started" widget to accounts younger than `billing.onboarding.checklist_days` (30) while
-any step is open. Completion is computed from data in test mode, nothing is stored:
+any step is open, and to any account of any age whose live mode is locked and not yet requested (including after a
+revocation), so the request action is always reachable. Completion is computed from data in test mode, nothing is stored:
 
 1. Create a product and price: a price exists.
 2. Add a webhook endpoint: an endpoint exists.
@@ -59,8 +60,8 @@ any step is open. Completion is computed from data in test mode, nothing is stor
 
 "Request access" (owners only, `account.manage`) sets `accounts.live_requested_at` and writes
 `account.live_access_requested` to the audit log, once: the update is guarded on `live_enabled = false` and
-`live_requested_at IS NULL`, so a double click or a concurrent request is a no-op. Every platform admin gets a
-`LiveAccessRequested` email, and the request shows up in the platform panel (filter "Live access requested").
+`live_requested_at IS NULL`, so a double click or a concurrent request is a no-op. The account must be the active
+dashboard account (the role gate resolves against it). Every platform admin gets a queued `LiveAccessRequested` email, and the request shows up in the platform panel (filter "Live access requested").
 
 ## Platform panel (`/platform`)
 
@@ -86,7 +87,9 @@ computed by queries that return numbers (counts, MRR sums), never records. Platf
 dashboard unless they are also members of an account. Every action is re-authorised in `PlatformAccounts` (not
 just by the panel gate), written to the **account's own audit log** (`platform.live_access_approved`,
 `platform.live_access_revoked`, `platform.account_suspended`, `platform.account_unsuspended`, actor = the admin)
-and emailed to the account owners, by home account or membership (`AccountAccessChanged`). Each action is a
+and emailed to the account owners, by home account or membership (`AccountAccessChanged`). Both notifications are
+queued, so a mail outage cannot fail a decision that is already committed. Signup-supplied text (account name,
+email) is Markdown-escaped in the admin email so it cannot render as a link. Each action is a
 guarded transition (approve needs `live_enabled = false`, suspend needs `suspended_at IS NULL`, and so on, checked
 under a row lock): a replayed Livewire call or two admins acting at once change, log and email exactly once; the
 losing call returns `false`. The audit `before` holds the row's actual previous values.

@@ -98,7 +98,11 @@ class SignupTest extends TestCase
         $lead(['email' => 'Taken@Engines.test'])->assertHasFormErrors(['email']);
         $lead(['email' => 'x@inbox.mailinator.com'])->assertHasFormErrors(['email']);
 
-        $this->assertSame(1, User::query()->count());
+        // An operator-created user stored with mixed case still blocks the same address.
+        User::create(['name' => 'Mixed', 'email' => 'Mixed@Engines.test', 'password' => 'secret-pass']);
+        $lead(['email' => 'mixed@engines.test'])->assertHasFormErrors(['email']);
+
+        $this->assertSame(2, User::query()->count());
     }
 
     public function test_the_mx_check_is_optional(): void

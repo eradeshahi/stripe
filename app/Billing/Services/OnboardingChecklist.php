@@ -38,16 +38,21 @@ class OnboardingChecklist
         ];
     }
 
-    /** Shown to young accounts until every step is done. */
+    /** Shown to young accounts until every step is done, and to any locked account that can still request live access. */
     public function applies(Account $account): bool
     {
+        if (! $account->live_enabled && $account->live_requested_at === null) {
+            return true;
+        }
+
         return $account->created_at->gte(now()->subDays((int) config('billing.onboarding.checklist_days')))
             && collect($this->steps($account))->contains('done', false);
     }
 
     public function requestLive(Account $account, User $user): void
     {
-        abort_unless(Gate::forUser($user)->allows('account.manage'), 403);
+        // The gate resolves the role in the active context, so the account must be that context's account.
+        abort_unless($this->context->accountId() === $account->getKey() && Gate::forUser($user)->allows('account.manage'), 403);
 
         $requestedAt = now();
 

@@ -135,12 +135,42 @@ class LiveAccessTest extends TestCase
         app(OnboardingChecklist::class)->requestLive($account, $viewer);
     }
 
-    public function test_the_checklist_is_hidden_for_accounts_older_than_the_window(): void
+    public function test_the_checklist_is_hidden_after_the_window_unless_live_access_can_still_be_requested(): void
     {
         $account = $this->lockedAccount();
-        $this->assertTrue(app(OnboardingChecklist::class)->applies($account));
+        $owner = $account->users()->firstOrFail();
+        $checklist = app(OnboardingChecklist::class);
+        $this->assertTrue($checklist->applies($account));
 
         $this->travel(31)->days();
-        $this->assertFalse(app(OnboardingChecklist::class)->applies($account));
+        $this->assertTrue($checklist->applies($account), 'An old locked account must keep a way to request live access.');
+
+        Notification::fake();
+        $owner->memberships()->attach($this->billingAccount()->id, ['role' => UserRole::Owner->value]);
+        app(BillingContext::class)->activate($this->billingAccount(), false);
+        try {
+            $checklist->requestLive($account, $owner);
+            $this->fail('A request was accepted for an account other than the active one.');
+        } catch (HttpException) {
+            $this->assertNull($account->fresh()->live_requested_at);
+        }
+
+        app(BillingContext::class)->activate($account, false);
+        $checklist->requestLive($account, $owner);
+        $this->assertFalse($checklist->applies($account->fresh()));
+
+        $this->assertFalse($checklist->applies($this->billingAccount()));
+    }
+
+    public function test_the_admin_email_escapes_signup_supplied_markdown(): void
+    {
+        $account = $this->lockedAccount();
+        $account->forceFill(['name' => 'Acme [verify here](https://evil.test)'])->save();
+        $requester = $account->users()->firstOrFail();
+
+        $mail = (string) (new LiveAccessRequested($account, $requester))->toMail($requester)->render();
+
+        $this->assertStringNotContainsString('href="https://evil.test"', $mail);
+        $this->assertStringContainsString('[verify here]', html_entity_decode($mail));
     }
 }

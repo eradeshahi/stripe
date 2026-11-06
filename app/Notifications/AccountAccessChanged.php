@@ -3,12 +3,16 @@
 namespace App\Notifications;
 
 use App\Models\Account;
+use Illuminate\Bus\Queueable;
+use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Notifications\Messages\MailMessage;
 use Illuminate\Notifications\Notification;
 
-/** Tells account owners about a platform decision. */
-class AccountAccessChanged extends Notification
+/** Tells account owners about a platform decision. Queued: a mail outage must not fail the committed decision. */
+class AccountAccessChanged extends Notification implements ShouldQueue
 {
+    use Queueable;
+
     private const COPY = [
         'live_approved' => ['Live mode is enabled', 'Your account was approved. You can now create live API keys and use live mode.'],
         'live_revoked' => ['Live mode was turned off', 'Live access was revoked for your account. Live API requests are refused until it is approved again.'],
@@ -30,6 +34,6 @@ class AccountAccessChanged extends Notification
 
         $mail = (new MailMessage)->subject($subject.' - '.$this->account->name)->line($line);
 
-        return $this->reason ? $mail->line('Reason: '.$this->reason) : $mail;
+        return $this->reason ? $mail->line('Reason: '.LiveAccessRequested::plain($this->reason)) : $mail;
     }
 }
