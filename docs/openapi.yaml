@@ -43,6 +43,7 @@ tags:
   - {name: Payments}
   - {name: Refunds}
   - {name: Billing settings}
+  - {name: Entitlements}
   - {name: Events}
   - {name: Webhook endpoints}
   - {name: Test clocks}
@@ -1875,6 +1876,217 @@ paths:
         '403': {$ref: '#/components/responses/Forbidden'}
         '404': {$ref: '#/components/responses/NotFound'}
         '429': {$ref: '#/components/responses/TooManyRequests'}
+  /v1/entitlements/active_entitlements:
+    get:
+      tags: [Entitlements]
+      summary: 'List a customer''s active entitlements'
+      operationId: getEntitlementsActiveEntitlements
+      description: |-
+        The features the customer has through subscriptions that are `active`, `trialing` or `past_due`.
+
+        Restricted keys need scope `entitlements:read`.
+      x-required-scope: 'entitlements:read'
+      parameters:
+        - {$ref: '#/components/parameters/Limit'}
+        - {$ref: '#/components/parameters/StartingAfter'}
+        - {$ref: '#/components/parameters/EndingBefore'}
+        - {$ref: '#/components/parameters/Created'}
+        - name: customer
+          in: query
+          required: true
+          schema: {type: string}
+        - name: 'expand[]'
+          in: query
+          style: form
+          explode: true
+          description: Replace ids with full objects. On POST it may also be sent in the body.
+          schema:
+            type: array
+            items:
+              type: string
+              enum: [data.feature]
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - {$ref: '#/components/schemas/ListObject'}
+                  - type: object
+                    properties:
+                      data:
+                        type: array
+                        items: {$ref: '#/components/schemas/ActiveEntitlement'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+  '/v1/entitlements/active_entitlements/{activeEntitlement}':
+    get:
+      tags: [Entitlements]
+      summary: Retrieve an active entitlement
+      operationId: getEntitlementsActiveEntitlementsActiveEntitlement
+      description: 'Restricted keys need scope `entitlements:read`.'
+      x-required-scope: 'entitlements:read'
+      parameters:
+        - name: activeEntitlement
+          in: path
+          required: true
+          schema: {type: string}
+          description: Active entitlement id (ent_...).
+        - name: 'expand[]'
+          in: query
+          style: form
+          explode: true
+          description: Replace ids with full objects. On POST it may also be sent in the body.
+          schema:
+            type: array
+            items:
+              type: string
+              enum: [feature]
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ActiveEntitlement'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+  /v1/entitlements/features:
+    get:
+      tags: [Entitlements]
+      summary: List features
+      operationId: getEntitlementsFeatures
+      description: |-
+        Archived features are included unless `archived` is set.
+
+        Restricted keys need scope `entitlements:read`.
+      x-required-scope: 'entitlements:read'
+      parameters:
+        - {$ref: '#/components/parameters/Limit'}
+        - {$ref: '#/components/parameters/StartingAfter'}
+        - {$ref: '#/components/parameters/EndingBefore'}
+        - {$ref: '#/components/parameters/Created'}
+        - name: lookup_key
+          in: query
+          required: false
+          schema: {type: string}
+        - name: archived
+          in: query
+          required: false
+          schema: {type: boolean}
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - {$ref: '#/components/schemas/ListObject'}
+                  - type: object
+                    properties:
+                      data:
+                        type: array
+                        items: {$ref: '#/components/schemas/Feature'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+    post:
+      tags: [Entitlements]
+      summary: Create a feature
+      operationId: postEntitlementsFeatures
+      description: |-
+        `lookup_key` is unique per account and mode and cannot be changed later.
+
+        Restricted keys need scope `entitlements:write`.
+      x-required-scope: 'entitlements:write'
+      parameters:
+        - {$ref: '#/components/parameters/IdempotencyKey'}
+      requestBody:
+        required: true
+        content:
+          application/x-www-form-urlencoded:
+            schema: {$ref: '#/components/schemas/FeatureCreateParams'}
+          application/json:
+            schema: {$ref: '#/components/schemas/FeatureCreateParams'}
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Feature'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+  '/v1/entitlements/features/{feature}':
+    get:
+      tags: [Entitlements]
+      summary: Retrieve a feature
+      operationId: getEntitlementsFeaturesFeature
+      description: 'Restricted keys need scope `entitlements:read`.'
+      x-required-scope: 'entitlements:read'
+      parameters:
+        - name: feature
+          in: path
+          required: true
+          schema: {type: string}
+          description: Feature id (feat_...).
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Feature'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+    post:
+      tags: [Entitlements]
+      summary: Update a feature
+      operationId: postEntitlementsFeaturesFeature
+      description: |-
+        Archive with `active=false`: customers lose the feature right away and it cannot be attached to products.
+
+        Restricted keys need scope `entitlements:write`.
+      x-required-scope: 'entitlements:write'
+      parameters:
+        - name: feature
+          in: path
+          required: true
+          schema: {type: string}
+          description: Feature id (feat_...).
+        - {$ref: '#/components/parameters/IdempotencyKey'}
+      requestBody:
+        required: true
+        content:
+          application/x-www-form-urlencoded:
+            schema: {$ref: '#/components/schemas/FeatureUpdateParams'}
+          application/json:
+            schema: {$ref: '#/components/schemas/FeatureUpdateParams'}
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Feature'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
   /v1/events:
     get:
       tags: [Events]
@@ -3601,6 +3813,142 @@ paths:
         '403': {$ref: '#/components/responses/Forbidden'}
         '404': {$ref: '#/components/responses/NotFound'}
         '409': {$ref: '#/components/responses/Conflict'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+  '/v1/products/{product}/features':
+    get:
+      tags: [Entitlements]
+      summary: List the features of a product
+      operationId: getProductsProductFeatures
+      description: 'Restricted keys need scope `entitlements:read`.'
+      x-required-scope: 'entitlements:read'
+      parameters:
+        - name: product
+          in: path
+          required: true
+          schema: {type: string}
+          description: Product id (prod_... or a custom id).
+        - {$ref: '#/components/parameters/Limit'}
+        - {$ref: '#/components/parameters/StartingAfter'}
+        - {$ref: '#/components/parameters/EndingBefore'}
+        - {$ref: '#/components/parameters/Created'}
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - {$ref: '#/components/schemas/ListObject'}
+                  - type: object
+                    properties:
+                      data:
+                        type: array
+                        items: {$ref: '#/components/schemas/ProductFeature'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+    post:
+      tags: [Entitlements]
+      summary: Attach a feature to a product
+      operationId: postProductsProductFeatures
+      description: 'Restricted keys need scope `entitlements:write`.'
+      x-required-scope: 'entitlements:write'
+      parameters:
+        - name: product
+          in: path
+          required: true
+          schema: {type: string}
+          description: Product id (prod_... or a custom id).
+        - {$ref: '#/components/parameters/IdempotencyKey'}
+      requestBody:
+        required: true
+        content:
+          application/x-www-form-urlencoded:
+            schema: {$ref: '#/components/schemas/ProductFeatureCreateParams'}
+          application/json:
+            schema: {$ref: '#/components/schemas/ProductFeatureCreateParams'}
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ProductFeature'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+  '/v1/products/{product}/features/{productFeature}':
+    delete:
+      tags: [Entitlements]
+      summary: Detach a feature from a product
+      operationId: deleteProductsProductFeaturesProductFeature
+      description: |-
+        Customers lose the feature unless another subscription still grants it (`entitlements.active_entitlement_summary.updated`).
+
+        Restricted keys need scope `entitlements:write`.
+      x-required-scope: 'entitlements:write'
+      parameters:
+        - name: product
+          in: path
+          required: true
+          schema: {type: string}
+          description: Product id (prod_... or a custom id).
+        - name: productFeature
+          in: path
+          required: true
+          schema: {type: string}
+          description: Product feature id (prodft_...).
+        - {$ref: '#/components/parameters/IdempotencyKey'}
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - {$ref: '#/components/schemas/DeletedObject'}
+                  - type: object
+                    properties:
+                      object:
+                        type: string
+                        enum: [product_feature]
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+    get:
+      tags: [Entitlements]
+      summary: Retrieve a product feature
+      operationId: getProductsProductFeaturesProductFeature
+      description: 'Restricted keys need scope `entitlements:read`.'
+      x-required-scope: 'entitlements:read'
+      parameters:
+        - name: product
+          in: path
+          required: true
+          schema: {type: string}
+          description: Product id (prod_... or a custom id).
+        - name: productFeature
+          in: path
+          required: true
+          schema: {type: string}
+          description: Product feature id (prodft_...).
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ProductFeature'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
         '429': {$ref: '#/components/responses/TooManyRequests'}
   /v1/promotion_codes:
     get:
@@ -8018,6 +8366,82 @@ components:
               type: [boolean, 'null']
               description: 'null = only send_invoice invoices, true = all, false = never.'
       description: Only the fields you send change.
+    Feature:
+      type: object
+      properties:
+        id: {type: string, example: feat_01hx...}
+        object:
+          type: string
+          enum: [entitlements.feature]
+        active: {type: boolean}
+        livemode: {type: boolean}
+        lookup_key: {type: string, maxLength: 80}
+        metadata:
+          type: object
+          additionalProperties: {type: string}
+        name: {type: string, maxLength: 80}
+    FeatureCreateParams:
+      type: object
+      properties:
+        name: {type: string, maxLength: 80}
+        lookup_key: {type: string, maxLength: 80}
+        metadata:
+          type: object
+          additionalProperties: {type: string}
+      required: [name, lookup_key]
+    FeatureUpdateParams:
+      type: object
+      properties:
+        name: {type: string, maxLength: 80}
+        active: {type: boolean}
+        metadata:
+          type: object
+          additionalProperties: {type: string}
+    ProductFeature:
+      type: object
+      properties:
+        id: {type: string, example: prodft_01hx...}
+        object:
+          type: string
+          enum: [product_feature]
+        entitlement_feature: {$ref: '#/components/schemas/Feature'}
+        livemode: {type: boolean}
+    ProductFeatureCreateParams:
+      type: object
+      properties:
+        entitlement_feature: {type: string, description: Id of an active feature (feat_...)., maxLength: 255}
+      required: [entitlement_feature]
+    ActiveEntitlement:
+      type: object
+      properties:
+        id: {type: string, example: ent_01hx...}
+        object:
+          type: string
+          enum: [entitlements.active_entitlement]
+        feature:
+          description: Feature id, or the Feature object when expanded.
+          oneOf:
+            - {type: string}
+            - {$ref: '#/components/schemas/Feature'}
+        livemode: {type: boolean}
+        lookup_key: {type: string}
+    ActiveEntitlementSummary:
+      description: 'The `data.object` of `entitlements.active_entitlement_summary.updated`: the customer''s complete set of features after the change (`data.previous_attributes.entitlements` holds the set before).'
+      type: object
+      properties:
+        object:
+          type: string
+          enum: [entitlements.active_entitlement_summary]
+        customer: {type: string}
+        entitlements:
+          allOf:
+            - {$ref: '#/components/schemas/ListObject'}
+            - type: object
+              properties:
+                data:
+                  type: array
+                  items: {$ref: '#/components/schemas/ActiveEntitlement'}
+        livemode: {type: boolean}
     Event:
       type: object
       properties:
