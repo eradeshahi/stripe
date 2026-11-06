@@ -59,6 +59,12 @@ class MetricsService
             ->all();
     }
 
+    /** Current MRR for one currency, without the event replay that overview() adds. */
+    public function currentMrr(string $currency, ?CarbonImmutable $now = null): int
+    {
+        return $this->liveMrr(strtolower($currency), $now ?? CarbonImmutable::now())[0];
+    }
+
     public function resolveCurrency(?string $requested = null): string
     {
         $currencies = $this->currencies();

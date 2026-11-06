@@ -8,6 +8,7 @@ use App\Filament\Auth\AcceptInvitation;
 use App\Filament\Auth\ConfirmPassword;
 use App\Filament\Auth\EditProfile;
 use App\Filament\Auth\Login;
+use App\Filament\Auth\Register;
 use App\Filament\Auth\RequestPasswordReset;
 use App\Filament\Auth\ResetPassword;
 use App\Filament\Pages\Dashboard;
@@ -82,6 +83,8 @@ class DashboardPanelProvider extends PanelProvider
             ->login(Login::class)
             ->passwordReset(RequestPasswordReset::class, ResetPassword::class)
             ->profile(EditProfile::class)
+            ->registration(config('billing.signup.enabled') ? Register::class : null)
+            ->emailVerification()
             ->emailChangeVerification()
             ->multiFactorAuthentication([AppAuthentication::make()->recoverable()], isRequired: true)
             ->multiFactorAuthenticationRequiredMiddlewareName(EnforceDashboardSecurity::class)

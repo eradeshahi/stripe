@@ -4,6 +4,7 @@
     $context = app(\App\Billing\Support\BillingContext::class);
     $current = $context->active() ? $context->account() : null;
     $live = $context->livemode();
+    $liveLocked = $current && ! $current->live_enabled;
 @endphp
 @if ($user)
     <div class="flex items-center gap-3 me-3">
@@ -23,7 +24,7 @@
         <form method="POST" action="{{ route('filament.dashboard.context.mode') }}" class="inline-flex overflow-hidden rounded-lg border border-gray-300 text-xs font-semibold dark:border-gray-700">
             @csrf
             <button type="submit" name="mode" value="test" @class(['px-3 py-1', 'bg-amber-500 text-white' => ! $live, 'text-gray-600 dark:text-gray-300' => $live])>{{ __('Test') }}</button>
-            <button type="submit" name="mode" value="live" @class(['px-3 py-1', 'bg-emerald-600 text-white' => $live, 'text-gray-600 dark:text-gray-300' => ! $live])>{{ __('Live') }}</button>
+            <button type="submit" name="mode" value="live" @disabled($liveLocked) @if ($liveLocked) title="Live mode is locked until your account is approved" @endif @class(['px-3 py-1', 'bg-emerald-600 text-white' => $live, 'text-gray-600 dark:text-gray-300' => ! $live, 'opacity-50 cursor-not-allowed' => $liveLocked])>{{ __('Live') }}{{ $liveLocked ? ' (locked)' : '' }}</button>
         </form>
     </div>
 @endif

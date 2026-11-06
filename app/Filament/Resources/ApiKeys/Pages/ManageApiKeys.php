@@ -2,6 +2,8 @@
 
 namespace App\Filament\Resources\ApiKeys\Pages;
 
+use App\Billing\Services\SignupService;
+use App\Billing\Support\BillingContext;
 use App\Filament\Resources\ApiKeys\ApiKeyManager;
 use App\Filament\Resources\ApiKeys\ApiKeyResource;
 use App\Filament\Support\SensitiveAction;
@@ -13,6 +15,17 @@ use Illuminate\Contracts\Support\Htmlable;
 class ManageApiKeys extends ManageRecords
 {
     protected static string $resource = ApiKeyResource::class;
+
+    public function mount(): void
+    {
+        parent::mount();
+
+        // A new signup's test key is shown once, on the first visit to the account it belongs to.
+        $user = auth()->user();
+        if ($user->account_id === app(BillingContext::class)->accountId() && ($key = app(SignupService::class)->pullRevealKey($user))) {
+            $this->mountAction('reveal', ['key' => $key]);
+        }
+    }
 
     public function getTitle(): string|Htmlable
     {

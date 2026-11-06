@@ -75,7 +75,7 @@ pass `next_page` back as `page`.
 | 400 | `invalid_request_error` | `parameter_invalid`, `parameter_missing`, `parameter_unknown`, `resource_missing` (unknown body/query reference) |
 | 400 | `idempotency_error` | `idempotency_key_mismatch`, `idempotency_key_invalid` |
 | 401 | `invalid_request_error` | `api_key_missing`, `api_key_invalid`, `api_key_expired` |
-| 403 | `invalid_request_error` | `api_key_permission_denied` |
+| 403 | `invalid_request_error` | `api_key_permission_denied`, `account_suspended`, `live_mode_not_enabled` (live key on an account not yet approved for live) |
 | 404 | `invalid_request_error` | `resource_missing` (unknown id in the URL path), `url_invalid` |
 | 409 | `invalid_request_error` | `state_conflict` (object not in a state that allows the action), `idempotency_key_in_use` |
 | 429 | `invalid_request_error` | `rate_limit` (see `Retry-After`) |

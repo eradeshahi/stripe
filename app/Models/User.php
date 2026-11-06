@@ -10,6 +10,7 @@ use Filament\Auth\MultiFactor\App\Contracts\HasAppAuthentication;
 use Filament\Auth\MultiFactor\App\Contracts\HasAppAuthenticationRecovery;
 use Filament\Models\Contracts\FilamentUser;
 use Filament\Panel;
+use Illuminate\Contracts\Auth\MustVerifyEmail;
 use Illuminate\Database\Eloquent\Attributes\Fillable;
 use Illuminate\Database\Eloquent\Attributes\Hidden;
 use Illuminate\Database\Eloquent\Collection;
@@ -22,7 +23,7 @@ use Illuminate\Notifications\Notifiable;
 
 #[Fillable(['name', 'email', 'password', 'account_id', 'role', 'current_account_id', 'dashboard_livemode'])]
 #[Hidden(['password', 'remember_token'])]
-class User extends Authenticatable implements FilamentUser, HasAppAuthentication, HasAppAuthenticationRecovery
+class User extends Authenticatable implements FilamentUser, HasAppAuthentication, HasAppAuthenticationRecovery, MustVerifyEmail
 {
     /** @use HasFactory<UserFactory> */
     use HasFactory, InteractsWithAppAuthentication, InteractsWithAppAuthenticationRecovery, Notifiable;
@@ -39,6 +40,7 @@ class User extends Authenticatable implements FilamentUser, HasAppAuthentication
             'locked_at' => 'datetime',
             'sessions_invalidated_at' => 'datetime',
             'last_login_at' => 'datetime',
+            'is_platform_admin' => 'boolean',
         ];
     }
 
@@ -73,8 +75,18 @@ class User extends Authenticatable implements FilamentUser, HasAppAuthentication
         return $role ? UserRole::tryFrom($role) : null;
     }
 
+    /** Only owners of self-service signups must confirm their email; operator-created users are trusted. */
+    public function hasVerifiedEmail(): bool
+    {
+        return $this->email_verified_at !== null || ! $this->account?->self_service;
+    }
+
     public function canAccessPanel(Panel $panel): bool
     {
+        if ($panel->getId() === 'platform') {
+            return (bool) $this->is_platform_admin;
+        }
+
         return $this->account_id !== null || $this->memberships()->exists();
     }
 
@@ -98,9 +110,16 @@ class User extends Authenticatable implements FilamentUser, HasAppAuthentication
         return filled($this->app_authentication_secret);
     }
 
-    /** MFA is mandatory when the user holds a configured role (owner/admin) in any account, or an account demands it of all members. */
+    /**
+     * MFA is mandatory for platform admins, when the user holds a configured role (owner/admin) in any account, or
+     * when an account demands it of all members.
+     */
     public function requiresMultiFactor(): bool
     {
+        if ($this->is_platform_admin) {
+            return true;
+        }
+
         $roles = config('security.mfa.required_roles', []);
 
         return $this->accessibleAccounts()->contains(

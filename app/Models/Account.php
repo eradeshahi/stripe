@@ -19,6 +19,8 @@ class Account extends Model
         'timezone' => 'UTC',
         'persian_digits' => true,
         'irr_display' => 'irr',
+        'live_enabled' => true,
+        'self_service' => false,
     ];
 
     protected function casts(): array
@@ -27,7 +29,17 @@ class Account extends Model
             'persian_digits' => 'boolean',
             'settings' => 'array',
             'metadata' => 'array',
+            'live_enabled' => 'boolean',
+            'self_service' => 'boolean',
+            'live_requested_at' => 'datetime',
+            'live_approved_at' => 'datetime',
+            'suspended_at' => 'datetime',
         ];
+    }
+
+    public function isSuspended(): bool
+    {
+        return $this->suspended_at !== null;
     }
 
     public function users(): HasMany

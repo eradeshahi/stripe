@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use App\Billing\Support\AccountAccess;
 use App\Billing\Support\HasPrefixedId;
 use DateTimeInterface;
 use Illuminate\Database\Eloquent\Attributes\Hidden;
@@ -59,6 +60,10 @@ class ApiKey extends Model
             }
         } else {
             $scopes = null;
+        }
+
+        if ($livemode) {
+            AccountAccess::assertLiveEnabled($account);
         }
 
         $head = ($type === self::RESTRICTED ? 'rk' : 'sk').($livemode ? '_live_' : '_test_');

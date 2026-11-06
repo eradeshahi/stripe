@@ -33,8 +33,10 @@ class DashboardContext
             $request->attributes->set('dashboard.previous_context', $this->context->active()
                 ? [$this->context->account(), $this->context->livemode(), $this->context->apiKey()]
                 : null);
-            // Live mode also needs this session to have confirmed it (ContextController / ConfirmPassword).
-            $this->context->activate($account, $user->dashboard_livemode && $request->hasSession() && $request->session()->get('security.live_confirmed', false));
+            // Live mode stays locked until the platform approves the account, and this session must have confirmed it
+            // (ContextController / ConfirmPassword).
+            $this->context->activate($account, $user->dashboard_livemode && $account->live_enabled
+                && $request->hasSession() && $request->session()->get('security.live_confirmed', false));
             $this->audit->begin($user, $request->ip());
         }
 

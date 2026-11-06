@@ -7,6 +7,8 @@ use App\Providers\DashboardPanelProvider;
 use App\Providers\EntitlementsServiceProvider;
 use App\Providers\LocalizationServiceProvider;
 use App\Providers\NotificationsServiceProvider;
+use App\Providers\OnboardingServiceProvider;
+use App\Providers\PlatformPanelProvider;
 use App\Providers\SecurityServiceProvider;
 
 return [
@@ -17,5 +19,7 @@ return [
     EntitlementsServiceProvider::class,
     LocalizationServiceProvider::class,
     NotificationsServiceProvider::class,
+    OnboardingServiceProvider::class,
+    PlatformPanelProvider::class,
     SecurityServiceProvider::class,
 ];

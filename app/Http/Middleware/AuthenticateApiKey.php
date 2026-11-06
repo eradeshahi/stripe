@@ -3,6 +3,7 @@
 namespace App\Http\Middleware;
 
 use App\Billing\Exceptions\BillingException;
+use App\Billing\Support\AccountAccess;
 use App\Billing\Support\BillingContext;
 use App\Models\ApiKey;
 use Closure;
@@ -33,6 +34,8 @@ class AuthenticateApiKey
         if (! $key->isUsable() || ! $key->account) {
             throw BillingException::unauthenticated("The API key '{$key->redacted()}' is expired or revoked.", 'api_key_expired');
         }
+
+        AccountAccess::assertApiAllowed($key->account, $key->livemode);
 
         // Restricted keys fail closed: a route that does not declare billing.scope is off limits to them.
         if ($key->isRestricted() && ! $this->routeDeclaresScope($request)) {
