@@ -227,7 +227,11 @@ class PaymentService
             $payment = Payment::query()->findOrFail($found->id);
             $target = $this->gateways->forStoredPayment($payment);
 
-            if ($payment->status->isFinal() || ! $target?->supports(GatewayCapability::ReturnVerify)) {
+            // A payment superseded by a newer attempt may still have been paid at the gateway (another tab):
+            // verify it while its invoice is open, so the money pays the invoice instead of being lost or reversed.
+            $superseded = $payment->status === PaymentStatus::Canceled && Invoice::query()->find($payment->invoice_id)?->isOpen();
+
+            if (($payment->status->isFinal() && ! $superseded) || ! $target?->supports(GatewayCapability::ReturnVerify)) {
                 return $payment;
             }
 

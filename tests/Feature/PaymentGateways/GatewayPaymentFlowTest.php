@@ -196,6 +196,25 @@ class GatewayPaymentFlowTest extends TestCase
         Http::assertSentCount(3);
     }
 
+    public function test_a_superseded_attempt_the_customer_paid_anyway_still_pays_the_open_invoice(): void
+    {
+        $first = $this->gateway(attributes: ['name' => 'Acme one']);
+        $second = $this->gateway(attributes: ['name' => 'Acme two']);
+        Http::fake([
+            self::SANDBOX.'/v1/payments' => Http::sequence()->push(['id' => 'acme_old', 'url' => self::SANDBOX.'/old'])->push(['id' => 'acme_new', 'url' => self::SANDBOX.'/new']),
+            self::SANDBOX.'/v1/payments/acme_old/verify' => Http::response(['id' => 'acme_old', 'status' => 'paid', 'amount' => '10.00', 'currency' => 'USD']),
+        ]);
+        $invoice = $this->openInvoice();
+        $old = $this->postJson('/v1/payments', ['invoice' => $invoice->id, 'payment_gateway' => $first->id], $this->apiHeaders())->assertOk()->json('id');
+        $this->postJson('/v1/payments', ['invoice' => $invoice->id, 'payment_gateway' => $second->id], $this->apiHeaders())->assertOk();
+        $this->assertSame(PaymentStatus::Canceled, Payment::query()->findOrFail($old)->status);
+
+        $this->get('/pay/return/'.Payment::query()->findOrFail($old)->return_token.'?ref=acme_old')->assertOk();
+
+        $this->assertSame(PaymentStatus::Succeeded, Payment::query()->findOrFail($old)->status);
+        $this->assertSame(InvoiceStatus::Paid, $invoice->fresh()->status);
+    }
+
     public function test_refunds_are_issued_at_the_gateway_when_no_reference_is_given(): void
     {
         $gateway = $this->gateway();
