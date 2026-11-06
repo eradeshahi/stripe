@@ -8,7 +8,8 @@ use App\Models\Discount;
 use App\Models\TaxRate;
 
 /**
- * Pure money math for an invoice: line discounts first, then invoice-level discounts, then tax on what is left.
+ * Pure money math for an invoice: line discounts first, then invoice-level discounts, then pretax credits (credit
+ * grants applied at finalization), then tax on what is left.
  * Used for persisted invoices and for previews alike.
  */
 class InvoiceCalculator
@@ -16,7 +17,7 @@ class InvoiceCalculator
     public function __construct(private readonly DiscountService $discounts) {}
 
     /**
-     * @param  list<array{amount: int, product_id?: ?string, discountable?: bool, discount_ids?: ?array, tax_rate_ids?: ?array}>  $lines
+     * @param  list<array{amount: int, product_id?: ?string, discountable?: bool, discount_ids?: ?array, tax_rate_ids?: ?array, pretax_credit?: int}>  $lines
      * @param  iterable<Discount>  $invoiceDiscounts
      * @param  list<string>  $defaultTaxRates
      * @return array{
@@ -66,6 +67,10 @@ class InvoiceCalculator
         }
 
         $totals = $this->merge($totals, $result['totals']);
+
+        foreach ($lines as $i => $line) {
+            $net[$i] -= $line['pretax_credit'] ?? 0;
+        }
 
         $rates = $this->rates($lines, $defaultTaxRates);
         $tax = (new TaxCalculator)->calculate(

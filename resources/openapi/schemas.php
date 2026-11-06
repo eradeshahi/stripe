@@ -1357,6 +1357,17 @@ return [
                 'type' => 'array',
                 'items' => ['$ref' => '#/components/schemas/TaxAmount'],
             ],
+            'pretax_credit_amounts' => [
+                'type' => 'array',
+                'items' => [
+                    'type' => 'object',
+                    'properties' => [
+                        'amount' => ['type' => 'integer'],
+                        'credit_balance_transaction' => ['type' => 'string'],
+                        'type' => ['type' => 'string', 'enum' => ['credit_balance_transaction']],
+                    ],
+                ],
+            ],
             'proration' => ['type' => 'boolean'],
             'price' => [
                 'type' => ['string', 'null'],
@@ -1603,6 +1614,18 @@ return [
             'total_taxes' => [
                 'type' => 'array',
                 'items' => ['$ref' => '#/components/schemas/TaxAmount'],
+            ],
+            'total_pretax_credit_amounts' => [
+                'type' => 'array',
+                'items' => [
+                    'type' => 'object',
+                    'properties' => [
+                        'amount' => ['type' => 'integer'],
+                        'credit_balance_transaction' => ['type' => 'string'],
+                        'type' => ['type' => 'string', 'enum' => ['credit_balance_transaction']],
+                    ],
+                ],
+                'description' => 'Credit grants applied at finalization, before tax; `total` is already net of them.',
             ],
             'total' => ['type' => 'integer'],
             'total_excluding_tax' => [
@@ -2578,6 +2601,13 @@ return [
                     ],
                 ],
             ],
+            'billing_thresholds' => [
+                'type' => ['object', 'null'],
+                'properties' => [
+                    'amount_gte' => ['type' => 'integer'],
+                    'reset_billing_cycle_anchor' => ['type' => 'boolean'],
+                ],
+            ],
             'discount' => [
                 'oneOf' => [
                     ['$ref' => '#/components/schemas/Discount'],
@@ -2741,6 +2771,14 @@ return [
                         'enum' => ['keep_as_draft', 'mark_uncollectible', 'void'],
                     ],
                     'resumes_at' => ['type' => 'integer', 'format' => 'unix-time'],
+                ],
+            ],
+            'billing_thresholds' => [
+                'type' => ['object', 'null'],
+                'description' => 'Invoice metered usage mid-period once it reaches `amount_gte`; empty clears it.',
+                'properties' => [
+                    'amount_gte' => ['type' => 'integer'],
+                    'reset_billing_cycle_anchor' => ['type' => 'boolean'],
                 ],
             ],
             'metadata' => ['$ref' => '#/components/schemas/Metadata'],
@@ -2910,6 +2948,14 @@ return [
                         'enum' => ['keep_as_draft', 'mark_uncollectible', 'void'],
                     ],
                     'resumes_at' => ['type' => 'integer', 'format' => 'unix-time'],
+                ],
+            ],
+            'billing_thresholds' => [
+                'type' => ['object', 'null'],
+                'description' => 'Invoice metered usage mid-period once it reaches `amount_gte`; empty clears it.',
+                'properties' => [
+                    'amount_gte' => ['type' => 'integer'],
+                    'reset_billing_cycle_anchor' => ['type' => 'boolean'],
                 ],
             ],
             'metadata' => ['$ref' => '#/components/schemas/Metadata'],

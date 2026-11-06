@@ -349,14 +349,14 @@ class InvoiceService
             $this->refreshUsage($invoice);
             $this->recalculate($invoice);
 
-            // Credit grants come first, then the customer balance.
+            // Credit grants come first (pre-tax, so the tax is computed again), then the customer balance.
             $credits = app(CreditGrantService::class)->applyToInvoice($invoice);
-            $credits['entries'] === [] || $invoice->unsetRelation('lines');
+            $credits['entries'] === [] || $this->recalculate($invoice);
 
             $total = $invoice->total;
             $starting = in_array($customer->currency, [null, $invoice->currency], true) ? $customer->balance : 0;
 
-            ['amount_due' => $amountDue, 'ending' => $ending] = $this->balanceEffect($total - $credits['amount'], $starting);
+            ['amount_due' => $amountDue, 'ending' => $ending] = $this->balanceEffect($total, $starting);
 
             if ($ending !== $starting) {
                 app(CustomerBalanceService::class)->apply($customer, $ending - $starting, 'applied_to_invoice', $invoice->currency, ['invoice_id' => $invoice->id]);
@@ -980,6 +980,7 @@ class InvoiceService
             'discountable' => $line->discountable,
             'discount_ids' => $line->discount_ids,
             'tax_rate_ids' => $line->tax_rate_ids,
+            'pretax_credit' => $line->pretaxCreditAmount(),
         ];
     }
 

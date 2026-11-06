@@ -181,6 +181,9 @@ class InvoiceResource extends Resource
             Section::make('Amounts')->columns(4)->schema([
                 TextEntry::make('subtotal')->formatStateUsing($money('subtotal')),
                 TextEntry::make('total_discount_amount')->label('Discounts')->formatStateUsing(fn ($state, Invoice $r) => static::money(-1 * (int) $state, $r)),
+                TextEntry::make('total_pretax_credit_amounts')->label('Credits applied')
+                    ->state(fn (Invoice $r) => static::money(-array_sum(array_column($r->total_pretax_credit_amounts ?? [], 'amount')), $r))
+                    ->visible(fn (Invoice $r) => ! empty($r->total_pretax_credit_amounts)),
                 TextEntry::make('tax')->formatStateUsing($money('tax')),
                 TextEntry::make('total')->weight('bold')->formatStateUsing($money('total')),
                 TextEntry::make('amount_due')->formatStateUsing($money('amount_due')),

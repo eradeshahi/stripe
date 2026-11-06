@@ -134,8 +134,8 @@ class CreditGrantsTest extends TestCase
 
         $invoice = $this->renew($subscription);
 
-        // licensed 2000 + 150 units x 10 = 1500; the grant takes 1000 of the usage, the balance 300 of the rest
-        $this->assertSame(3500, $invoice->total);
+        // licensed 2000 + 150 units x 10 = 1500; the grant takes 1000 of the usage (pre-tax), the balance 300 of the rest
+        $this->assertSame([3500, 2500], [$invoice->subtotal, $invoice->total]);
         $this->assertSame([2200, 2200, 0], [$invoice->amount_due, $invoice->amount_remaining, $invoice->ending_balance]);
         $this->assertSame(-300, $invoice->starting_balance);
 
@@ -171,7 +171,7 @@ class CreditGrantsTest extends TestCase
         $invoice = $this->renew($subscription);
 
         // 1500 = 400 (priority 10) + 600 + 100 (expiry order among priority 50) + 400 of the open-ended grant
-        $this->assertSame([1500, 0], [$invoice->total, $invoice->amount_due]);
+        $this->assertSame([1500, 0, 0], [$invoice->subtotal, $invoice->total, $invoice->amount_due]);
         $this->assertSame(InvoiceStatus::Paid, $invoice->status);
 
         $ledger = collect($this->getJson("/v1/billing/credit_balance_transactions?customer={$customer->id}&limit=100", $this->apiHeaders())->json('data'));
@@ -197,7 +197,7 @@ class CreditGrantsTest extends TestCase
         $this->sendUsage($customer, 80); // 800, fully covered
         $invoice = $this->renew($subscription);
 
-        $this->assertSame([2800, 2000], [$invoice->total, $invoice->amount_due]);
+        $this->assertSame([2000, 2000], [$invoice->total, $invoice->amount_due]);
         $this->assertSame(200, $this->summary($customer->id)[0]['available_balance']['monetary']['value']);
 
         $this->postJson("/v1/invoices/{$invoice->id}/void", [], $headers)->assertOk()->assertJsonPath('status', 'void');
@@ -220,8 +220,32 @@ class CreditGrantsTest extends TestCase
         $subscription = $this->makeSubscription($customer, $this->makePrice(['unit_amount' => 2000]));
         $invoice = $subscription->latestInvoice;
 
-        $this->assertSame([2000, 0, InvoiceStatus::Paid], [$invoice->total, $invoice->amount_due, $invoice->status]);
+        $this->assertSame([0, 0, InvoiceStatus::Paid], [$invoice->total, $invoice->amount_due, $invoice->status]);
         $this->assertSame(3700, $this->summary($customer->id)[0]['available_balance']['monetary']['value']);
         $this->assertSame(700, app(CreditGrantService::class)->remaining(CreditGrant::findOrFail($metered['id'])));
+    }
+
+    public function test_credits_apply_before_tax_and_bound_what_a_credit_note_can_give_back(): void
+    {
+        $customer = $this->makeCustomer();
+        $headers = $this->apiHeaders();
+        $rate = $this->postJson('/v1/tax_rates', ['display_name' => 'VAT', 'percentage' => 10, 'inclusive' => false], $headers)->assertOk()->json('id');
+        $subscription = $this->meteredSubscription($customer, withLicensed: true, options: ['default_tax_rates' => [$rate]]);
+
+        $this->grant($customer, 1000);
+        $this->sendUsage($customer, 150); // 1500
+        $invoice = $this->renew($subscription);
+
+        // (2000 + 1500 - 1000 credit) + 10% tax on what the credit leaves
+        $this->assertSame([3500, 250, 2750, 2500, 2750], [$invoice->subtotal, $invoice->tax, $invoice->total, $invoice->total_excluding_tax, $invoice->amount_due]);
+        $usage = $invoice->lines()->get()->first(fn ($line) => $line->pretax_credit_amounts !== null);
+        $this->assertSame([1000, 50, 550], [$usage->pretaxCreditAmount(), $usage->tax_amount, $usage->total()]);
+        $hosted = $this->getJson("/v1/invoices/{$invoice->id}", $headers)->json('hosted_invoice_url');
+        $this->get(parse_url($hosted, PHP_URL_PATH))->assertOk()->assertSee('Credits applied')->assertSee('10.00 USD');
+
+        $this->postJson("/v1/invoices/{$invoice->id}/pay", ['paid_out_of_band' => true], $headers)->assertOk();
+        $this->postJson('/v1/credit_notes', ['invoice' => $invoice->id, 'amount' => 2751, 'credit_amount' => 2751], $headers)
+            ->assertStatus(400)->assertJsonPath('error.code', 'credit_note_amount_exceeds_invoice');
+        $this->postJson('/v1/credit_notes', ['invoice' => $invoice->id, 'amount' => 2750, 'credit_amount' => 2750], $headers)->assertOk();
     }
 }

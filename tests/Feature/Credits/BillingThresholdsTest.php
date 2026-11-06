@@ -63,7 +63,7 @@ class BillingThresholdsTest extends TestCase
         $this->assertSame([1010, 101], [$renewal->total, $renewal->lines()->sole()->quantity]);
     }
 
-    public function test_reset_billing_cycle_anchor_restarts_the_period_and_bills_the_new_one_in_advance(): void
+    public function test_reset_billing_cycle_anchor_restarts_the_period_credits_the_old_one_and_bills_the_new_one_in_advance(): void
     {
         $customer = $this->makeCustomer();
         $subscription = $this->meteredSubscription($customer, withLicensed: true, options: ['billing_thresholds' => ['amount_gte' => 1000, 'reset_billing_cycle_anchor' => true]]);
@@ -78,8 +78,10 @@ class BillingThresholdsTest extends TestCase
         [$invoice] = $this->thresholdInvoices($subscription);
         $subscription->refresh();
 
-        // 1200 of usage plus the licensed item for the new period
-        $this->assertSame([3200, $invoices + 1], [$invoice->total, Invoice::query()->count()]);
+        // 1200 of usage, the licensed item for the new period, and a credit for the unused rest of the old one
+        $credit = $invoice->lines()->where('proration', true)->sole();
+        $this->assertTrue($credit->amount < -1700 && $credit->amount > -2000);
+        $this->assertSame([3200 + $credit->amount, $invoices + 1], [$invoice->total, Invoice::query()->count()]);
         $this->assertEquals(now()->startOfSecond(), $subscription->current_period_start);
         $this->assertEquals($subscription->current_period_start, $subscription->billing_cycle_anchor);
         $this->assertEquals($invoice->period_end, $subscription->current_period_end);

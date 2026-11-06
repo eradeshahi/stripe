@@ -3,7 +3,7 @@
 Two usage-billing features modelled on Stripe Billing: **credit grants** (prepaid or promotional credit applied to
 invoices) and **billing thresholds** (invoice a subscription's usage mid-period once it reaches an amount).
 Money still never moves here: a grant is a ledger of credit the merchant has promised, an applied credit is a
-reduction of the invoice's `amount_due`.
+pre-tax reduction of the invoice.
 
 ## Credit grants
 
@@ -62,11 +62,16 @@ the customer's usable grants (effective, not voided, not expired, same currency,
 1. Grants are ordered by `priority`, then earliest `expires_at` (no expiry last), then creation.
 2. Eligible lines are those the grant's scope covers: `metered` grants cover metered usage lines, `all` grants every
    line.
-3. A line takes credit up to its amount after discounts. The total credit never exceeds the invoice total.
+3. A line takes credit up to its amount after discounts. The total credit never exceeds the invoice total before
+   exclusive tax.
 4. One debit entry is recorded per (grant, line); the invoice gets
    `total_pretax_credit_amounts: [{amount, credit_balance_transaction, type: "credit_balance_transaction"}]` and each
-   line `pretax_credit_amounts` in the same shape. `amount_due` and `amount_remaining` are reduced; an invoice fully
-   covered by credit is paid at finalization, like one covered by the customer balance.
+   line `pretax_credit_amounts` in the same shape.
+5. The invoice is recalculated: tax applies to what the credits leave, and `total`, `total_excluding_tax`, `tax`,
+   `amount_due` are net of the credits (`subtotal` is not), as in Stripe. An invoice fully covered by credit is paid at
+   finalization, like one covered by the customer balance. A credit note can therefore never give back more than the
+   post-credit `total`, so promotional credit cannot be turned into customer balance. The hosted invoice page and the
+   dashboard invoice page show a *Credits applied* row.
 
 Voiding the invoice (`void`, including `pause_collection=void`) writes a `credits_application_invoice_voided`
 credit for every unreversed application, then writes off again whatever belongs to a grant that has since expired or
@@ -80,10 +85,10 @@ Events: `billing.credit_grant.created`, `billing.credit_grant.updated` (update, 
 - `applicability_config[scope][price_type]` also accepts `all` (every line, not only metered usage) and defaults to
   `metered` (Stripe requires the field). Stripe's `prices` scope is not supported.
 - The balance summary `filter` is optional, a `currency` parameter is added, and `customer_account` is not supported.
-- Credits reduce `amount_due` only: `total`, `tax` and `total_excluding_tax` are unchanged, and tax is not recalculated
-  on the credited amount (Stripe credits the pre-tax amount and taxes the remainder).
 - `upcoming` invoices, `create_preview` and `invoice.upcoming` do not simulate credit grants.
-- A credit note on an invoice partly paid with credits splits "pre/post payment" by `amount_remaining` only.
+- A credit note on an invoice partly paid with credits splits "pre/post payment" by `amount_remaining` only, and a
+  credit note line (by invoice line) does not deduct that line's `pretax_credit_amounts`; the credit note as a whole is
+  still capped by the post-credit invoice `total`.
 - Voiding a partly used grant is allowed and removes only the unused rest.
 - Transaction ids are `credtxn_...`; the transaction also carries `customer`.
 
@@ -123,8 +128,9 @@ At period end only the usage since the threshold invoice is billed. Usage whose 
 threshold invoice but that is reported afterwards is not billed again.
 
 **`reset_billing_cycle_anchor`.** The period restarts at the moment of the invoice (`billing_cycle_anchor`,
-`current_period_start` now, `current_period_end` one interval later), the invoice also bills the licensed items for the
-new period in advance, and nothing is credited for the unused part of the old one. A subscription with a scheduled
+`current_period_start` now, `current_period_end` one interval later), and like `billing_cycle_anchor=now` the invoice
+credits the unused rest of the old period for the licensed items (proration lines) and bills them for the new period
+in advance. A subscription with a scheduled
 cancellation (`cancel_at`, `cancel_at_period_end`) keeps its period (the flag is ignored for it).
 
 The check is skipped while a renewal draft is still waiting for late meter events (it owns the usage window that just

@@ -107,16 +107,18 @@ class CreditGrantService
 
     /**
      * Applies the customer's available grants to a draft invoice that is being finalized: priority first, then the
-     * earliest expiry. Credits cover a line's amount after discounts, never more than the invoice total; tax is
-     * not recalculated. Call inside the finalize transaction, after the amounts are computed.
+     * earliest expiry. Credits cover a line's amount after discounts, never more than the invoice total before
+     * exclusive tax. Call inside the finalize transaction, after the amounts are computed, then recalculate the
+     * invoice so tax applies to what the credits leave.
      *
      * @return array{amount: int, entries: list<array{amount: int, credit_balance_transaction: string, type: string}>}
      */
     public function applyToInvoice(Invoice $invoice): array
     {
         $none = ['amount' => 0, 'entries' => []];
+        $cap = $invoice->total - $invoice->tax;
 
-        if ($invoice->total <= 0) {
+        if ($cap <= 0) {
             return $none;
         }
 
@@ -130,7 +132,6 @@ class CreditGrantService
         $prices = Price::query()->whereIn('id', $lines->pluck('price_id')->filter()->unique())->get()->keyBy('id');
         $room = $lines->mapWithKeys(fn ($line) => [$line->id => max(0, $line->chargedAmount() - $line->discount_amount)])->all();
         $metered = $lines->mapWithKeys(fn ($line) => [$line->id => (bool) $prices->get($line->price_id)?->isMetered()])->all();
-        $cap = $invoice->total;
         $entries = [];
         $perLine = [];
 

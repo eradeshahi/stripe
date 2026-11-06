@@ -30,6 +30,7 @@ class BillingThresholdService
         private readonly DunningService $dunning,
         private readonly PaymentManager $providers,
         private readonly PaymentService $payments,
+        private readonly ProrationService $prorations,
     ) {}
 
     /**
@@ -139,6 +140,8 @@ class BillingThresholdService
         $event = null;
 
         if ($reset) {
+            // Like billing_cycle_anchor=now: the unused rest of the old period is credited, the new one billed in advance.
+            $this->prorations->creditRemaining($subscription, $this->prorations->linesOf($subscription), $cut);
             [$interval, $count] = $subscription->interval();
             $next = new Period($cut, $interval->add($cut, $count));
 
