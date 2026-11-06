@@ -89,13 +89,30 @@ class PricingTableService
      * What the hosted page shows: one card per column with a price for each billing interval of the table.
      * Archived prices and products are left out. Run inside the table's billing context.
      *
-     * @return array{intervals: array<string, string>, columns: list<array<string, mixed>>}
+     * Prices show in $currency when every offered price has an amount in it; the buttons carry it to the payment link.
+     * With more than one such currency the page offers a switch (`currencies`).
+     *
+     * @return array{intervals: array<string, string>, columns: list<array<string, mixed>>, currency: ?string, currencies: list<string>}
      */
-    public function present(PricingTable $table): array
+    public function present(PricingTable $table, ?string $currency = null): array
     {
         $products = Product::query()->whereIn('id', array_column($table->columns, 'product_id'))->where('active', true)->get()->keyBy('id');
         $prices = Price::query()->whereIn('id', collect($table->columns)->flatMap(fn ($c) => array_column($c['prices'], 'price_id'))->all())->where('active', true)->get()->keyBy('id');
         $links = PaymentLink::query()->whereIn('id', $table->paymentLinkIds())->where('active', true)->get()->keyBy('id');
+
+        $shown = [];
+
+        foreach ($table->columns as $column) {
+            foreach ($column['prices'] as $entry) {
+                if (isset($products[$column['product_id']], $prices[$entry['price_id']], $links[$entry['payment_link_id']])) {
+                    $shown[] = $prices[$entry['price_id']];
+                }
+            }
+        }
+
+        $common = $shown === [] ? [] : array_values(array_intersect(...array_map(fn (Price $price) => $price->currencies(), $shown)));
+        $currency = $currency !== null ? strtolower($currency) : null;
+        $chosen = in_array($currency, $common, true) ? $currency : (in_array($shown[0]->currency ?? null, $common, true) ? $shown[0]->currency : ($common[0] ?? null));
 
         $columns = [];
         $intervals = [];
@@ -111,7 +128,9 @@ class PricingTableService
                 if ($product && $price && $link) {
                     $key = self::intervalKey($price);
                     $intervals[$key] = self::intervalLabel($price);
-                    $offered[$key] = ['amount' => self::amountLabel($price), 'suffix' => self::suffix($price), 'url' => $link->url()];
+                    $billed = $chosen ? $price->billedIn($chosen) : $price;
+                    $url = count($common) > 1 ? $link->url().'?currency='.$chosen : $link->url();
+                    $offered[$key] = ['amount' => self::amountLabel($billed), 'suffix' => self::suffix($price), 'url' => $url];
                 }
             }
 
@@ -123,7 +142,7 @@ class PricingTableService
 
         uksort($intervals, fn (string $a, string $b) => self::order($a) <=> self::order($b));
 
-        return ['intervals' => $intervals, 'columns' => $columns];
+        return ['intervals' => $intervals, 'columns' => $columns, 'currency' => $chosen, 'currencies' => count($common) > 1 ? $common : []];
     }
 
     /** "month:1", "year:1": prices that share a key are alternatives of the same toggle position. */

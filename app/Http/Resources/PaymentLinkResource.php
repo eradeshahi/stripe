@@ -28,7 +28,7 @@ class PaymentLinkResource extends JsonResource
             'allow_promotion_codes' => $this->allow_promotion_codes,
             'automatic_tax' => ['enabled' => false, 'liability' => null],
             'billing_address_collection' => $this->billing_address_collection,
-            'currency' => $items->first()?->price?->currency,
+            'currency' => $this->currency ?? $items->first()?->price?->currency,
             'customer_creation' => $this->customer_creation,
             'livemode' => (bool) $this->livemode,
             'metadata' => (object) ($this->metadata ?? []),

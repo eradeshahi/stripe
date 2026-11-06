@@ -6,6 +6,7 @@ use App\Billing\Services\PricingTableService;
 use App\Billing\Support\BillingContext;
 use App\Models\Account;
 use App\Models\PricingTable;
+use Illuminate\Http\Request;
 use Illuminate\Http\Response;
 use Illuminate\Support\Facades\View;
 
@@ -18,16 +19,16 @@ class PricingTableController extends Controller
 {
     public function __construct(private readonly BillingContext $context, private readonly PricingTableService $tables) {}
 
-    public function show(string $token): Response
+    public function show(Request $request, string $token): Response
     {
         $table = PricingTable::findByToken($token);
         $account = $table ? Account::query()->find($table->account_id) : null;
 
         abort_unless($table && $account, 404);
 
-        return $this->context->runAs($account, (bool) $table->livemode, function () use ($table, $account) {
+        return $this->context->runAs($account, (bool) $table->livemode, function () use ($table, $account, $request) {
             $table = PricingTable::query()->findOrFail($table->id);
-            $view = $table->active ? $this->tables->present($table) : null;
+            $view = $table->active ? $this->tables->present($table, is_string($request->query('currency')) ? $request->query('currency') : null) : null;
             $nonce = base64_encode(random_bytes(16));
 
             $response = response(View::make('payment-links.pricing-table', [
@@ -36,6 +37,8 @@ class PricingTableController extends Controller
                 'nonce' => $nonce,
                 'intervals' => $view['intervals'] ?? [],
                 'columns' => $view['columns'] ?? [],
+                'currency' => $view['currency'] ?? null,
+                'currencies' => $view['currencies'] ?? [],
                 'available' => $view !== null && $view['columns'] !== [],
                 'livemode' => (bool) $table->livemode,
             ]), $table->active ? 200 : 410);

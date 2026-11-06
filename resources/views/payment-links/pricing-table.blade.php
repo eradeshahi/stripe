@@ -31,6 +31,9 @@
         li { padding: 4px 0 4px 22px; position: relative; font-size: 14px; }
         li::before { content: "\2713"; position: absolute; left: 0; color: var(--accent); }
         .btn { display: block; text-align: center; background: var(--accent); color: var(--accent-text); border-radius: 6px; padding: 10px 16px; text-decoration: none; font-weight: 600; }
+        .currencies { display: flex; justify-content: center; gap: 6px; margin-bottom: 16px; }
+        .currencies a { padding: 4px 12px; border: 1px solid var(--line); border-radius: 999px; font-size: 13px; color: var(--muted); text-decoration: none; text-transform: uppercase; }
+        .currencies a[aria-current] { background: var(--accent); color: var(--accent-text); border-color: var(--accent); }
         .na { color: var(--muted); font-size: 14px; padding: 10px 0; text-align: center; }
         .price { display: none; }
         @foreach (array_keys($intervals) as $i => $key)
@@ -50,6 +53,11 @@
     @foreach (array_keys($intervals) as $i => $key)
         <input class="radio" type="radio" name="interval" id="iv{{ $i }}" @checked($i === $default)>
     @endforeach
+    @if (count($currencies) > 1)
+        <nav class="currencies" aria-label="Currency">
+            @foreach ($currencies as $code)<a href="?currency={{ $code }}" @if ($code === $currency) aria-current="true" @endif>{{ $code }}</a>@endforeach
+        </nav>
+    @endif
     @if (count($intervals) > 1)
         <div class="toggle"><div>
             @foreach ($intervals as $key => $label)<label for="iv{{ $loop->index }}">{{ $label }}</label>@endforeach

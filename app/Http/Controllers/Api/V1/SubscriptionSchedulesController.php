@@ -164,6 +164,7 @@ class SubscriptionSchedulesController extends Controller
             'default_settings.description' => ['nullable', 'string', 'max:500'],
             'default_settings.invoice_settings.days_until_due' => ['nullable', 'integer', 'min:1', 'max:3650'],
             'phases.*' => ['array'],
+            'phases.*.currency' => ['nullable', 'string', 'regex:/^[A-Za-z]{3}$/'],
             'phases.*.start_date' => ['nullable', 'integer', 'min:1', 'max:99999999999'],
             'phases.*.end_date' => ['nullable', 'integer', 'min:1', 'max:99999999999'],
             'phases.*.iterations' => ['nullable', 'integer', 'min:1'],

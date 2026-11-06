@@ -62,15 +62,17 @@ class PaymentLinkController extends Controller
         return $this->context->runAs($account, (bool) $link->livemode, fn () => $callback(PaymentLink::query()->findOrFail($link->id), $account));
     }
 
-    /** @return array{prefilled_email?: string, client_reference_id?: string} */
+    /** @return array{prefilled_email?: string, client_reference_id?: string, currency?: string} */
     private function prefill(Request $request): array
     {
         $email = $request->query('prefilled_email');
         $reference = $request->query('client_reference_id');
+        $currency = $request->query('currency');
 
         return array_filter([
             'prefilled_email' => is_string($email) && strlen($email) <= 800 && filter_var($email, FILTER_VALIDATE_EMAIL) ? $email : null,
             'client_reference_id' => is_string($reference) && preg_match('/^[A-Za-z0-9_-]{1,200}$/', $reference) ? $reference : null,
+            'currency' => is_string($currency) && preg_match('/^[A-Za-z]{3}$/', $currency) ? strtolower($currency) : null,
         ]);
     }
 

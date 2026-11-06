@@ -24,7 +24,7 @@ class PaymentLinkService
 
     private const FIELDS = [
         'line_items', 'active', 'allow_promotion_codes', 'after_completion', 'customer_creation',
-        'billing_address_collection', 'payment_method_collection', 'subscription_data', 'metadata',
+        'billing_address_collection', 'payment_method_collection', 'subscription_data', 'metadata', 'currency',
     ];
 
     public function __construct(
@@ -46,18 +46,22 @@ class PaymentLinkService
         ]);
 
         $items = $this->normalizeItems($data['line_items']);
-        $this->checkout->validateLineItems($this->checkoutLines($items));
+        $currency = isset($data['currency']) ? strtolower($data['currency']) : null;
+        $mode = $this->checkout->modeFor($this->checkoutLines($items));
+        $this->assertModeData($mode, $data);
+        $this->checkout->validateLineItems($this->checkoutLines($items), $mode, $currency);
 
-        return DB::transaction(function () use ($data, $items): PaymentLink {
+        return DB::transaction(function () use ($data, $items, $currency, $mode): PaymentLink {
             $link = PaymentLink::create([
                 'public_token' => PaymentLink::newToken(),
                 'active' => (bool) ($data['active'] ?? true),
                 'allow_promotion_codes' => (bool) ($data['allow_promotion_codes'] ?? false),
                 'after_completion' => $this->afterCompletion($data['after_completion'] ?? null),
                 'customer_creation' => $data['customer_creation'] ?? 'if_required',
+                'currency' => $currency,
                 'billing_address_collection' => $data['billing_address_collection'] ?? 'auto',
                 'payment_method_collection' => $data['payment_method_collection'] ?? 'always',
-                'subscription_data' => $this->subscriptionData($data['subscription_data'] ?? []) ?: null,
+                'subscription_data' => $mode === 'payment' ? null : ($this->subscriptionData($data['subscription_data'] ?? []) ?: null),
                 'metadata' => Metadata::normalize($data['metadata'] ?? null) ?: null,
             ]);
 
@@ -118,6 +122,17 @@ class PaymentLinkService
 
             $itemsChanged = isset($data['line_items']) && $this->updateItems($link, $data['line_items']);
 
+            $lines = $this->checkoutLines($link->items()->get()->map(fn (PaymentLinkItem $item) => [
+                'price_id' => $item->price_id, 'quantity' => $item->quantity, 'adjustable_quantity' => $item->adjustable_quantity,
+            ])->all());
+            $mode = $this->checkout->modeFor($lines);
+            $this->assertModeData($mode, $data);
+
+            if (isset($data['currency'])) {
+                $link->currency = strtolower($data['currency']);
+                $this->checkout->validateLineItems($lines, $mode, $link->currency);
+            }
+
             if ($link->isDirty() || $itemsChanged) {
                 $link->save();
                 $this->events->record('payment_link.updated', $link->load('items'), Patch::previous($before, $this->snapshot($link)));
@@ -130,7 +145,8 @@ class PaymentLinkService
     /**
      * A new open Checkout Session for the link, pointing back at it. Run inside the link's billing context.
      *
-     * @param  array{prefilled_email?: string, client_reference_id?: string}  $prefill
+     * @param  array{prefilled_email?: string, client_reference_id?: string, currency?: string}  $prefill  currency: the visitor's choice,
+     *                                                                                                        used when every price has an amount in it
      */
     public function checkoutSession(PaymentLink $link, array $prefill = []): CheckoutSession
     {
@@ -139,17 +155,21 @@ class PaymentLinkService
         ])->all());
 
         $after = $link->after_completion;
+        $mode = $this->checkout->modeFor($items);
+        $currency = $this->currencyFor($link, $items, $prefill['currency'] ?? null);
 
-        return DB::transaction(function () use ($link, $prefill, $items, $after): CheckoutSession {
+        return DB::transaction(function () use ($link, $prefill, $items, $after, $mode, $currency): CheckoutSession {
             $session = $this->checkout->create(array_filter([
-                'mode' => 'subscription',
+                'mode' => $mode,
+                'currency' => $currency,
+                'customer_creation' => $mode === 'payment' ? $link->customer_creation : null,
                 'line_items' => $items,
                 'success_url' => $after['type'] === 'redirect' ? $after['redirect']['url'] : $link->url().'/confirmation',
                 'cancel_url' => $link->url(),
                 'allow_promotion_codes' => $link->allow_promotion_codes,
                 'billing_address_collection' => $link->billing_address_collection,
-                'payment_method_collection' => $link->payment_method_collection,
-                'subscription_data' => $link->subscription_data ?: null,
+                'payment_method_collection' => $mode === 'payment' ? null : $link->payment_method_collection,
+                'subscription_data' => $mode === 'payment' ? null : ($link->subscription_data ?: null),
                 'metadata' => $link->metadata ?: null,
                 'client_reference_id' => $prefill['client_reference_id'] ?? null,
                 'customer_email' => $prefill['prefilled_email'] ?? null,
@@ -159,6 +179,40 @@ class PaymentLinkService
 
             return $session;
         });
+    }
+
+    /**
+     * The visitor's currency when every price can bill in it, else the link's own, else null (the first price's).
+     *
+     * @param  list<array<string, mixed>>  $lines
+     */
+    private function currencyFor(PaymentLink $link, array $lines, ?string $chosen): ?string
+    {
+        $prices = Price::query()->whereIn('id', array_column($lines, 'price'))->get();
+
+        foreach ([$chosen, $link->currency] as $candidate) {
+            $candidate = $candidate === null ? null : strtolower($candidate);
+
+            if ($candidate && $prices->every(fn (Price $price) => $price->supportsCurrency($candidate))) {
+                return $candidate;
+            }
+        }
+
+        return null;
+    }
+
+    /** @param  array<string, mixed>  $data */
+    private function assertModeData(string $mode, array $data): void
+    {
+        if ($mode !== 'payment') {
+            return;
+        }
+
+        foreach (['subscription_data', 'payment_method_collection'] as $param) {
+            if (isset($data[$param])) {
+                throw BillingException::invalid("{$param} cannot be set on a link that only sells one-time prices.", $param);
+            }
+        }
     }
 
     /** @return array<string, mixed> */
@@ -179,6 +233,7 @@ class PaymentLinkService
             'after_completion.redirect.url' => ['required_if:after_completion.type,redirect', 'string', 'max:2048'],
             'after_completion.hosted_confirmation.custom_message' => ['nullable', 'string', 'max:500'],
             'customer_creation' => ['nullable', Rule::in(['always', 'if_required'])],
+            'currency' => ['nullable', 'string', 'alpha', 'size:3'],
             'billing_address_collection' => ['nullable', Rule::in(['auto', 'required'])],
             'payment_method_collection' => ['nullable', Rule::in(['always', 'if_required'])],
             'subscription_data' => ['nullable', 'array'],
@@ -260,9 +315,10 @@ class PaymentLinkService
             }
         }
 
-        $this->checkout->validateLineItems($this->checkoutLines($items->map(fn (PaymentLinkItem $item) => [
+        $lines = $this->checkoutLines($items->map(fn (PaymentLinkItem $item) => [
             'price_id' => $item->price_id, 'quantity' => $item->quantity, 'adjustable_quantity' => $item->adjustable_quantity,
-        ])->values()->all()));
+        ])->values()->all());
+        $this->checkout->validateLineItems($lines, $this->checkout->modeFor($lines), $link->currency);
 
         $dirty = $items->filter->isDirty();
         $dirty->each->save();

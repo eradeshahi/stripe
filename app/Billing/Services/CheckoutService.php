@@ -40,7 +40,7 @@ class CheckoutService
     private const FIELDS = [
         'mode', 'ui_mode', 'line_items', 'success_url', 'cancel_url', 'customer', 'customer_email', 'client_reference_id',
         'allow_promotion_codes', 'discounts', 'subscription_data', 'payment_method_collection', 'billing_address_collection',
-        'expires_at', 'locale', 'metadata', 'submit_type', 'currency', 'automatic_tax',
+        'expires_at', 'locale', 'metadata', 'submit_type', 'currency', 'automatic_tax', 'customer_creation',
     ];
 
     public function __construct(
@@ -52,6 +52,8 @@ class CheckoutService
         private readonly RedirectUrlGuard $redirects,
         private readonly BillingContext $context,
         private readonly ProrationService $prorations,
+        private readonly InvoiceService $invoices,
+        private readonly InvoiceItemService $invoiceItems,
     ) {}
 
     /** @param  array<string, mixed>  $input */
@@ -91,6 +93,7 @@ class CheckoutService
             'payment_method_collection' => ['nullable', Rule::in(['always', 'if_required'])],
             'billing_address_collection' => ['nullable', Rule::in(['auto', 'required'])],
             'currency' => ['nullable', 'string', 'alpha', 'size:3'],
+            'customer_creation' => ['nullable', Rule::in(['always', 'if_required'])],
             'automatic_tax' => ['nullable', 'array'],
             'automatic_tax.enabled' => ['required_with:automatic_tax', 'boolean'],
             'expires_at' => ['nullable', 'integer'],
@@ -98,16 +101,18 @@ class CheckoutService
             'metadata' => ['nullable', new Metadata],
         ]);
 
-        if ($data['mode'] !== 'subscription') {
-            throw new BillingException("mode '{$data['mode']}' is not supported; only subscription sessions can be created.", param: 'mode', errorCode: 'parameter_unsupported');
+        if (! in_array($data['mode'], ['subscription', 'payment'], true)) {
+            throw new BillingException("mode '{$data['mode']}' is not supported; only subscription and payment sessions can be created.", param: 'mode', errorCode: 'parameter_unsupported');
         }
+
+        $this->assertModeParameters($data);
 
         $success = $this->redirects->assert($data['success_url'], 'success_url');
         $cancel = $this->redirects->assert($data['cancel_url'] ?? null, 'cancel_url');
         $customer = $this->findCustomer($data['customer'] ?? null);
         $subscriptionData = $this->subscriptionData($data['subscription_data'] ?? []);
         $discountEntries = $this->validatedDiscounts($data);
-        [$items, $currency] = $this->resolveItems($data['line_items'], isset($data['currency']) ? strtolower($data['currency']) : null, $customer);
+        [$items, $currency] = $this->resolveItems($data['line_items'], $data['mode'], isset($data['currency']) ? strtolower($data['currency']) : null, $customer);
         $expiresAt = $this->expiry($data['expires_at'] ?? null);
         $automaticTax = (bool) ($data['automatic_tax']['enabled'] ?? false);
         // Tax needs a location: the page asks for the address unless the customer already has one.
@@ -122,6 +127,8 @@ class CheckoutService
             $discount = array_sum($itemDiscounts);
 
             $session = CheckoutSession::create([
+                'mode' => $data['mode'],
+                'customer_creation' => $data['mode'] === 'payment' ? ($data['customer_creation'] ?? 'if_required') : null,
                 'secret' => $token,
                 'secret_hash' => $hash,
                 'success_url' => $success,
@@ -170,9 +177,21 @@ class CheckoutService
      *
      * @param  list<array<string, mixed>>  $lineItems
      */
-    public function validateLineItems(array $lineItems): void
+    public function validateLineItems(array $lineItems, string $mode = 'subscription', ?string $currency = null): void
     {
-        $this->resolveItems($lineItems, null, null);
+        $this->resolveItems($lineItems, $mode, $currency, null);
+    }
+
+    /**
+     * One-time prices only make a payment session; a recurring one makes it a subscription session.
+     *
+     * @param  list<array<string, mixed>>  $lineItems
+     */
+    public function modeFor(array $lineItems): string
+    {
+        $recurring = Price::query()->whereIn('id', array_column($lineItems, 'price'))->where('type', 'recurring')->exists();
+
+        return $recurring ? 'subscription' : 'payment';
     }
 
     public function refresh(CheckoutSession $session): CheckoutSession
@@ -258,22 +277,29 @@ class CheckoutService
             }
 
             $session->load('items');
+            $payment = $session->mode === 'payment';
             $customer = $this->resolveCustomer($session, $input);
-            [$items, $addInvoiceItems] = $this->subscriptionLines($session, (array) ($input['quantities'] ?? []));
-            $options = $this->subscriptionOptions($session, $input, $customer, $addInvoiceItems);
+            [$items, $oneTime] = $this->subscriptionLines($session, (array) ($input['quantities'] ?? []));
 
-            $subscription = $this->subscriptions->create($customer, $items, $options);
-            $invoice = $subscription->latest_invoice_id ? Invoice::query()->find($subscription->latest_invoice_id) : null;
+            if ($payment) {
+                $subscription = null;
+                $invoice = $this->oneTimeInvoice($session, $input, $customer, $oneTime);
+            } else {
+                $subscription = $this->subscriptions->create($customer, $items, $this->subscriptionOptions($session, $input, $customer, $oneTime));
+                $invoice = $subscription->latest_invoice_id ? Invoice::query()->find($subscription->latest_invoice_id) : null;
+            }
+
             $settled = ! $invoice || $invoice->status === InvoiceStatus::Paid || $invoice->amount_due <= 0;
 
             $session->update([
                 'status' => 'complete',
                 'payment_status' => match (true) {
                     ! $settled => 'unpaid',
+                    $payment => $invoice->total > 0 ? 'paid' : 'no_payment_required',
                     $subscription->status === SubscriptionStatus::Trialing || $session->payment_method_collection === 'always' => 'paid',
                     default => 'no_payment_required',
                 },
-                'customer_id' => $customer->id,
+                'customer_id' => $customer->guest ? null : $customer->id,
                 'customer_details' => [
                     'email' => $customer->email,
                     'name' => $customer->name,
@@ -281,7 +307,7 @@ class CheckoutService
                     'tax_exempt' => 'none',
                     'tax_ids' => [],
                 ],
-                'subscription_id' => $subscription->id,
+                'subscription_id' => $subscription?->id,
                 'invoice_id' => $invoice?->id,
                 'amount_subtotal' => $invoice?->subtotal ?? $session->amount_subtotal,
                 'amount_total' => $invoice?->total ?? 0,
@@ -353,6 +379,18 @@ class CheckoutService
         }
     }
 
+    /** @param  array<string, mixed>  $data */
+    private function assertModeParameters(array $data): void
+    {
+        $payment = $data['mode'] === 'payment';
+
+        foreach ($payment ? ['subscription_data', 'payment_method_collection'] : ['customer_creation'] as $param) {
+            if (isset($data[$param])) {
+                throw BillingException::invalid("{$param} cannot be used in {$data['mode']} mode.", $param);
+            }
+        }
+    }
+
     private function findCustomer(?string $id): ?Customer
     {
         return $id === null ? null : (Customer::query()->find($id) ?? throw BillingException::noSuch("No such customer: '{$id}'", 'customer'));
@@ -407,7 +445,7 @@ class CheckoutService
      * @param  list<array<string, mixed>>  $lineItems
      * @return array{0: list<array{price: Price, quantity: ?int, adjustable: ?array<string, mixed>, amount: int}>, 1: string} the items and the session currency
      */
-    private function resolveItems(array $lineItems, ?string $requestedCurrency, ?Customer $customer): array
+    private function resolveItems(array $lineItems, string $mode, ?string $requestedCurrency, ?Customer $customer): array
     {
         $items = [];
         $recurring = [];
@@ -440,19 +478,31 @@ class CheckoutService
             }
         }
 
-        if ($recurring === []) {
+        if ($mode === 'payment') {
+            if ($recurring !== []) {
+                throw BillingException::invalid('Recurring prices cannot be used in payment mode; use subscription mode.', 'line_items');
+            }
+
+            if (count($items) > self::MAX_ITEMS_PER_KIND) {
+                throw BillingException::invalid('A payment session may have at most 20 line items.', 'line_items');
+            }
+
+            if (count(array_unique(array_map(fn (array $i) => $i['price']->id, $items))) !== count($items)) {
+                throw BillingException::invalid('A price may appear only once.', 'line_items');
+            }
+        } elseif ($recurring === []) {
             throw BillingException::invalid('At least one recurring price is required in subscription mode.', 'line_items');
         }
 
-        if (count($recurring) > self::MAX_ITEMS_PER_KIND || count($items) - count($recurring) > self::MAX_ITEMS_PER_KIND) {
+        if ($mode === 'subscription' && (count($recurring) > self::MAX_ITEMS_PER_KIND || count($items) - count($recurring) > self::MAX_ITEMS_PER_KIND)) {
             throw BillingException::invalid('A session may have at most 20 recurring and 20 one-time line items.', 'line_items');
         }
 
-        if (count(array_unique(array_map(fn (Price $p) => $p->id, $recurring))) !== count($recurring)) {
+        if ($mode === 'subscription' && count(array_unique(array_map(fn (Price $p) => $p->id, $recurring))) !== count($recurring)) {
             throw BillingException::invalid('A price may appear only once.', 'line_items');
         }
 
-        foreach ($recurring as $price) {
+        foreach ($mode === 'subscription' ? $recurring : [] as $price) {
             if (! $price->sameIntervalAs($recurring[0])) {
                 throw new BillingException('All recurring prices must share one billing interval.', param: 'line_items', errorCode: 'price_interval_mismatch');
             }
@@ -559,6 +609,9 @@ class CheckoutService
             return $address ? $this->customers->update($customer, ['address' => $address]) : $customer;
         }
 
+        // customer_creation=if_required: a one-time buyer without a customer is kept as a hidden guest.
+        $guest = $session->mode === 'payment' && $session->customer_creation !== 'always';
+
         $data = Validator::make($input, [
             'email' => [$session->customer_email ? 'nullable' : 'required', 'email', 'max:800'],
             'name' => ['nullable', 'string', 'max:255'],
@@ -568,6 +621,7 @@ class CheckoutService
             'email' => $session->customer_email ?? $data['email'],
             'name' => $data['name'] ?? null,
             'address' => $address,
+            'guest' => $guest ?: null,
         ]));
     }
 
@@ -618,7 +672,7 @@ class CheckoutService
             }
         }
 
-        if ($recurring === []) {
+        if ($recurring === [] && ($session->mode !== 'payment' || $oneTime === [])) {
             throw BillingException::invalid('Choose at least one item.', 'quantity');
         }
 
@@ -633,6 +687,57 @@ class CheckoutService
     private function subscriptionOptions(CheckoutSession $session, array $input, Customer $customer, array $addInvoiceItems): array
     {
         $data = $session->subscription_data ?? [];
+        $discounts = $this->sessionDiscounts($session, $input, $customer);
+
+        return array_filter([
+            'collection_method' => 'charge_automatically',
+            'payment_behavior' => 'default_incomplete',
+            'currency' => $session->currency,
+            'automatic_tax' => $session->automatic_tax_enabled ? ['enabled' => true] : null,
+            'metadata' => $data['metadata'] ?? null,
+            'description' => $data['description'] ?? null,
+            'trial_period_days' => $data['trial_period_days'] ?? null,
+            'trial_end' => $data['trial_end'] ?? null,
+            'trial_settings' => $data['trial_settings'] ?? null,
+            'billing_cycle_anchor' => $data['billing_cycle_anchor'] ?? null,
+            'proration_behavior' => $data['proration_behavior'] ?? null,
+            'discounts' => $discounts ?: null,
+            'add_invoice_items' => $addInvoiceItems ?: null,
+        ], fn ($v) => $v !== null);
+    }
+
+    /**
+     * The first invoice of a payment session: one-time items on a one-off invoice, finalized and handed to the
+     * merchant for collection like a subscription's first invoice.
+     *
+     * @param  array<string, mixed>  $input
+     * @param  list<array{price: string, quantity: int}>  $lines
+     */
+    private function oneTimeInvoice(CheckoutSession $session, array $input, Customer $customer, array $lines): Invoice
+    {
+        $invoice = $this->invoices->createDraft($customer, array_filter([
+            'currency' => $session->currency,
+            'automatic_tax' => $session->automatic_tax_enabled ? ['enabled' => true] : null,
+            'discounts' => $this->sessionDiscounts($session, $input, $customer) ?: null,
+            'metadata' => $session->metadata,
+        ], fn ($v) => $v !== null));
+
+        foreach ($lines as $line) {
+            $this->invoiceItems->create($customer, $line + ['invoice' => $invoice->id]);
+        }
+
+        $invoice = $this->invoices->finalize($invoice);
+        $this->invoices->requestPayment($invoice);
+
+        return $invoice->refresh();
+    }
+
+    /**
+     * @param  array<string, mixed>  $input
+     * @return list<array<string, string>>
+     */
+    private function sessionDiscounts(CheckoutSession $session, array $input, Customer $customer): array
+    {
         $discounts = $session->discounts ?? [];
         $code = $input['promotion_code'] ?? '';
 
@@ -651,21 +756,7 @@ class CheckoutService
             $discounts = [['promotion_code' => $promotion->id]];
         }
 
-        return array_filter([
-            'collection_method' => 'charge_automatically',
-            'payment_behavior' => 'default_incomplete',
-            'currency' => $session->currency,
-            'automatic_tax' => $session->automatic_tax_enabled ? ['enabled' => true] : null,
-            'metadata' => $data['metadata'] ?? null,
-            'description' => $data['description'] ?? null,
-            'trial_period_days' => $data['trial_period_days'] ?? null,
-            'trial_end' => $data['trial_end'] ?? null,
-            'trial_settings' => $data['trial_settings'] ?? null,
-            'billing_cycle_anchor' => $data['billing_cycle_anchor'] ?? null,
-            'proration_behavior' => $data['proration_behavior'] ?? null,
-            'discounts' => $discounts ?: null,
-            'add_invoice_items' => $addInvoiceItems ?: null,
-        ], fn ($v) => $v !== null);
+        return $discounts;
     }
 
     /**

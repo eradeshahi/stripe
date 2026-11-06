@@ -32,7 +32,7 @@ described in the generated OpenAPI 3.1 spec, plus a Filament dashboard at `/dash
 | [Payment methods](features/payment-methods.md): saved provider tokens, attach/detach, defaults, off-session charges | yes | yes (customer page, portal) |
 | [Reports and exports](features/reports.md): report runs (MRR, revenue, subscriptions, failed payments) as CSV, dashboard exports | yes | yes |
 | [Quotes](features/quotes.md): drafts, finalize, hosted accept page and PDF, revisions, expiry | yes | yes |
-| [Payment links and pricing tables](features/payment-links.md): public links that open Checkout, embeddable pricing tables | yes | yes |
+| [Payment links and pricing tables](features/payment-links.md): public links (subscription or one-time) that open Checkout, embeddable pricing tables, multi-currency | yes | yes |
 | [Credits and thresholds](features/credits-thresholds.md): credit grants applied before tax, credit balance, billing thresholds | yes | yes |
 | [Currencies, tax, pending updates](features/pricing-tax-pending.md): currency_options, automatic tax (settings, registrations, rules), `pending_if_incomplete` | yes | yes |
 | [Self-service onboarding and platform admin](features/onboarding-admin.md): signup, live access review, suspension, `/platform` console | 403 codes | yes |

@@ -9,7 +9,6 @@ use App\Billing\Support\SchedulePhases;
 use App\Http\Resources\SubscriptionScheduleResource;
 use App\Models\Customer;
 use App\Models\Discount;
-use App\Models\Price;
 use App\Models\Subscription;
 use App\Models\SubscriptionSchedule;
 use Carbon\CarbonImmutable;
@@ -36,7 +35,7 @@ class ScheduleManager
         $now = CarbonImmutable::createFromTimestampUTC(CarbonImmutable::now()->getTimestamp());
         $specs = array_values($data['phases'] ?? []);
         $start = $this->startDate($data['start_date'] ?? $specs[0]['start_date'] ?? null, $now);
-        $built = $this->phases->build($specs, $start);
+        $built = $this->phases->build($specs, $start, customerCurrency: $customer->currency);
 
         if ($customer->currency && $customer->currency !== $built['currency']) {
             throw BillingException::invalid("Customer is billed in {$customer->currency}, not {$built['currency']}.", 'phases');
@@ -49,6 +48,7 @@ class ScheduleManager
                 'customer_id' => $customer->id,
                 'status' => SubscriptionSchedule::NOT_STARTED,
                 'end_behavior' => $data['end_behavior'] ?? 'release',
+                'currency' => $built['currency'],
                 'default_settings' => $this->defaults($data['default_settings'] ?? null),
                 'start_date' => $start,
                 'metadata' => $this->metadata($data['metadata'] ?? null),
@@ -92,6 +92,7 @@ class ScheduleManager
                 'subscription_id' => $subscription->id,
                 'status' => SubscriptionSchedule::ACTIVE,
                 'end_behavior' => 'release',
+                'currency' => $subscription->currency,
                 'start_date' => $subscription->current_period_start,
                 'current_phase_position' => 0,
             ]);
@@ -270,15 +271,16 @@ class ScheduleManager
             $attributes['start_date'] = $start;
         }
 
-        $reference = $schedule->phases->first();
-        $currency = $reference && $first > 0 ? Price::query()->find($reference->items[0]['price'])?->currency : null;
+        $customerCurrency = Customer::withTrashed()->whereKey($schedule->customer_id)->value('currency');
+        $currency = $active ? $schedule->currency : null;
         $anchor = $active ? Subscription::query()->find($schedule->subscription_id)?->billing_cycle_anchor : null;
-        $built = $this->phases->build($specs, $start, $first, $currency, $anchor);
-        $billedIn = Customer::withTrashed()->whereKey($schedule->customer_id)->value('currency');
+        $built = $this->phases->build($specs, $start, $first, $currency, $anchor, $customerCurrency);
 
-        if ($billedIn && $billedIn !== $built['currency']) {
-            throw BillingException::invalid("Customer is billed in {$billedIn}, not {$built['currency']}.", 'phases');
+        if ($customerCurrency && $customerCurrency !== $built['currency']) {
+            throw BillingException::invalid("Customer is billed in {$customerCurrency}, not {$built['currency']}.", 'phases');
         }
+
+        $attributes['currency'] = $built['currency'];
 
         $schedule->phases()->where('position', '>=', $first)->delete();
 

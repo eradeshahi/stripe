@@ -3,7 +3,7 @@
 @section('content')
 @php
     use App\Billing\Support\Money;
-    $label = fn ($p) => $p->product->name.' - '.($p->unit_amount === null ? __('tiered') : Money::format($p->unit_amount, $p->currency)).' '.\App\Billing\Support\Locale::interval($p->recurring_interval->value, $p->recurring_interval_count);
+    $label = fn ($p) => ($p = $p->supportsCurrency($subscription->currency) ? $p->billedIn($subscription->currency) : $p)->product->name.' - '.($p->unit_amount === null ? __('tiered') : Money::format($p->unit_amount, $p->currency)).' '.\App\Billing\Support\Locale::interval($p->recurring_interval->value, $p->recurring_interval_count);
 @endphp
 <div class="card">
     @if ($testMode)<div class="banner">{{ __('Test mode: nothing here is real.') }}</div>@endif

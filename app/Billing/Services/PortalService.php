@@ -204,7 +204,8 @@ class PortalService
         $options = [];
 
         foreach ($update['products'] ?? [] as $entry) {
-            $prices = Price::query()->with('product')->whereIn('id', $entry['prices'])->where('active', true)->where('currency', $subscription->currency)->get();
+            $prices = Price::query()->with('product')->whereIn('id', $entry['prices'])->where('active', true)->get()
+                ->filter(fn (Price $price) => $price->supportsCurrency($subscription->currency));
 
             foreach ($prices as $price) {
                 if (! $price->product?->active || $price->isMetered() !== $current->price->isMetered()) {
@@ -217,7 +218,8 @@ class PortalService
 
                 $quantity = $entry['adjustable_quantity'] ?? [];
                 $adjustable = in_array('quantity', $allowed, true) && ($quantity['enabled'] ?? false) && ! $price->isMetered();
-                $options[] = ['price' => $price, 'minimum' => $adjustable ? (int) $quantity['minimum'] : 1, 'maximum' => $adjustable ? (int) $quantity['maximum'] : 1, 'adjustable' => $adjustable];
+                // The copy carries the amounts of the subscription's currency (same id), so the pages show what will be billed.
+                $options[] = ['price' => $price->billedIn($subscription->currency), 'minimum' => $adjustable ? (int) $quantity['minimum'] : 1, 'maximum' => $adjustable ? (int) $quantity['maximum'] : 1, 'adjustable' => $adjustable];
             }
         }
 
@@ -258,7 +260,7 @@ class PortalService
             throw new BillingException('This subscription has scheduled changes; please contact the merchant.', errorCode: 'subscription_managed_by_schedule');
         }
 
-        if ($this->mustWaitForPeriodEnd($settings, $item->price, $item->quantity, $choice['price'], $newQuantity)) {
+        if ($this->mustWaitForPeriodEnd($settings, $item->price->billedIn($subscription->currency), $item->quantity, $choice['price'], $newQuantity)) {
             return $this->scheduleAtPeriodEnd($subscription, $choice['price'], $newQuantity);
         }
 

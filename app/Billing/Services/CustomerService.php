@@ -26,19 +26,21 @@ class CustomerService
     {
         $balance = (int) ($data['balance'] ?? 0);
         $currency = isset($data['currency']) ? strtolower($data['currency']) : null;
-        unset($data['balance'], $data['currency']);
+        // Guest customers (one-time checkout without customer creation) stay out of the API list and raise no event.
+        $guest = (bool) ($data['guest'] ?? false);
+        unset($data['balance'], $data['currency'], $data['guest']);
 
         // A new customer has no payment methods yet, so a default cannot be set on create.
         $this->assertDefaultMethod($data, null, new Customer);
 
-        return DB::transaction(function () use ($data, $balance, $currency): Customer {
-            $customer = Customer::create($this->attributes($data, new Customer) + ['currency' => $currency]);
+        return DB::transaction(function () use ($data, $balance, $currency, $guest): Customer {
+            $customer = Customer::create($this->attributes($data, new Customer) + ['currency' => $currency, 'guest' => $guest]);
 
             if ($balance !== 0) {
                 $this->balances->apply($customer, $balance, 'initial', $currency ?? $this->defaultCurrency(), ['silent' => true]);
             }
 
-            $this->events->record('customer.created', $customer);
+            $guest || $this->events->record('customer.created', $customer);
 
             return $customer;
         });

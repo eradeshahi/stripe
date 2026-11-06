@@ -719,6 +719,7 @@
     "Pause payment collection": "توقف وصول پرداخت",
     "Pause subscription": "توقف اشتراک",
     "Pay :amount": "پرداخت :amount",
+    "Pay :name": "پرداخت به :name",
     "Pay invoice": "پرداخت فاکتور",
     "Pay now": "پرداخت",
     "Payload": "بار داده",

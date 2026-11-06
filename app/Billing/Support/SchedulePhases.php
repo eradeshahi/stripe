@@ -25,11 +25,16 @@ class SchedulePhases
     /**
      * @param  list<array<string, mixed>>  $specs
      * @param  ?CarbonImmutable  $anchor  the subscription's billing cycle anchor; defaults to $start
+     * @param  ?string  $currency  the schedule's currency when it is already fixed; otherwise phases[0][currency], the customer's, the first price's
      * @return array{phases: list<array<string, mixed>>, currency: string}
      */
-    public function build(array $specs, CarbonImmutable $start, int $firstPosition = 0, ?string $currency = null, ?CarbonImmutable $anchor = null): array
+    public function build(array $specs, CarbonImmutable $start, int $firstPosition = 0, ?string $currency = null, ?CarbonImmutable $anchor = null, ?string $customerCurrency = null): array
     {
         $anchor ??= $start;
+
+        if ($specs !== [] && $currency === null) {
+            $currency = $this->firstCurrency(array_values($specs)[0], $customerCurrency);
+        }
 
         if ($specs === [] || count($specs) + $firstPosition > self::MAX_PHASES) {
             throw BillingException::invalid('A schedule needs between 1 and '.self::MAX_PHASES.' phases.', 'phases');
@@ -48,28 +53,41 @@ class SchedulePhases
                 $anchor = $start;
             }
 
-            $row = $this->row($spec, $start, $i, $firstPosition + $i, $anchor);
-            $currency ??= $row['currency'];
-
-            if ($row['currency'] !== $currency) {
-                throw BillingException::invalid('All phases of a schedule must use the same currency.', "phases[{$i}][items]");
+            if (isset($spec['currency']) && strtolower($spec['currency']) !== $currency) {
+                throw BillingException::invalid("All phases of a schedule must use the same currency ({$currency}).", "phases[{$i}][currency]");
             }
 
-            unset($row['currency']);
-            $rows[] = $row;
-            $start = $row['end_date'];
+            $rows[] = $this->row($spec, $start, $i, $firstPosition + $i, $anchor, $currency);
+            $start = end($rows)['end_date'];
         }
 
         return ['phases' => $rows, 'currency' => $currency];
+    }
+
+    /** @param  array<string, mixed>  $spec */
+    private function firstCurrency(array $spec, ?string $customerCurrency): string
+    {
+        if (isset($spec['currency'])) {
+            return strtolower($spec['currency']);
+        }
+
+        if ($customerCurrency) {
+            return $customerCurrency;
+        }
+
+        $id = (string) ($spec['items'][0]['price'] ?? '');
+
+        return Price::query()->find($id)?->currency
+            ?? throw BillingException::noSuch("No such price: '{$id}'", 'phases[0][items]');
     }
 
     /**
      * @param  array<string, mixed>  $spec
      * @return array<string, mixed>
      */
-    private function row(array $spec, CarbonImmutable $start, int $i, int $position, CarbonImmutable $anchor): array
+    private function row(array $spec, CarbonImmutable $start, int $i, int $position, CarbonImmutable $anchor, string $currency): array
     {
-        [$items, $currency, $interval] = $this->items($spec['items'] ?? [], $i);
+        [$items, $interval] = $this->items($spec['items'] ?? [], $i, $currency);
         [$end, $iterations, $duration] = $this->end($spec, $start, $interval, $i, $anchor);
 
         $trialEnd = isset($spec['trial_end']) ? CarbonImmutable::createFromTimestampUTC((int) $spec['trial_end']) : null;
@@ -108,15 +126,14 @@ class SchedulePhases
             'trial_end' => $trialEnd,
             'iterations' => $iterations,
             'duration' => $duration,
-            'currency' => $currency,
         ];
     }
 
     /**
      * @param  list<array<string, mixed>>  $items
-     * @return array{0: list<array<string, mixed>>, 1: string, 2: array{RecurringInterval, int}}
+     * @return array{0: list<array<string, mixed>>, 1: array{RecurringInterval, int}}
      */
-    private function items(array $items, int $i): array
+    private function items(array $items, int $i, string $currency): array
     {
         if ($items === [] || count($items) > 20) {
             throw BillingException::invalid('Each phase needs between 1 and 20 items.', "phases[{$i}][items]");
@@ -137,8 +154,10 @@ class SchedulePhases
 
             $reference ??= $price;
 
-            if ($price->currency !== $reference->currency || ! $price->sameIntervalAs($reference)) {
-                throw BillingException::invalid('All items of a phase must share one currency and billing interval.', "phases[{$i}][items]");
+            $price->assertCurrency($currency, "phases[{$i}][items]");
+
+            if (! $price->sameIntervalAs($reference)) {
+                throw BillingException::invalid('All items of a phase must share one billing interval.', "phases[{$i}][items]");
             }
 
             if (collect($stored)->contains('price', $price->id)) {
@@ -158,7 +177,7 @@ class SchedulePhases
             ];
         }
 
-        return [$stored, $reference->currency, [$reference->recurring_interval, $reference->recurring_interval_count]];
+        return [$stored, [$reference->recurring_interval, $reference->recurring_interval_count]];
     }
 
     /**
@@ -246,9 +265,7 @@ class SchedulePhases
             $id = (string) ($item['price'] ?? '');
             $price = Price::query()->find($id) ?? throw BillingException::noSuch("No such price: '{$id}'", "phases[{$i}][add_invoice_items]");
 
-            if ($price->currency !== $currency) {
-                throw BillingException::invalid('add_invoice_items prices must use the phase currency.', "phases[{$i}][add_invoice_items]");
-            }
+            $price->assertCurrency($currency, "phases[{$i}][add_invoice_items]");
 
             $stored[] = ['price' => $price->id, 'quantity' => (int) ($item['quantity'] ?? 1)];
         }

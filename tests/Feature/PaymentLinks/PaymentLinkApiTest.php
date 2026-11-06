@@ -87,11 +87,9 @@ class PaymentLinkApiTest extends TestCase
     public function test_validation_rejects_unusable_input(): void
     {
         $price = $this->makePrice();
-        $oneTime = $this->makePrice(['type' => 'one_time', 'recurring_interval' => null, 'recurring_interval_count' => null]);
         $eur = $this->makePrice(['currency' => 'eur']);
         $metered = $this->makePrice(['usage_type' => 'metered']);
 
-        $this->create(['_price' => $oneTime])->assertStatus(400)->assertJsonPath('error.param', 'line_items');
         $this->create(['line_items' => [['price' => $price->id], ['price' => $eur->id]]])->assertStatus(400);
         $this->create(['line_items' => [['price' => $metered->id, 'quantity' => 1]]])->assertStatus(400);
         $this->create(['line_items' => [['price' => $metered->id, 'adjustable_quantity' => ['enabled' => true]]]])->assertStatus(400);

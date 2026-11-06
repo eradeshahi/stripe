@@ -53,6 +53,7 @@ class SchedulePhaseApplier
         $trialing = $phase->trial_end?->greaterThan($now) ?? false;
 
         $options = array_filter([
+            'currency' => $schedule->currency,
             'collection_method' => $effective['collection_method'],
             'days_until_due' => $sendInvoice ? $effective['days_until_due'] : null,
             'payment_behavior' => 'allow_incomplete',

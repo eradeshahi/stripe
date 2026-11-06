@@ -3,7 +3,6 @@
 namespace App\Http\Resources;
 
 use App\Billing\Support\Expand;
-use App\Models\Price;
 use App\Models\SubscriptionSchedule;
 use App\Models\SubscriptionSchedulePhase;
 use Illuminate\Http\Request;
@@ -17,7 +16,7 @@ class SubscriptionScheduleResource extends JsonResource
         $this->resource->loadMissing('phases');
 
         $current = $this->currentPhase();
-        $currency = $this->phases->isNotEmpty() ? Price::query()->find($this->phases->first()->items[0]['price'])?->currency : null;
+        $currency = $this->currency;
 
         return [
             'id' => $this->id,
