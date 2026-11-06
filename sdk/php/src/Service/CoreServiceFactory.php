@@ -25,6 +25,8 @@ class CoreServiceFactory extends AbstractServiceFactory
         'events' => EventService::class,
         'webhookEndpoints' => WebhookEndpointService::class,
         'billingSettings' => BillingSettingsService::class,
+        'paymentLinks' => PaymentLinkService::class,
+        'pricingTables' => PricingTableService::class,
         'checkout' => Checkout\CheckoutServiceFactory::class,
         'billingPortal' => BillingPortal\BillingPortalServiceFactory::class,
         'billing' => Billing\BillingServiceFactory::class,

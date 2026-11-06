@@ -49,6 +49,8 @@ tags:
   - {name: Webhook endpoints}
   - {name: Test clocks}
   - {name: Checkout sessions}
+  - {name: Payment links}
+  - {name: Pricing tables}
   - {name: Quotes}
   - {name: Customer portal}
 paths:
@@ -574,6 +576,10 @@ paths:
             type: string
             enum: [paid, unpaid, no_payment_required]
         - name: client_reference_id
+          in: query
+          required: false
+          schema: {type: string}
+        - name: payment_link
           in: query
           required: false
           schema: {type: string}
@@ -3205,6 +3211,194 @@ paths:
         '404': {$ref: '#/components/responses/NotFound'}
         '409': {$ref: '#/components/responses/Conflict'}
         '429': {$ref: '#/components/responses/TooManyRequests'}
+  /v1/payment_links:
+    get:
+      tags: [Payment links]
+      summary: List payment links
+      operationId: getPaymentLinks
+      description: 'Restricted keys need scope `payment_links:read`.'
+      x-required-scope: 'payment_links:read'
+      parameters:
+        - {$ref: '#/components/parameters/Limit'}
+        - {$ref: '#/components/parameters/StartingAfter'}
+        - {$ref: '#/components/parameters/EndingBefore'}
+        - {$ref: '#/components/parameters/Created'}
+        - name: active
+          in: query
+          required: false
+          schema: {type: boolean}
+        - name: 'expand[]'
+          in: query
+          style: form
+          explode: true
+          description: Replace ids with full objects. On POST it may also be sent in the body.
+          schema:
+            type: array
+            items:
+              type: string
+              enum: [data.line_items]
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - {$ref: '#/components/schemas/ListObject'}
+                  - type: object
+                    properties:
+                      data:
+                        type: array
+                        items: {$ref: '#/components/schemas/PaymentLink'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+    post:
+      tags: [Payment links]
+      summary: Create a payment link
+      operationId: postPaymentLinks
+      description: |-
+        Only subscription prices are supported. Opening the returned `url` creates a Checkout Session and redirects to it.
+
+        Restricted keys need scope `payment_links:write`.
+      x-required-scope: 'payment_links:write'
+      parameters:
+        - {$ref: '#/components/parameters/IdempotencyKey'}
+      requestBody:
+        required: true
+        content:
+          application/x-www-form-urlencoded:
+            schema: {$ref: '#/components/schemas/PaymentLinkCreateParams'}
+          application/json:
+            schema: {$ref: '#/components/schemas/PaymentLinkCreateParams'}
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/PaymentLink'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+  '/v1/payment_links/{paymentLink}':
+    get:
+      tags: [Payment links]
+      summary: Retrieve a payment link
+      operationId: getPaymentLinksPaymentLink
+      description: 'Restricted keys need scope `payment_links:read`.'
+      x-required-scope: 'payment_links:read'
+      parameters:
+        - name: paymentLink
+          in: path
+          required: true
+          schema: {type: string}
+          description: Payment link id (plink_...).
+        - name: 'expand[]'
+          in: query
+          style: form
+          explode: true
+          description: Replace ids with full objects. On POST it may also be sent in the body.
+          schema:
+            type: array
+            items:
+              type: string
+              enum: [line_items]
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/PaymentLink'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+    post:
+      tags: [Payment links]
+      summary: Update a payment link
+      operationId: postPaymentLinksPaymentLink
+      description: |-
+        Line items can only change quantity and adjustable_quantity of existing items (by id).
+
+        Restricted keys need scope `payment_links:write`.
+      x-required-scope: 'payment_links:write'
+      parameters:
+        - name: paymentLink
+          in: path
+          required: true
+          schema: {type: string}
+          description: Payment link id (plink_...).
+        - {$ref: '#/components/parameters/IdempotencyKey'}
+      requestBody:
+        required: true
+        content:
+          application/x-www-form-urlencoded:
+            schema: {$ref: '#/components/schemas/PaymentLinkUpdateParams'}
+          application/json:
+            schema: {$ref: '#/components/schemas/PaymentLinkUpdateParams'}
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/PaymentLink'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+  '/v1/payment_links/{paymentLink}/line_items':
+    get:
+      tags: [Payment links]
+      summary: List payment link line items
+      operationId: getPaymentLinksPaymentLinkLineItems
+      description: 'Restricted keys need scope `payment_links:read`.'
+      x-required-scope: 'payment_links:read'
+      parameters:
+        - name: paymentLink
+          in: path
+          required: true
+          schema: {type: string}
+          description: Payment link id (plink_...).
+        - {$ref: '#/components/parameters/Limit'}
+        - {$ref: '#/components/parameters/StartingAfter'}
+        - {$ref: '#/components/parameters/EndingBefore'}
+        - {$ref: '#/components/parameters/Created'}
+        - name: 'expand[]'
+          in: query
+          style: form
+          explode: true
+          description: Replace ids with full objects. On POST it may also be sent in the body.
+          schema:
+            type: array
+            items:
+              type: string
+              enum: [data.price]
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - {$ref: '#/components/schemas/ListObject'}
+                  - type: object
+                    properties:
+                      data:
+                        type: array
+                        items: {$ref: '#/components/schemas/PaymentLinkItem'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
   /v1/payment_methods:
     get:
       tags: [Payment methods]
@@ -3890,6 +4084,33 @@ paths:
         '403': {$ref: '#/components/responses/Forbidden'}
         '404': {$ref: '#/components/responses/NotFound'}
         '409': {$ref: '#/components/responses/Conflict'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+  '/v1/pricing_tables/{pricingTable}':
+    get:
+      tags: [Pricing tables]
+      summary: Retrieve a pricing table
+      operationId: getPricingTablesPricingTable
+      description: |-
+        Pricing tables are built in the dashboard. The response carries the public `url` and the `embed_code` snippet.
+
+        Restricted keys need scope `pricing_tables:read`.
+      x-required-scope: 'pricing_tables:read'
+      parameters:
+        - name: pricingTable
+          in: path
+          required: true
+          schema: {type: string}
+          description: Pricing table id (prctbl_...).
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/PricingTable'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
         '429': {$ref: '#/components/responses/TooManyRequests'}
   /v1/products:
     get:
@@ -9509,6 +9730,9 @@ components:
           type: string
           enum: [paid, unpaid, no_payment_required]
         ui_mode: {type: string}
+        payment_link:
+          type: [string, 'null']
+          description: Id of the payment link that created the session.
         url:
           type: [string, 'null']
           description: 'Hosted page; send the customer here.'
@@ -9869,6 +10093,265 @@ components:
                   type: array
                   items: {$ref: '#/components/schemas/DiscountParam'}
       required: [customer]
+    PaymentLink:
+      type: object
+      properties:
+        id: {type: string, example: plink_01hx...}
+        object:
+          type: string
+          enum: [payment_link]
+        active: {type: boolean}
+        after_completion:
+          type: object
+          properties:
+            type:
+              type: string
+              enum: [redirect, hosted_confirmation]
+            hosted_confirmation:
+              type: [object, 'null']
+              properties:
+                custom_message:
+                  type: [string, 'null']
+            redirect:
+              type: [object, 'null']
+              properties:
+                url: {type: string}
+        allow_promotion_codes: {type: boolean}
+        automatic_tax: {type: object}
+        billing_address_collection:
+          type: string
+          enum: [auto, required]
+        currency:
+          type: [string, 'null']
+          description: Lowercase ISO 4217 code.
+          minLength: 3
+          maxLength: 3
+          example: usd
+        customer_creation:
+          type: string
+          enum: [always, if_required]
+          description: 'Subscription checkouts always create a customer; kept for Stripe parity.'
+        livemode: {type: boolean}
+        metadata: {$ref: '#/components/schemas/Metadata'}
+        payment_method_collection:
+          type: string
+          enum: [always, if_required]
+        subscription_data:
+          type: object
+          properties:
+            description:
+              type: [string, 'null']
+            metadata: {$ref: '#/components/schemas/Metadata'}
+            trial_period_days:
+              type: [integer, 'null']
+            trial_settings:
+              type: [object, 'null']
+        url:
+          type: string
+          description: Public URL on APP_URL. Opening it creates a Checkout Session and redirects to its hosted page.
+        line_items:
+          type: object
+          properties:
+            object:
+              type: string
+              enum: [list]
+            data:
+              type: array
+              items: {$ref: '#/components/schemas/PaymentLinkItem'}
+            has_more: {type: boolean}
+            url: {type: string}
+          description: 'Only present with expand[]=line_items.'
+      required: [id, object, active, url]
+    PaymentLinkItem:
+      type: object
+      properties:
+        id: {type: string, example: li_01hx...}
+        object:
+          type: string
+          enum: [item]
+        adjustable_quantity:
+          type: object
+          properties:
+            enabled: {type: boolean}
+            minimum:
+              type: [integer, 'null']
+            maximum:
+              type: [integer, 'null']
+          description: 'Not part of the Stripe item object; shown here because payment links own it.'
+        amount_discount: {type: integer}
+        amount_subtotal: {type: integer}
+        amount_tax: {type: integer}
+        amount_total: {type: integer}
+        currency:
+          type: [string, 'null']
+        description:
+          type: [string, 'null']
+        price:
+          oneOf:
+            - {type: string}
+            - {$ref: '#/components/schemas/Price'}
+          description: Id, or the full Price object when expanded.
+        quantity:
+          type: [integer, 'null']
+    PaymentLinkCreateParams:
+      type: object
+      properties:
+        line_items:
+          type: array
+          items:
+            type: object
+            properties:
+              price: {type: string}
+              quantity:
+                type: integer
+                minimum: 1
+                maximum: 999999
+                description: 'Defaults to 1; omit for metered prices.'
+              adjustable_quantity:
+                type: object
+                properties:
+                  enabled: {type: boolean}
+                  minimum: {type: integer, minimum: 0, maximum: 999, default: 0}
+                  maximum: {type: integer, minimum: 1, maximum: 999, default: 99}
+                required: [enabled]
+            required: [price]
+          minItems: 1
+          maxItems: 20
+        active: {type: boolean}
+        allow_promotion_codes: {type: boolean}
+        after_completion:
+          type: object
+          properties:
+            type:
+              type: string
+              enum: [redirect, hosted_confirmation]
+            redirect:
+              type: object
+              properties:
+                url: {type: string, maxLength: 2048}
+            hosted_confirmation:
+              type: object
+              properties:
+                custom_message: {type: string, maxLength: 500}
+          required: [type]
+        customer_creation:
+          type: string
+          enum: [always, if_required]
+        billing_address_collection:
+          type: string
+          enum: [auto, required]
+        payment_method_collection:
+          type: string
+          enum: [always, if_required]
+        subscription_data:
+          type: object
+          properties:
+            trial_period_days: {type: integer, minimum: 1, maximum: 730}
+            description: {type: string, maxLength: 500}
+            metadata: {$ref: '#/components/schemas/Metadata'}
+            trial_settings:
+              type: object
+              properties:
+                end_behavior:
+                  type: object
+                  properties:
+                    missing_payment_method:
+                      type: string
+                      enum: [cancel, create_invoice, pause]
+        metadata: {$ref: '#/components/schemas/Metadata'}
+      required: [line_items]
+    PaymentLinkUpdateParams:
+      type: object
+      properties:
+        line_items:
+          type: array
+          items:
+            type: object
+            properties:
+              id: {type: string}
+              quantity: {type: integer, minimum: 1, maximum: 999999}
+              adjustable_quantity:
+                type: object
+                properties:
+                  enabled: {type: boolean}
+                  minimum: {type: integer, minimum: 0, maximum: 999}
+                  maximum: {type: integer, minimum: 1, maximum: 999}
+                required: [enabled]
+            required: [id]
+        active: {type: boolean}
+        allow_promotion_codes: {type: boolean}
+        after_completion:
+          type: object
+          properties:
+            type:
+              type: string
+              enum: [redirect, hosted_confirmation]
+            redirect:
+              type: object
+              properties:
+                url: {type: string, maxLength: 2048}
+            hosted_confirmation:
+              type: object
+              properties:
+                custom_message: {type: string, maxLength: 500}
+          required: [type]
+        customer_creation:
+          type: string
+          enum: [always, if_required]
+        billing_address_collection:
+          type: string
+          enum: [auto, required]
+        payment_method_collection:
+          type: string
+          enum: [always, if_required]
+        subscription_data:
+          type: object
+          properties:
+            trial_period_days: {type: integer, minimum: 1, maximum: 730}
+            description: {type: string, maxLength: 500}
+            metadata: {$ref: '#/components/schemas/Metadata'}
+        metadata: {$ref: '#/components/schemas/Metadata'}
+      description: 'Absent keys stay untouched; metadata merges (an empty value removes a key).'
+    PricingTable:
+      type: object
+      properties:
+        id: {type: string, example: prctbl_01hx...}
+        object:
+          type: string
+          enum: [pricing_table]
+        active: {type: boolean}
+        allow_promotion_codes: {type: boolean}
+        allowed_origins:
+          type: array
+          items: {type: string}
+          description: Websites allowed to frame the page (CSP frame-ancestors).
+        columns:
+          type: array
+          maxItems: 4
+          items:
+            type: object
+            properties:
+              product: {type: string}
+              highlighted: {type: boolean}
+              features:
+                type: array
+                items: {type: string}
+              button_text:
+                type: [string, 'null']
+              prices:
+                type: array
+                items:
+                  type: object
+                  properties:
+                    price: {type: string}
+                    payment_link: {type: string}
+        embed_code: {type: string, description: HTML snippet that embeds the table.}
+        livemode: {type: boolean}
+        name: {type: string}
+        public_token: {type: string}
+        url: {type: string}
+        created: {type: integer, format: unix-time}
+      required: [id, object, name, url]
     PaymentMethod:
       type: object
       properties:

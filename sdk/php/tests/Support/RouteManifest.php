@@ -190,6 +190,14 @@ final class RouteManifest
             ['POST', '/v1/products/prod_1/features', fn ($c) => $c->products->createFeature('prod_1', ['entitlement_feature' => 'feat_1'])],
             ['DELETE', '/v1/products/prod_1/features/prodft_1', fn ($c) => $c->products->deleteFeature('prod_1', 'prodft_1')],
 
+            // payment links and pricing tables
+            ['GET', '/v1/payment_links', fn ($c) => $c->paymentLinks->all()],
+            ['GET', '/v1/payment_links/plink_1', fn ($c) => $c->paymentLinks->retrieve('plink_1')],
+            ['POST', '/v1/payment_links', fn ($c) => $c->paymentLinks->create(['line_items' => [['price' => 'price_1', 'quantity' => 1]]])],
+            ['POST', '/v1/payment_links/plink_1', fn ($c) => $c->paymentLinks->update('plink_1', ['active' => false])],
+            ['GET', '/v1/payment_links/plink_1/line_items', fn ($c) => $c->paymentLinks->allLineItems('plink_1')],
+            ['GET', '/v1/pricing_tables/prctbl_1', fn ($c) => $c->pricingTables->retrieve('prctbl_1')],
+
             // quotes
             ['GET', '/v1/quotes', fn ($c) => $c->quotes->all()],
             ['GET', '/v1/quotes/qt_1', fn ($c) => $c->quotes->retrieve('qt_1')],
