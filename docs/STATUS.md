@@ -104,7 +104,7 @@ Verified scenarios (round 7, real deliveries to a local receiver):
 
 - **Automated suite** (round 10, after merging the group A branches): 736 tests, 6663 assertions on SQLite (724 passed,
   12 skipped); the same suite on MySQL 8.4 (`phpunit.mysql.xml`): 736 tests, 732 passed, 4 skipped. Skips are the
-  SQLite-only query-plan checks on MySQL, and on SQLite the MySQL-only collation throttle test and the nine concurrency
+  SQLite-only query-plan checks on MySQL, and on SQLite the MySQL-only collation throttle test and the thirteen concurrency
   tests (real parallel processes, MySQL only). The SDK has its own unit suite
   (`vendor/bin/phpunit -c sdk/php/phpunit.xml`, 244 tests), and a route parity test keeps it in step with `/v1`.
   The OpenAPI spec is checked against the code (`docs:openapi --check`). CI runs all of it, plus PostgreSQL 16, on
@@ -150,9 +150,14 @@ The dashboard (`/dashboard`) follows OWASP ASVS L2 / NIST 800-63B; full list and
   a pool of six PHP processes released together against a database of their own (`billing_conc_run`, created and
   migrated on first use, so the job's user needs CREATE DATABASE; never the suite's database) races team owner
   changes, platform decisions, duplicate payment reports and provider callbacks, a payment report against
-  `billing:advance`, concurrent Idempotency-Key POSTs, invoice numbering and credit grant consumption, then checks the
+  `billing:advance`, concurrent Idempotency-Key POSTs, invoice numbering and credit grant consumption, void against
+  finalize of one draft, a dunning step against a payment report, a grant void or expiry against the invoice that
+  consumes it, and pause or resume against a renewal at period end (operations are staggered by a few milliseconds per
+  round so both orders occur; the engine steps run as `renew`/`dun` worker operations on one row), then checks the
   committed rows. It found one real bug, credits spent twice between a renewal and a manual invoice (stale
-  repeatable-read snapshot), now fixed; the other paths held. On a slow Windows box (4 s to boot the app) the class
+  repeatable-read snapshot), now fixed; the other paths, including the four added later, held. A void racing a
+  finalize of a draft may legitimately end void (finalized first, then voided) or leave the invoice open (the void
+  saw a draft and was refused); both are checked for events and gap-free numbering. On a slow Windows box (4 s to boot the app) the class
   takes 40 to 120 s, plus a one-time 90 s migration; booting is the dominant cost, rounds are cheap.
 - **SQLite for development** runs with WAL, a 5 s busy timeout and immediate transactions; a queue worker rolls back
   any transaction a job leaked. MySQL is still the recommended local database with a worker.
