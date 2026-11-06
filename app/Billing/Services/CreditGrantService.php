@@ -245,6 +245,7 @@ class CreditGrantService
      */
     public function restoreForCreditNote(CreditNote $note, iterable $lines): void
     {
+        $this->lockCustomer($note->customer_id);
         $grants = [];
 
         foreach ($lines as $line) {
@@ -267,10 +268,12 @@ class CreditGrantService
     /** A voided credit note takes back what it restored, as far as the grants still hold it. */
     public function reapplyForCreditNote(CreditNote $note): void
     {
+        $this->lockCustomer($note->customer_id);
         $restored = CreditBalanceTransaction::query()->where('credit_note_id', $note->id)->where('kind', 'application_credit_note')->get();
+        CreditGrant::query()->whereKey($restored->pluck('credit_grant_id')->unique()->all())->lockForUpdate()->get();
 
         foreach ($restored as $transaction) {
-            $amount = min($transaction->amount, $this->remaining($transaction->creditGrant));
+            $amount = min($transaction->amount, $this->remaining($transaction->creditGrant, locking: true));
 
             $amount > 0 && $this->ledger($transaction->creditGrant, 'debit', 'credit_note_voided', $amount, [
                 'invoice_id' => $transaction->invoice_id, 'invoice_line_item_id' => $transaction->invoice_line_item_id,
@@ -358,7 +361,7 @@ class CreditGrantService
             ->where(fn ($q) => $q->whereNull('expires_at')->orWhere('expires_at', '>', $at));
         $grants = ($lock ? $query->lockForUpdate() : $query)->get();
 
-        $remaining = $this->remainingFor($grants->pluck('id')->all(), locking: true);
+        $remaining = $this->remainingFor($grants->pluck('id')->all(), locking: $lock);
 
         return $grants
             ->each(fn (CreditGrant $grant) => $grant->remaining = $remaining[$grant->id] ?? 0)
