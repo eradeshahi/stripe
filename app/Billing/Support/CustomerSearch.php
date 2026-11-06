@@ -3,6 +3,7 @@
 namespace App\Billing\Support;
 
 use App\Billing\Exceptions\BillingException;
+use App\Models\Customer;
 use Carbon\CarbonImmutable;
 use Illuminate\Database\Eloquent\Builder;
 
@@ -14,7 +15,7 @@ final class CustomerSearch
 {
     private const TEXT = ['email', 'name', 'phone', 'external_id'];
 
-    /** @param  Builder<\App\Models\Customer>  $query */
+    /** @param  Builder<Customer>  $query */
     public static function apply(Builder $query, string $expression): void
     {
         [$clauses, $joiner] = self::split(trim($expression));
@@ -78,7 +79,7 @@ final class CustomerSearch
         return [array_values(array_filter(array_map('trim', $parts), fn ($p) => $p !== '')), $joiners[0] ?? 'AND'];
     }
 
-    /** @param  Builder<\App\Models\Customer>  $query */
+    /** @param  Builder<Customer>  $query */
     private static function clause(Builder $query, string $clause): void
     {
         $pattern = '/^(-)?([a-z_]+|metadata\[[\'"][A-Za-z0-9_.-]{1,40}[\'"]\])\s*(>=|<=|:|~|>|<)\s*(\'(?:[^\'\\\\]|\\\\.)*\'|"(?:[^"\\\\]|\\\\.)*"|-?\d+|null)$/';
@@ -119,7 +120,7 @@ final class CustomerSearch
         $negated === '-' ? $query->whereNot($apply) : $apply($query);
     }
 
-    /** @param  Builder<\App\Models\Customer>  $query */
+    /** @param  Builder<Customer>  $query */
     private static function compare(Builder $query, string $column, string $operator, string $value): void
     {
         $expression = $query->getGrammar()->wrap($column);

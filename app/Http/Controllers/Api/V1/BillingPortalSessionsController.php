@@ -3,7 +3,6 @@
 namespace App\Http\Controllers\Api\V1;
 
 use App\Billing\Services\PortalSessionService;
-use App\Billing\Support\Expand;
 use App\Http\Controllers\Api\V1\Concerns\HandlesCatalogRequests;
 use App\Http\Controllers\Api\V1\Concerns\ParsesSubscriptionInput;
 use App\Http\Controllers\Controller;

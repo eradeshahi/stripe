@@ -4,19 +4,20 @@ namespace Tests\Feature\Notifications;
 
 use App\Billing\Enums\SubscriptionStatus;
 use App\Billing\Enums\UserRole;
-use App\Filament\Pages\BillingSettingsPage;
-use App\Models\BillingSettings;
-use App\Models\User;
-use Livewire\Livewire;
 use App\Billing\Jobs\SendCustomerNotification;
+use App\Billing\Services\EventRecorder;
 use App\Billing\Services\SubscriptionService;
+use App\Filament\Pages\BillingSettingsPage;
 use App\Mail\CustomerNotificationMail;
+use App\Models\BillingSettings;
 use App\Models\Customer;
 use App\Models\Event;
 use App\Models\Invoice;
 use App\Models\Subscription;
+use App\Models\User;
 use Carbon\CarbonImmutable;
 use Illuminate\Support\Facades\Mail;
+use Livewire\Livewire;
 use Tests\TestCase;
 
 class CustomerEmailsTest extends TestCase
@@ -111,7 +112,7 @@ class CustomerEmailsTest extends TestCase
         $subscription = $this->makeSubscription(null, null, ['trial_end' => now()->addDays(2)->getTimestamp()]);
         $this->assertSame(SubscriptionStatus::Trialing, $subscription->status);
 
-        $event = $this->inMode(false, fn () => app(\App\Billing\Services\EventRecorder::class)
+        $event = $this->inMode(false, fn () => app(EventRecorder::class)
             ->record('customer.subscription.trial_will_end', $subscription));
         $this->assertNotNull($event);
         $this->assertSame(['trial-will-end'], $this->sentTypes());

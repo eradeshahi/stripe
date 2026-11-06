@@ -402,7 +402,7 @@ PostgreSQL works the same way with `php vendor/bin/phpunit -c phpunit.pgsql.xml`
 127.0.0.1:5432, user `postgres`, no password; `DB_HOST`, `DB_PORT`, `DB_USERNAME`, `DB_PASSWORD` override them).
 
 GitHub Actions ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)) runs the suite on SQLite, MySQL 8.4 and
-PostgreSQL 16, `docs:openapi --check`, and Pint on the PHP files a change touches (existing files are not Pint-clean yet).
+PostgreSQL 16, `docs:openapi --check`, and Pint on the PHP files a change touches (the whole app is Pint-clean).
 `.gitattributes` forces LF line endings for PHP files.
 
 ## Tests

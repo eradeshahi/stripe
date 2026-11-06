@@ -2,7 +2,6 @@
 
 namespace App\Http\Controllers\Api\V1;
 
-use App\Billing\Exceptions\BillingException;
 use App\Billing\Services\TestClockService;
 use App\Billing\Support\Page;
 use App\Http\Controllers\Controller;

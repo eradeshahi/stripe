@@ -2,10 +2,11 @@
 
 namespace App\Http\Resources;
 
+use App\Models\UsageRecord;
 use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\JsonResource;
 
-/** @mixin \App\Models\UsageRecord */
+/** @mixin UsageRecord */
 class UsageRecordResource extends JsonResource
 {
     public function toArray(Request $request): array

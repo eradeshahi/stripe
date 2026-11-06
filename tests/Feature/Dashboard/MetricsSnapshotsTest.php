@@ -5,7 +5,8 @@ namespace Tests\Feature\Dashboard;
 use App\Billing\Services\MetricsService;
 use App\Billing\Services\MetricsSnapshots;
 use App\Billing\Services\SubscriptionService;
-use Carbon\CarbonImmutable;
+use App\Models\Invoice;
+use App\Models\User;
 use Illuminate\Support\Facades\Artisan;
 use Tests\TestCase;
 
@@ -54,7 +55,7 @@ class MetricsSnapshotsTest extends TestCase
         $subscription = $this->subscribe(5000);
         $before = $this->snapshots()->get('usd');
 
-        $invoice = $subscription->latestInvoice ?? \App\Models\Invoice::query()->first();
+        $invoice = $subscription->latestInvoice ?? Invoice::query()->first();
         $this->assertNotNull($invoice);
         $invoice->forceFill(['description' => 'touched'])->save();
 
@@ -117,7 +118,7 @@ class MetricsSnapshotsTest extends TestCase
         $this->subscribe(5000);
         $this->snapshots()->refresh('usd');
 
-        $user = \App\Models\User::create([
+        $user = User::create([
             'name' => 'Owner', 'email' => 'o@example.com', 'password' => 'secret-pass',
             'account_id' => $this->billingAccount()->id, 'role' => 'owner',
         ]);

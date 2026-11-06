@@ -4,10 +4,11 @@ namespace App\Http\Resources;
 
 use App\Billing\Enums\PaymentStatus;
 use App\Billing\Support\Expand;
+use App\Models\Payment;
 use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\JsonResource;
 
-/** @mixin \App\Models\Payment */
+/** @mixin Payment */
 class PaymentResource extends JsonResource
 {
     public function toArray(Request $request): array
