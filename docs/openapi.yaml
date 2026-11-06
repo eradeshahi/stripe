@@ -39,6 +39,8 @@ tags:
   - {name: Subscription items}
   - {name: Subscription schedules}
   - {name: Billing meters}
+  - {name: Credit grants}
+  - {name: Credit balance}
   - {name: Meter events}
   - {name: Payments}
   - {name: Refunds}
@@ -54,6 +56,375 @@ tags:
   - {name: Quotes}
   - {name: Customer portal}
 paths:
+  /v1/billing/credit_balance_summary:
+    get:
+      tags: [Credit balance]
+      summary: Retrieve a credit balance summary
+      operationId: getBillingCreditBalanceSummary
+      description: |-
+        Per currency: `available_balance` (usable on invoices now) and `ledger_balance` (also counts grants that start later). `currency` and `filter[applicability_scope][price_type]` narrow it.
+
+        Restricted keys need scope `billing_credit_balance_summary:read`.
+      x-required-scope: 'billing_credit_balance_summary:read'
+      parameters:
+        - name: customer
+          in: query
+          required: false
+          schema: {type: string}
+        - name: currency
+          in: query
+          required: false
+          schema: {type: string, minLength: 3, maxLength: 3}
+        - name: filter
+          in: query
+          required: false
+          style: deepObject
+          explode: true
+          schema: {type: object}
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/CreditBalanceSummary'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+  /v1/billing/credit_balance_transactions:
+    get:
+      tags: [Credit balance]
+      summary: Index
+      operationId: getBillingCreditBalanceTransactions
+      description: 'Restricted keys need scope `billing_credit_balance_transactions:read`.'
+      x-required-scope: 'billing_credit_balance_transactions:read'
+      parameters:
+        - {$ref: '#/components/parameters/Limit'}
+        - {$ref: '#/components/parameters/StartingAfter'}
+        - {$ref: '#/components/parameters/EndingBefore'}
+        - {$ref: '#/components/parameters/Created'}
+        - name: customer
+          in: query
+          required: false
+          schema: {type: string}
+        - name: credit_grant
+          in: query
+          required: false
+          schema: {type: string}
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - {$ref: '#/components/schemas/ListObject'}
+                  - type: object
+                    properties:
+                      data:
+                        type: array
+                        items: {$ref: '#/components/schemas/CreditBalanceTransaction'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+  '/v1/billing/credit_balance_transactions/{creditBalanceTransaction}':
+    get:
+      tags: [Credit balance]
+      summary: Show
+      operationId: getBillingCreditBalanceTransactionsCreditBalanceTransaction
+      description: 'Restricted keys need scope `billing_credit_balance_transactions:read`.'
+      x-required-scope: 'billing_credit_balance_transactions:read'
+      parameters:
+        - name: creditBalanceTransaction
+          in: path
+          required: true
+          schema: {type: string}
+          description: Credit balance transaction id (credtxn_...).
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/CreditBalanceTransaction'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+  /v1/billing/credit_grants:
+    get:
+      tags: [Credit grants]
+      summary: Index
+      operationId: getBillingCreditGrants
+      description: 'Restricted keys need scope `billing_credit_grants:read`.'
+      x-required-scope: 'billing_credit_grants:read'
+      parameters:
+        - {$ref: '#/components/parameters/Limit'}
+        - {$ref: '#/components/parameters/StartingAfter'}
+        - {$ref: '#/components/parameters/EndingBefore'}
+        - {$ref: '#/components/parameters/Created'}
+        - name: customer
+          in: query
+          required: false
+          schema: {type: string}
+        - name: 'expand[]'
+          in: query
+          style: form
+          explode: true
+          description: Replace ids with full objects. On POST it may also be sent in the body.
+          schema:
+            type: array
+            items:
+              type: string
+              enum: [data.customer]
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - {$ref: '#/components/schemas/ListObject'}
+                  - type: object
+                    properties:
+                      data:
+                        type: array
+                        items: {$ref: '#/components/schemas/CreditGrant'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+    post:
+      tags: [Credit grants]
+      summary: Create a credit grant
+      operationId: postBillingCreditGrants
+      description: |-
+        Grants billing credit to a customer. Credits are applied to invoice lines when the invoice is finalized, before the customer balance. `applicability_config[scope][price_type]` is `metered` (default) or `all` (a deviation: also covers licensed and one-off lines).
+
+        Restricted keys need scope `billing_credit_grants:write`.
+      x-required-scope: 'billing_credit_grants:write'
+      parameters:
+        - {$ref: '#/components/parameters/IdempotencyKey'}
+        - name: 'expand[]'
+          in: query
+          style: form
+          explode: true
+          description: Replace ids with full objects. On POST it may also be sent in the body.
+          schema:
+            type: array
+            items:
+              type: string
+              enum: [customer]
+      requestBody:
+        required: true
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              type: object
+              properties:
+                customer: {type: string}
+                amount: {type: object}
+                applicability_config: {type: object}
+                category: {type: string}
+                effective_at: {type: integer, minimum: 1}
+                expires_at: {type: integer, minimum: 1}
+                name: {type: string, maxLength: 100}
+                priority: {type: integer, minimum: 0, maximum: 100}
+                metadata: {$ref: '#/components/schemas/Metadata'}
+          application/json:
+            schema:
+              type: object
+              properties:
+                customer: {type: string}
+                amount: {type: object}
+                applicability_config: {type: object}
+                category: {type: string}
+                effective_at: {type: integer, minimum: 1}
+                expires_at: {type: integer, minimum: 1}
+                name: {type: string, maxLength: 100}
+                priority: {type: integer, minimum: 0, maximum: 100}
+                metadata: {$ref: '#/components/schemas/Metadata'}
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/CreditGrant'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+  '/v1/billing/credit_grants/{creditGrant}':
+    get:
+      tags: [Credit grants]
+      summary: Show
+      operationId: getBillingCreditGrantsCreditGrant
+      description: 'Restricted keys need scope `billing_credit_grants:read`.'
+      x-required-scope: 'billing_credit_grants:read'
+      parameters:
+        - name: creditGrant
+          in: path
+          required: true
+          schema: {type: string}
+          description: Credit grant id (credgr_...).
+        - name: 'expand[]'
+          in: query
+          style: form
+          explode: true
+          description: Replace ids with full objects. On POST it may also be sent in the body.
+          schema:
+            type: array
+            items:
+              type: string
+              enum: [customer]
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/CreditGrant'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+    post:
+      tags: [Credit grants]
+      summary: Update a credit grant
+      operationId: postBillingCreditGrantsCreditGrant
+      description: |-
+        Only `expires_at` and `metadata` can change.
+
+        Restricted keys need scope `billing_credit_grants:write`.
+      x-required-scope: 'billing_credit_grants:write'
+      parameters:
+        - name: creditGrant
+          in: path
+          required: true
+          schema: {type: string}
+          description: Credit grant id (credgr_...).
+        - {$ref: '#/components/parameters/IdempotencyKey'}
+        - name: 'expand[]'
+          in: query
+          style: form
+          explode: true
+          description: Replace ids with full objects. On POST it may also be sent in the body.
+          schema:
+            type: array
+            items:
+              type: string
+              enum: [customer]
+      requestBody:
+        required: true
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              type: object
+              properties:
+                expires_at: {type: integer, minimum: 1}
+                metadata: {$ref: '#/components/schemas/Metadata'}
+          application/json:
+            schema:
+              type: object
+              properties:
+                expires_at: {type: integer, minimum: 1}
+                metadata: {$ref: '#/components/schemas/Metadata'}
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/CreditGrant'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+  '/v1/billing/credit_grants/{creditGrant}/expire':
+    post:
+      tags: [Credit grants]
+      summary: Expire a credit grant
+      operationId: postBillingCreditGrantsCreditGrantExpire
+      description: |-
+        Ends the grant now; the unused balance is written off.
+
+        Restricted keys need scope `billing_credit_grants:write`.
+      x-required-scope: 'billing_credit_grants:write'
+      parameters:
+        - name: creditGrant
+          in: path
+          required: true
+          schema: {type: string}
+          description: Credit grant id (credgr_...).
+        - {$ref: '#/components/parameters/IdempotencyKey'}
+        - name: 'expand[]'
+          in: query
+          style: form
+          explode: true
+          description: Replace ids with full objects. On POST it may also be sent in the body.
+          schema:
+            type: array
+            items:
+              type: string
+              enum: [customer]
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/CreditGrant'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+  '/v1/billing/credit_grants/{creditGrant}/void':
+    post:
+      tags: [Credit grants]
+      summary: Void a credit grant
+      operationId: postBillingCreditGrantsCreditGrantVoid
+      description: |-
+        Removes the unused balance. Credits already applied to invoices stay applied.
+
+        Restricted keys need scope `billing_credit_grants:write`.
+      x-required-scope: 'billing_credit_grants:write'
+      parameters:
+        - name: creditGrant
+          in: path
+          required: true
+          schema: {type: string}
+          description: Credit grant id (credgr_...).
+        - {$ref: '#/components/parameters/IdempotencyKey'}
+        - name: 'expand[]'
+          in: query
+          style: form
+          explode: true
+          description: Replace ids with full objects. On POST it may also be sent in the body.
+          schema:
+            type: array
+            items:
+              type: string
+              enum: [customer]
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/CreditGrant'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
   /v1/billing/meter_event_adjustments:
     post:
       tags: [Meter events]
@@ -7000,6 +7371,99 @@ components:
         type: {type: string, pattern: '^[a-z_]{2,40}$', example: eu_vat}
         value: {type: string, maxLength: 255}
       required: [type, value]
+    CreditGrant:
+      type: object
+      properties:
+        id: {type: string, example: credgr_01hx...}
+        object:
+          type: string
+          enum: [billing.credit_grant]
+        livemode: {type: boolean}
+        amount: {$ref: '#/components/schemas/CreditMonetaryAmount'}
+        applicability_config:
+          type: object
+          properties:
+            scope:
+              type: object
+              properties:
+                price_type:
+                  type: string
+                  enum: [metered, all]
+                  description: '`all` is an extension: Stripe only has `metered`.'
+        category:
+          type: string
+          enum: [paid, promotional]
+        customer:
+          oneOf:
+            - {type: string}
+            - {$ref: '#/components/schemas/Customer'}
+          description: Id, or the full Customer object when expanded.
+        effective_at: {type: integer, format: unix-time}
+        expires_at:
+          type: [integer, 'null']
+          format: unix-time
+        metadata: {$ref: '#/components/schemas/Metadata'}
+        name:
+          type: [string, 'null']
+        priority: {type: integer, description: '0-100, lower is used first.'}
+        test_clock:
+          type: [string, 'null']
+        voided_at:
+          type: [integer, 'null']
+          format: unix-time
+        created: {type: integer, format: unix-time}
+        updated: {type: integer, format: unix-time}
+    CreditMonetaryAmount:
+      type: object
+      properties:
+        type:
+          type: string
+          enum: [monetary]
+        monetary:
+          type: object
+          properties:
+            currency: {type: string, description: Lowercase ISO 4217 code., example: usd}
+            value: {type: integer, description: Smallest currency unit.}
+    CreditBalanceTransaction:
+      type: object
+      properties:
+        id: {type: string, example: credtxn_01hx...}
+        object:
+          type: string
+          enum: [billing.credit_balance_transaction]
+        livemode: {type: boolean}
+        type:
+          type: string
+          enum: [credit, debit]
+        credit:
+          type: [object, 'null']
+          description: '`type` is `credits_granted` or `credits_application_invoice_voided`.'
+        debit:
+          type: [object, 'null']
+          description: '`type` is `credits_applied`, `credits_expired` or `credits_voided`.'
+        credit_grant: {type: string}
+        customer: {type: string}
+        effective_at: {type: integer, format: unix-time}
+        test_clock:
+          type: [string, 'null']
+        created: {type: integer, format: unix-time}
+        invoice: {}
+        invoice_line_item: {}
+    CreditBalanceSummary:
+      type: object
+      properties:
+        object:
+          type: string
+          enum: [billing.credit_balance_summary]
+        balances:
+          type: array
+          items:
+            type: object
+            properties:
+              available_balance: {$ref: '#/components/schemas/CreditMonetaryAmount'}
+              ledger_balance: {$ref: '#/components/schemas/CreditMonetaryAmount'}
+        customer: {type: string}
+        livemode: {type: boolean}
     CustomerBalanceTransaction:
       type: object
       properties:
@@ -7566,6 +8030,16 @@ components:
         taxes:
           type: array
           items: {$ref: '#/components/schemas/TaxAmount'}
+        pretax_credit_amounts:
+          type: array
+          items:
+            type: object
+            properties:
+              amount: {type: integer}
+              credit_balance_transaction: {type: string}
+              type:
+                type: string
+                enum: [credit_balance_transaction]
         proration: {type: boolean}
         price:
           type: [string, 'null']
@@ -7652,7 +8126,7 @@ components:
           enum: [draft, open, paid, void, uncollectible]
         billing_reason:
           type: string
-          enum: [subscription_create, subscription_cycle, subscription_update, manual, upcoming]
+          enum: [subscription_create, subscription_cycle, subscription_update, subscription_threshold, manual, upcoming]
         collection_method:
           type: string
           enum: [charge_automatically, send_invoice]
@@ -7732,6 +8206,17 @@ components:
         total_taxes:
           type: array
           items: {$ref: '#/components/schemas/TaxAmount'}
+        total_pretax_credit_amounts:
+          type: array
+          items:
+            type: object
+            properties:
+              amount: {type: integer}
+              credit_balance_transaction: {type: string}
+              type:
+                type: string
+                enum: [credit_balance_transaction]
+          description: 'Credit grants applied at finalization, before tax; `total` is already net of them.'
         total: {type: integer}
         total_excluding_tax:
           type: [integer, 'null']
@@ -8424,6 +8909,11 @@ components:
             resumes_at:
               type: [integer, 'null']
               format: unix-time
+        billing_thresholds:
+          type: [object, 'null']
+          properties:
+            amount_gte: {type: integer}
+            reset_billing_cycle_anchor: {type: boolean}
         paused_at:
           type: [integer, 'null']
           format: unix-time
@@ -8543,6 +9033,12 @@ components:
               type: string
               enum: [keep_as_draft, mark_uncollectible, void]
             resumes_at: {type: integer, format: unix-time}
+        billing_thresholds:
+          type: [object, 'null']
+          description: 'Invoice metered usage mid-period once it reaches `amount_gte`; empty clears it.'
+          properties:
+            amount_gte: {type: integer}
+            reset_billing_cycle_anchor: {type: boolean}
         metadata: {$ref: '#/components/schemas/Metadata'}
         billing_cycle_anchor: {type: integer, format: unix-time, minimum: 1, maximum: 99999999999}
         billing_cycle_anchor_config:
@@ -8664,6 +9160,12 @@ components:
               type: string
               enum: [keep_as_draft, mark_uncollectible, void]
             resumes_at: {type: integer, format: unix-time}
+        billing_thresholds:
+          type: [object, 'null']
+          description: 'Invoice metered usage mid-period once it reaches `amount_gte`; empty clears it.'
+          properties:
+            amount_gte: {type: integer}
+            reset_billing_cycle_anchor: {type: boolean}
         metadata: {$ref: '#/components/schemas/Metadata'}
         billing_cycle_anchor:
           type: string

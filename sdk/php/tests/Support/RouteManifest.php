@@ -215,6 +215,17 @@ final class RouteManifest
             ['GET', '/v1/reporting/report_runs/frr_1', fn ($c) => $c->reporting->reportRuns->retrieve('frr_1')],
             ['POST', '/v1/reporting/report_runs', fn ($c) => $c->reporting->reportRuns->create(['report_type' => 'mrr.monthly.1'])],
 
+            // credit grants
+            ['GET', '/v1/billing/credit_grants', fn ($c) => $c->billing->creditGrants->all(['customer' => 'cus_1'])],
+            ['GET', '/v1/billing/credit_grants/credgr_1', fn ($c) => $c->billing->creditGrants->retrieve('credgr_1')],
+            ['POST', '/v1/billing/credit_grants', fn ($c) => $c->billing->creditGrants->create(['customer' => 'cus_1', 'category' => 'promotional', 'amount' => ['type' => 'monetary', 'monetary' => ['currency' => 'usd', 'value' => 1000]]])],
+            ['POST', '/v1/billing/credit_grants/credgr_1', fn ($c) => $c->billing->creditGrants->update('credgr_1', ['metadata' => ['a' => 'b']])],
+            ['POST', '/v1/billing/credit_grants/credgr_1/expire', fn ($c) => $c->billing->creditGrants->expire('credgr_1')],
+            ['POST', '/v1/billing/credit_grants/credgr_1/void', fn ($c) => $c->billing->creditGrants->voidGrant('credgr_1')],
+            ['GET', '/v1/billing/credit_balance_summary', fn ($c) => $c->billing->creditBalanceSummary->retrieve(['customer' => 'cus_1'])],
+            ['GET', '/v1/billing/credit_balance_transactions', fn ($c) => $c->billing->creditBalanceTransactions->all(['customer' => 'cus_1'])],
+            ['GET', '/v1/billing/credit_balance_transactions/cbtxn_1', fn ($c) => $c->billing->creditBalanceTransactions->retrieve('cbtxn_1')],
+
             // test clocks
             ['GET', '/v1/test_helpers/test_clocks', fn ($c) => $c->testHelpers->testClocks->all()],
             ['GET', '/v1/test_helpers/test_clocks/clock_1', fn ($c) => $c->testHelpers->testClocks->retrieve('clock_1')],
