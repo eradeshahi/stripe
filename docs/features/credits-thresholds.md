@@ -157,7 +157,8 @@ Finalizing an invoice locks the customer row, then the customer's grants, and re
 enough on MySQL's repeatable read: a renewal rolling a period has already read rows when it waits for the customer
 lock, so its snapshot misses the credits a manual invoice applied meanwhile and the same grant is spent twice (found by
 `tests/Feature/Concurrency`, fixed here). Two invoices of one customer finalized at once, and a renewal racing a manual
-invoice, now consume a grant exactly once and its balance never goes negative.
+invoice, now consume a grant exactly once and its balance never goes negative. Voiding or expiring a grant while an
+invoice consumes it writes off exactly what was left (applied plus written off equals the grant, once).
 
 ## Known gaps
 

@@ -8,6 +8,7 @@ use App\Billing\Services\InvoiceItemService;
 use App\Billing\Services\InvoiceService;
 use App\Billing\Services\PaymentService;
 use App\Billing\Services\PlatformAccounts;
+use App\Billing\Services\SubscriptionService;
 use App\Models\Account;
 use App\Models\AuditLog;
 use App\Models\CreditBalanceTransaction;
@@ -406,6 +407,160 @@ class ConcurrencyTest extends TestCase
             $this->assertSame(1000, (int) $ledger->where('kind', 'applied')->sum('amount'), "round {$round}: the grant is spent once, not twice");
             $this->assertSame(0, (int) $balance, "round {$round}: balance never negative");
             $this->assertSame(1600 - 1000, (int) $due, "round {$round}: the renewal and the manual invoice owe what the credits did not cover");
+        }
+    }
+
+    /** Staggers the operations by $ms after the release, so rounds cover each interleaving instead of always the same winner. */
+    private function after(int $ms, array ...$operations): array
+    {
+        return array_map(fn (array $operation) => $operation + ['delay' => $ms], array_merge(...$operations));
+    }
+
+    /** One side waits the stagger, which one alternates by round. */
+    private function stagger(int $round, array $first, array $second): array
+    {
+        $ms = [0, 10, 25, 50, 100, 200][intdiv($round, 2) % 6];
+
+        return $round % 2 === 0 ? [...$first, ...$this->after($ms, $second)] : [...$this->after($ms, $first), ...$second];
+    }
+
+    public function test_voiding_and_finalizing_the_same_draft_leave_one_consistent_outcome(): void
+    {
+        $account = $this->createAccount("Void {$this->run}");
+        $customer = $this->newCustomer($account);
+        $drafts = [];
+
+        $results = $this->race(4, 12, function (int $round) use ($account, $customer, &$drafts): array {
+            $drafts[$round] = $id = $this->draftInvoice($account, $customer, 900);
+
+            return $this->stagger($round, [...$this->http($account, "/v1/invoices/{$id}/finalize", times: 2)], [...$this->http($account, "/v1/invoices/{$id}/void", times: 2)]);
+        });
+
+        foreach ($results as $round => $outcomes) {
+            $id = $drafts[$round];
+            $invoice = Invoice::withoutGlobalScopes()->find($id);
+
+            $this->assertNotContains(500, collect($outcomes)->pluck('status')->all(), "round {$round}: no crash");
+            $this->assertSame(1, $this->eventCount('invoice.finalized', $id), "round {$round}: finalized once");
+            $this->assertNotNull($invoice->number);
+            $this->assertNotNull($invoice->finalized_at);
+
+            if ($invoice->status->value === 'void') {
+                $this->assertSame(1, $this->eventCount('invoice.voided', $id), "round {$round}: voided after finalize, announced once");
+                $this->assertSame(0, $invoice->amount_remaining);
+            } else {
+                $this->assertSame(['open', 0], [$invoice->status->value, $this->eventCount('invoice.voided', $id)], "round {$round}: the void hit the draft and was refused");
+            }
+        }
+
+        $this->assertSame(12, Invoice::withoutGlobalScopes()->where('account_id', $account->id)->whereNotNull('number')->count());
+        $this->assertSame(12, (int) DB::table('sequences')->where('account_id', $account->id)->where('name', 'invoice')->value('value'), 'one number per finalization, none burnt by a refused void');
+    }
+
+    public function test_the_dunning_step_never_escalates_an_invoice_a_payment_report_just_paid(): void
+    {
+        $account = $this->billingAccount();
+        $subscriptions = [];
+
+        $results = $this->race(4, 12, function (int $round) use ($account, &$subscriptions): array {
+            $customer = $this->inMode(false, fn () => $this->makeCustomer(['email' => "dun{$round}.{$this->run}@example.com"]), $account);
+            $subscription = $this->inMode(false, fn () => $this->makeSubscription($customer), $account);
+            $invoice = $subscription->latest_invoice_id;
+            Subscription::query()->whereKey($subscription->id)->update(['collection_method' => 'charge_automatically']);
+            Invoice::query()->whereKey($invoice)->update(['collection_method' => 'charge_automatically', 'due_date' => null, 'grace_ends_at' => now()->subMinute()]);
+            $subscriptions[$round] = [$subscription->id, $invoice];
+
+            return $this->stagger($round, $this->http($account, "/v1/invoices/{$invoice}/pay", ['payment_reference' => "gw_dun_{$round}"], times: 2), [['op' => 'dun', 'account' => $account->id, 'id' => $invoice], ['op' => 'dun', 'account' => $account->id, 'id' => $invoice]]);
+        });
+
+        foreach ($results as $round => $outcomes) {
+            [$id, $invoiceId] = $subscriptions[$round];
+            $invoice = Invoice::query()->findOrFail($invoiceId);
+            $overdue = Event::query()->where('type', 'invoice.overdue')->where('object_id', $invoiceId)->get();
+            $requested = Event::query()->where('type', 'invoice.payment_requested')->where('object_id', $invoiceId)->get();
+
+            $this->assertSame([], collect($outcomes)->where('ok', false)->all(), "round {$round}: nothing crashed");
+            $this->assertSame('paid', $invoice->status->value);
+            $this->assertSame('active', Subscription::query()->findOrFail($id)->status->value, "round {$round}: the subscription ends active");
+            $this->assertNull($invoice->dunning_ended_at);
+            $this->assertSame(1, $this->eventCount('invoice.paid', $invoiceId));
+            // An event snapshots the invoice as it was: an escalation or request after payment would show it paid.
+            $this->assertSame([], $overdue->filter(fn ($e) => $e->data['status'] !== 'open')->all(), "round {$round}: no overdue after paid");
+            $this->assertSame([], $requested->filter(fn ($e) => $e->data['status'] !== 'open')->all(), "round {$round}: no request after paid");
+            $this->assertLessThanOrEqual(1, $overdue->count());
+        }
+    }
+
+    public function test_voiding_or_expiring_a_grant_while_an_invoice_consumes_it_never_overspends(): void
+    {
+        $account = $this->billingAccount();
+        $grants = [];
+
+        $results = $this->race(5, 12, function (int $round) use ($account, &$grants): array {
+            $customer = $this->newCustomer($account, "wipe{$round}.{$this->run}@example.com");
+            $grant = $this->inMode(false, fn () => app(CreditGrantService::class)->create(Customer::query()->findOrFail($customer), [
+                'amount' => 1000, 'currency' => 'usd', 'category' => 'promotional', 'scope' => 'all',
+            ]), $account)->id;
+            $invoice = $this->draftInvoice($account, $customer, 800);
+            $grants[$round] = [$grant, $invoice];
+            $end = intdiv($round, 2) % 2 === 0 ? 'void' : 'expire';
+
+            return $this->stagger($round, $this->http($account, "/v1/invoices/{$invoice}/finalize", times: 2), [...$this->http($account, "/v1/billing/credit_grants/{$grant}/{$end}"), ['op' => 'advance'], ...$this->http($account, "/v1/billing/credit_grants/{$grant}/{$end}")]);
+        });
+
+        foreach ($results as $round => $outcomes) {
+            [$grant, $invoice] = $grants[$round];
+            $ledger = CreditBalanceTransaction::query()->where('credit_grant_id', $grant)->get();
+            $applied = (int) $ledger->where('kind', 'applied')->sum('amount');
+            $writtenOff = (int) $ledger->whereIn('kind', ['voided', 'expired'])->sum('amount');
+
+            $this->assertSame([], collect($outcomes)->where('ok', false)->all(), "round {$round}: nothing crashed");
+            $this->assertContains($applied, [0, 800], "round {$round}: the invoice took all it needed or nothing");
+            $this->assertSame(1000, $applied + $writtenOff, "round {$round}: applied plus written off is exactly what the grant held");
+            $this->assertLessThanOrEqual(1, $ledger->whereIn('kind', ['voided', 'expired'])->count(), "round {$round}: written off once");
+            $this->assertSame(0, (int) ($ledger->where('type', 'credit')->sum('amount') - $ledger->where('type', 'debit')->sum('amount')), "round {$round}: balance is zero, never negative");
+            $this->assertSame(800 - $applied, Invoice::query()->findOrFail($invoice)->amount_due, "round {$round}: the invoice owes what the grant did not cover");
+        }
+    }
+
+    public function test_pausing_or_resuming_while_the_engine_renews_never_bills_a_paused_period(): void
+    {
+        $account = $this->billingAccount();
+        $subscriptions = [];
+
+        $results = $this->race(5, 12, function (int $round) use ($account, &$subscriptions): array {
+            $customer = $this->inMode(false, fn () => $this->makeCustomer(['email' => "pause{$round}.{$this->run}@example.com"]), $account);
+            $subscription = $this->inMode(false, fn () => $this->makeSubscription($customer), $account);
+            $paused = intdiv($round, 2) % 2 === 1;
+            $due = now()->subMinute()->startOfSecond();
+
+            $paused && $this->inMode(false, fn () => app(SubscriptionService::class)->pause($subscription, ['proration_behavior' => 'none']), $account);
+            Subscription::query()->whereKey($subscription->id)->update([
+                'billing_cycle_anchor' => $due->copy()->subMonth(), 'current_period_start' => $due->copy()->subMonth(), 'current_period_end' => $due,
+            ]);
+            $subscriptions[$round] = [$subscription->id, $due, $paused];
+            $change = $this->http($account, "/v1/subscriptions/{$subscription->id}/".($paused ? 'resume' : 'pause'), $paused ? [] : ['proration_behavior' => 'none']);
+
+            return $this->stagger($round, $change, [['op' => 'renew', 'account' => $account->id, 'id' => $subscription->id], ['op' => 'renew', 'account' => $account->id, 'id' => $subscription->id], ['op' => 'renew', 'account' => $account->id, 'id' => $subscription->id], ['op' => 'renew', 'account' => $account->id, 'id' => $subscription->id]]);
+        });
+
+        foreach ($results as $round => $outcomes) {
+            [$id, $due, $wasPaused] = $subscriptions[$round];
+            $subscription = Subscription::query()->findOrFail($id);
+            $renewals = Invoice::query()->where('subscription_id', $id)->where('billing_reason', 'subscription_cycle')->count();
+            $advanced = $subscription->current_period_start->getTimestamp() === $due->getTimestamp();
+
+            $this->assertSame([], collect($outcomes)->where('ok', false)->all(), "round {$round}: nothing crashed");
+            $this->assertSame([200], collect($outcomes)->pluck('status')->filter()->unique()->all());
+
+            if ($wasPaused) {
+                $this->assertSame(0, $renewals, "round {$round}: a period that was paused is never renewed");
+                $this->assertSame(['active', false], [$subscription->status->value, $advanced]);
+                $this->assertSame(1, $this->eventCount('customer.subscription.resumed', $id));
+            } else {
+                $this->assertSame($advanced ? 1 : 0, $renewals, "round {$round}: one renewal exactly when the period advanced once");
+                $this->assertSame('paused', $subscription->status->value);
+            }
         }
     }
 }

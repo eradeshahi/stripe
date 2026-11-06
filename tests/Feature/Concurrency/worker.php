@@ -9,8 +9,11 @@
 
 use App\Billing\Enums\UserRole;
 use App\Billing\Payments\CallbackGuard;
+use App\Billing\Services\BillingEngine;
+use App\Billing\Services\DunningService;
 use App\Billing\Services\PlatformAccounts;
 use App\Billing\Support\BillingContext;
+use App\Billing\Support\Clock;
 use App\Filament\Support\TeamManager;
 use App\Models\Account;
 use App\Models\User;
@@ -81,6 +84,13 @@ $operations = [
     },
     'noop' => fn (): array => [],
     'advance' => fn (): array => ['exit' => Artisan::call('billing:advance')],
+    // One engine step on one row, in the account's context: the exact calls billing:advance makes, minus walking every account.
+    'renew' => fn (array $a): array => $app->make(BillingContext::class)->runAs(Account::query()->findOrFail($a['account']), false, fn () => $app->make(Clock::class)->engineScoped(null, function () use ($app, $a): array {
+        $app->make(BillingEngine::class)->advance($a['id']);
+
+        return [];
+    })),
+    'dun' => fn (array $a): array => $app->make(BillingContext::class)->runAs(Account::query()->findOrFail($a['account']), false, fn () => $app->make(Clock::class)->engineScoped(null, fn (): array => ['requested' => $app->make(DunningService::class)->process($a['id'])])),
 ];
 
 $put("booted_{$index}");
@@ -94,6 +104,7 @@ for ($round = 0; $wait("round_{$round}_{$index}.json"); $round++) {
 
     $put("ready_{$round}_{$index}");
     $wait("go_{$round}");
+    usleep(($spec['delay'] ?? 0) * 1000);
 
     try {
         $result = ['ok' => true] + $operations[$spec['op']]($spec);
