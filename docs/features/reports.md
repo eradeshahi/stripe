@@ -15,7 +15,7 @@ Code: `app/Billing/Services/ReportingService.php` (numbers), `ReportRunService.p
 | Figure | Definition |
 |---|---|
 | Revenue, gross | Sum of the invoice payment ledger (`invoice_payments`, so partial payments and out-of-band payments count) by `paid_at` month and currency. |
-| Refunds | `refunds` with status `succeeded`, by the month they were recorded. A refund whose `reference` is also named by an issued credit note's refund list counts once, through the credit note. |
+| Refunds | `refunds` with status `succeeded`, by the month they were recorded. A refund named by an issued credit note's refund list (by its `re_` id, as Stripe's `refunds[].refund`, or by its `reference`) counts once, through the credit note. |
 | Credit notes | `post_payment_amount` of issued credit notes (customer balance credit, refunds and out-of-band returns), by `effective_at`. Pre-payment credit notes reduce `amount_due` before payment, so they never reach the ledger. |
 | Revenue, net | gross - refunds - credit notes. |
 | Top customers | The same net revenue, grouped by customer, one currency, top 10. |
@@ -74,9 +74,13 @@ with `=`, `+`, `-` or `@` and is not a number is prefixed with a single quote so
 run row (never from the request), writes the CSV to the `reports` disk (`storage/app/reports/{account_id}/{id}.csv`)
 and sets `succeeded` with `succeeded_at`, or `failed` with a generic `error` (the cause is reported to the log).
 With `QUEUE_CONNECTION=sync` the run is already `succeeded` in the POST response. A job that is killed or times out
-is marked `failed` by its `failed()` hook. Generating twice is a no-op.
+is marked `failed` by its `failed()` hook. Generating twice is a no-op, and the move out of `pending` is a
+conditional update, so each run emits exactly one of the two events even when two workers race.
 
 Events (webhooks, `/v1/events`): `reporting.report_run.succeeded` and `reporting.report_run.failed`, carrying the run.
+In an event `result.url` is the plain `/files/report_runs/{id}` link (download it with an API key, as on Stripe) and
+`result.expires_at` is `null`: signed links are only handed out by the report run endpoints, so a restricted key that
+can read events but not report runs cannot fetch the file.
 
 `result` (a Stripe `file` object): `id`, `object`, `created`, `expires_at`, `filename`, `purpose`
 (`finance_report_run`), `size`, `title`, `type` (`csv`) and `url`. The `url` is a signed temporary route valid for
@@ -110,7 +114,7 @@ account and mode, as a queued job; Filament then sends a database notification w
 - **Columns** are in `app/Filament/Exports`, with the same CSV format as report runs (decimals, ISO dates, formula
   quoting). Files go to the `local` disk under `filament_exports/{id}/`; Filament's `Export` model is prunable
   (`php artisan model:prune --model="Filament\Actions\Exports\Models\Export"`).
-- Setup: the Filament migrations for `exports`, `imports`, `failed_import_rows` and the `notifications` table are in
+- Setup: the Filament migration for `exports` (plus `account_id` and `livemode`) and the `notifications` table are in
   `database/migrations/2026_11_18_*`; the panel has database notifications enabled. Needs a running queue worker
   like the rest of the platform (`QUEUE_CONNECTION=database`).
 

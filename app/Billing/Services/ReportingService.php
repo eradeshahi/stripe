@@ -26,7 +26,7 @@ use Illuminate\Database\Eloquent\Builder;
  *
  * Revenue is what invoices were paid (the invoice payment ledger, out-of-band included) minus succeeded refunds
  * and post-payment credit notes. Pre-payment credit notes never reach the ledger. A refund recorded with a
- * payment and also named by a credit note's refund reference counts once, through the credit note.
+ * payment and also named by a credit note's refund (by its re_ id or its reference) counts once, through the credit note.
  */
 class ReportingService
 {
@@ -116,7 +116,7 @@ class ReportingService
         $refunds = $only(Refund::query()->where('status', RefundStatus::Succeeded)->whereBetween('created_at', [$from, $to]), 'currency');
 
         foreach ($refunds->cursor() as $refund) {
-            if (! in_array($refund->reference, $viaCreditNote, true)) {
+            if (! in_array($refund->reference, $viaCreditNote, true) && ! in_array($refund->id, $viaCreditNote, true)) {
                 $totals[$bucket($refund->created_at, $refund->customer_id, $refund->currency)]['refunds'] += $refund->amount;
             }
         }

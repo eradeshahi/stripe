@@ -4004,12 +4004,12 @@ return [
             'report_type' => ['type' => 'string', 'enum' => ['revenue.monthly', 'mrr.monthly', 'invoices.itemized', 'payments.itemized', 'subscriptions.itemized', 'customers.itemized']],
             'result' => [
                 'type' => ['object', 'null'],
-                'description' => 'The CSV file, once the run succeeded. expires_at is when url stops working.',
+                'description' => 'The CSV file, once the run succeeded. expires_at is when the signed url stops working (null in event snapshots, whose url needs an API key).',
                 'properties' => [
                     'id' => ['type' => 'string'],
                     'object' => ['type' => 'string', 'enum' => ['file']],
                     'created' => ['type' => 'integer', 'format' => 'unix-time'],
-                    'expires_at' => ['type' => 'integer', 'format' => 'unix-time'],
+                    'expires_at' => ['type' => ['integer', 'null'], 'format' => 'unix-time'],
                     'filename' => ['type' => 'string'],
                     'purpose' => ['type' => 'string', 'enum' => ['finance_report_run']],
                     'size' => ['type' => 'integer'],

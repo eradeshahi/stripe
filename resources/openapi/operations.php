@@ -607,7 +607,7 @@ Test mode only (live keys get `400`).',
         'GET /v1/reporting/report_runs' => ['summary' => 'List report runs'],
         'GET /v1/reporting/report_runs/{reportRun}' => [
             'summary' => 'Retrieve a report run',
-            'description' => 'Once `status` is `succeeded`, `result.url` is a signed link to the CSV that works for one hour without an API key; every retrieval issues a fresh link. The same file is also served at `/files/report_runs/{id}` to an API key of the same account and mode.',
+            'description' => 'Once `status` is `succeeded`, `result.url` is a signed link to the CSV that works for one hour without an API key; every retrieval issues a fresh link. The same file is also served at `/files/report_runs/{id}` to an API key of the same account and mode; that plain url is what event snapshots carry.',
         ],
         'GET /v1/subscription_items' => [
             'summary' => 'List subscription items',

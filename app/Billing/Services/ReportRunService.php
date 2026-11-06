@@ -104,13 +104,10 @@ class ReportRunService
             $path = $run->account_id.'/'.$run->id.'.csv';
             Storage::disk('reports')->writeStream($path, $stream) || throw new \RuntimeException("Could not write {$path}.");
 
-            DB::transaction(function () use ($run, $path, $size): void {
-                $run->update([
-                    'status' => ReportRun::SUCCEEDED, 'file_path' => $path, 'filename' => $run->report_type.'-'.$run->id.'.csv',
-                    'file_size' => $size, 'succeeded_at' => now(),
-                ]);
-                $this->events->record('reporting.report_run.succeeded', $run);
-            });
+            $this->finish($run, 'reporting.report_run.succeeded', [
+                'status' => ReportRun::SUCCEEDED, 'file_path' => $path, 'filename' => $run->report_type.'-'.$run->id.'.csv',
+                'file_size' => $size, 'succeeded_at' => now(),
+            ]);
         } catch (Throwable $e) {
             report($e);
             $this->fail($run);
@@ -121,13 +118,26 @@ class ReportRunService
 
     public function fail(ReportRun $run): void
     {
-        if ($run->fresh()?->status !== ReportRun::PENDING) {
-            return;
-        }
+        $this->finish($run, 'reporting.report_run.failed', [
+            'status' => ReportRun::FAILED, 'error' => 'The report could not be generated. Try again, or contact support if it keeps failing.',
+        ]);
+    }
 
-        DB::transaction(function () use ($run): void {
-            $run->update(['status' => ReportRun::FAILED, 'error' => 'The report could not be generated. Try again, or contact support if it keeps failing.']);
-            $this->events->record('reporting.report_run.failed', $run);
+    /**
+     * Leaves pending once: the conditional update lets only one of two racing workers (or a worker and its failed()
+     * hook) record the event.
+     *
+     * @param  array<string, mixed>  $attributes
+     */
+    private function finish(ReportRun $run, string $event, array $attributes): void
+    {
+        DB::transaction(function () use ($run, $event, $attributes): void {
+            if (ReportRun::query()->whereKey($run->id)->where('status', ReportRun::PENDING)->update($attributes) !== 1) {
+                return;
+            }
+
+            $run->refresh()->signedUrl = false;
+            $this->events->record($event, $run);
         });
     }
 

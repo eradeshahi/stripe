@@ -13,6 +13,7 @@ class ReportRunResource extends JsonResource
     public function toArray(Request $request): array
     {
         $succeeded = $this->status === ReportRun::SUCCEEDED;
+        $signed = $this->resource->signedUrl;
 
         return [
             'id' => $this->id,
@@ -26,14 +27,14 @@ class ReportRunResource extends JsonResource
                 'id' => 'file_'.substr($this->id, 4),
                 'object' => 'file',
                 'created' => $this->succeeded_at?->getTimestamp(),
-                // The url stops working then; every retrieval issues a new one.
-                'expires_at' => now()->addMinutes(ReportRunService::LINK_MINUTES)->getTimestamp(),
+                // The signed url stops working then; every retrieval issues a new one.
+                'expires_at' => $signed ? now()->addMinutes(ReportRunService::LINK_MINUTES)->getTimestamp() : null,
                 'filename' => $this->filename,
                 'purpose' => 'finance_report_run',
                 'size' => $this->file_size,
                 'title' => $this->filename,
                 'type' => 'csv',
-                'url' => app(ReportRunService::class)->downloadUrl($this->resource),
+                'url' => $signed ? app(ReportRunService::class)->downloadUrl($this->resource) : route('reports.download', ['reportRun' => $this->id]),
             ] : null,
             'status' => $this->status,
             'succeeded_at' => $this->succeeded_at?->getTimestamp(),

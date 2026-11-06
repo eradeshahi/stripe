@@ -20,6 +20,12 @@ class ReportRun extends Model
 
     public const FAILED = 'failed';
 
+    /**
+     * Event snapshots (webhooks, /v1/events) carry the plain download url, which needs an API key with report_runs
+     * read access; only API responses carry the signed one.
+     */
+    public bool $signedUrl = true;
+
     protected function casts(): array
     {
         return [

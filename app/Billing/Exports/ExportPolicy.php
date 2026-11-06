@@ -12,7 +12,7 @@ class ExportPolicy
 {
     public function view(User $user, TenantExport $export): bool
     {
-        return $export->user_id === $user->getKey()
+        return (string) $export->user_id === (string) $user->getKey()
             && $export->account_id !== null
             && $user->roleIn($export->account_id) !== null;
     }

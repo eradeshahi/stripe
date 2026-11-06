@@ -50,10 +50,12 @@ class ReportingServiceTest extends ReportsTestCase
         $this->travelTo($this->at('2026-02-20 10:00'));
         app(RefundRecorder::class)->record($payment, ['reference' => 're_ext_2', 'amount' => 200]);
         app(CreditNoteService::class)->create($big->fresh(), ['amount' => 200, 'refund_amount' => 200, 'refund_reference' => 're_ext_2']);
+        $byId = app(RefundRecorder::class)->record($payment, ['reference' => 're_ext_3', 'amount' => 100]);
+        app(CreditNoteService::class)->create($big->fresh(), ['amount' => 100, 'refunds' => [['refund' => $byId->id, 'amount_refunded' => 100]]]);
 
         $feb = collect($this->reports()->revenueByMonth($this->at('2026-02-01'), $this->at('2026-02-28')))->firstWhere('currency', 'usd');
 
-        $this->assertSame([500, 500, 3000], [$feb['refunds'], $feb['credit_notes'], $feb['net']]);
+        $this->assertSame([500, 600, 2900], [$feb['refunds'], $feb['credit_notes'], $feb['net']]);
         $this->assertSame(3500, collect($this->reports()->revenueByMonth($this->at('2026-01-01'), $this->at('2026-01-31'), 'usd'))->sum('net'));
     }
 

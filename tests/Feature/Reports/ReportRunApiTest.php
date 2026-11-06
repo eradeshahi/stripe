@@ -4,6 +4,7 @@ namespace Tests\Feature\Reports;
 
 use App\Billing\Jobs\GenerateReportRun;
 use App\Billing\Services\ReportingService;
+use App\Billing\Services\ReportRunService;
 use App\Models\Event;
 use App\Models\ReportRun;
 use Carbon\CarbonImmutable;
@@ -50,8 +51,10 @@ class ReportRunApiTest extends ReportsTestCase
         $this->assertStringStartsWith('frr_', $id);
         Queue::assertPushed(GenerateReportRun::class, fn (GenerateReportRun $job) => $job->reportRunId === $id);
 
+        $stale = ReportRun::query()->findOrFail($id);
         app()->call([new GenerateReportRun($id), 'handle']);
         app()->call([new GenerateReportRun($id), 'handle']);
+        app(ReportRunService::class)->fail($stale);
 
         $run = $this->getJson("/v1/reporting/report_runs/{$id}", $this->apiHeaders())->assertOk()
             ->assertJsonPath('status', 'succeeded')
@@ -63,6 +66,7 @@ class ReportRunApiTest extends ReportsTestCase
 
         $this->assertSame(Storage::disk('reports')->size($this->billingAccount()->id.'/'.$id.'.csv'), $run['result']['size']);
         $this->assertSame(1, Event::query()->where('type', 'reporting.report_run.succeeded')->count());
+        $this->assertSame(0, Event::query()->where('type', 'reporting.report_run.failed')->count());
         $this->getJson('/v1/reporting/report_runs', $this->apiHeaders())->assertOk()->assertJsonPath('data.0.id', $id)->assertJsonCount(1, 'data');
 
         $csv = $this->get($run['result']['url'])->assertOk()->assertHeader('Content-Type', 'text/csv; charset=utf-8')->streamedContent();
@@ -153,6 +157,20 @@ class ReportRunApiTest extends ReportsTestCase
         $this->get($url)->assertForbidden()->assertJsonPath('error.code', 'invalid_signature');
         $this->getJson("/v1/reporting/report_runs/{$run['id']}", $this->apiHeaders())->assertJsonPath('status', 'succeeded');
         $this->get($this->getJson("/v1/reporting/report_runs/{$run['id']}", $this->apiHeaders())->json('result.url'))->assertOk();
+    }
+
+    public function test_the_event_carries_a_plain_url_that_needs_a_key_with_report_runs_access(): void
+    {
+        $this->seedRevenue();
+        $id = $this->start('revenue.monthly', $this->range())->assertJsonPath('status', 'succeeded')->json('id');
+        $eventsOnly = $this->restrictedHeaders(['events' => 'read']);
+
+        $result = $this->getJson('/v1/events?type=reporting.report_run.succeeded', $eventsOnly)->assertOk()->json('data.0.data.object.result');
+
+        $this->assertSame([url('/files/report_runs/'.$id), null], [$result['url'], $result['expires_at']]);
+        $this->get($result['url'])->assertUnauthorized();
+        $this->get($result['url'], $eventsOnly)->assertForbidden();
+        $this->get($result['url'], $this->apiHeaders())->assertOk();
     }
 
     public function test_runs_are_private_to_their_account_and_mode_and_validated(): void

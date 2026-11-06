@@ -21,6 +21,9 @@ return new class extends Migration
             $table->unsignedInteger('total_rows');
             $table->unsignedInteger('successful_rows')->default(0);
             $table->foreignId('user_id')->constrained()->cascadeOnDelete();
+            // Export jobs run on a queue worker with no request: the account and mode they query come from this row.
+            $table->string('account_id', 40)->nullable()->index();
+            $table->boolean('livemode')->default(false);
             $table->timestamps();
         });
     }
