@@ -129,3 +129,30 @@ for secret fields, non-secret fields in full), merged on update (an empty value 
 (`payment_gateway.created|updated|deleted`) or audit entries. Delete is refused while a payment is pending or a
 redirect is younger than 24 hours. Dashboard: Settings > Payment gateways (owner/admin, password confirmation for
 connecting and for credential changes, audit log).
+
+## Driver: PayPal (`paypal`)
+
+International checkout through PayPal Orders v2 (`app/Billing/Payments/Gateways/Drivers/PaypalDriver.php`).
+Capabilities: `redirect`, `return_verify`, `webhook`, `refunds`. No `off_session` (no vaulting): renewals of
+`charge_automatically` subscriptions stay open and the customer is asked to pay, as with any redirect-only gateway.
+
+- **Credentials** (REST app in the PayPal developer dashboard, one connection per mode): `client_id`, `client_secret`
+  and, optional but needed for webhooks, `webhook_id`. A test-mode connection talks to `api-m.sandbox.paypal.com`
+  with the sandbox app's credentials, a live one to `api-m.paypal.com`.
+- **Register at PayPal**: a webhook pointing at the connection's `webhook_url` (`/webhooks/gateways/pgw_...`, shown in
+  Settings > Payment gateways), events `PAYMENT.CAPTURE.COMPLETED`, `PAYMENT.CAPTURE.DENIED`, `PAYMENT.CAPTURE.PENDING`
+  (`PAYMENT.CAPTURE.REFUNDED` may be added, it is acknowledged and ignored). Put the webhook's ID in `webhook_id`.
+  No return URL is registered: it is sent with every order.
+- **Flow**: create order (`intent CAPTURE`, `PayPal-Request-Id` = the `pay_` id) -> customer approves at PayPal ->
+  PayPal returns to `/pay/return/{token}?token=<order id>` -> we capture server-side. `COMPLETED` pays the invoice;
+  an already captured order is read back, a declined instrument fails the attempt, a voided order cancels.
+  A customer who clicks "Cancel and return" goes to the page that started the payment and the payment stays open.
+- **Amounts** are exact decimal strings. `JPY` is sent without decimals; `HUF` and `TWD` are whole units only, so an
+  amount with a fractional part is refused (`amount_not_supported`). A capture that differs from the payment is
+  refunded at once and fails the attempt (`amount_mismatch`), also when it arrives by webhook.
+- **Currencies**: AUD BRL CAD CHF CNY CZK DKK EUR GBP HKD HUF ILS JPY MXN MYR NOK NZD PHP PLN SEK SGD THB TWD USD.
+- **Refunds**: `POST /v1/payments/{id}/refunds` without a reference refunds the order's capture (partial amounts
+  allowed, PayPal's 180-day window applies). A refund made in the PayPal dashboard is not mirrored: record it with the
+  refund endpoint and its reference.
+- **Webhook verification** posts the exact received body to `/v1/notifications/verify-webhook-signature`; the OAuth
+  token is cached encrypted per credentials and mode and refreshed on a 401.
