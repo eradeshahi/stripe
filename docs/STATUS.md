@@ -145,6 +145,14 @@ The dashboard (`/dashboard`) follows OWASP ASVS L2 / NIST 800-63B; full list and
   never executed on Postgres.
 - **Deployment samples** in `deploy/`: supervisor workers (`webhooks` and `default`), crontab, nginx (HTTPS, HSTS) and
   `deploy.sh` (install, migrate, caches, `queue:restart`). `composer.json` requires the PHP extensions used at run time.
+- **Concurrency tests** (`tests/Feature/Concurrency`, skipped unless the connection is MySQL, so the MySQL CI job runs them):
+  a pool of six PHP processes released together against a database of their own (`billing_conc_run`, created and
+  migrated on first use, so the job's user needs CREATE DATABASE; never the suite's database) races team owner
+  changes, platform decisions, duplicate payment reports and provider callbacks, a payment report against
+  `billing:advance`, concurrent Idempotency-Key POSTs, invoice numbering and credit grant consumption, then checks the
+  committed rows. It found one real bug, credits spent twice between a renewal and a manual invoice (stale
+  repeatable-read snapshot), now fixed; the other paths held. On a slow Windows box (4 s to boot the app) the class
+  takes 40 to 120 s, plus a one-time 90 s migration; booting is the dominant cost, rounds are cheap.
 - **SQLite for development** runs with WAL, a 5 s busy timeout and immediate transactions; a queue worker rolls back
   any transaction a job leaked. MySQL is still the recommended local database with a worker.
 - **Load test** (MySQL 8.4, 20,000 subscriptions, details in [load-test.md](load-test.md)): one process renews at

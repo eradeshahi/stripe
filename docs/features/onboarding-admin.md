@@ -92,7 +92,10 @@ queued, so a mail outage cannot fail a decision that is already committed. Signu
 email) is Markdown-escaped in the admin email so it cannot render as a link. Each action is a
 guarded transition (approve needs `live_enabled = false`, suspend needs `suspended_at IS NULL`, and so on, checked
 under a row lock): a replayed Livewire call or two admins acting at once change, log and email exactly once; the
-losing call returns `false`. The audit `before` holds the row's actual previous values.
+losing call returns `false`. The audit `before` holds the row's actual previous values. Both this and the team page's
+"at least one owner" rule are exercised by real parallel processes on MySQL (`tests/Feature/Concurrency`): owners
+demoting or removing each other, and approve/revoke/suspend/unsuspend on one account, always end with one owner and
+audit rows that form a valid transition chain.
 
 ## Suspension
 
