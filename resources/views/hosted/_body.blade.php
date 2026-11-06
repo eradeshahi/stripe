@@ -51,7 +51,7 @@
         <tr><td class="s">{{ __('Discount') }}</td><td class="e">-{{ $m($invoice->total_discount_amount) }}</td></tr>
     @endif
     @if ($credited = array_sum(array_column($invoice->total_pretax_credit_amounts ?? [], 'amount')))
-        <tr><td>Credits applied</td><td align="right">-{{ $m($credited) }}</td></tr>
+        <tr><td class="s">{{ __('Credits applied') }}</td><td class="e">-{{ $m($credited) }}</td></tr>
     @endif
     @foreach ($invoice->total_taxes ?? [] as $tax)
         @php($rate = $rates[$tax['tax_rate']] ?? null)

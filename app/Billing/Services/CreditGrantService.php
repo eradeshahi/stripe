@@ -247,6 +247,8 @@ class CreditGrantService
     {
         $this->lockCustomer($note->customer_id);
         $grants = [];
+        $ids = collect($lines)->flatMap(fn ($line) => array_column($line->pretax_credit_amounts ?? [], 'credit_balance_transaction'));
+        CreditGrant::query()->whereKey(CreditBalanceTransaction::query()->whereIn('id', $ids)->pluck('credit_grant_id')->unique()->all())->lockForUpdate()->get();
 
         foreach ($lines as $line) {
             foreach ($line->pretax_credit_amounts ?? [] as $entry) {
@@ -265,7 +267,12 @@ class CreditGrantService
         }
     }
 
-    /** A voided credit note takes back what it restored, as far as the grants still hold it. */
+    /**
+     * A voided credit note takes back what it restored, but never more than the grant still holds (read with a locking
+     * read after the customer and the grants are locked): credit the customer spent meanwhile stays spent, so a
+     * balance cannot go negative. The part not taken back stays net-restored, and voiding the invoice later gives back
+     * only what is still unrestored.
+     */
     public function reapplyForCreditNote(CreditNote $note): void
     {
         $this->lockCustomer($note->customer_id);

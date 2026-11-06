@@ -33,6 +33,7 @@
 <table width="100%">
     <tr><td class="s">{{ __('Subtotal') }}</td><td class="e">{{ $m($note->subtotal) }}</td></tr>
     @if ($note->discount_amount > 0)<tr><td class="s">{{ __('Discount') }}</td><td class="e">-{{ $m($note->discount_amount) }}</td></tr>@endif
+    @if ($credited = array_sum(array_column($note->pretax_credit_amounts ?? [], 'amount')))<tr><td class="s">{{ __('Credits applied') }}</td><td class="e">-{{ $m($credited) }}</td></tr>@endif
     @foreach ($note->total_taxes ?? [] as $tax)
         <tr><td class="s">{{ $rates[$tax['tax_rate']]->display_name ?? __('Tax') }}</td><td class="e">{{ $m($tax['amount']) }}</td></tr>
     @endforeach

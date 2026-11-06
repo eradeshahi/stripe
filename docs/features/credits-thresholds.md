@@ -92,9 +92,16 @@ Events: `billing.credit_grant.created`, `billing.credit_grant.updated` (update, 
   grant application, the closing part takes the rest) and its `total` is net of it. Creating the note gives that
   credit back to the grants as `credits_application_credit_note` entries (a grant that expired or was voided
   meanwhile is written off again); voiding the note takes it back (`credits_credit_note_voided`, as far as the grant still
-  holds it), and voiding the invoice gives back only what no credit note restored. Notes by flat `amount` carry no credit.
+  holds it), and voiding the invoice gives back only what no credit note restored. A note by flat `amount` is the
+  note's `total`; it carries the fraction `amount / (invoice total - issued notes)` of what is left of every credit
+  application of the invoice (same rounding; a note crediting everything left takes all of it), so its line is
+  `amount` plus that credit gross, and the credit goes back to the grants like a line note's. Credit given back by
+  any note of the invoice, flat or by line, is deducted from what later notes can carry.
   The pre/post payment split still uses `amount_remaining` only. The ledger types `credits_application_credit_note` and
   `credits_credit_note_voided` are additions to Stripe's.
+- Voiding a credit note takes back, per restored entry, `min(restored, balance the grant holds now)` (locking order:
+  customer, grants, locking ledger read). Credit the customer spent meanwhile stays spent, so a balance never goes
+  negative; the part not taken back stays counted as restored, so a later invoice void gives back only the rest.
 - Voiding a partly used grant is allowed and removes only the unused rest.
 - Transaction ids are `credtxn_...`; the transaction also carries `customer`.
 
@@ -162,11 +169,10 @@ invoice consumes it writes off exactly what was left (applied plus written off e
 
 ## Known gaps
 
-- Credit notes by flat `amount` (custom lines) carry no credit share and give nothing back to the grants; they are
-  only capped by the invoice total after credits.
-- Voiding a credit note takes back the restored credit only as far as the grant still holds it: if the customer spent
-  it on another invoice meanwhile, they keep it.
-- The credit note PDF, hosted page and dashboard views do not show `pretax_credit_amounts` (the API does).
+- The credit shares are per application, not per grant priority at the time of the note; a flat note's share is
+  spread over all applications in proportion, not matched to the lines it "stands for".
+- There is no hosted credit note page, only its PDF (`/cn/{token}/pdf`); that PDF, the dashboard credit note page and
+  the invoice PDF and hosted page show the credits applied.
 
 ## Dashboard
 
