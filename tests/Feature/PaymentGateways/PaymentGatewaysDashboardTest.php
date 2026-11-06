@@ -19,7 +19,7 @@ class PaymentGatewaysDashboardTest extends TestCase
     {
         parent::setUp();
 
-        config(['billing.payments.drivers.acme' => AcmeDriver::class]);
+        config(['billing.payments.drivers' => ['acme' => AcmeDriver::class]]);
     }
 
     private function signIn(UserRole $role): void
