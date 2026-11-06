@@ -98,6 +98,7 @@ class MetricsSnapshotsTest extends TestCase
 
     public function test_the_scheduled_command_refreshes_every_account_and_mode(): void
     {
+        $this->freezeSecond();
         $this->subscribe(5000);
         $rival = $this->createAccount('Rival');
         $this->inMode(true, fn () => $this->subscribe(7000), $rival);

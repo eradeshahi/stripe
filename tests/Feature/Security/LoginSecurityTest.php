@@ -63,6 +63,25 @@ class LoginSecurityTest extends TestCase
         $this->assertAuthenticatedAs($this->user);
     }
 
+    public function test_email_case_does_not_matter_for_sign_in_or_lockout(): void
+    {
+        $mixed = User::create([
+            'name' => 'Mixed', 'email' => ' Mixed.Case@Example.com ', 'password' => 'correct-password-1',
+            'account_id' => $this->billingAccount()->id, 'role' => UserRole::Developer,
+        ]);
+        $this->assertSame('mixed.case@example.com', $mixed->fresh()->email);
+
+        foreach (range(1, 5) as $i) {
+            $this->attempt('wrong-password', $i % 2 ? 'MIXED.case@example.com' : 'mixed.case@example.com');
+            $this->travel(13)->seconds();
+        }
+        $this->attempt('correct-password-1', 'Mixed.Case@EXAMPLE.com')->assertNotified('Too many sign-in attempts');
+
+        $this->travel(61)->seconds();
+        $this->attempt('correct-password-1', 'Mixed.Case@EXAMPLE.com')->assertHasNoFormErrors();
+        $this->assertAuthenticatedAs($mixed);
+    }
+
     public function test_repeated_lockouts_double_up_to_the_cap(): void
     {
         $throttle = app(LoginThrottle::class);

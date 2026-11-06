@@ -72,10 +72,15 @@ class Login extends BaseLogin
         ]);
     }
 
+    protected function getCredentialsFromFormData(#[\SensitiveParameter] array $data): array
+    {
+        return ['email' => Str::lower(trim((string) $data['email'])), 'password' => $data['password']];
+    }
+
     /** MySQL collations match case, accent and width variants of the stored address: throttle the account, not the spelling. */
     private function throttleIdentity(string $typed): string
     {
-        $typed = trim($typed);
+        $typed = Str::lower(trim($typed));
 
         return Str::lower((string) (User::query()->where('email', $typed)->value('email') ?? $typed));
     }
