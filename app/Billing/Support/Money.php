@@ -35,22 +35,18 @@ final class Money
     }
 
     /**
-     * Amounts are always IRR minor units: "irt" (or "irr" on an account that displays Toman) shows them divided
-     * by ten. Persian output gets Persian digits and separators (unless the account switched them off) and a
-     * Rial/Toman suffix.
+     * Amounts are in the currency's own minor units. On an account that displays tomans, rial amounts are shown
+     * divided by ten as IRT; an amount stored in "irt" is already tomans. Persian output gets Persian digits and
+     * separators (unless the account switched them off) and a Rial/Toman suffix.
      */
     public static function format(int $amount, string $currency, ?string $locale = null): string
     {
         $currency = strtolower($currency);
-
-        if ($currency === 'irr' && self::displaysToman()) {
-            $currency = 'irt';
-        }
-
         $digits = self::digits($currency);
         $value = abs($amount) / (10 ** $digits);
 
-        if ($currency === 'irt') {
+        if ($currency === 'irr' && self::displaysToman()) {
+            $currency = 'irt';
             $value = abs($amount) / 10;
             $digits = abs($amount) % 10 === 0 ? 0 : 1;
         }

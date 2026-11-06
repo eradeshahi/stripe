@@ -6,6 +6,7 @@ use App\Billing\Support\JalaliDate;
 use App\Billing\Support\LocalDate;
 use App\Billing\Support\Locale;
 use App\Billing\Support\Money;
+use App\Filament\Support\Currencies;
 use Carbon\CarbonImmutable;
 use Tests\TestCase;
 
@@ -46,14 +47,16 @@ class FormattingTest extends TestCase
         $this->assertSame(0, Money::digits('IRT'));
         $this->assertSame(1250000, Money::toMinor('1250000', 'irr'));
         $this->assertSame('1,250,000 IRR', Money::format(1250000, 'irr'));
-        $this->assertSame('125,000 IRT', Money::format(1250000, 'irt'));
+        $this->assertSame('125,000 IRT', Money::format(125000, 'irt'), 'an amount stored in irt is already tomans');
         $this->assertSame('19.99 USD', Money::format(1999, 'usd'));
+        $this->assertArrayHasKey('irr', Currencies::options());
     }
 
     public function test_money_in_persian_uses_persian_digits_separators_and_unit_suffix(): void
     {
         $this->assertSame('۱٬۲۵۰٬۰۰۰ ریال', Money::format(1250000, 'irr', 'fa'));
-        $this->assertSame('۱۲۵٬۰۰۰ تومان', Money::format(1250000, 'irt', 'fa'));
+        $this->assertSame('۱۲۵٬۰۰۰ تومان', Money::format(125000, 'irt', 'fa'));
+        $this->assertSame('۱٬۲۵۰٫۵', Locale::run('fa', fn () => Locale::number(1250.5, 1)));
         $this->assertSame('-۱۲٬۵۰۰ ریال', Money::format(-12500, 'irr', 'fa'));
         $this->assertSame('۱۹٫۹۹ USD', Money::format(1999, 'usd', 'fa'));
 
@@ -64,6 +67,7 @@ class FormattingTest extends TestCase
         $this->assertSame('125,000 تومان', Money::format(1250000, 'irr', 'fa'));
         $this->assertSame('125,000 IRT', Money::format(1250000, 'irr'));
         $this->assertSame('125,000.5 IRT', Money::format(1250005, 'irr'));
+        $this->assertSame('125,000 IRT', Money::format(125000, 'irt'), 'the toman display never divides irt again');
     }
 
     public function test_locale_resolution_prefers_the_customer_then_the_account(): void

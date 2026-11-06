@@ -83,13 +83,16 @@ convert to the account time zone and render Jalali when the active locale is Per
 
 ## Currency
 
-- IRR (and the display-only IRT) are zero-decimal: `Money::digits('irr') === 0`, so `1250000` is 1,250,000 rials.
+- IRR (and IRT) are zero-decimal: `Money::digits('irr') === 0`, so `1250000` is 1,250,000 rials.
 - `Money::format($amount, $currency, $locale = null)`:
   - English: `1,250,000 IRR`.
   - Persian: `۱٬۲۵۰٬۰۰۰ ریال` (digits and thousands separators follow the account's digit setting; `1,250,000 ریال` when off).
-  - Toman: `Money::format(1250000, 'irt')` or an account with `irr_display = irt` shows `125,000 IRT` / `۱۲۵٬۰۰۰ تومان`.
-    Amounts are always IRR minor units divided by ten for display; a remainder shows one decimal (`125,000.5`). Nothing is
-    stored or sent through the API in tomans.
+  - Toman display: on an account with `irr_display = irt`, rial amounts show divided by ten as `125,000 IRT` /
+    `۱۲۵٬۰۰۰ تومان`; a remainder shows one decimal (`125,000.5`). This is display only: amounts are stored, entered in
+    dashboard forms and sent through the API in rials.
+  - Amounts are always read in their own currency's units: an object an integrator created with currency `irt` (the API
+    accepts any three-letter code) is already in tomans and is never divided again (`Money::format(125000, 'irt')` is
+    `125,000 IRT`), so the shown amount always matches the API amount for that currency.
   - Other currencies keep their code (`۱۹٫۹۹ USD` in Persian).
 - `irr` is also offered in the dashboard's currency choices.
 

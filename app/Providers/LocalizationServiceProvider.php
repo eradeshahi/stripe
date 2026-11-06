@@ -7,6 +7,7 @@ use App\Billing\Support\Locale;
 use App\Livewire\LanguagePreference;
 use Carbon\Carbon;
 use Filament\Actions\Action;
+use Filament\Auth\Pages\EditProfile;
 use Filament\Forms\Components\Field;
 use Filament\Infolists\Components\Entry;
 use Filament\Infolists\Components\TextEntry;
@@ -49,8 +50,9 @@ class LocalizationServiceProvider extends ServiceProvider
 
         FilamentView::registerRenderHook(PanelsRenderHook::HEAD_END, fn () => Blade::render('@include("localization.styles")'));
 
+        // Matched on the page class, not the route, so the form survives the profile page's Livewire re-render on save.
         foreach ([PanelsRenderHook::PAGE_END, PanelsRenderHook::SIMPLE_PAGE_END] as $hook) {
-            FilamentView::registerRenderHook($hook, fn () => request()->routeIs('filament.*.auth.profile')
+            FilamentView::registerRenderHook($hook, fn (array $scopes = []) => collect($scopes)->contains(fn ($scope) => is_a($scope, EditProfile::class, true))
                 ? Blade::render('<livewire:language-preference />')
                 : '');
         }

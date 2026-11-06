@@ -8,6 +8,7 @@ use App\Filament\Pages\AccountSettingsPage;
 use App\Filament\Widgets\Overview\OverviewStats;
 use App\Livewire\LanguagePreference;
 use App\Models\User;
+use Filament\Auth\Pages\EditProfile;
 use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Facades\Route;
 use Livewire\Livewire;
@@ -126,6 +127,10 @@ class DashboardLocalizationTest extends TestCase
         $this->assertNull($user->fresh()->locale);
 
         Livewire::test(LanguagePreference::class)->set('locale', 'de')->call('save')->assertHasErrors(['locale']);
+
+        Livewire::test(EditProfile::class)->assertSeeHtml('wire:name="language-preference"')
+            ->fillForm(['name' => 'Renamed'])->call('save')->assertHasNoFormErrors()
+            ->assertSeeHtml('wire:name="language-preference"');
     }
 
     public function test_every_translation_key_used_in_the_dashboard_exists_in_the_persian_file(): void
@@ -133,15 +138,15 @@ class DashboardLocalizationTest extends TestCase
         $fa = json_decode(file_get_contents(base_path('lang/fa.json')), true);
         $missing = [];
 
-        foreach ([app_path('Filament'), resource_path('views')] as $dir) {
+        foreach ([app_path(), resource_path('views')] as $dir) {
             foreach (new \RecursiveIteratorIterator(new \RecursiveDirectoryIterator($dir, \FilesystemIterator::SKIP_DOTS)) as $file) {
                 if (! preg_match('/\.php$/', $file->getFilename())) {
                     continue;
                 }
 
-                preg_match_all("/__\(\s*'((?:[^'\\\\]|\\\\.)*)'/", file_get_contents($file->getPathname()), $found);
+                preg_match_all('/__\(\s*(?:\'((?:[^\'\\\\]|\\\\.)*)\'|"([^"\\\\$]*)")/', file_get_contents($file->getPathname()), $found);
 
-                foreach ($found[1] as $key) {
+                foreach (array_map(fn ($single, $double) => $single !== '' ? $single : $double, $found[1], $found[2]) as $key) {
                     $key = str_replace(["\\'", '\\\\'], ["'", '\\'], $key);
 
                     if (! array_key_exists($key, $fa)) {

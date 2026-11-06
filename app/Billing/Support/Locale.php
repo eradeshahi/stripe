@@ -89,7 +89,10 @@ final class Locale
         $context = app(BillingContext::class);
         $zone = $context->active() ? $context->account()->timezone : null;
 
-        return $zone && in_array($zone, timezone_identifiers_list(), true) ? $zone : 'UTC';
+        static $zones = null;
+        $zones ??= array_flip(timezone_identifiers_list());
+
+        return $zone && isset($zones[$zone]) ? $zone : 'UTC';
     }
 
     /** Persian digits apply only to Persian output, and the account can switch them off. */
@@ -114,7 +117,9 @@ final class Locale
 
     public static function number(int|float $value, int $decimals = 0): string
     {
-        return self::digits(number_format($value, $decimals, '.', self::usesPersianDigits() ? '٬' : ','));
+        $persian = self::usesPersianDigits();
+
+        return self::digits(number_format($value, $decimals, $persian ? '٫' : '.', $persian ? '٬' : ','));
     }
 
     /**
