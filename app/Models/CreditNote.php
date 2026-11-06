@@ -22,6 +22,7 @@ class CreditNote extends Model
             'subtotal' => 'integer',
             'discount_amount' => 'integer',
             'discount_amounts' => 'array',
+            'pretax_credit_amounts' => 'array',
             'total_taxes' => 'array',
             'tax' => 'integer',
             'total' => 'integer',

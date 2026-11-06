@@ -529,8 +529,8 @@ return [
             'object' => ['type' => 'string', 'enum' => ['billing.credit_balance_transaction']],
             'livemode' => ['type' => 'boolean'],
             'type' => ['type' => 'string', 'enum' => ['credit', 'debit']],
-            'credit' => ['type' => ['object', 'null'], 'description' => '`type` is `credits_granted` or `credits_application_invoice_voided`.'],
-            'debit' => ['type' => ['object', 'null'], 'description' => '`type` is `credits_applied`, `credits_expired` or `credits_voided`.'],
+            'credit' => ['type' => ['object', 'null'], 'description' => '`type` is `credits_granted`, `credits_application_invoice_voided` or `credits_application_credit_note` (credit given back by a credit note line).'],
+            'debit' => ['type' => ['object', 'null'], 'description' => '`type` is `credits_applied`, `credits_expired`, `credits_voided` or `credits_credit_note_voided` (a voided credit note takes back what it restored).'],
             'credit_grant' => ['type' => 'string'],
             'customer' => ['type' => 'string'],
             'effective_at' => ['type' => 'integer', 'format' => 'unix-time'],
@@ -1363,7 +1363,7 @@ return [
                     'type' => 'object',
                     'properties' => [
                         'amount' => ['type' => 'integer'],
-                        'credit_balance_transaction' => ['type' => 'string'],
+                        'credit_balance_transaction' => ['type' => ['string', 'null'], 'description' => 'Null on an invoice preview (nothing is consumed).'],
                         'type' => ['type' => 'string', 'enum' => ['credit_balance_transaction']],
                     ],
                 ],
@@ -1621,7 +1621,7 @@ return [
                     'type' => 'object',
                     'properties' => [
                         'amount' => ['type' => 'integer'],
-                        'credit_balance_transaction' => ['type' => 'string'],
+                        'credit_balance_transaction' => ['type' => ['string', 'null'], 'description' => 'Null on an invoice preview (nothing is consumed).'],
                         'type' => ['type' => 'string', 'enum' => ['credit_balance_transaction']],
                     ],
                 ],
@@ -2210,6 +2210,17 @@ return [
             ],
             'amount' => ['type' => 'integer'],
             'discount_amount' => ['type' => 'integer'],
+            'pretax_credit_amounts' => [
+                'type' => 'array',
+                'items' => [
+                    'type' => 'object',
+                    'properties' => [
+                        'amount' => ['type' => 'integer'],
+                        'credit_balance_transaction' => ['type' => ['string', 'null'], 'description' => 'Null on an invoice preview (nothing is consumed).'],
+                        'type' => ['type' => 'string', 'enum' => ['credit_balance_transaction']],
+                    ],
+                ],
+            ],
             'tax_rates' => [
                 'type' => 'array',
                 'items' => ['type' => 'string'],
@@ -2282,6 +2293,18 @@ return [
             'discount_amounts' => [
                 'type' => 'array',
                 'items' => ['type' => 'object'],
+            ],
+            'pretax_credit_amounts' => [
+                'type' => 'array',
+                'items' => [
+                    'type' => 'object',
+                    'properties' => [
+                        'amount' => ['type' => 'integer'],
+                        'credit_balance_transaction' => ['type' => ['string', 'null'], 'description' => 'Null on an invoice preview (nothing is consumed).'],
+                        'type' => ['type' => 'string', 'enum' => ['credit_balance_transaction']],
+                    ],
+                ],
+                'description' => 'Credit grant amounts the credited lines carry; they are given back to the grants. `total` is net of them.',
             ],
             'total_taxes' => [
                 'type' => 'array',

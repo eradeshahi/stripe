@@ -28,13 +28,15 @@ class CreditBalanceTransactionResource extends JsonResource
             'type' => $this->type,
             'credit' => $credit ? array_filter([
                 'amount' => $amount,
-                'type' => $this->kind === 'granted' ? 'credits_granted' : 'credits_application_invoice_voided',
+                'type' => 'credits_'.$this->kind,
                 'credits_application_invoice_voided' => $this->kind === 'application_invoice_voided' ? $application : null,
+                'credits_application_credit_note' => $this->kind === 'application_credit_note' ? $application + ['credit_note' => $this->credit_note_id] : null,
             ]) : null,
             'debit' => $credit ? null : array_filter([
                 'amount' => $amount,
                 'type' => 'credits_'.$this->kind,
                 'credits_applied' => $this->kind === 'applied' ? $application : null,
+                'credits_credit_note_voided' => $this->kind === 'credit_note_voided' ? $application + ['credit_note' => $this->credit_note_id] : null,
             ]),
             'credit_grant' => $this->credit_grant_id,
             'customer' => $this->customer_id,

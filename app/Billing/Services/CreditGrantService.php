@@ -7,10 +7,14 @@ use App\Billing\Support\Amount;
 use App\Billing\Support\Patch;
 use App\Models\CreditBalanceTransaction;
 use App\Models\CreditGrant;
+use App\Models\CreditNote;
+use App\Models\CreditNoteLine;
 use App\Models\Customer;
 use App\Models\Invoice;
+use App\Models\InvoiceLineItem;
 use App\Models\Price;
 use Carbon\CarbonImmutable;
+use Carbon\CarbonInterface;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use Throwable;
@@ -115,45 +119,19 @@ class CreditGrantService
      */
     public function applyToInvoice(Invoice $invoice): array
     {
-        $none = ['amount' => 0, 'entries' => []];
-        $cap = $invoice->total - $invoice->tax;
-
-        if ($cap <= 0) {
-            return $none;
-        }
-
-        $grants = $this->availableGrants($invoice->customer_id, $invoice->currency);
-
-        if ($grants->isEmpty()) {
-            return $none;
-        }
-
         $lines = $invoice->lines()->orderBy('id')->get();
-        $prices = Price::query()->whereIn('id', $lines->pluck('price_id')->filter()->unique())->get()->keyBy('id');
-        $room = $lines->mapWithKeys(fn ($line) => [$line->id => max(0, $line->chargedAmount() - $line->discount_amount)])->all();
-        $metered = $lines->mapWithKeys(fn ($line) => [$line->id => (bool) $prices->get($line->price_id)?->isMetered()])->all();
+        $plan = $this->plan($invoice->customer_id, $invoice->currency, $this->roomOf($lines), $invoice->total - $invoice->tax, lock: true);
         $entries = [];
         $perLine = [];
 
-        foreach ($grants as $grant) {
-            foreach ($lines as $line) {
-                $take = min($grant->remaining, $room[$line->id], $cap);
+        foreach ($plan as $take) {
+            $transaction = $this->ledger($take['grant'], 'debit', 'applied', $take['amount'], [
+                'invoice_id' => $invoice->id, 'invoice_line_item_id' => $take['line'],
+            ]);
+            $entry = ['amount' => $take['amount'], 'credit_balance_transaction' => $transaction->id, 'type' => 'credit_balance_transaction'];
 
-                if ($take < 1 || ! $grant->covers($metered[$line->id])) {
-                    continue;
-                }
-
-                $transaction = $this->ledger($grant, 'debit', 'applied', $take, [
-                    'invoice_id' => $invoice->id, 'invoice_line_item_id' => $line->id,
-                ]);
-                $entry = ['amount' => $take, 'credit_balance_transaction' => $transaction->id, 'type' => 'credit_balance_transaction'];
-
-                $entries[] = $entry;
-                $perLine[$line->id][] = $entry;
-                $grant->remaining -= $take;
-                $room[$line->id] -= $take;
-                $cap -= $take;
-            }
+            $entries[] = $entry;
+            $perLine[$take['line']][] = $entry;
         }
 
         foreach ($lines as $line) {
@@ -163,6 +141,76 @@ class CreditGrantService
         }
 
         return ['amount' => array_sum(array_column($entries, 'amount')), 'entries' => $entries];
+    }
+
+    /**
+     * What applyToInvoice would take for the same lines, nothing recorded: the credits of an invoice preview.
+     * `$at` is when the invoice would be finalized (grants must be effective and unexpired then).
+     *
+     * @param  iterable<InvoiceLineItem>  $lines  priced like finalization sees them (discounts allocated, credits not)
+     * @return list<array{line: string, amount: int}> one entry per (grant, line)
+     */
+    public function previewFor(string $customerId, string $currency, iterable $lines, int $cap, ?CarbonInterface $at = null): array
+    {
+        $plan = $this->plan($customerId, $currency, $this->roomOf($lines), $cap, at: $at);
+
+        return array_map(fn (array $take) => ['line' => $take['line'], 'amount' => $take['amount']], $plan);
+    }
+
+    /**
+     * @param  iterable<InvoiceLineItem>  $lines
+     * @return list<array{id: string, room: int, price_id: ?string}>
+     */
+    private function roomOf(iterable $lines): array
+    {
+        $rows = [];
+
+        foreach ($lines as $line) {
+            $rows[] = ['id' => $line->id, 'room' => max(0, $line->chargedAmount() - $line->discount_amount), 'price_id' => $line->price_id];
+        }
+
+        return $rows;
+    }
+
+    /**
+     * Grants by priority, then earliest expiry; each takes from each covered line up to the line's room and the cap.
+     *
+     * @param  list<array{id: string, room: int, price_id: ?string}>  $lines
+     * @return list<array{grant: CreditGrant, line: string, amount: int}>
+     */
+    private function plan(string $customerId, string $currency, array $lines, int $cap, bool $lock = false, ?CarbonInterface $at = null): array
+    {
+        if ($cap <= 0 || $lines === []) {
+            return [];
+        }
+
+        $grants = $this->availableGrants($customerId, $currency, $lock, $at);
+
+        if ($grants->isEmpty()) {
+            return [];
+        }
+
+        $prices = Price::query()->whereIn('id', array_filter(array_unique(array_column($lines, 'price_id'))))->get()->keyBy('id');
+        $plan = [];
+
+        foreach ($grants as $grant) {
+            foreach ($lines as &$line) {
+                $take = min($grant->remaining, $line['room'], $cap);
+
+                if ($take < 1 || ! $grant->covers((bool) $prices->get($line['price_id'])?->isMetered())) {
+                    continue;
+                }
+
+                $plan[] = ['grant' => $grant, 'line' => $line['id'], 'amount' => $take];
+                $grant->remaining -= $take;
+                $line['room'] -= $take;
+                $cap -= $take;
+            }
+
+            unset($line);
+        }
+
+        return $plan;
     }
 
     /** A voided invoice gives back the credits it consumed (to grants that are still usable; the rest is written off again). */
@@ -176,13 +224,68 @@ class CreditGrantService
 
         $reversed = CreditBalanceTransaction::query()->where('invoice_id', $invoice->id)->where('kind', 'application_invoice_voided')->pluck('reverses_id')->all();
 
+        $restored = $this->restoredByCreditNotes($invoice);
+
         foreach ($applied->reject(fn ($transaction) => in_array($transaction->id, $reversed, true)) as $transaction) {
-            $this->ledger($transaction->creditGrant, 'credit', 'application_invoice_voided', $transaction->amount, [
+            $amount = $transaction->amount - ($restored[$transaction->id] ?? 0);
+
+            $amount > 0 && $this->ledger($transaction->creditGrant, 'credit', 'application_invoice_voided', $amount, [
                 'invoice_id' => $invoice->id, 'invoice_line_item_id' => $transaction->invoice_line_item_id, 'reverses_id' => $transaction->id,
             ]);
         }
 
         CreditGrant::query()->whereKey($applied->pluck('credit_grant_id')->unique())->get()->each(fn (CreditGrant $grant) => $this->close($grant));
+    }
+
+    /**
+     * A credit note gives back the credit its lines carried (the lines' own `pretax_credit_amounts`), to the grants
+     * that paid for them; a grant that has expired or been voided meanwhile is written off again.
+     *
+     * @param  iterable<CreditNoteLine>  $lines
+     */
+    public function restoreForCreditNote(CreditNote $note, iterable $lines): void
+    {
+        $grants = [];
+
+        foreach ($lines as $line) {
+            foreach ($line->pretax_credit_amounts ?? [] as $entry) {
+                $applied = CreditBalanceTransaction::query()->findOrFail($entry['credit_balance_transaction']);
+
+                $this->ledger($applied->creditGrant, 'credit', 'application_credit_note', $entry['amount'], [
+                    'invoice_id' => $applied->invoice_id, 'invoice_line_item_id' => $applied->invoice_line_item_id,
+                    'reverses_id' => $applied->id, 'credit_note_id' => $note->id,
+                ]);
+                $grants[$applied->credit_grant_id] = $applied->creditGrant;
+            }
+        }
+
+        foreach ($grants as $grant) {
+            $this->close($grant);
+        }
+    }
+
+    /** A voided credit note takes back what it restored, as far as the grants still hold it. */
+    public function reapplyForCreditNote(CreditNote $note): void
+    {
+        $restored = CreditBalanceTransaction::query()->where('credit_note_id', $note->id)->where('kind', 'application_credit_note')->get();
+
+        foreach ($restored as $transaction) {
+            $amount = min($transaction->amount, $this->remaining($transaction->creditGrant));
+
+            $amount > 0 && $this->ledger($transaction->creditGrant, 'debit', 'credit_note_voided', $amount, [
+                'invoice_id' => $transaction->invoice_id, 'invoice_line_item_id' => $transaction->invoice_line_item_id,
+                'reverses_id' => $transaction->reverses_id, 'credit_note_id' => $note->id,
+            ]);
+        }
+    }
+
+    /** @return array<string, int> credit given back per applied transaction by credit notes (net of voided notes) */
+    private function restoredByCreditNotes(Invoice $invoice): array
+    {
+        return CreditBalanceTransaction::query()->where('invoice_id', $invoice->id)
+            ->whereIn('kind', ['application_credit_note', 'credit_note_voided'])->get()
+            ->groupBy('reverses_id')
+            ->map(fn ($group) => (int) $group->sum(fn ($t) => $t->type === 'credit' ? $t->amount : -$t->amount))->all();
     }
 
     /** Writes off the balance of grants whose expiry has passed (the ledger entry; availability never depends on it). */
@@ -246,13 +349,14 @@ class CreditGrantService
     }
 
     /** @return Collection<int, CreditGrant> grants with a `remaining` attribute, in the order they are consumed */
-    private function availableGrants(string $customerId, string $currency): Collection
+    private function availableGrants(string $customerId, string $currency, bool $lock = true, ?CarbonInterface $at = null): Collection
     {
-        $grants = CreditGrant::query()
+        $at ??= now();
+        $query = CreditGrant::query()
             ->where('customer_id', $customerId)->where('currency', $currency)
-            ->whereNull('voided_at')->where('effective_at', '<=', now())
-            ->where(fn ($q) => $q->whereNull('expires_at')->orWhere('expires_at', '>', now()))
-            ->lockForUpdate()->get();
+            ->whereNull('voided_at')->where('effective_at', '<=', $at)
+            ->where(fn ($q) => $q->whereNull('expires_at')->orWhere('expires_at', '>', $at));
+        $grants = ($lock ? $query->lockForUpdate() : $query)->get();
 
         $remaining = $this->remainingFor($grants->pluck('id')->all());
 

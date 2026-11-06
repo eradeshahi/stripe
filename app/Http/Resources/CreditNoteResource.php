@@ -30,6 +30,7 @@ class CreditNoteResource extends JsonResource
             'subtotal' => $this->subtotal,
             'discount_amount' => $this->discount_amount,
             'discount_amounts' => $this->discount_amounts ?? [],
+            'pretax_credit_amounts' => $this->pretax_credit_amounts ?? [],
             'total_taxes' => array_map(fn (array $tax) => [
                 'amount' => $tax['amount'],
                 'tax_behavior' => $tax['inclusive'] ? 'inclusive' : 'exclusive',

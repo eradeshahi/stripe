@@ -62,6 +62,8 @@ class CreditNoteService
                 $note->lines()->save($line);
             }
 
+            $note->pretax_credit_amounts === null || app(CreditGrantService::class)->restoreForCreditNote($note, $lines);
+
             $pre = $note->pre_payment_amount;
             $before = ['amount_due' => $invoice->amount_due, 'amount_remaining' => $invoice->amount_remaining];
 
@@ -112,6 +114,7 @@ class CreditNoteService
             $before = ['amount_due' => $invoice->amount_due, 'amount_remaining' => $invoice->amount_remaining];
 
             $note->update(['status' => 'void', 'voided_at' => now()]);
+            $note->pretax_credit_amounts === null || app(CreditGrantService::class)->reapplyForCreditNote($note);
             $invoice->update([
                 'amount_due' => $invoice->amount_due + $pre,
                 'amount_remaining' => $invoice->amount_remaining + $pre,
@@ -178,7 +181,8 @@ class CreditNoteService
         $subtotal = array_sum(array_map(fn (CreditNoteLine $l) => $l->amount, $lines));
         $discount = array_sum(array_map(fn (CreditNoteLine $l) => $l->discount_amount, $lines));
         $tax = array_sum(array_map(fn (CreditNoteLine $l) => $l->tax_amount, $lines));
-        $total = $subtotal - $discount + $tax;
+        $credits = $this->aggregateCredits($lines);
+        $total = $subtotal - $discount - array_sum(array_column($credits, 'amount')) + $tax;
 
         if ($total < 1) {
             throw BillingException::invalid('A credit note must credit a positive amount.', isset($data['amount']) ? 'amount' : 'lines');
@@ -218,6 +222,7 @@ class CreditNoteService
             'currency' => $invoice->currency,
             'subtotal' => $subtotal,
             'discount_amount' => $discount,
+            'pretax_credit_amounts' => $credits ?: null,
             'total_taxes' => $this->aggregateTaxes($lines) ?: null,
             'tax' => $tax,
             'total' => $total,
@@ -260,9 +265,18 @@ class CreditNoteService
 
             $source = $invoiceLines[$spec['invoice_line_item'] ?? ''] ?? throw BillingException::noSuch("No such invoice line item: '".($spec['invoice_line_item'] ?? '')."'", "lines.{$i}.invoice_line_item");
             $done = $previous->get($source->id, collect());
+            $creditedTx = $this->creditsByTransaction($done);
+
+            foreach ($pending[$source->id]['credits'] ?? [] as $id => $value) {
+                $creditedTx[$id] = ($creditedTx[$id] ?? 0) + $value;
+            }
+
             $creditedAmount = $done->sum('amount') + ($pending[$source->id]['amount'] ?? 0);
             $creditedQuantity = $done->sum('quantity') + ($pending[$source->id]['quantity'] ?? 0);
-            $line = $this->invoiceLine($source, $spec, $creditedAmount, $creditedQuantity, $done, "lines.{$i}");
+            $line = $this->invoiceLine($source, $spec, $creditedAmount, $creditedQuantity, $done, $creditedTx, "lines.{$i}");
+            foreach ($line->pretax_credit_amounts ?? [] as $entry) {
+                $pending[$source->id]['credits'][$entry['credit_balance_transaction']] = ($pending[$source->id]['credits'][$entry['credit_balance_transaction']] ?? 0) + $entry['amount'];
+            }
 
             $pending[$source->id]['amount'] = ($pending[$source->id]['amount'] ?? 0) + $line->amount;
             $pending[$source->id]['quantity'] = ($pending[$source->id]['quantity'] ?? 0) + (int) $line->quantity;
@@ -273,7 +287,7 @@ class CreditNoteService
     }
 
     /** Credits part of one invoice line, by quantity or by (pre-discount, pre-tax) amount. */
-    private function invoiceLine(InvoiceLineItem $source, array $spec, int $creditedAmount, int $creditedQuantity, $done, string $param): CreditNoteLine
+    private function invoiceLine(InvoiceLineItem $source, array $spec, int $creditedAmount, int $creditedQuantity, $done, array $creditedTx, string $param): CreditNoteLine
     {
         $sourceAmount = $source->chargedAmount();
 
@@ -306,6 +320,8 @@ class CreditNoteService
         $discount = $closing ? $source->discount_amount - $done->sum('discount_amount') : $this->scale($source->discount_amount, $amount, $sourceAmount);
         $tax = $closing ? $source->tax_amount - $done->sum('tax_amount') : $this->scale($source->tax_amount, $amount, $sourceAmount);
 
+        $credits = $this->lineCredits($source, $amount, $sourceAmount, $closing, $creditedTx, $discount);
+
         return new CreditNoteLine([
             'type' => 'invoice_line_item',
             'invoice_line_item_id' => $source->id,
@@ -314,10 +330,74 @@ class CreditNoteService
             'unit_amount' => $source->unit_amount,
             'amount' => $amount,
             'discount_amount' => $discount,
+            'pretax_credit_amounts' => $credits ?: null,
             'tax_rate_ids' => $source->tax_rate_ids,
             'taxes' => array_map(fn (array $t) => ['amount' => $this->scale($t['amount'], $amount, $sourceAmount)] + $t, $source->taxes ?? []) ?: null,
             'tax_amount' => $tax,
         ]);
+    }
+
+    /**
+     * The share of the credit grants that paid for the source line that this part of it carries: proportional per
+     * grant application, the closing part takes what is left. Never more than the line has left after its discount.
+     *
+     * @param  array<string, int>  $creditedTx  already credited per applied credit transaction
+     * @return list<array{amount: int, credit_balance_transaction: string, type: string}>
+     */
+    private function lineCredits(InvoiceLineItem $source, int $amount, int $sourceAmount, bool $closing, array $creditedTx, int $discount): array
+    {
+        $entries = [];
+
+        foreach ($source->pretax_credit_amounts ?? [] as $entry) {
+            $left = $entry['amount'] - ($creditedTx[$entry['credit_balance_transaction']] ?? 0);
+            $share = $closing ? $left : min($left, $this->scale($entry['amount'], $amount, $sourceAmount));
+
+            if ($share > 0) {
+                $entries[] = ['amount' => $share] + $entry;
+            }
+        }
+
+        $over = $discount + array_sum(array_column($entries, 'amount')) - $amount;
+
+        for ($i = count($entries) - 1; $over > 0 && $i >= 0; $i--) {
+            $cut = min($over, $entries[$i]['amount']);
+            $entries[$i]['amount'] -= $cut;
+            $over -= $cut;
+        }
+
+        return array_values(array_filter($entries, fn (array $e) => $e['amount'] > 0));
+    }
+
+    /**
+     * @param  iterable<CreditNoteLine>  $lines
+     * @return array<string, int>
+     */
+    private function creditsByTransaction(iterable $lines): array
+    {
+        $sum = [];
+
+        foreach ($lines as $line) {
+            foreach ($line->pretax_credit_amounts ?? [] as $entry) {
+                $sum[$entry['credit_balance_transaction']] = ($sum[$entry['credit_balance_transaction']] ?? 0) + $entry['amount'];
+            }
+        }
+
+        return $sum;
+    }
+
+    /**
+     * @param  list<CreditNoteLine>  $lines
+     * @return list<array{amount: int, credit_balance_transaction: string, type: string}>
+     */
+    private function aggregateCredits(array $lines): array
+    {
+        $sum = $this->creditsByTransaction($lines);
+
+        return array_map(
+            fn (string $id, int $amount) => ['amount' => $amount, 'credit_balance_transaction' => $id, 'type' => 'credit_balance_transaction'],
+            array_keys($sum),
+            $sum,
+        );
     }
 
     /** @param  array<string, mixed>  $spec */

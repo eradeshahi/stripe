@@ -370,6 +370,7 @@ final class SubscriptionOperator
             'prorations' => array_sum(array_column(array_filter($lines, fn ($l) => $l['proration']), 'amount')),
             'subtotal' => (int) $invoice->subtotal,
             'discount' => (int) $invoice->total_discount_amount,
+            'credits' => (int) array_sum(array_column($invoice->total_pretax_credit_amounts ?? [], 'amount')),
             'tax' => (int) $invoice->tax,
             'total' => (int) $invoice->total,
             'amount_due' => (int) $invoice->amount_due,
