@@ -14,12 +14,14 @@ use App\Filament\Auth\ResetPassword;
 use App\Filament\Pages\Dashboard;
 use App\Filament\Support\NavGroups;
 use App\Http\Controllers\Dashboard\ContextController;
+use App\Http\Controllers\Dashboard\GuestLanguageController;
 use App\Http\Controllers\Dashboard\UnlockAccountController;
 use App\Http\Middleware\ApplyLocale;
 use App\Http\Middleware\DashboardContext;
 use App\Http\Middleware\DashboardSecurityHeaders;
 use App\Http\Middleware\EnforceDashboardSecurity;
 use App\Http\Middleware\EnforceSessionTimeouts;
+use App\Http\Middleware\GuestLocale;
 use App\Models\User;
 use Filament\Auth\MultiFactor\App\AppAuthentication;
 use Filament\Http\Middleware\Authenticate;
@@ -68,6 +70,11 @@ class DashboardPanelProvider extends PanelProvider
         Gate::define('account.manage', fn (User $user) => (bool) $role($user)?->canManageAccount());
 
         FilamentView::registerRenderHook(
+            PanelsRenderHook::SIMPLE_LAYOUT_END,
+            fn () => auth()->check() ? '' : Blade::render('<x-dashboard.guest-language />'),
+        );
+
+        FilamentView::registerRenderHook(
             PanelsRenderHook::USER_MENU_BEFORE,
             fn () => Blade::render('<x-dashboard.context-switcher />'),
         );
@@ -108,9 +115,11 @@ class DashboardPanelProvider extends PanelProvider
                 DisableBladeIconComponents::class,
                 DispatchServingFilamentEvent::class,
             ])
+            ->middleware([GuestLocale::class], isPersistent: true)
             ->authMiddleware([EnforceSessionTimeouts::class, Authenticate::class, EnforceDashboardSecurity::class, DashboardContext::class, ApplyLocale::class], isPersistent: true)
             ->routes(function (): void {
                 Route::get('unlock/{user}', UnlockAccountController::class)->middleware(['signed', 'throttle:10,1'])->name('security.unlock');
+                Route::post('language', GuestLanguageController::class)->middleware('throttle:60,1')->name('guest-language');
                 Route::get('invitations/{token}', AcceptInvitation::class)->middleware('throttle:30,1')->name('invitations.accept');
             })
             ->authenticatedRoutes(function (): void {

@@ -27,7 +27,7 @@ final class BillingActions
         try {
             $result = $mutate();
         } catch (BillingException $e) {
-            Notification::make()->danger()->title($e->getMessage())->send();
+            Notification::make()->danger()->title($e->dashboardMessage())->send();
 
             return false;
         }

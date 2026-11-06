@@ -50,7 +50,7 @@ class ViewSubscriptionSchedule extends ViewRecord
         try {
             $updated = $change(app(ScheduleManager::class), $schedule);
         } catch (BillingException $e) {
-            Notification::make()->danger()->title($e->getMessage())->send();
+            Notification::make()->danger()->title($e->dashboardMessage())->send();
 
             return;
         }

@@ -4,6 +4,7 @@ namespace App\Security;
 
 use App\Billing\Enums\UserRole;
 use App\Models\Account;
+use App\Billing\Support\Locale;
 use App\Models\TeamInvitation;
 use App\Models\User;
 use App\Notifications\Security\TeamInvitationNotification;
@@ -22,8 +23,9 @@ final class TeamInvitations
     public function invite(Account $account, string $email, UserRole $role, ?User $inviter): TeamInvitation
     {
         $token = Str::random(64);
+        $locale = Locale::forUser($inviter, $account);
 
-        $invitation = DB::transaction(function () use ($account, $email, $role, $inviter, $token): TeamInvitation {
+        $invitation = DB::transaction(function () use ($account, $email, $role, $inviter, $token, $locale): TeamInvitation {
             TeamInvitation::query()->where('account_id', $account->id)->where('email', $email)->pending()
                 ->update(['revoked_at' => now()]);
 
@@ -31,6 +33,7 @@ final class TeamInvitations
                 'account_id' => $account->id,
                 'email' => $email,
                 'role' => $role,
+                'locale' => $locale,
                 'token_hash' => TeamInvitation::hashToken($token),
                 'invited_by' => $inviter?->getKey(),
                 'expires_at' => now()->addHours((int) config('security.invitation_hours')),
@@ -41,6 +44,7 @@ final class TeamInvitations
             $account->name,
             $role->value,
             SecureUrl::route('filament.dashboard.invitations.accept', ['token' => $token]),
+            $locale,
         ));
 
         return $invitation;

@@ -44,7 +44,7 @@ final class SubscriptionOperator
         try {
             $subscription = $this->subscriptions->create($customer, $items, $options);
         } catch (BillingException $e) {
-            Notification::make()->danger()->title($e->getMessage())->send();
+            Notification::make()->danger()->title($e->dashboardMessage())->send();
 
             return null;
         }
@@ -268,7 +268,7 @@ final class SubscriptionOperator
 
             return $this->summarize($this->previews->preview(['subscription' => $subscription->getKey()]));
         } catch (BillingException $e) {
-            return ['error' => $e->getMessage()];
+            return ['error' => $e->dashboardMessage()];
         } finally {
             DB::rollBack();
         }
@@ -280,7 +280,7 @@ final class SubscriptionOperator
         try {
             return $this->summarize($this->previews->preview(['subscription' => $subscription->getKey()]));
         } catch (BillingException $e) {
-            return ['error' => $e->getMessage()];
+            return ['error' => $e->dashboardMessage()];
         }
     }
 
@@ -327,7 +327,7 @@ final class SubscriptionOperator
         try {
             $updated = $change($subscription);
         } catch (BillingException $e) {
-            Notification::make()->danger()->title($e->getMessage())->send();
+            Notification::make()->danger()->title($e->dashboardMessage())->send();
 
             return false;
         }
