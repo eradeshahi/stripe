@@ -23,6 +23,7 @@ class CreditNoteLine extends Model
             'amount' => 'integer',
             'discount_amount' => 'integer',
             'tax_amount' => 'integer',
+            'pretax_credit_amounts' => 'array',
             'tax_rate_ids' => 'array',
             'taxes' => 'array',
         ];

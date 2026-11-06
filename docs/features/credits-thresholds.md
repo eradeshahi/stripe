@@ -85,10 +85,16 @@ Events: `billing.credit_grant.created`, `billing.credit_grant.updated` (update, 
 - `applicability_config[scope][price_type]` also accepts `all` (every line, not only metered usage) and defaults to
   `metered` (Stripe requires the field). Stripe's `prices` scope is not supported.
 - The balance summary `filter` is optional, a `currency` parameter is added, and `customer_account` is not supported.
-- `upcoming` invoices, `create_preview` and `invoice.upcoming` do not simulate credit grants.
-- A credit note on an invoice partly paid with credits splits "pre/post payment" by `amount_remaining` only, and a
-  credit note line (by invoice line) does not deduct that line's `pretax_credit_amounts`; the credit note as a whole is
-  still capped by the post-credit invoice `total`.
+- Previews (`upcoming`, `create_preview`, `invoice.upcoming`, the dashboard previews) show the credits with the same
+  planner as finalization (priority, expiry as of the billing date, currency, scope) without consuming anything:
+  `total_pretax_credit_amounts` and line `pretax_credit_amounts` entries have `credit_balance_transaction: null`.
+- A credit note line (by invoice line) carries its share of the line's credit (`pretax_credit_amounts`, proportional per
+  grant application, the closing part takes the rest) and its `total` is net of it. Creating the note gives that
+  credit back to the grants as `credits_application_credit_note` entries (a grant that expired or was voided
+  meanwhile is written off again); voiding the note takes it back (`credits_credit_note_voided`, as far as the grant still
+  holds it), and voiding the invoice gives back only what no credit note restored. Notes by flat `amount` carry no credit.
+  The pre/post payment split still uses `amount_remaining` only. The ledger types `credits_application_credit_note` and
+  `credits_credit_note_voided` are additions to Stripe's.
 - Voiding a partly used grant is allowed and removes only the unused rest.
 - Transaction ids are `credtxn_...`; the transaction also carries `customer`.
 
@@ -166,6 +172,6 @@ invoice, now consume a grant exactly once and its balance never goes negative.
 
 `app/Billing/Services/CreditGrantService.php` (grants, ledger, application, reversal, summary),
 `app/Billing/Services/BillingThresholdService.php`, hooks in `InvoiceService::finalize` / `void`,
-`BillingEngine::runForContext` and `MeterEventIngestor::ingest`; `app/Http/Controllers/Api/V1/CreditGrantsController.php`,
-`CreditBalanceController.php`; `routes/api/credits.php`; migrations `2026_11_14_0001*`, `2026_11_14_0002*`.
+`BillingEngine::runForContext` and `MeterEventIngestor::ingest`, previews in `InvoicePreviewService`, credit note shares in `CreditNoteService`; `app/Http/Controllers/Api/V1/CreditGrantsController.php`,
+`CreditBalanceController.php`; `routes/api/credits.php`; migrations `2026_11_14_0001*`, `2026_11_14_0002*`, `2026_11_21_000100*`.
 Tests: `tests/Feature/Credits`, `tests/Feature/Concurrency` (MySQL only).

@@ -22,6 +22,7 @@ class CreditNoteLineResource extends JsonResource
             'unit_amount' => $this->unit_amount,
             'amount' => $this->amount,
             'discount_amount' => $this->discount_amount,
+            'pretax_credit_amounts' => $this->pretax_credit_amounts ?? [],
             'tax_rates' => $this->tax_rate_ids ?? [],
             'taxes' => array_map(fn (array $tax) => [
                 'amount' => $tax['amount'],

@@ -78,13 +78,22 @@ class InvoicePreviewService
             $taxRates = [];
         }
 
-        $result = $this->calculator->compute(
-            $calculatorLines,
-            $this->discountList($params, $customer, $subscription, $billedAt),
-            $currency,
-            $taxRates,
-            $this->invoices->isTaxExempt($customer),
-        );
+        $discounts = collect($this->discountList($params, $customer, $subscription, $billedAt));
+        $compute = function () use (&$calculatorLines, $discounts, $currency, $taxRates, $customer) {
+            return $this->calculator->compute($calculatorLines, $discounts, $currency, $taxRates, $this->invoices->isTaxExempt($customer));
+        };
+        $result = $compute();
+
+        // Credit grants as finalization would apply them (same plan, nothing consumed), then tax on what they leave.
+        $credits = $this->creditEntries($customer, $currency, $lines, $result, $billedAt);
+
+        if ($credits !== []) {
+            foreach ($calculatorLines as $i => $line) {
+                $calculatorLines[$i]['pretax_credit'] = array_sum(array_column($credits[$i] ?? [], 'amount'));
+            }
+
+            $result = $compute();
+        }
 
         $starting = in_array($customer->currency, [null, $currency], true) ? $customer->balance : 0;
         $balance = $this->invoices->balanceEffect($result['total'], $starting);
@@ -109,6 +118,7 @@ class InvoicePreviewService
             'tax' => $result['tax'],
             'total' => $result['total'],
             'total_excluding_tax' => $result['total_excluding_tax'],
+            'total_pretax_credit_amounts' => array_merge(...$credits ?: [[]]) ?: null,
             'starting_balance' => $starting,
             'ending_balance' => $balance['ending'],
             'amount_due' => $balance['amount_due'],
@@ -136,10 +146,38 @@ class InvoicePreviewService
                 'discount_amounts' => $result['lines'][$i]['discount_amounts'] ?: null,
                 'tax_amount' => $result['lines'][$i]['tax_amount'],
                 'taxes' => $result['lines'][$i]['taxes'] ?: null,
+                'pretax_credit_amounts' => $credits[$i] ?? null,
             ]);
         }
 
         return $invoice->setRelation('lines', collect($models))->setRelation('customer', $customer);
+    }
+
+    /**
+     * @param  list<array<string, mixed>>  $lines
+     * @param  array<string, mixed>  $result  the invoice before credits
+     * @return array<int, list<array{amount: int, credit_balance_transaction: ?string, type: string}>> per line index
+     */
+    private function creditEntries(Customer $customer, string $currency, array $lines, array $result, ?CarbonImmutable $at): array
+    {
+        $models = [];
+
+        foreach ($lines as $i => $line) {
+            $models[] = new InvoiceLineItem($line + [
+                'id' => (string) $i,
+                'exempt_amount' => $result['lines'][$i]['exempt_amount'],
+                'discount_amount' => $result['lines'][$i]['discount_amount'],
+            ]);
+        }
+
+        $entries = [];
+        $plan = app(CreditGrantService::class)->previewFor($customer->id, $currency, $models, $result['total'] - $result['tax'], $at);
+
+        foreach ($plan as $take) {
+            $entries[(int) $take['line']][] = ['amount' => $take['amount'], 'credit_balance_transaction' => null, 'type' => 'credit_balance_transaction'];
+        }
+
+        return $entries;
     }
 
     /**

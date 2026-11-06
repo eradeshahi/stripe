@@ -26,6 +26,9 @@
             @if ($preview['discount'])
                 <tr><td class="py-1 pe-3">{{ __('Discount') }}</td><td class="py-1 text-end font-mono">-{{ Money::format($preview['discount'], $cur) }}</td></tr>
             @endif
+            @if ($preview['credits'] ?? 0)
+                <tr><td class="py-1 pe-3">{{ __('Credits applied') }}</td><td class="py-1 text-end font-mono">-{{ Money::format($preview['credits'], $cur) }}</td></tr>
+            @endif
             @if ($preview['tax'])
                 <tr><td class="py-1 pe-3">{{ __('Tax') }}</td><td class="py-1 text-end font-mono">{{ Money::format($preview['tax'], $cur) }}</td></tr>
             @endif
