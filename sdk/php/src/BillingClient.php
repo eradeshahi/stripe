@@ -43,6 +43,7 @@ use InvalidArgumentException;
  * @property-read Service\BillingPortal\BillingPortalServiceFactory $billingPortal
  * @property-read Service\Billing\BillingServiceFactory $billing
  * @property-read Service\Entitlements\EntitlementsServiceFactory $entitlements
+ * @property-read Service\Reporting\ReportingServiceFactory $reporting
  * @property-read Service\TestHelpers\TestHelpersServiceFactory $testHelpers
  */
 class BillingClient

@@ -190,6 +190,11 @@ final class RouteManifest
             ['POST', '/v1/products/prod_1/features', fn ($c) => $c->products->createFeature('prod_1', ['entitlement_feature' => 'feat_1'])],
             ['DELETE', '/v1/products/prod_1/features/prodft_1', fn ($c) => $c->products->deleteFeature('prod_1', 'prodft_1')],
 
+            // reporting
+            ['GET', '/v1/reporting/report_runs', fn ($c) => $c->reporting->reportRuns->all()],
+            ['GET', '/v1/reporting/report_runs/frr_1', fn ($c) => $c->reporting->reportRuns->retrieve('frr_1')],
+            ['POST', '/v1/reporting/report_runs', fn ($c) => $c->reporting->reportRuns->create(['report_type' => 'mrr.monthly.1'])],
+
             // test clocks
             ['GET', '/v1/test_helpers/test_clocks', fn ($c) => $c->testHelpers->testClocks->all()],
             ['GET', '/v1/test_helpers/test_clocks/clock_1', fn ($c) => $c->testHelpers->testClocks->retrieve('clock_1')],

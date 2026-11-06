@@ -42,6 +42,7 @@ tags:
   - {name: Meter events}
   - {name: Payments}
   - {name: Refunds}
+  - {name: Reporting}
   - {name: Billing settings}
   - {name: Entitlements}
   - {name: Events}
@@ -4423,6 +4424,93 @@ paths:
         '403': {$ref: '#/components/responses/Forbidden'}
         '404': {$ref: '#/components/responses/NotFound'}
         '409': {$ref: '#/components/responses/Conflict'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+  /v1/reporting/report_runs:
+    get:
+      tags: [Reporting]
+      summary: List report runs
+      operationId: getReportingReportRuns
+      description: 'Restricted keys need scope `report_runs:read`.'
+      x-required-scope: 'report_runs:read'
+      parameters:
+        - {$ref: '#/components/parameters/Limit'}
+        - {$ref: '#/components/parameters/StartingAfter'}
+        - {$ref: '#/components/parameters/EndingBefore'}
+        - {$ref: '#/components/parameters/Created'}
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - {$ref: '#/components/schemas/ListObject'}
+                  - type: object
+                    properties:
+                      data:
+                        type: array
+                        items: {$ref: '#/components/schemas/ReportRun'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+    post:
+      tags: [Reporting]
+      summary: Create a report run
+      operationId: postReportingReportRuns
+      description: |-
+        Queues a job that writes a CSV. The response is usually `pending`; poll the run or wait for `reporting.report_run.succeeded` / `reporting.report_run.failed`.
+
+        Restricted keys need scope `report_runs:write`.
+      x-required-scope: 'report_runs:write'
+      parameters:
+        - {$ref: '#/components/parameters/IdempotencyKey'}
+      requestBody:
+        required: true
+        content:
+          application/x-www-form-urlencoded:
+            schema: {$ref: '#/components/schemas/ReportRunCreateParams'}
+          application/json:
+            schema: {$ref: '#/components/schemas/ReportRunCreateParams'}
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ReportRun'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+  '/v1/reporting/report_runs/{reportRun}':
+    get:
+      tags: [Reporting]
+      summary: Retrieve a report run
+      operationId: getReportingReportRunsReportRun
+      description: |-
+        Once `status` is `succeeded`, `result.url` is a signed link to the CSV that works for one hour without an API key; every retrieval issues a fresh link. The same file is also served at `/files/report_runs/{id}` to an API key of the same account and mode; that plain url is what event snapshots carry.
+
+        Restricted keys need scope `report_runs:read`.
+      x-required-scope: 'report_runs:read'
+      parameters:
+        - name: reportRun
+          in: path
+          required: true
+          schema: {type: string}
+          description: Report run id (frr_...).
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ReportRun'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
         '429': {$ref: '#/components/responses/TooManyRequests'}
   /v1/subscription_items:
     get:
@@ -8945,6 +9033,97 @@ components:
           minimum: 0
           maximum: 4102444800
       required: [frozen_time]
+    ReportRun:
+      type: object
+      properties:
+        id: {type: string, example: frr_01hx...}
+        object:
+          type: string
+          enum: [reporting.report_run]
+        created: {type: integer, format: unix-time}
+        error:
+          type: [string, 'null']
+          description: Set when status is failed.
+        livemode: {type: boolean}
+        parameters:
+          type: object
+          description: 'The effective parameters: defaults are filled in.'
+          properties:
+            interval_start: {type: integer, format: unix-time}
+            interval_end: {type: integer, format: unix-time}
+            currency: {type: string}
+            columns:
+              type: array
+              items: {type: string}
+        report_type:
+          type: string
+          enum:
+            - revenue.monthly
+            - mrr.monthly
+            - invoices.itemized
+            - payments.itemized
+            - subscriptions.itemized
+            - customers.itemized
+        result:
+          type: [object, 'null']
+          description: The CSV file, once the run succeeded. expires_at is when the signed url stops working (null in event snapshots, whose url needs an API key).
+          properties:
+            id: {type: string}
+            object:
+              type: string
+              enum: [file]
+            created: {type: integer, format: unix-time}
+            expires_at:
+              type: [integer, 'null']
+              format: unix-time
+            filename: {type: string}
+            purpose:
+              type: string
+              enum: [finance_report_run]
+            size: {type: integer}
+            title: {type: string}
+            type:
+              type: string
+              enum: [csv]
+            url: {type: string, format: uri}
+        status:
+          type: string
+          enum: [pending, succeeded, failed]
+        succeeded_at:
+          type: [integer, 'null']
+          format: unix-time
+      required: [id, object, report_type, status]
+    ReportRunCreateParams:
+      type: object
+      properties:
+        report_type:
+          type: string
+          enum:
+            - revenue.monthly
+            - mrr.monthly
+            - invoices.itemized
+            - payments.itemized
+            - subscriptions.itemized
+            - customers.itemized
+        parameters:
+          type: object
+          properties:
+            interval_start:
+              type: integer
+              format: unix-time
+              description: 'Monthly reports default to 11 months before the month of interval_end; itemized reports to the beginning.'
+            interval_end:
+              type: integer
+              format: unix-time
+              description: Defaults to now. Must be later than interval_start.
+            currency:
+              type: string
+              description: Three-letter code. Without it itemized reports list every currency and monthly reports one row group per currency.
+            columns:
+              type: array
+              items: {type: string}
+              description: Columns of the report type, in the order wanted. Defaults to all.
+      required: [report_type]
     CheckoutSessionLineItem:
       type: object
       properties:
