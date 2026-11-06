@@ -5057,7 +5057,7 @@ return [
             'automatic_tax' => [
                 'type' => 'object',
                 'properties' => ['enabled' => ['type' => 'boolean']],
-                'description' => 'Taxes every checkout session the link opens with the account\x27s tax registrations and rules; the buyer is asked for an address.',
+                'description' => 'Taxes every checkout session the link opens with the tax registrations and rules of the account; the buyer is asked for an address.',
             ],
             'customer_creation' => [
                 'type' => 'string',
@@ -5150,7 +5150,7 @@ return [
             'automatic_tax' => [
                 'type' => 'object',
                 'properties' => ['enabled' => ['type' => 'boolean']],
-                'description' => 'Taxes every checkout session the link opens with the account\x27s tax registrations and rules; the buyer is asked for an address.',
+                'description' => 'Taxes every checkout session the link opens with the tax registrations and rules of the account; the buyer is asked for an address.',
             ],
             'customer_creation' => [
                 'type' => 'string',

@@ -53,7 +53,7 @@ class PaymentLinkResource extends Resource
             Repeater::make('line_items')->columnSpanFull()->minItems(1)->maxItems(20)->required()->columns(4)
                 ->default([[]])->addActionLabel(__('Add another price'))
                 ->schema([
-                    Select::make('price')->required()->searchable()->columnSpan(2)->options(fn () => self::priceOptions()),
+                    Select::make('price')->required()->searchable()->live()->columnSpan(2)->options(fn () => self::priceOptions()),
                     TextInput::make('quantity')->numeric()->integer()->minValue(1)->default(1)->helperText(__('Empty for metered prices.')),
                     Toggle::make('adjustable')->label('Customer can adjust quantity')->live()->inline(false),
                     TextInput::make('minimum')->numeric()->integer()->minValue(0)->maxValue(999)->default(1)->visible(fn (Get $get) => (bool) $get('adjustable')),
