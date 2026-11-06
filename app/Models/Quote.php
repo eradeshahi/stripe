@@ -18,7 +18,7 @@ class Quote extends Model
 
     protected $attributes = ['status' => 'draft'];
 
-    protected $hidden = ['hosted_token'];
+    protected $hidden = ['hosted_token', 'locked_terms'];
 
     protected function casts(): array
     {
@@ -26,6 +26,8 @@ class Quote extends Model
             'discounts' => 'array',
             'subscription_data' => 'array',
             'computed' => 'array',
+            'locked_terms' => 'array',
+            'automatic_tax_enabled' => 'boolean',
             'metadata' => 'array',
             'days_until_due' => 'integer',
             'amount_subtotal' => 'integer',

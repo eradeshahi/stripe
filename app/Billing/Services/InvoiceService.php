@@ -13,6 +13,7 @@ use App\Billing\Support\BillingContext;
 use App\Billing\Support\Patch;
 use App\Billing\Support\Period;
 use App\Billing\Support\PriceCalculator;
+use App\Billing\Support\QuoteTerms;
 use App\Billing\Support\Sequences;
 use App\Models\BillingSettings;
 use App\Models\Customer;
@@ -82,7 +83,7 @@ class InvoiceService
                 'period_end' => $period?->end,
                 'auto_advance' => true,
                 'days_until_due' => $subscription->days_until_due,
-                'default_tax_rates' => $this->defaultTaxRates($subscription, $subscription->customer) ?: null,
+                'default_tax_rates' => (QuoteTerms::taxRates() ?? $this->defaultTaxRates($subscription, $subscription->customer)) ?: null,
                 'automatic_tax_enabled' => (bool) $subscription->automatic_tax_enabled,
             ]);
 
@@ -781,7 +782,7 @@ class InvoiceService
 
         foreach ($subscription->items as $item) {
             $price = $item->price;
-            $name = $price->product->name;
+            $name = QuoteTerms::name($price->id) ?? $price->product->name;
             $base = [
                 'subscription_item_id' => $item->id,
                 'price_id' => $price->id,

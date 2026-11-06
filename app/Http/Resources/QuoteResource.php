@@ -47,7 +47,7 @@ class QuoteResource extends JsonResource
                 'accepted_at' => $this->accepted_at?->getTimestamp(),
                 'canceled_at' => $this->canceled_at?->getTimestamp(),
             ],
-            'automatic_tax' => ['enabled' => false, 'status' => null, 'liability' => null],
+            'automatic_tax' => ['enabled' => (bool) $this->automatic_tax_enabled, 'status' => $this->automatic_tax_status, 'liability' => null],
             'expires_at' => $this->expires_at->getTimestamp(),
             'hosted_quote_url' => $linked ? $this->hostedUrl() : null,
             'pdf_url' => $linked ? $this->pdfUrl() : null,

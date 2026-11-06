@@ -30,7 +30,7 @@ customer is judged on the clock's time, in the API, the dashboard and the hosted
 | `GET /v1/quotes` | List. Filters: `customer`, `status`. Expand `data.line_items`, `data.customer`, `data.subscription`, `data.invoice`. |
 | `GET /v1/quotes/{id}` | Retrieve. Same expansions without `data.`. |
 | `POST /v1/quotes/{id}` | Update a draft (`400 quote_not_draft` otherwise). `line_items` and `discounts` replace the current ones, `metadata` and `subscription_data.metadata` merge. |
-| `POST /v1/quotes/{id}/finalize` | Open the quote. Optional `expires_at`. Prices are recomputed, so a coupon that lapsed or a price that was archived since the draft fails here. |
+| `POST /v1/quotes/{id}/finalize` | Open the quote and lock its terms (see Locked terms). Optional `expires_at`. Prices are recomputed, so a coupon that lapsed or a price that was archived since the draft fails here; with `automatic_tax` the customer needs a tax location (`400 customer_tax_location_invalid`). |
 | `POST /v1/quotes/{id}/accept` | Accept (open quotes only, `400 quote_not_open`; a lapsed one is canceled and answers `400 quote_expired`). |
 | `POST /v1/quotes/{id}/cancel` | Cancel a draft or open quote. |
 | `GET /v1/quotes/{id}/line_items` | The line items (expand `data.price`). |
@@ -40,7 +40,7 @@ customer is judged on the clock's time, in the API, the dashboard and the hosted
 Create fields: `customer` (required), `line_items[{price | price_data, quantity}]` (required, at most 20 recurring and 20
 one-time lines), `discounts[{coupon | promotion_code}]` (up to 5), `collection_method` (`charge_automatically` default,
 `send_invoice`), `days_until_due` or `invoice_settings[days_until_due]` (send_invoice only),
-`subscription_data[{description, trial_period_days, effective_date, metadata}]`, `header`, `description`, `footer`,
+`subscription_data[{description, trial_period_days, effective_date, metadata}]`, `automatic_tax[enabled]`, `header`, `description`, `footer`,
 `expires_at`, `metadata`, `from_quote[{quote, is_revision}]`.
 
 `price_data` is `{currency, product, unit_amount | unit_amount_decimal, recurring{interval, interval_count}, tax_behavior}`
@@ -59,8 +59,28 @@ interval, a recurring price appears once, metered prices take no quantity.
   (`trial_period_days`) or a future `effective_date` defers them. Its lines are `computed_upfront_line_items`.
 - `computed.recurring` is what each later period bills (`null` without recurring lines), with `interval` and
   `interval_count`; a `once` coupon is not applied to it.
+- Tax: the customer's default tax rates, or with `automatic_tax[enabled]=true` the automatic tax result (rate per price from the
+  customer's location, the merchant's registrations and rules, and the price or account `tax_behavior`; `automatic_tax.status` as
+  on invoices). A tax exempt customer pays none.
 - Discounts are in-memory until acceptance, so `max_redemptions`, `first_time_transaction` and the like are enforced at
   accept time (a refusal rolls the whole acceptance back).
+
+## Locked terms
+
+Finalizing snapshots what the totals depend on (`locked_terms`, not exposed): each line's product name, the default tax
+rates (manual tax) or the rate each price was taxed at (automatic tax), and whether the customer was tax exempt. Accepting
+builds the invoice from that snapshot, so `amount_due` and every line equal the quote's computed totals even if, after
+finalization:
+
+- a product is renamed (the invoice lines keep the quoted name);
+- a tax rate is archived, or the customer's default tax rates change (the quoted rates apply, also "no tax");
+- tax settings (`tax_behavior`), registrations, tax rules or the customer's address change (the quoted automatic rate applies);
+- a coupon or promotion code is deleted, expired or deactivated (it is still redeemed; `max_redemptions`, customer restriction
+  and `first_time_transaction` are still enforced at acceptance). Coupon terms cannot be edited, so nothing else can drift.
+
+The first invoice is what is locked; later invoices of the subscription use the current names and rates, and automatic tax
+stays on for the subscription. If the customer became tax exempt (or stopped being) the quote cannot be accepted
+(`400 quote_tax_status_changed`): create a new one. Quotes finalized before this was added have no snapshot and accept as before.
 
 ## Accepting
 
@@ -105,8 +125,8 @@ and **PDF**. Writes need the billing write role and are audited.
 
 - A quote needs a `customer` (Stripe also allows customer-less quotes).
 - `discounts` is the list of `{coupon | promotion_code}` you passed, not `di_` ids; line-level `discounts`, `tax_rates`,
-  `default_tax_rates`, `application_fee*`, `on_behalf_of`, `transfer_data`, `automatic_tax`, `test_clock`, `lines` and
-  `subscription_data_overrides` are not supported. Tax comes from the customer's default tax rates.
+  `default_tax_rates`, `application_fee*`, `on_behalf_of`, `transfer_data`, `test_clock`, `lines` and
+  `subscription_data_overrides` are not supported. Tax comes from the customer's default tax rates or `automatic_tax[enabled]` (no `liability`). The dashboard form does not set `automatic_tax`.
 - `price_data` must reference an existing `product` (no `product_data`).
 - Stripe turns an accepted subscription quote into a subscription schedule; here accepting creates the subscription
   directly, and `effective_date` is a trial (see above). `from_quote` supports revisions of open quotes only.
@@ -114,3 +134,10 @@ and **PDF**. Writes need the billing write role and are audited.
 - Extra fields: `days_until_due`, `hosted_quote_url`, `pdf_url`. The PDF is served by the API (with the key) and by the
   hosted page (with the token) instead of a file link.
 - Quotes are not emailed to customers.
+
+## Known gaps
+
+- Locked terms cover names, tax and discounts. A price archived (or a product deleted) after finalization still refuses acceptance.
+- Credit grants and the customer balance are applied when the invoice is finalized, as for any invoice, so `amount_due` can be
+  lower than the quote total for a customer who has them; the invoice `total` still equals the quote.
+- The dashboard quote form cannot turn `automatic_tax` on (the API can).
