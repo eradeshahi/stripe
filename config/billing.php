@@ -1,5 +1,7 @@
 <?php
 
+use App\Billing\Payments\Gateways\Drivers\SepDriver;
+
 return [
 
     'api_version' => '2026-10-30',
@@ -57,6 +59,7 @@ return [
         // Adding a gateway = one GatewayDriver class + one line here, see docs/features/payment-gateways.md.
         'drivers' => [
             // 'zarinpal' => App\Billing\Payments\Gateways\Drivers\ZarinpalDriver::class,
+            'sep' => SepDriver::class,
         ],
 
         // Inbound callbacks older or newer than this many seconds (X-Timestamp) are rejected.

@@ -19,7 +19,7 @@ class PaymentGatewaysApiTest extends TestCase
     {
         parent::setUp();
 
-        config(['billing.payments.drivers.acme' => AcmeDriver::class]);
+        config(['billing.payments.drivers' => ['acme' => AcmeDriver::class]]);
     }
 
     private function create(array $params = [], ?array $headers = null)
