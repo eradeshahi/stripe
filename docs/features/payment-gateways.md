@@ -129,3 +129,21 @@ for secret fields, non-secret fields in full), merged on update (an empty value 
 (`payment_gateway.created|updated|deleted`) or audit entries. Delete is refused while a payment is pending or a
 redirect is younger than 24 hours. Dashboard: Settings > Payment gateways (owner/admin, password confirmation for
 connecting and for credential changes, audit log).
+
+## Zarinpal (`zarinpal`)
+
+Iranian gateway, API v4. Capabilities: `redirect`, `return_verify`. No webhook, no off-session charges, refunds stay
+record-only (Zarinpal's refund API needs a separate OAuth access token; not implemented).
+
+- **Credentials**: `merchant_id` (the 36-character merchant code of the gateway in the Zarinpal panel; stored encrypted,
+  shown masked). A test-mode connection talks to `sandbox.zarinpal.com`, a live one to `payment.zarinpal.com`.
+- **URLs to register**: none for callbacks (the callback URL is sent with each request: `/pay/return/{token}`).
+  In the Zarinpal panel the merchant's domain must match the site that serves `/pay/return/...`, and the server's
+  IP must not be blocked by the gateway's IP allowlist, if one is enabled.
+- **Currencies**: `irr` and `irt`, sent as `IRR` / `IRT` with the integer amount unchanged. Minimum 10 000 IRR / 1 000 IRT.
+- **Flow**: `POST /pg/v4/payment/request.json` -> redirect to `/pg/StartPay/{authority}`; the customer returns with
+  `?Authority=&Status=OK|NOK`; the driver always calls `verify.json` (code 100 = paid, 101 = already verified = paid).
+  A failed verify after `Status=NOK` is a cancellation (no failed attempt counted); after `OK` it is a failure whose
+  `failure_code` maps the Zarinpal code (`-50` amount_mismatch, `-51` payment_failed, `-54` authority_invalid, others
+  `zarinpal_<n>`). An Authority that is not the payment's is ignored.
+- **Metadata**: `order_id` = invoice number, `email`, and `mobile` (only when it normalizes to `09xxxxxxxxx`).

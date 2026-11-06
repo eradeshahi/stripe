@@ -1,5 +1,7 @@
 <?php
 
+use App\Billing\Payments\Gateways\Drivers\ZarinpalDriver;
+
 return [
 
     'api_version' => '2026-10-30',
@@ -56,7 +58,7 @@ return [
         // Gateway drivers merchants can connect (dashboard Settings > Payment gateways, /v1/payment_gateways).
         // Adding a gateway = one GatewayDriver class + one line here, see docs/features/payment-gateways.md.
         'drivers' => [
-            // 'zarinpal' => App\Billing\Payments\Gateways\Drivers\ZarinpalDriver::class,
+            'zarinpal' => ZarinpalDriver::class,
         ],
 
         // Inbound callbacks older or newer than this many seconds (X-Timestamp) are rejected.
