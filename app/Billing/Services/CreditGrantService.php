@@ -290,7 +290,7 @@ class CreditGrantService
     }
 
     /** @return array<string, int> credit given back per applied transaction by credit notes (net of voided notes) */
-    private function restoredByCreditNotes(Invoice $invoice): array
+    public function restoredByCreditNotes(Invoice $invoice): array
     {
         return CreditBalanceTransaction::query()->where('invoice_id', $invoice->id)
             ->whereIn('kind', ['application_credit_note', 'credit_note_voided'])->get()

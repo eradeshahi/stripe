@@ -472,11 +472,15 @@ class CreditNoteService
         return $entries;
     }
 
-    /** @return array<string, int> credit already given back per applied credit transaction by the invoice's issued notes */
+    /**
+     * Credit already given back per applied credit transaction, read from the ledger: a voided note that could only
+     * take back part of what it restored (the customer spent the rest) still counts for that part.
+     *
+     * @return array<string, int>
+     */
     private function issuedCredits(Invoice $invoice): array
     {
-        return $this->creditsByTransaction(CreditNoteLine::query()
-            ->whereHas('creditNote', fn ($q) => $q->where('invoice_id', $invoice->id)->where('status', 'issued'))->get());
+        return app(CreditGrantService::class)->restoredByCreditNotes($invoice);
     }
 
     /** @return list<array{id: string, amount: int, status: string, reference: ?string}> */

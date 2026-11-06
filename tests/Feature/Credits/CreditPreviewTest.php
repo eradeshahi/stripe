@@ -199,6 +199,10 @@ class CreditPreviewTest extends TestCase
         $this->postJson("/v1/credit_notes/{$note['id']}/void", [], $headers)->assertOk();
         $this->assertSame(0, $service->remaining($grantModel)); // 200 taken back, not 500: never negative
 
+        // a later note crediting everything left gives back 1000 - 300 still restored = 700, never the whole 1000 again
+        $preview = $this->getJson("/v1/credit_notes/preview?invoice={$invoice['id']}&amount=2750", $headers)->assertOk()->json();
+        $this->assertSame([700], array_column($preview['pretax_credit_amounts'], 'amount'));
+
         // voiding the invoice gives back only what is neither restored nor spent: 1000 - (500 - 200) = 700
         $this->postJson("/v1/invoices/{$invoice['id']}/void", [], $headers)->assertOk();
         $this->assertSame(700, $service->remaining($grantModel));
