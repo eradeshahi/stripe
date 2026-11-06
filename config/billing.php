@@ -56,6 +56,7 @@ return [
         // Gateway drivers merchants can connect (dashboard Settings > Payment gateways, /v1/payment_gateways).
         // Adding a gateway = one GatewayDriver class + one line here, see docs/features/payment-gateways.md.
         'drivers' => [
+            'stripe' => App\Billing\Payments\Gateways\Drivers\StripeDriver::class,
             // 'zarinpal' => App\Billing\Payments\Gateways\Drivers\ZarinpalDriver::class,
         ],
 

@@ -129,3 +129,29 @@ for secret fields, non-secret fields in full), merged on update (an empty value 
 (`payment_gateway.created|updated|deleted`) or audit entries. Delete is refused while a payment is pending or a
 redirect is younger than 24 hours. Dashboard: Settings > Payment gateways (owner/admin, password confirmation for
 connecting and for credential changes, audit log).
+
+## Driver: Stripe (`stripe`)
+
+`app/Billing/Payments/Gateways/Drivers/StripeDriver.php`. International cards and wallets through Stripe Checkout.
+Capabilities: redirect, return verification, webhook, off-session, refunds.
+
+- **Credentials**: `secret_key` (`sk_test_...`/`sk_live_...`, or a restricted `rk_` key allowed to write Checkout Sessions,
+  PaymentIntents, PaymentMethods (read), Refunds) and `webhook_secret` (`whsec_...`). Test and live are separate
+  connections: a key whose prefix does not match the connection mode is refused without calling Stripe, and every
+  Stripe object must carry the same `livemode`.
+- **Register at Stripe**: Developers > Webhooks > add endpoint with the webhook URL shown for the connection
+  (`/webhooks/gateways/{pgw_id}`), events `checkout.session.completed`, `checkout.session.async_payment_succeeded`,
+  `checkout.session.async_payment_failed`, `checkout.session.expired`, `payment_intent.succeeded`,
+  `payment_intent.payment_failed`. Create the connection first (the URL needs its id), then paste the signing secret
+  into it. Without a secret every webhook is refused (401); returns still settle by retrieving the session.
+- **Flow**: `POST /v1/checkout/sessions` (`mode=payment`, `price_data` for the invoice amount, `success_url` = our
+  `/pay/return/{token}`, `cancel_url` = the page that started the payment, metadata `payment_id`). The return retrieves
+  the session with its PaymentIntent; only `payment_status=paid` settles. Webhooks re-fetch the PaymentIntent. An
+  expired session cancels the payment (no dunning attempt); a declined Checkout card lets the customer retry inside Stripe.
+- **Saved card**: invoices collected automatically add `setup_future_usage=off_session`; the PaymentMethod `pm_...` is
+  saved on the customer with this connection and renewals create `off_session` PaymentIntents (`confirm=true`).
+  A decline is a failed attempt; "authentication required" fails with `authentication_required`.
+- **Amounts**: Stripe's smallest unit equals ours; only currencies where that holds are offered (two-decimal and the
+  zero-decimal jpy, krw, vnd, clp). A collected amount or currency that differs from the payment is refunded at Stripe
+  and the payment fails with `amount_mismatch`. Minimums follow Stripe's per-currency minimum charge (usd 0.50 ...).
+- **Refunds**: `POST /v1/refunds` on the PaymentIntent (idempotency key per payment and refunded total).
