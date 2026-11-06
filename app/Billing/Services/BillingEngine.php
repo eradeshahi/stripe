@@ -96,6 +96,10 @@ class BillingEngine
         $this->dueSubscriptionIds()->filter($this->inShard(...))
             ->each(fn (string $id) => $this->guarded(fn () => $this->advance($id)));
 
+        $thresholds = app(BillingThresholdService::class);
+        $thresholds->candidateIds()->filter($this->inShard(...))->each(fn (string $id) => $this->guarded(fn () => $thresholds->check($id)));
+        ($this->shard[0] ?? 0) === 0 && $this->guarded(fn () => app(CreditGrantService::class)->sweepExpired());
+
         $this->invoices->dueDraftIds()->filter($this->inShard(...))->each(fn (string $id) => $this->guarded(fn () => $this->invoices->finalizeDueDraft($id)));
 
         $this->dunning->dueInvoiceIds()->filter($this->inShard(...))->each(fn (string $id) => $this->guarded(function () use ($id): void {

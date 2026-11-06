@@ -7,6 +7,7 @@ use App\Filament\Resources\Customers\Pages\ListCustomers;
 use App\Filament\Resources\Customers\Pages\ViewCustomer;
 use App\Filament\Resources\Customers\RelationManagers\BalanceTransactionsRelationManager;
 use App\Filament\Resources\Customers\RelationManagers\EntitlementsRelationManager;
+use App\Filament\Resources\Customers\RelationManagers\CreditGrantsRelationManager;
 use App\Filament\Resources\Customers\RelationManagers\InvoicesRelationManager;
 use App\Filament\Resources\Customers\RelationManagers\PaymentMethodsRelationManager;
 use App\Filament\Resources\Customers\RelationManagers\SubscriptionsRelationManager;
@@ -137,6 +138,7 @@ class CustomerResource extends Resource
             PaymentMethodsRelationManager::class,
             BalanceTransactionsRelationManager::class,
             EntitlementsRelationManager::class,
+            CreditGrantsRelationManager::class,
         ];
     }
 

@@ -33,6 +33,7 @@ class InvoiceLineItemResource extends JsonResource
                 'taxable_amount' => $tax['taxable_amount'] ?? null,
                 'tax_rate_details' => ['tax_rate' => $tax['tax_rate']],
             ], $this->taxes ?? []),
+            'pretax_credit_amounts' => $this->pretax_credit_amounts ?? [],
             'proration' => (bool) $this->proration,
             'price' => $this->price_id,
             'subscription_item' => $this->subscription_item_id,

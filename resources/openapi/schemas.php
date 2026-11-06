@@ -477,6 +477,85 @@ return [
         ],
         'required' => ['type', 'value'],
     ],
+    'CreditGrant' => [
+        'type' => 'object',
+        'properties' => [
+            'id' => ['type' => 'string', 'example' => 'credgr_01hx...'],
+            'object' => ['type' => 'string', 'enum' => ['billing.credit_grant']],
+            'livemode' => ['type' => 'boolean'],
+            'amount' => ['$ref' => '#/components/schemas/CreditMonetaryAmount'],
+            'applicability_config' => [
+                'type' => 'object',
+                'properties' => [
+                    'scope' => [
+                        'type' => 'object',
+                        'properties' => ['price_type' => ['type' => 'string', 'enum' => ['metered', 'all'], 'description' => '`all` is an extension: Stripe only has `metered`.']],
+                    ],
+                ],
+            ],
+            'category' => ['type' => 'string', 'enum' => ['paid', 'promotional']],
+            'customer' => [
+                'oneOf' => [['type' => 'string'], ['$ref' => '#/components/schemas/Customer']],
+                'description' => 'Id, or the full Customer object when expanded.',
+            ],
+            'effective_at' => ['type' => 'integer', 'format' => 'unix-time'],
+            'expires_at' => ['type' => ['integer', 'null'], 'format' => 'unix-time'],
+            'metadata' => ['$ref' => '#/components/schemas/Metadata'],
+            'name' => ['type' => ['string', 'null']],
+            'priority' => ['type' => 'integer', 'description' => '0-100, lower is used first.'],
+            'test_clock' => ['type' => ['string', 'null']],
+            'voided_at' => ['type' => ['integer', 'null'], 'format' => 'unix-time'],
+            'created' => ['type' => 'integer', 'format' => 'unix-time'],
+            'updated' => ['type' => 'integer', 'format' => 'unix-time'],
+        ],
+    ],
+    'CreditMonetaryAmount' => [
+        'type' => 'object',
+        'properties' => [
+            'type' => ['type' => 'string', 'enum' => ['monetary']],
+            'monetary' => [
+                'type' => 'object',
+                'properties' => [
+                    'currency' => ['type' => 'string', 'description' => 'Lowercase ISO 4217 code.', 'example' => 'usd'],
+                    'value' => ['type' => 'integer', 'description' => 'Smallest currency unit.'],
+                ],
+            ],
+        ],
+    ],
+    'CreditBalanceTransaction' => [
+        'type' => 'object',
+        'properties' => [
+            'id' => ['type' => 'string', 'example' => 'credtxn_01hx...'],
+            'object' => ['type' => 'string', 'enum' => ['billing.credit_balance_transaction']],
+            'livemode' => ['type' => 'boolean'],
+            'type' => ['type' => 'string', 'enum' => ['credit', 'debit']],
+            'credit' => ['type' => ['object', 'null'], 'description' => '`type` is `credits_granted` or `credits_application_invoice_voided`.'],
+            'debit' => ['type' => ['object', 'null'], 'description' => '`type` is `credits_applied`, `credits_expired` or `credits_voided`.'],
+            'credit_grant' => ['type' => 'string'],
+            'customer' => ['type' => 'string'],
+            'effective_at' => ['type' => 'integer', 'format' => 'unix-time'],
+            'test_clock' => ['type' => ['string', 'null']],
+            'created' => ['type' => 'integer', 'format' => 'unix-time'],
+        ],
+    ],
+    'CreditBalanceSummary' => [
+        'type' => 'object',
+        'properties' => [
+            'object' => ['type' => 'string', 'enum' => ['billing.credit_balance_summary']],
+            'balances' => [
+                'type' => 'array',
+                'items' => [
+                    'type' => 'object',
+                    'properties' => [
+                        'available_balance' => ['$ref' => '#/components/schemas/CreditMonetaryAmount'],
+                        'ledger_balance' => ['$ref' => '#/components/schemas/CreditMonetaryAmount'],
+                    ],
+                ],
+            ],
+            'customer' => ['type' => 'string'],
+            'livemode' => ['type' => 'boolean'],
+        ],
+    ],
     'CustomerBalanceTransaction' => [
         'type' => 'object',
         'properties' => [
@@ -1278,6 +1357,17 @@ return [
                 'type' => 'array',
                 'items' => ['$ref' => '#/components/schemas/TaxAmount'],
             ],
+            'pretax_credit_amounts' => [
+                'type' => 'array',
+                'items' => [
+                    'type' => 'object',
+                    'properties' => [
+                        'amount' => ['type' => 'integer'],
+                        'credit_balance_transaction' => ['type' => 'string'],
+                        'type' => ['type' => 'string', 'enum' => ['credit_balance_transaction']],
+                    ],
+                ],
+            ],
             'proration' => ['type' => 'boolean'],
             'price' => [
                 'type' => ['string', 'null'],
@@ -1406,6 +1496,7 @@ return [
                     'subscription_create',
                     'subscription_cycle',
                     'subscription_update',
+                    'subscription_threshold',
                     'manual',
                     'upcoming',
                 ],
@@ -1523,6 +1614,18 @@ return [
             'total_taxes' => [
                 'type' => 'array',
                 'items' => ['$ref' => '#/components/schemas/TaxAmount'],
+            ],
+            'total_pretax_credit_amounts' => [
+                'type' => 'array',
+                'items' => [
+                    'type' => 'object',
+                    'properties' => [
+                        'amount' => ['type' => 'integer'],
+                        'credit_balance_transaction' => ['type' => 'string'],
+                        'type' => ['type' => 'string', 'enum' => ['credit_balance_transaction']],
+                    ],
+                ],
+                'description' => 'Credit grants applied at finalization, before tax; `total` is already net of them.',
             ],
             'total' => ['type' => 'integer'],
             'total_excluding_tax' => [
@@ -2498,6 +2601,13 @@ return [
                     ],
                 ],
             ],
+            'billing_thresholds' => [
+                'type' => ['object', 'null'],
+                'properties' => [
+                    'amount_gte' => ['type' => 'integer'],
+                    'reset_billing_cycle_anchor' => ['type' => 'boolean'],
+                ],
+            ],
             'paused_at' => [
                 'type' => ['integer', 'null'],
                 'format' => 'unix-time',
@@ -2673,6 +2783,14 @@ return [
                     'resumes_at' => ['type' => 'integer', 'format' => 'unix-time'],
                 ],
             ],
+            'billing_thresholds' => [
+                'type' => ['object', 'null'],
+                'description' => 'Invoice metered usage mid-period once it reaches `amount_gte`; empty clears it.',
+                'properties' => [
+                    'amount_gte' => ['type' => 'integer'],
+                    'reset_billing_cycle_anchor' => ['type' => 'boolean'],
+                ],
+            ],
             'metadata' => ['$ref' => '#/components/schemas/Metadata'],
             'billing_cycle_anchor' => ['type' => 'integer', 'format' => 'unix-time'],
             'billing_cycle_anchor_config' => [
@@ -2840,6 +2958,14 @@ return [
                         'enum' => ['keep_as_draft', 'mark_uncollectible', 'void'],
                     ],
                     'resumes_at' => ['type' => 'integer', 'format' => 'unix-time'],
+                ],
+            ],
+            'billing_thresholds' => [
+                'type' => ['object', 'null'],
+                'description' => 'Invoice metered usage mid-period once it reaches `amount_gte`; empty clears it.',
+                'properties' => [
+                    'amount_gte' => ['type' => 'integer'],
+                    'reset_billing_cycle_anchor' => ['type' => 'boolean'],
                 ],
             ],
             'metadata' => ['$ref' => '#/components/schemas/Metadata'],

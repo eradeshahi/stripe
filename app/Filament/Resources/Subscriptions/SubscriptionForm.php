@@ -3,6 +3,7 @@
 namespace App\Filament\Resources\Subscriptions;
 
 use App\Billing\Support\Money;
+use App\Filament\Support\Currencies;
 use App\Models\Coupon;
 use App\Models\Customer;
 use App\Models\Price;
@@ -14,6 +15,7 @@ use Filament\Forms\Components\KeyValue;
 use Filament\Forms\Components\Repeater;
 use Filament\Forms\Components\Select;
 use Filament\Forms\Components\TextInput;
+use Filament\Forms\Components\Toggle;
 use Filament\Schemas\Components\Utilities\Get;
 use Filament\Support\Icons\Heroicon;
 use Illuminate\Database\Eloquent\Builder;
@@ -73,7 +75,19 @@ final class SubscriptionForm
                 ->visible(fn (Get $get) => $get('trial') === 'end'),
             Select::make('discount')->label('Coupon or promotion code')->searchable()->placeholder('None')
                 ->options(fn () => self::discountOptions()),
+            ...self::thresholdFields(),
             KeyValue::make('metadata')->keyLabel('Key')->valueLabel('Value'),
+        ];
+    }
+
+    /** @return list<mixed> */
+    public static function thresholdFields(): array
+    {
+        return [
+            TextInput::make('billing_threshold_amount')->label('Billing threshold')->numeric()->minValue(0.01)->live(onBlur: true)
+                ->helperText('Invoice metered usage mid-period once it reaches this amount, in major units of the price currency. Leave empty for none.'),
+            Toggle::make('billing_threshold_reset')->label('Restart the billing period when the threshold is reached')
+                ->visible(fn (Get $get) => filled($get('billing_threshold_amount'))),
         ];
     }
 
@@ -111,6 +125,14 @@ final class SubscriptionForm
         if (filled($data['discount'] ?? null)) {
             [$kind, $id] = explode(':', $data['discount'], 2);
             $options[$kind] = $id;
+        }
+
+        if (filled($data['billing_threshold_amount'] ?? null)) {
+            $minor = Currencies::toMinor($data['billing_threshold_amount'], $prices->first()?->currency ?? Currencies::default());
+
+            if ($minor !== null && $minor > 0) {
+                $options['billing_thresholds'] = ['amount_gte' => $minor, 'reset_billing_cycle_anchor' => (bool) ($data['billing_threshold_reset'] ?? false)];
+            }
         }
 
         $metadata = array_filter((array) ($data['metadata'] ?? []), fn ($v) => filled($v));

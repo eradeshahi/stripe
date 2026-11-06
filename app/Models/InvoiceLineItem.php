@@ -30,6 +30,7 @@ class InvoiceLineItem extends Model
             'discount_amounts' => 'array',
             'tax_rate_ids' => 'array',
             'taxes' => 'array',
+            'pretax_credit_amounts' => 'array',
             'period_start' => 'immutable_datetime',
             'period_end' => 'immutable_datetime',
             'metadata' => 'array',
@@ -47,9 +48,15 @@ class InvoiceLineItem extends Model
         return $this->amount - (int) $this->exempt_amount;
     }
 
-    /** What the customer owes for this line: price, less discounts, plus exclusive tax. */
+    /** Credit grants applied to the line at finalization (before tax). */
+    public function pretaxCreditAmount(): int
+    {
+        return (int) array_sum(array_column($this->pretax_credit_amounts ?? [], 'amount'));
+    }
+
+    /** What the customer owes for this line: price, less discounts and credits, plus exclusive tax. */
     public function total(): int
     {
-        return $this->chargedAmount() - $this->discount_amount + $this->tax_amount;
+        return $this->chargedAmount() - $this->discount_amount - $this->pretaxCreditAmount() + $this->tax_amount;
     }
 }

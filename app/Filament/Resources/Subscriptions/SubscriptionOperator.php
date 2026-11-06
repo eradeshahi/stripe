@@ -132,6 +132,16 @@ final class SubscriptionOperator
         });
     }
 
+    /** @param  ?array{amount_gte: int, reset_billing_cycle_anchor: bool}  $thresholds  null removes the thresholds */
+    public function setBillingThresholds(Subscription $subscription, ?array $thresholds): bool
+    {
+        return $this->mutate('billing_thresholds_updated', $subscription, $thresholds ? 'Billing threshold saved' : 'Billing threshold removed', function (Subscription $s) use ($thresholds) {
+            $this->assertNotManagedBySchedule($s);
+
+            return $this->subscriptions->update($s, ['billing_thresholds' => $thresholds]);
+        });
+    }
+
     public function createSchedule(Subscription $subscription): ?SubscriptionSchedule
     {
         $schedule = null;
@@ -338,6 +348,7 @@ final class SubscriptionOperator
             'cancel_at' => $subscription->cancel_at?->toIso8601String(),
             'trial_end' => $subscription->trial_end?->toIso8601String(),
             'metadata' => $subscription->metadata,
+            'billing_thresholds' => $subscription->billing_thresholds,
             'pause_collection' => $subscription->pauseCollection(),
             'items' => $subscription->items->map(fn ($i) => ['id' => $i->id, 'price' => $i->price_id, 'quantity' => $i->quantity])->all(),
         ];

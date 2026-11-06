@@ -74,6 +74,7 @@ class InvoiceResource extends JsonResource
                 'taxable_amount' => $tax['taxable_amount'] ?? null,
                 'tax_rate_details' => ['tax_rate' => $tax['tax_rate']],
             ], $this->total_taxes ?? []),
+            'total_pretax_credit_amounts' => $this->total_pretax_credit_amounts ?? [],
             'total' => $this->total,
             'total_excluding_tax' => $this->total_excluding_tax,
             'amount_due' => $this->amount_due,

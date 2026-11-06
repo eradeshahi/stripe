@@ -349,6 +349,10 @@ class InvoiceService
             $this->refreshUsage($invoice);
             $this->recalculate($invoice);
 
+            // Credit grants come first (pre-tax, so the tax is computed again), then the customer balance.
+            $credits = app(CreditGrantService::class)->applyToInvoice($invoice);
+            $credits['entries'] === [] || $this->recalculate($invoice);
+
             $total = $invoice->total;
             $starting = in_array($customer->currency, [null, $invoice->currency], true) ? $customer->balance : 0;
 
@@ -373,6 +377,7 @@ class InvoiceService
                 'customer_tax_exempt' => $customer->tax_exempt,
                 'starting_balance' => $starting,
                 'ending_balance' => $ending,
+                'total_pretax_credit_amounts' => $credits['entries'] ?: null,
                 'amount_due' => $amountDue,
                 'amount_remaining' => $amountDue,
                 'due_date' => $sendInvoice
@@ -639,6 +644,8 @@ class InvoiceService
             if ($invoice->amount_paid > 0) {
                 throw new BillingException("Invoice {$invoice->id} is partially paid and cannot be voided; credit or refund the payment instead.", errorCode: 'invoice_not_voidable');
             }
+
+            app(CreditGrantService::class)->reverseForInvoice($invoice);
 
             // Undo whatever this invoice did to the customer's balance.
             $customer = Customer::withTrashed()->lockForUpdate()->findOrFail($invoice->customer_id);
@@ -976,6 +983,7 @@ class InvoiceService
             'discountable' => $line->discountable,
             'discount_ids' => $line->discount_ids,
             'tax_rate_ids' => $line->tax_rate_ids,
+            'pretax_credit' => $line->pretaxCreditAmount(),
         ];
     }
 

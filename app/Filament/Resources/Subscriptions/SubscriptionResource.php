@@ -149,6 +149,11 @@ class SubscriptionResource extends Resource
                         ? str_replace('_', ' ', $r->pause_collection_behavior).($r->pause_collection_resumes_at ? ' until '.$r->pause_collection_resumes_at->format('j M Y H:i') : '')
                         : null)
                     ->placeholder('No'),
+                TextEntry::make('billing_thresholds')->label('Billing threshold')
+                    ->state(fn (Subscription $r) => $r->billing_thresholds
+                        ? Money::format($r->billing_thresholds['amount_gte'], $r->currency).($r->billing_thresholds['reset_billing_cycle_anchor'] ? ', restarts the period' : '')
+                        : null)
+                    ->placeholder('None'),
                 TextEntry::make('schedule_id')->label('Schedule')->placeholder('-')->copyable(),
                 TextEntry::make('description')->placeholder('-')->columnSpan(2),
             ]),

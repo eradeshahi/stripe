@@ -86,6 +86,11 @@ class Customer extends Model
         return $this->hasMany(ActiveEntitlement::class);
     }
 
+    public function creditGrants(): HasMany
+    {
+        return $this->hasMany(CreditGrant::class);
+    }
+
     /** @return array{custom_fields: list<array{name: string, value: string}>|null, default_payment_method: ?string, footer: ?string, rendering_options: ?array<string, string>} */
     public function invoiceSettings(): array
     {

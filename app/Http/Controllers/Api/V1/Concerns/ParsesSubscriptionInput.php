@@ -23,7 +23,7 @@ trait ParsesSubscriptionInput
      */
     private function normalizeInput(array $data): array
     {
-        $booleans = ['cancel_at_period_end', 'deleted', 'clear_usage', 'invoice_now', 'prorate', 'off_session'];
+        $booleans = ['cancel_at_period_end', 'deleted', 'clear_usage', 'invoice_now', 'prorate', 'off_session', 'reset_billing_cycle_anchor'];
 
         foreach ($data as $key => $value) {
             if ($key === 'metadata') {
