@@ -2,7 +2,6 @@
 
 namespace App\Filament\Resources\Payments;
 
-use App\Billing\Enums\PaymentStatus;
 use App\Billing\Payments\RefundRecorder;
 use App\Billing\Payments\RefundStatus;
 use App\Billing\Support\Money;
@@ -17,13 +16,11 @@ use Filament\Support\Icons\Heroicon;
 /** Refunds are references to money returned elsewhere; nothing here moves money. */
 final class PaymentActions
 {
-    private const WATCH = ['refunded_amount'];
+    private const WATCH = ['refunded_amount', 'requires_refund_at'];
 
     public static function refundable(Payment $payment): int
     {
-        $held = (int) $payment->refunds()->whereIn('status', [RefundStatus::Pending, RefundStatus::Succeeded])->sum('amount');
-
-        return max(0, $payment->amount - $held);
+        return app(RefundRecorder::class)->refundable($payment);
     }
 
     public static function recordRefund(): Action
@@ -31,8 +28,8 @@ final class PaymentActions
         return Action::make('recordRefund')->label('Record refund')->icon(Heroicon::OutlinedArrowUturnLeft)
             ->modalDescription(__('Record a refund that was already made outside this system. No money is moved.'))
             ->visible(fn (Payment $record) => BillingActions::canWrite()
-                && $record->status === PaymentStatus::Succeeded && self::refundable($record) > 0)
-            ->fillForm(fn (Payment $record) => ['amount' => BillingActions::majorAmount(self::refundable($record), $record->currency)])
+                && $record->isRefundable() && self::refundable($record) > 0)
+            ->fillForm(fn (Payment $record) => ['amount' => BillingActions::majorAmount(self::refundable($record), $record->collectedCurrency())])
             ->schema([
                 TextInput::make('reference')->label('Refund reference')->required()->maxLength(255),
                 TextInput::make('amount')->numeric()->minValue(0.01)->required()->helperText(__('Defaults to the full refundable amount.')),
@@ -45,7 +42,7 @@ final class PaymentActions
                 'payment.refund_recorded',
                 fn () => app(RefundRecorder::class)->record($record, array_filter([
                     'reference' => $data['reference'],
-                    'amount' => Money::toMinor($data['amount'], $record->currency),
+                    'amount' => Money::toMinor($data['amount'], $record->collectedCurrency()),
                     'status' => $data['status'],
                     'reason' => $data['reason'] ?? null,
                 ], fn ($value) => $value !== null && $value !== '')),

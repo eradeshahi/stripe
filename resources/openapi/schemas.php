@@ -3719,7 +3719,7 @@ return [
             ],
             'amount' => ['type' => 'integer'],
             'amount_received' => ['type' => 'integer'],
-            'refunded_amount' => ['type' => 'integer'],
+            'refunded_amount' => ['type' => 'integer', 'description' => 'Succeeded refunds, in the currency the gateway collected (provider_details.reported_currency for an amount_mismatch payment).'],
             'currency' => [
                 'type' => 'string',
                 'description' => 'Lowercase ISO 4217 code.',
@@ -3741,6 +3741,11 @@ return [
             ],
             'failure_message' => [
                 'type' => ['string', 'null'],
+            ],
+            'requires_refund_at' => [
+                'type' => ['integer', 'null'],
+                'format' => 'unix-time',
+                'description' => 'Set when payment.requires_refund was sent (money collected that billing does not keep), null again once that money is fully refunded; set again if such a refund fails at the gateway.',
             ],
             'metadata' => ['$ref' => '#/components/schemas/Metadata'],
             'created' => ['type' => 'integer', 'format' => 'unix-time'],
@@ -3883,7 +3888,7 @@ return [
             'amount' => [
                 'type' => 'integer',
                 'minimum' => 1,
-                'description' => 'Defaults to the unrefunded remainder.',
+                'description' => 'Defaults to the unrefunded remainder of what the gateway collected: the payment amount, or provider_details.reported_amount (in reported_currency) for an amount_mismatch payment.',
             ],
             'status' => [
                 'type' => 'string',

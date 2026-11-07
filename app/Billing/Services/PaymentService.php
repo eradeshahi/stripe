@@ -226,9 +226,11 @@ class PaymentService
 
     /**
      * Refunds made at the gateway itself, recorded like any refund made elsewhere. A refund we issued is found by its
-     * reference (only its status can change). A refund of a payment that never succeeded here (a mismatch the driver
-     * refunded) changes nothing; one of a payment still open is answered 409 so the gateway resends it once the payment
-     * settled. One that cannot be recorded (amount beyond what is refundable) is logged, as BillingException is not reported.
+     * reference: a pending one moves to its final status, a succeeded one the gateway later reports failed or canceled
+     * is reversed. Refunds count only for money the gateway holds (a succeeded payment, or an unkept mismatch in its
+     * reported currency); a mismatch the driver refunded itself changes nothing; one of a payment still open is
+     * answered 409 so the gateway resends it once the payment settled. One that cannot be recorded (amount beyond what
+     * is refundable) is logged, as BillingException is not reported.
      *
      * @param  list<RefundNotice>  $notices
      */
@@ -240,30 +242,29 @@ class PaymentService
             throw new BillingException('The payment of this refund is not settled yet; resend the event later.', status: 409, errorCode: 'payment_not_settled');
         }
 
-        if ($payment->status !== PaymentStatus::Succeeded) {
+        if (! $payment->isRefundable()) {
             return;
         }
 
         foreach ($notices as $notice) {
-            if ($notice->currency !== $payment->currency) {
+            if ($notice->currency !== $payment->collectedCurrency()) {
                 continue;
             }
 
             try {
                 $existing = Refund::query()->where('payment_id', $payment->id)->where('reference', $notice->reference)->first();
 
-                if ($existing) {
-                    $existing->status === RefundStatus::Pending && $notice->status !== RefundStatus::Pending && $this->refunds->transition($existing, $notice->status);
-
-                    continue;
-                }
-
-                $this->refunds->record($payment, [
-                    'reference' => $notice->reference,
-                    'amount' => $notice->amount,
-                    'status' => $notice->status->value,
-                    'reason' => $notice->reason,
-                ]);
+                match (true) {
+                    $existing === null => $this->refunds->record($payment, [
+                        'reference' => $notice->reference,
+                        'amount' => $notice->amount,
+                        'status' => $notice->status->value,
+                        'reason' => $notice->reason,
+                    ]),
+                    $existing->status === RefundStatus::Pending && $notice->status !== RefundStatus::Pending => $this->refunds->transition($existing, $notice->status),
+                    $existing->status === RefundStatus::Succeeded && ! $notice->status->holdsAmount() => $this->refunds->reverse($existing, $notice->status),
+                    default => null,
+                };
             } catch (BillingException $e) {
                 Log::warning('Gateway refund not mirrored.', ['payment' => $payment->id, 'reference' => $notice->reference, 'amount' => $notice->amount, 'code' => $e->errorCode, 'message' => $e->getMessage()]);
             }
@@ -381,7 +382,8 @@ class PaymentService
 
     /**
      * Issues a refund through the payment's own connection (capability `refunds`) and records it. The gateway call
-     * runs under a per-payment lock so two requests cannot both refund the same remainder.
+     * runs under a per-payment lock so two requests cannot both refund the same remainder. An unkept mismatch is
+     * refunded up to the amount the gateway reported, in its currency.
      *
      * @param  array{amount?: ?int, reason?: ?string, metadata?: ?array}  $data
      */
@@ -396,7 +398,7 @@ class PaymentService
         return Cache::lock("payment-refund:{$payment->id}", 60)->block(15, function () use ($payment, $target, $data): Refund {
             $payment = Payment::query()->findOrFail($payment->id);
 
-            if ($payment->status !== PaymentStatus::Succeeded) {
+            if (! $payment->isRefundable()) {
                 throw new BillingException('Only succeeded payments can be refunded.', errorCode: 'payment_not_refundable');
             }
 
@@ -525,6 +527,7 @@ class PaymentService
                     $this->invoices->markPaid($invoice, $payment);
                 } else {
                     // Money arrived for an invoice that is already paid or void: needs a refund by a human.
+                    $payment->update(['requires_refund_at' => now()]);
                     $this->events->record('payment.requires_refund', $payment);
                 }
             } elseif ($result->status === PaymentStatus::Failed && $countAttempt && $invoice->isOpen()) {
@@ -551,6 +554,7 @@ class PaymentService
             'failure_code' => 'amount_mismatch',
             'failure_message' => 'The gateway reported another amount than the payment and nothing was refunded: refund it at the gateway.',
             'provider_details' => array_merge($payment->provider_details ?? [], ['reported_amount' => $result->amount, 'reported_currency' => $result->currency]),
+            'requires_refund_at' => now(),
         ]);
 
         $this->events->record('payment.failed', $payment);

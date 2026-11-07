@@ -115,7 +115,10 @@ class PaymentGatewayService
         });
     }
 
-    /** Refused while a payment of this gateway is still in flight; abandoned redirects are canceled with it. */
+    /**
+     * Refused while a payment of this gateway is still in flight; abandoned redirects are canceled with it. Deleting
+     * the default makes the only other active connection of this mode the default (none when several remain).
+     */
     public function delete(PaymentGateway $gateway): void
     {
         DB::transaction(function () use ($gateway): void {
@@ -131,7 +134,23 @@ class PaymentGatewayService
             $this->events->record('payment_gateway.deleted', $gateway, extra: ['deleted' => true]);
             $this->auditAny('payment_gateway.deleted', $gateway, ['driver' => $gateway->driver, 'name' => $gateway->name]);
             $gateway->delete();
+
+            $gateway->is_default && $this->promoteSuccessor($gateway);
         });
+    }
+
+    private function promoteSuccessor(PaymentGateway $deleted): void
+    {
+        $remaining = PaymentGateway::query()->where('active', true)->lockForUpdate()->get()->filter(fn (PaymentGateway $g) => $g->definition() !== null);
+
+        if ($remaining->count() !== 1) {
+            return;
+        }
+
+        $successor = $remaining->first();
+        $successor->update(['is_default' => true]);
+        $this->events->record('payment_gateway.updated', $successor, ['is_default' => false]);
+        $this->auditAny('payment_gateway.updated', $successor, null, ['changed' => ['is_default'], 'credentials_updated' => false, 'replaces' => $deleted->id]);
     }
 
     /** @return Builder<Payment> */

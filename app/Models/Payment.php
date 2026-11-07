@@ -29,7 +29,38 @@ class Payment extends Model
             'redirect' => 'array',
             'provider_details' => 'array',
             'reconciled_at' => 'datetime',
+            'requires_refund_at' => 'datetime',
         ];
+    }
+
+    /** A gateway collected another amount than this payment and nothing refunded it (PaymentService::refuseMismatch). */
+    public function isUnkeptMismatch(): bool
+    {
+        return $this->status === PaymentStatus::Failed && $this->failure_code === 'amount_mismatch'
+            && array_key_exists('reported_amount', $this->provider_details ?? []);
+    }
+
+    /** What the gateway holds for this payment: its amount once succeeded, the reported amount of an unkept mismatch, else nothing. */
+    public function collectedAmount(): int
+    {
+        return match (true) {
+            $this->status === PaymentStatus::Succeeded => $this->amount,
+            $this->isUnkeptMismatch() => (int) ($this->provider_details['reported_amount'] ?? $this->amount),
+            default => 0,
+        };
+    }
+
+    public function collectedCurrency(): string
+    {
+        $reported = $this->isUnkeptMismatch() ? ($this->provider_details['reported_currency'] ?? null) : null;
+
+        return is_string($reported) && $reported !== '' ? strtolower($reported) : $this->currency;
+    }
+
+    /** Refunds can be recorded or issued only for money the gateway holds. */
+    public function isRefundable(): bool
+    {
+        return $this->status === PaymentStatus::Succeeded || $this->isUnkeptMismatch();
     }
 
     public function invoice(): BelongsTo

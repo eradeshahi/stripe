@@ -24,6 +24,7 @@ use Filament\Schemas\Components\Section;
 use Filament\Schemas\Schema;
 use Filament\Support\Icons\Heroicon;
 use Filament\Tables\Columns\TextColumn;
+use Filament\Tables\Filters\Filter;
 use Filament\Tables\Filters\SelectFilter;
 use Filament\Tables\Table;
 use Illuminate\Database\Eloquent\Builder;
@@ -83,10 +84,22 @@ class PaymentResource extends Resource
         };
     }
 
-    /** A gateway reported another amount and nothing refunded it (PaymentService::refuseMismatch). */
+    /** Money billing does not keep (payment.requires_refund) and that is not fully refunded yet. */
     private static function needsRefund(Payment $payment): bool
     {
-        return $payment->failure_code === 'amount_mismatch' && array_key_exists('reported_amount', $payment->provider_details ?? []);
+        return $payment->requires_refund_at !== null;
+    }
+
+    private static function refundRequiredMessage(Payment $r): string
+    {
+        if (! $r->isUnkeptMismatch()) {
+            return __('This payment was collected for an invoice that no longer needs it. Refund it at the gateway and record the refund here.');
+        }
+
+        return __('The gateway reported :amount instead of :expected and it was not refunded. Refund it in the gateway panel.', [
+            'amount' => ($r->provider_details['reported_amount'] ?? null) === null ? '-' : Money::format($r->collectedAmount(), $r->collectedCurrency()),
+            'expected' => self::money($r->amount, $r),
+        ]);
     }
 
     /** @return array<string, string> */
@@ -129,10 +142,12 @@ class PaymentResource extends Resource
                     ->description(fn (Payment $r) => self::needsRefund($r) ? __('Refund required') : null),
                 TextColumn::make('amount')->alignEnd()->sortable()->formatStateUsing(fn ($state, Payment $r) => self::money($state, $r)),
                 TextColumn::make('refunded_amount')->label('Refunded')->alignEnd()->sortable()
-                    ->formatStateUsing(fn ($state, Payment $r) => $state ? self::money($state, $r) : '-'),
+                    ->formatStateUsing(fn ($state, Payment $r) => $state ? Money::format((int) $state, $r->collectedCurrency()) : '-'),
                 TextColumn::make('created_at')->label('Created')->localDateTime()->sortable(),
             ])
             ->filters([
+                Filter::make('requires_refund')->label(__('Refund required'))->toggle()
+                    ->query(fn (Builder $query) => $query->whereNotNull('requires_refund_at')),
                 SelectFilter::make('status')->options(collect(PaymentStatus::cases())->mapWithKeys(fn ($s) => [$s->value => ucfirst(Locale::value($s->value, true))])->all()),
                 SelectFilter::make('provider')->options(fn () => Payment::query()->distinct()->pluck('provider', 'provider')->all()),
             ])
@@ -148,7 +163,7 @@ class PaymentResource extends Resource
                     ->formatStateUsing(fn ($state) => Locale::value($state->value ?? $state, true))
                     ->color(fn ($state) => self::statusColor($state->value ?? $state)),
                 TextEntry::make('amount')->formatStateUsing(fn ($state, Payment $r) => self::money($state, $r)),
-                TextEntry::make('refunded_amount')->label('Refunded')->formatStateUsing(fn ($state, Payment $r) => self::money($state, $r)),
+                TextEntry::make('refunded_amount')->label('Refunded')->formatStateUsing(fn ($state, Payment $r) => Money::format((int) $state, $r->collectedCurrency())),
                 TextEntry::make('customer')->state(fn (Payment $r) => self::customerName($r)),
                 TextEntry::make('invoice.number')->label('Invoice')->placeholder('-')
                     ->url(fn (Payment $r) => InvoiceResource::getUrl('view', ['record' => $r->invoice_id])),
@@ -160,10 +175,7 @@ class PaymentResource extends Resource
                     ->state(fn (Payment $r) => $r->failure_code ? trim("{$r->failure_code} {$r->failure_message}") : null),
                 TextEntry::make('refund_required')->hiddenLabel()->color('danger')->weight('bold')->columnSpanFull()
                     ->visible(fn (Payment $r) => self::needsRefund($r))
-                    ->state(fn (Payment $r) => __('The gateway reported :amount instead of :expected and it was not refunded. Refund it in the gateway panel.', [
-                        'amount' => ($r->provider_details['reported_amount'] ?? null) === null ? '-' : Money::format((int) $r->provider_details['reported_amount'], (string) ($r->provider_details['reported_currency'] ?? $r->currency)),
-                        'expected' => self::money($r->amount, $r),
-                    ])),
+                    ->state(fn (Payment $r) => self::refundRequiredMessage($r)),
             ]),
             Section::make(__('Gateway details'))->visible(fn (Payment $r) => filled($r->provider_details))->schema([
                 KeyValueEntry::make('provider_details')->hiddenLabel()->keyLabel(__('Key'))->valueLabel(__('Value'))
@@ -175,7 +187,7 @@ class PaymentResource extends Resource
                         'reference' => $refund->reference,
                         'status' => $refund->status->value,
                         'reason' => $refund->reason ? Locale::value($refund->reason, true) : '-',
-                        'amount' => self::money($refund->amount, $r),
+                        'amount' => Money::format($refund->amount, $refund->currency),
                         'date' => LocalDate::dateTime($refund->created_at),
                     ])->all())
                     ->placeholder(__('No refunds recorded'))

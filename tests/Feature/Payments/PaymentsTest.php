@@ -240,6 +240,7 @@ class PaymentsTest extends TestCase
         $this->getJson("/v1/payments/{$payment['id']}", $headers)->assertJsonPath('refunded_amount', 300);
 
         $this->postJson("{$url}/{$pending['id']}", ['status' => 'succeeded'], $headers)->assertOk()->assertJsonPath('status', 'succeeded');
+        $this->assertSame(['status' => 'pending'], Event::query()->where('type', 'refund.updated')->sole()->previous_attributes);
         $this->postJson("{$url}/{$pending['id']}", ['status' => 'failed'], $headers)->assertStatus(409);
         $this->getJson("/v1/payments/{$payment['id']}", $headers)->assertJsonPath('refunded_amount', $total);
 

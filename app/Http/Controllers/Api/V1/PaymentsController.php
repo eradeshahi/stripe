@@ -45,7 +45,8 @@ class PaymentsController extends Controller
             ->when($request->query('customer'), fn ($q, $id) => $q->where('customer_id', $id))
             ->when($request->query('provider'), fn ($q, $name) => $q->where('provider', $name))
             ->when($request->query('payment_gateway'), fn ($q, $id) => $q->where('payment_gateway_id', $id))
-            ->when($status, fn ($q, $value) => $q->where('status', $value));
+            ->when($status, fn ($q, $value) => $q->where('status', $value))
+            ->when($request->has('requires_refund'), fn ($q) => $request->boolean('requires_refund') ? $q->whereNotNull('requires_refund_at') : $q->whereNull('requires_refund_at'));
 
         return response()->json(Page::of($query, $request, PaymentResource::class));
     }

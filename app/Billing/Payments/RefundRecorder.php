@@ -5,6 +5,7 @@ namespace App\Billing\Payments;
 use App\Billing\Enums\PaymentStatus;
 use App\Billing\Exceptions\BillingException;
 use App\Billing\Services\EventRecorder;
+use App\Models\InvoicePayment;
 use App\Models\Payment;
 use App\Models\Refund;
 use Illuminate\Support\Facades\DB;
@@ -12,6 +13,8 @@ use Illuminate\Support\Facades\DB;
 /**
  * Records refunds that happened outside this system, identified by the external reference. No money moves here.
  * Pending and succeeded refunds both use up the refundable amount; payments.refunded_amount counts succeeded ones only.
+ * Refundable is what the gateway holds: a succeeded payment, or the reported amount of an unkept mismatch, in the
+ * currency it was collected in. A payment flagged requires_refund_at loses the flag once that is fully refunded.
  */
 class RefundRecorder
 {
@@ -27,7 +30,7 @@ class RefundRecorder
         return DB::transaction(function () use ($payment, $data): Refund {
             $payment = Payment::query()->lockForUpdate()->findOrFail($payment->id);
 
-            if ($payment->status !== PaymentStatus::Succeeded) {
+            if (! $payment->isRefundable()) {
                 throw new BillingException('Only succeeded payments can be refunded.', errorCode: 'payment_not_refundable');
             }
 
@@ -58,7 +61,7 @@ class RefundRecorder
                 'invoice_id' => $payment->invoice_id,
                 'customer_id' => $payment->customer_id,
                 'amount' => $amount,
-                'currency' => $payment->currency,
+                'currency' => $payment->collectedCurrency(),
                 'status' => $status,
                 'reference' => $data['reference'],
                 'reason' => $data['reason'] ?? null,
@@ -76,15 +79,33 @@ class RefundRecorder
     /** Move a pending refund to its final status as the external system reports it. */
     public function transition(Refund $refund, RefundStatus $to): Refund
     {
-        return DB::transaction(function () use ($refund, $to): Refund {
-            $refund = Refund::query()->lockForUpdate()->findOrFail($refund->id);
+        return $this->change($refund, $to, reversal: false);
+    }
 
-            if ($refund->status === $to) {
+    /**
+     * The gateway reports that a refund it had completed failed or was canceled after all: the money is back with
+     * the merchant, so the refund stops counting (refunded_amount, refundable amount) and the payment is flagged
+     * again if billing never kept that money. Repeats are no-ops.
+     */
+    public function reverse(Refund $refund, RefundStatus $to): Refund
+    {
+        return $this->change($refund, $to, reversal: true);
+    }
+
+    private function change(Refund $refund, RefundStatus $to, bool $reversal): Refund
+    {
+        return DB::transaction(function () use ($refund, $to, $reversal): Refund {
+            $refund = Refund::query()->lockForUpdate()->findOrFail($refund->id);
+            $from = $refund->status;
+
+            if ($from === $to) {
                 return $refund;
             }
 
-            if ($refund->status !== RefundStatus::Pending) {
-                throw BillingException::state('A :value refund cannot change status.', replace: ['value' => $refund->status->value]);
+            $reverses = $reversal && $from === RefundStatus::Succeeded && ! $to->holdsAmount();
+
+            if ($from !== RefundStatus::Pending && ! $reverses) {
+                throw BillingException::state('A :value refund cannot change status.', replace: ['value' => $from->value]);
             }
 
             $payment = Payment::query()->lockForUpdate()->findOrFail($refund->payment_id);
@@ -93,6 +114,14 @@ class RefundRecorder
             if ($to === RefundStatus::Succeeded) {
                 $this->markRefunded($payment, $refund->amount);
             }
+
+            if ($reverses) {
+                $payment->update(['refunded_amount' => max(0, $payment->refunded_amount - $refund->amount)]);
+                $this->flagIfUnkept($payment);
+            }
+
+            $this->events->record('refund.updated', $refund, ['status' => $from->value]);
+            $to === RefundStatus::Failed && $this->events->record('refund.failed', $refund);
 
             return $refund;
         });
@@ -105,14 +134,28 @@ class RefundRecorder
             ->whereIn('status', [RefundStatus::Pending, RefundStatus::Succeeded])
             ->sum('amount');
 
-        return max(0, $payment->amount - $held);
+        return max(0, $payment->collectedAmount() - $held);
     }
 
     private function markRefunded(Payment $payment, int $amount): void
     {
         $previous = $payment->refunded_amount;
-        $payment->update(['refunded_amount' => $previous + $amount]);
+        $flagged = $payment->requires_refund_at;
+        $cleared = $flagged !== null && $previous + $amount >= $payment->collectedAmount();
+        $payment->update(['refunded_amount' => $previous + $amount] + ($cleared ? ['requires_refund_at' => null] : []));
 
-        $this->events->record('payment.refunded', $payment, ['refunded_amount' => $previous]);
+        $this->events->record('payment.refunded', $payment, ['refunded_amount' => $previous] + ($cleared ? ['requires_refund_at' => $flagged->getTimestamp()] : []));
+    }
+
+    /** Money billing never kept: an unkept mismatch, or a succeeded payment that paid no invoice (payment.requires_refund). */
+    private function flagIfUnkept(Payment $payment): void
+    {
+        $unkept = $payment->isUnkeptMismatch()
+            || ($payment->status === PaymentStatus::Succeeded && ! InvoicePayment::query()->where('payment_id', $payment->id)->exists());
+
+        if ($payment->requires_refund_at === null && $unkept && $payment->refunded_amount < $payment->collectedAmount()) {
+            $payment->update(['requires_refund_at' => now()]);
+            $this->events->record('payment.requires_refund', $payment);
+        }
     }
 }

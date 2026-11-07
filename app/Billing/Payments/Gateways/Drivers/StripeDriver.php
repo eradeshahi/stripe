@@ -177,7 +177,7 @@ class StripeDriver extends AbstractGatewayDriver
         $paymentId = $object['metadata']['payment_id'] ?? null;
         $callbackId = (string) ($event['id'] ?? '');
 
-        if (in_array($event['type'] ?? null, ['charge.refunded', 'refund.created', 'refund.updated', 'charge.refund.updated'], true)) {
+        if (in_array($event['type'] ?? null, ['charge.refunded', 'refund.created', 'refund.updated', 'refund.failed', 'charge.refund.updated'], true)) {
             return $callbackId !== '' ? $this->refundsByWebhook($event['type'], $object, $callbackId) : null;
         }
 

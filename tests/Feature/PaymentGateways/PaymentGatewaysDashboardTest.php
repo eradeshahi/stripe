@@ -3,6 +3,7 @@
 namespace Tests\Feature\PaymentGateways;
 
 use App\Billing\Enums\UserRole;
+use App\Billing\Services\AuditLogger;
 use App\Filament\Resources\PaymentGateways\Pages\ManagePaymentGateways;
 use App\Models\AuditLog;
 use App\Models\Event;
@@ -23,13 +24,15 @@ class PaymentGatewaysDashboardTest extends TestCase
         config(['billing.payments.drivers' => ['acme' => AcmeDriver::class]]);
     }
 
-    private function signIn(UserRole $role): void
+    private function signIn(UserRole $role): User
     {
-        $this->actingAs(User::create([
+        $this->actingAs($user = User::create([
             'name' => 'Tester', 'email' => $role->value.'@example.com', 'password' => 'tester-password-1',
             'account_id' => $this->billingAccount()->id, 'role' => $role,
         ]));
         $this->travel(16)->minutes();
+
+        return $user;
     }
 
     public function test_an_admin_connects_a_gateway_and_rotates_its_credentials_with_a_fresh_password(): void
@@ -88,6 +91,21 @@ class PaymentGatewaysDashboardTest extends TestCase
         Livewire::test(ManagePaymentGateways::class)
             ->callTableAction('credentials', $gateway, ['remove_credentials' => ['api_key']])->assertNotified();
         $this->assertSame('k', $gateway->fresh()->credentials['api_key']);
+    }
+
+    public function test_a_credentials_update_writes_one_audit_row(): void
+    {
+        $gateway = PaymentGateway::create(['driver' => 'acme', 'name' => 'Acme', 'credentials' => ['merchant_id' => 'm', 'api_key' => 'k']]);
+        // As the dashboard middleware does: model writes of this request are audited automatically.
+        app(AuditLogger::class)->begin($this->signIn(UserRole::Admin), '203.0.113.9');
+        AuditLog::query()->delete();
+
+        Livewire::test(ManagePaymentGateways::class)
+            ->callTableAction('credentials', $gateway, ['credentials' => ['api_key' => 'acme_rotated_7777'], 'confirm_password' => 'tester-password-1'])->assertHasNoTableActionErrors();
+
+        $this->assertSame('acme_rotated_7777', $gateway->fresh()->connection()->credential('api_key'));
+        $this->assertSame(['payment_gateway.credentials_updated'], AuditLog::query()->pluck('action')->all());
+        $this->assertSame(1, Event::query()->where('type', 'payment_gateway.updated')->where('object_id', $gateway->id)->count());
     }
 
     public function test_the_dashboard_default_switch_notifies_and_audits_the_connection_that_lost_it(): void

@@ -3,6 +3,7 @@
 namespace App\Billing\Services;
 
 use App\Billing\Enums\InvoiceStatus;
+use App\Billing\Enums\PaymentStatus;
 use App\Billing\Enums\SubscriptionStatus;
 use App\Billing\Payments\RefundStatus;
 use App\Billing\Reports\CsvCell;
@@ -27,6 +28,7 @@ use Illuminate\Database\Eloquent\Builder;
  * Revenue is what invoices were paid (the invoice payment ledger, out-of-band included) minus succeeded refunds
  * and post-payment credit notes. Pre-payment credit notes never reach the ledger. A refund recorded with a
  * payment and also named by a credit note's refund (by its re_ id or its reference) counts once, through the credit note.
+ * Refunds of a payment that never succeeded (an unkept amount mismatch) return money that was never revenue.
  */
 class ReportingService
 {
@@ -113,7 +115,8 @@ class ReportingService
         $viaCreditNote = CreditNote::query()->where('status', 'issued')->whereNotNull('refunds')->pluck('refunds')
             ->flatten(1)->pluck('reference')->filter()->all();
 
-        $refunds = $only(Refund::query()->where('status', RefundStatus::Succeeded)->whereBetween('created_at', [$from, $to]), 'currency');
+        $refunds = $only(Refund::query()->where('status', RefundStatus::Succeeded)->whereBetween('created_at', [$from, $to])
+            ->whereHas('payment', fn (Builder $q) => $q->where('status', PaymentStatus::Succeeded)), 'currency');
 
         foreach ($refunds->cursor() as $refund) {
             if (! in_array($refund->reference, $viaCreditNote, true) && ! in_array($refund->id, $viaCreditNote, true)) {
