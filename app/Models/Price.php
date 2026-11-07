@@ -20,6 +20,8 @@ class Price extends Model
 
     public const ID_PREFIX = 'price';
 
+    public const AGGREGATE_USAGE = ['sum', 'last_during_period', 'last_ever', 'max'];
+
     protected function casts(): array
     {
         return [

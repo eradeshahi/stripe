@@ -91,24 +91,42 @@ class UsageAggregator
         return $buckets;
     }
 
-    /** Legacy usage records (sum): "increment" adds up, "set" overwrites only the usage at its own timestamp. */
+    /**
+     * Legacy usage records by the price's aggregate_usage. The usage at one timestamp is its "increment" records added
+     * up, a "set" replacing what came before; sum adds those up, max takes the largest, last_during_period the latest in
+     * the period and last_ever the latest before its end, from any earlier period (as in Stripe).
+     */
     public function legacyQuantity(SubscriptionItem $item, CarbonImmutable $start, CarbonImmutable $end): int
     {
+        $mode = $item->price->aggregate_usage ?? 'sum';
+        $records = $item->usageRecords()->where('timestamp', '<', $end);
+
+        // Usage before usage_from was settled elsewhere, so last_ever looks back no further.
+        $from = $mode === 'last_ever' ? $item->usage_from : $start;
+        $from && $records->where('timestamp', '>=', $from);
+
+        if (in_array($mode, ['last_during_period', 'last_ever'], true)) {
+            $latest = (clone $records)->max('timestamp');
+
+            if ($latest === null) {
+                return 0;
+            }
+
+            $records->where('timestamp', $latest);
+        }
+
         $byTimestamp = [];
 
-        $records = $item->usageRecords()
-            ->where('timestamp', '>=', $start)
-            ->where('timestamp', '<', $end)
-            ->orderBy('timestamp')
-            ->orderBy('id')
-            ->get(['quantity', 'action', 'timestamp']);
-
-        foreach ($records as $record) {
+        foreach ($records->orderBy('timestamp')->orderBy('id')->get(['quantity', 'action', 'timestamp']) as $record) {
             $at = $record->timestamp->getTimestamp();
             $byTimestamp[$at] = $record->action === 'set' ? $record->quantity : ($byTimestamp[$at] ?? 0) + $record->quantity;
         }
 
-        return array_sum($byTimestamp);
+        return match ($mode) {
+            'max' => $byTimestamp === [] ? 0 : max($byTimestamp),
+            'last_during_period', 'last_ever' => (int) end($byTimestamp),
+            default => array_sum($byTimestamp),
+        };
     }
 
     public function decimal(mixed $value): string

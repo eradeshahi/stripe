@@ -173,9 +173,11 @@ Scopes: `prices`. Object `price` (`price_`). Prices are immutable apart from the
 
 Create: `currency` (required), `product` or `product_data`, `billing_scheme` (`per_unit|tiered`), `unit_amount` or
 `unit_amount_decimal`, `tiers_mode` (`graduated|volume`), `tiers[{up_to ("inf" or integer), unit_amount, flat_amount}]`,
-`transform_quantity{divide_by, round (up|down)}`, `recurring{interval (day|week|month|year), interval_count, usage_type (licensed|metered), meter}`,
+`transform_quantity{divide_by, round (up|down)}`, `recurring{interval (day|week|month|year), interval_count, usage_type (licensed|metered), meter, aggregate_usage}`,
 `lookup_key`, `transfer_lookup_key`, `nickname`, `tax_behavior` (`inclusive|exclusive|unspecified`), `metadata`, `active`.
-A metered price references a billing meter through `recurring[meter]` (see [Billing meters](#billing-meters)).
+A metered price references a billing meter through `recurring[meter]` (see [Billing meters](#billing-meters)). A metered
+price without a meter is billed from [usage records](#usage-records) by `recurring[aggregate_usage]`: `sum` (default),
+`max`, `last_during_period` or `last_ever`; it cannot be combined with `recurring[meter]`.
 
 ## Tax rates
 
@@ -356,7 +358,8 @@ Create: `customer` and `items[{price, quantity, metadata, tax_rates[]}]` (1-20) 
 
 Update takes the same fields except those that only apply on create, plus `proration_date`, `cancellation_details`,
 and `items[{id, price, quantity, deleted, clear_usage, ...}]` (existing items are addressed by `id`;
-`billing_cycle_anchor` is `now|unchanged`; `discounts[][discount]=di_...` keeps an existing discount). Subscriptions managed by a schedule only accept `metadata` and
+`billing_cycle_anchor` is `now|unchanged`; `discounts[][discount]=di_...` keeps an existing discount, `items[][discounts][][discount]=di_...` one of that item;
+on create an id is a 400). Subscriptions managed by a schedule only accept `metadata` and
 `description` here.
 
 **Activation.** With `default_incomplete` the subscription is `incomplete` until its first invoice is reported paid
@@ -385,7 +388,7 @@ must use [meter events](#meter-events)).
 
 | Method and path | Description |
 |---|---|
-| `POST /v1/subscription_items/{id}/usage_records` | `quantity` (required), `timestamp` (unix or `now`), `action` (`increment|set`). Scope `subscription_items` write. |
+| `POST /v1/subscription_items/{id}/usage_records` | `quantity` (required), `timestamp` (unix or `now`, inside the current period), `action` (`increment` adds to the usage at that timestamp, `set` replaces it). The period total follows the price's `aggregate_usage`: `sum` of the timestamps, their `max`, the latest in the period (`last_during_period`) or the latest ever (`last_ever`, carried into later periods). Scope `subscription_items` write. |
 | `GET /v1/subscription_items/{id}/usage_record_summaries` | One `usage_record_summary` per period, newest first (open period first, `invoice: null`). Pagination. Scope `subscription_items` read. |
 
 ## Subscription schedules

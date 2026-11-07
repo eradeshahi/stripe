@@ -30,6 +30,7 @@ class PriceResource extends JsonResource
                 Expand::has($request, 'product') ? $this->product : null, ProductResource::class,
             ),
             'recurring' => $this->isRecurring() ? [
+                'aggregate_usage' => $this->isMetered() && $this->meter_id === null ? ($this->aggregate_usage ?? 'sum') : null,
                 'interval' => $this->recurring_interval->value,
                 'interval_count' => $this->recurring_interval_count,
                 'meter' => $this->meter_id,
