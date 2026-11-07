@@ -1,28 +1,28 @@
 # Project status
 
-For the product owner. Snapshot after round 13 (2026-11-07): gateway reconciliation (`billing:payments:reconcile`, abandoned payments, kept amount mismatches with `payment.requires_refund`), Stripe and PayPal dashboard refunds mirrored from webhooks, gateway management gaps (default-flag events, dashboard credential removal, payment link re-checks) and translated interpolated exceptions plus platform MRR from snapshots are merged on top of round 12. Round 12: payment gateways (pluggable drivers, merchant connections, Zarinpal, SEP, Stripe and PayPal drivers; billing works with no gateway) are merged on top of round 11. Round 11: the group A branches (concurrency tests, platform and pending-update edges, quote locking, credits in previews and credit notes, multi-currency entry points, Persian UI) and the round 11 branches (more MySQL races, flat credit note credit shares, quotes with archived prices, tax on one-time checkout, Persian for signed-out pages) are merged. Architecture and rules: [PLAN.md](PLAN.md).
+For the product owner. Snapshot after round 14 (2026-11-07): gateway refunds reported failed after succeeding are reversed, money billing does not keep is flagged (`requires_refund_at`) until refunded and kept amount mismatches can be refunded, the remaining gateway becomes the default when the default is deleted, payment links gained completed-session limits, an inactive message, custom text, phone collection and estimated tax, and a hosted credit note page, `GET /v1/account` with `account.updated` and Persian templates for the remaining exception messages are merged on top of round 13. Round 13: gateway reconciliation (`billing:payments:reconcile`, abandoned payments, kept amount mismatches with `payment.requires_refund`), Stripe and PayPal dashboard refunds mirrored from webhooks, gateway management gaps (default-flag events, dashboard credential removal, payment link re-checks) and translated interpolated exceptions plus platform MRR from snapshots are merged on top of round 12. Round 12: payment gateways (pluggable drivers, merchant connections, Zarinpal, SEP, Stripe and PayPal drivers; billing works with no gateway) are merged on top of round 11. Round 11: the group A branches (concurrency tests, platform and pending-update edges, quote locking, credits in previews and credit notes, multi-currency entry points, Persian UI) and the round 11 branches (more MySQL races, flat credit note credit shares, quotes with archived prices, tax on one-time checkout, Persian for signed-out pages) are merged. Architecture and rules: [PLAN.md](PLAN.md).
 Merchant integration: [integration-guide.md](integration-guide.md). API: [api.md](api.md), [openapi.yaml](openapi.yaml).
 
 ## What the platform does
 
 A Stripe Billing-style subscription platform that **never moves money**. It owns the catalog, subscriptions,
 invoices, discounts, usage, renewals and dunning, tells the merchant when to charge (`invoice.payment_requested`)
-and records the result the merchant (or a payment provider's signed callback) reports back. 199 `/v1` routes, all
+and records the result the merchant (or a payment provider's signed callback) reports back. 200 `/v1` routes, all
 described in the generated OpenAPI 3.1 spec, plus a Filament dashboard at `/dashboard`.
 
 | Module | API | Dashboard |
 |---|---|---|
-| Platform: accounts, test/live mode, secret and restricted keys with scopes, idempotency, expand, pagination, request ids, rate limits | yes | API keys, request logs, audit log, team (roles owner/admin/developer/viewer, email invitations), account settings, per-user security page |
+| Platform: accounts (`GET /v1/account`, `account.updated`), test/live mode, secret and restricted keys with scopes, idempotency, expand, pagination, request ids, rate limits | yes | API keys, request logs, audit log, team (roles owner/admin/developer/viewer, email invitations), account settings, per-user security page |
 | Customers: CRUD, search, addresses, tax ids, balance and balance transactions, customer emails | yes | yes |
 | Catalog: products, prices (one-time/recurring, licensed/metered, per-unit/tiered graduated/volume, transform_quantity, lookup keys), tax rates (inclusive/exclusive) | yes | yes |
 | Discounts: coupons, promotion codes with restrictions, discounts on customers/subscriptions/invoices/items | yes | yes |
 | Invoices: draft/open/paid/void/uncollectible, invoice items, line editing, numbering, upcoming and create_preview, hosted page and PDF, send | yes | yes, including draft editing |
-| Credit notes: pre/post payment, lines, credit to balance or refund reference, preview, void | yes | yes |
+| Credit notes: pre/post payment, lines, credit to balance or refund reference, preview, void, hosted page and PDF | yes | yes |
 | Subscriptions: items, prorations, anchors, trials, cancel_at / at period end, pause (full freeze, credit for unused time, new period at resume, scheduled resume), pause_collection, payment_behavior, search | yes | yes (create, change items, cancel, pause with credit preview, resume) |
 | Subscription schedules: phases, iterations, end_behavior, release/cancel | yes | yes |
 | Usage billing: billing meters (sum/count/last), meter events, summaries, legacy usage records | yes | meters |
 | Renewal and dunning: engine, grace window, payment requests, past_due, retry days, final action, incomplete expiry, billing settings | yes | billing settings |
-| Payments: payment objects, refunds as references or issued at the gateway, invoice_payments; [payment gateways](features/payment-gateways.md): merchant connections (`pgw_`) to pluggable drivers (GatewayDriver contract, server-side return verification, driver-signed webhooks, POST redirects), platform providers (external, fake) as fallback, billing unchanged with no gateway; drivers: Zarinpal, Saman/SEP (Iran, rial/toman), Stripe, PayPal, written against faked responses, sandbox checks pending; reconciliation of open gateway payments every 10 minutes; Stripe and PayPal dashboard refunds mirrored | yes | yes (Settings > Payment gateways) |
+| Payments: payment objects, refunds as references or issued at the gateway, invoice_payments; [payment gateways](features/payment-gateways.md): merchant connections (`pgw_`) to pluggable drivers (GatewayDriver contract, server-side return verification, driver-signed webhooks, POST redirects), platform providers (external, fake) as fallback, billing unchanged with no gateway; drivers: Zarinpal, Saman/SEP (Iran, rial/toman), Stripe, PayPal, written against faked responses, sandbox checks pending; reconciliation of open gateway payments every 10 minutes; Stripe and PayPal dashboard refunds mirrored, and reversed when the gateway later reports them failed; money billing does not keep flagged (`requires_refund_at`, list filter) until refunded | yes | yes (Settings > Payment gateways) |
 | Events and webhooks: event catalog, endpoints, signing, rotation, SSRF guard, retries, auto-disable, deliveries, resend, test event | yes | yes (deliveries, resend, rotate, reveal secret audited) |
 | Test clocks | yes | yes |
 | Checkout sessions and customer portal (hosted pages, portal configurations) | yes | yes |
@@ -32,7 +32,7 @@ described in the generated OpenAPI 3.1 spec, plus a Filament dashboard at `/dash
 | [Payment methods](features/payment-methods.md): saved provider tokens, attach/detach, defaults, off-session charges | yes | yes (customer page, portal) |
 | [Reports and exports](features/reports.md): report runs (MRR, revenue, subscriptions, failed payments) as CSV, dashboard exports | yes | yes |
 | [Quotes](features/quotes.md): drafts, finalize, hosted accept page and PDF, revisions, expiry | yes | yes |
-| [Payment links and pricing tables](features/payment-links.md): public links (subscription or one-time) that open Checkout, embeddable pricing tables, multi-currency | yes | yes |
+| [Payment links and pricing tables](features/payment-links.md): public links (subscription or one-time) that open Checkout, completed-session limits, inactive message, custom text, phone collection, estimated tax in open sessions, embeddable pricing tables, multi-currency | yes | yes |
 | [Credits and thresholds](features/credits-thresholds.md): credit grants applied before tax, credit balance, billing thresholds | yes | yes |
 | [Currencies, tax, pending updates](features/pricing-tax-pending.md): currency_options, automatic tax (settings, registrations, rules), `pending_if_incomplete` | yes | yes |
 | [Self-service onboarding and platform admin](features/onboarding-admin.md): signup, live access review, suspension, `/platform` console | 403 codes | yes |
@@ -104,12 +104,12 @@ Verified scenarios (round 7, real deliveries to a local receiver):
 
 ## How it was verified
 
-- **Automated suite** (round 13, after merging the reconciliation, refund mirroring, gateway management and i18n
-  branches): 838 tests, 7687 assertions on SQLite (822 passed, 16 skipped); the same suite on MySQL 8.4
-  (`phpunit.mysql.xml`): 838 tests, 834 passed, 4 skipped, 8137 assertions. Skips are the
+- **Automated suite** (round 14, after merging the refund fixes, payment link options and account/credit note/i18n
+  branches): 857 tests, 7960 assertions on SQLite (841 passed, 16 skipped); the same suite on MySQL 8.4
+  (`phpunit.mysql.xml`): 857 tests, 853 passed, 4 skipped, 8411 assertions. Skips are the
   SQLite-only query-plan checks on MySQL, and on SQLite the MySQL-only collation throttle test and the thirteen concurrency
   tests (real parallel processes, MySQL only). The SDK has its own unit suite
-  (`vendor/bin/phpunit -c sdk/php/phpunit.xml`, 250 tests), and a route parity test keeps it in step with `/v1`.
+  (`vendor/bin/phpunit -c sdk/php/phpunit.xml`, 251 tests), and a route parity test keeps it in step with `/v1`.
   The OpenAPI spec is checked against the code (`docs:openapi --check`). CI runs all of it, plus PostgreSQL 16, on
   every push.
 - **Probe rounds**: each round, agents attacked one area at a time, wrote failing probe tests
@@ -125,6 +125,7 @@ Verified scenarios (round 7, real deliveries to a local receiver):
 | 7 | core requirements A/B/C regression: renewal, webhooks, held invoices | 10 | 10 (a manual invoice activating an incomplete subscription, meter events ignoring test clock time; large `2xx` bodies counted as failed deliveries, bare `/v1` errors without the API envelope; paused subscriptions moved to `unpaid`, held drafts not distinguishable from `keep_as_draft` drafts nor released when `pause_collection` ends, a manual write-off not recovering the subscription, `unpaid` still requesting payment on other open invoices, `customer.delinquent` never set) |
 | 8 | pause semantics, dashboard security, API error consistency, platform (CI, Postgres, SQLite), 20k-subscription load test; adversarial reviews of pause and auth | 31 pause + 36 security + platform/shard tests | pause review: 7 (cancel_at_period_end ending a resumed period early, cancel_at and pause credits overlapping, repeating coupons running down while paused, schedule phases skipped after resume, no new trial notice, backdated `ended_at`, month-end anchors treated as stub periods); auth review: 7 (clickjacking, plaintext token URLs on the queue, throttle bypass with MySQL collation variants, unconfirmed 2FA downgrade and owner unlock, invitations outliving the inviter's ownership, Host-header email-change links); load test: 7 hotspots (see below) |
 | 12 | review of the payment gateway core and the Zarinpal, SEP, Stripe and PayPal drivers before merging | 1 new, 2 extended | 4 (a customer who paid a superseded attempt saw it canceled while the money was taken, Stripe and PayPal refund idempotency keys ignoring pending refunds so a second equal refund was silently not issued, PayPal failing a mismatched capture even when its refund was refused, credentials kept out of stack traces) |
+| 14 | review of refund reversals, kept mismatch refunds, default gateway promotion, payment link options, the hosted credit note page, the account resource and the remaining Persian templates before merging | 1 extended | 2 (a refund Stripe or PayPal created already failed was not kept, so every retry reused its idempotency key and got the failed refund back; the re-flag check after a reversed refund missed payments that markPaid matched by reference), plus 2 `custom_text` messages that were still interpolated |
 | 13 | review of reconciliation, kept amount mismatches, mirrored gateway refunds, gateway management and translated exceptions before merging | 2 extended | 2 (mirrored refunds refused for exceeding the refundable amount vanished without a trace because `BillingException` is never reported, and the driver's own mismatch refunds were reported as errors; reactivating a pay-now payment link skipped the gateway check) |
 
 ## Dashboard security
@@ -239,7 +240,10 @@ The dashboard (`/dashboard`) follows OWASP ASVS L2 / NIST 800-63B; full list and
   (every 10 minutes) re-checks connection payments still open with the gateway (a verify that timed out, a PayPal
   order approved without a return) and cancels them as `abandoned` after 48 hours; a SEP verify whose answer was lost
   ("already verified" afterwards) still needs a manual check in the SEP panel. A gateway reporting another amount
-  without refunding it fails the payment (`amount_mismatch`) with `payment.requires_refund`. SEP's test host is a
+  without refunding it fails the payment (`amount_mismatch`) with `payment.requires_refund`; the payment stays flagged
+  (`requires_refund_at`) until refunds of the reported amount, in the reported currency, are recorded or issued, and is
+  flagged again when the gateway reports such a refund failed. A succeeded refund cannot be reversed by hand (record-only
+  gateways such as Zarinpal and SEP), and a credit note that names a reversed refund is not changed. SEP's test host is a
   placeholder; PayPal has no off-session renewals; Zarinpal and SEP refunds stay record-only. Refunds made in the
   Stripe or PayPal dashboard are mirrored from their webhooks, keyed by the gateway refund id (a refund recorded by hand
   under another reference may be counted twice; a refused one is logged, not recorded).

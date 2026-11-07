@@ -263,7 +263,9 @@ Capabilities: redirect, return verification, webhook, off-session, refunds.
 - **Refunds**: `POST /v1/refunds` on the PaymentIntent. The idempotency key is the payment, the amount still
   refundable (pending refunds included), the refund amount and, once a refund failed or was canceled, their count, so
   a retried request never refunds twice, a second refund of the same amount is a new refund and a refund retried after
-  a failed one is not answered with the failed one. PayPal uses the same key as `PayPal-Request-Id`.
+  a failed one is not answered with the failed one. A refund the gateway creates already failed is recorded as
+  `failed` (the API still answers `400 gateway_refund_failed`), so the retry gets the next key. PayPal uses the same key
+  as `PayPal-Request-Id`.
 - **Refunds made in the Stripe dashboard** are mirrored: the refund events find the payment through the refund's
   `payment_id` metadata (refunds we issued) or the PaymentIntent's (`GET /v1/payment_intents/{id}`); `charge.refunded`
   lists the charge's refunds (`GET /v1/refunds?charge=&limit=100`). Each goes through `RefundRecorder` keyed by the
