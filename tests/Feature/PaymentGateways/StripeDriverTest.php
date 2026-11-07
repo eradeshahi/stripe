@@ -11,12 +11,14 @@ use App\Models\Event;
 use App\Models\Invoice;
 use App\Models\Payment;
 use App\Models\PaymentGateway;
+use App\Models\ProviderCallback;
 use App\Models\Refund;
 use Carbon\CarbonImmutable;
 use Illuminate\Http\Client\Request as HttpRequest;
 use Illuminate\Log\Events\MessageLogged;
 use Illuminate\Support\Facades\Event as EventBus;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Log;
 use Tests\TestCase;
 
 class StripeDriverTest extends TestCase
@@ -463,9 +465,23 @@ class StripeDriverTest extends TestCase
 
         // Another payment's refund, one beyond what is left and one of another mode change nothing.
         $this->webhook($gateway, $this->event('evt_r5', 'refund.created', $refund('re_x', 100, 'succeeded', ['payment_intent' => 'pi_foreign'])))->assertOk()->assertJsonPath('ignored', true);
+        Log::spy();
         $this->webhook($gateway, $this->event('evt_r6', 'refund.created', $refund('re_big', 900, 'succeeded')))->assertOk();
         $this->webhook($gateway, $this->event('evt_r7', 'refund.created', $refund('re_live', 100, 'succeeded')) + ['livemode' => true])->assertOk()->assertJsonPath('ignored', true);
         $this->assertSame(3, Refund::query()->count());
         $this->assertSame(600, $payment->fresh()->refunded_amount);
+        Log::shouldHaveReceived('warning')->withArgs(fn ($message, $context) => ($context['reference'] ?? null) === 're_big' && $context['code'] === 'amount_too_large')->once();
+
+        // The refund of a mismatch the driver refunded changes nothing; one of a payment not settled yet is resent later.
+        $payments = fn (string $reference, PaymentStatus $status) => Payment::create([
+            'invoice_id' => $invoice->id, 'customer_id' => $invoice->customer_id, 'provider' => 'stripe', 'payment_gateway_id' => $gateway->id,
+            'provider_reference' => $reference, 'amount' => 1000, 'currency' => 'usd', 'status' => $status,
+        ]);
+        $mismatch = $payments('cs_mismatch', PaymentStatus::Failed);
+        $open = $payments('cs_open', PaymentStatus::RequiresAction);
+        $this->webhook($gateway, $this->event('evt_r8', 'refund.created', $refund('re_mm', 1000, 'succeeded', ['metadata' => ['payment_id' => $mismatch->id]])))->assertOk();
+        $this->webhook($gateway, $this->event('evt_r9', 'refund.created', $refund('re_early', 100, 'succeeded', ['metadata' => ['payment_id' => $open->id]])))->assertStatus(409);
+        $this->assertSame(3, Refund::query()->count());
+        $this->assertFalse(ProviderCallback::query()->where('callback_id', 'evt_r9')->exists());
     }
 }

@@ -28,6 +28,7 @@ use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\URL;
 use Illuminate\Support\Str;
 use Throwable;
@@ -225,12 +226,24 @@ class PaymentService
 
     /**
      * Refunds made at the gateway itself, recorded like any refund made elsewhere. A refund we issued is found by its
-     * reference (only its status can change); one that cannot be recorded (amount beyond what is refundable) is reported.
+     * reference (only its status can change). A refund of a payment that never succeeded here (a mismatch the driver
+     * refunded) changes nothing; one of a payment still open is answered 409 so the gateway resends it once the payment
+     * settled. One that cannot be recorded (amount beyond what is refundable) is logged, as BillingException is not reported.
      *
      * @param  list<RefundNotice>  $notices
      */
     private function mirrorRefunds(Payment $payment, array $notices): void
     {
+        $payment = Payment::query()->findOrFail($payment->id);
+
+        if (in_array($payment->status, [PaymentStatus::Pending, PaymentStatus::RequiresAction], true)) {
+            throw new BillingException('The payment of this refund is not settled yet; resend the event later.', status: 409, errorCode: 'payment_not_settled');
+        }
+
+        if ($payment->status !== PaymentStatus::Succeeded) {
+            return;
+        }
+
         foreach ($notices as $notice) {
             if ($notice->currency !== $payment->currency) {
                 continue;
@@ -252,7 +265,7 @@ class PaymentService
                     'reason' => $notice->reason,
                 ]);
             } catch (BillingException $e) {
-                report($e);
+                Log::warning('Gateway refund not mirrored.', ['payment' => $payment->id, 'reference' => $notice->reference, 'amount' => $notice->amount, 'code' => $e->errorCode, 'message' => $e->getMessage()]);
             }
         }
     }
