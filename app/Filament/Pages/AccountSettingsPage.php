@@ -10,6 +10,7 @@ use App\Billing\Support\Locale;
 use App\Filament\Support\Currencies;
 use App\Filament\Support\NavGroups;
 use App\Filament\Support\SensitiveAction;
+use App\Http\Rules\CountryCode;
 use App\Security\PasswordConfirmation;
 use BackedEnum;
 use Filament\Actions\Action;
@@ -77,7 +78,7 @@ class AccountSettingsPage extends Page
                 ->columns(2)->schema([
                     TextInput::make('name')->required()->maxLength(255),
                     TextInput::make('email')->label('Support email')->email()->required()->maxLength(255),
-                    TextInput::make('country')->label('Country')->placeholder('US')->length(2)->alpha()
+                    Select::make('country')->label('Country')->options(fn () => Countries::names())->searchable()
                         ->helperText(__('Two-letter country code (ISO 3166-1), shown by GET /v1/account.')),
                     Select::make('default_currency')->label('Default currency')->required()->options(Currencies::options()),
                 ]),
@@ -127,7 +128,7 @@ class AccountSettingsPage extends Page
         $state['country'] = strtoupper(trim((string) ($state['country'] ?? '')));
 
         validator($state, [
-            'country' => ['nullable', Rule::in(Countries::codes())],
+            'country' => ['nullable', new CountryCode],
             'locale' => [Rule::in(Locale::SUPPORTED)],
             'timezone' => [Rule::in(timezone_identifiers_list())],
             'irr_display' => [Rule::in(['irr', 'irt'])],

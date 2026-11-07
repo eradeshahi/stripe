@@ -4,7 +4,9 @@ namespace App\Billing\Services;
 
 use App\Billing\Enums\SubscriptionStatus;
 use App\Billing\Exceptions\BillingException;
+use App\Billing\Support\Countries;
 use App\Billing\Support\Patch;
+use App\Http\Rules\CountryCode;
 use App\Http\Rules\Metadata;
 use App\Models\Customer;
 use App\Models\Invoice;
@@ -61,7 +63,7 @@ class PaymentMethodService
             'billing_details.phone' => ['nullable', 'string', 'max:20'],
             'billing_details.address' => ['nullable', 'array:'.implode(',', self::ADDRESS_FIELDS)],
             'billing_details.address.city' => ['nullable', 'string', 'max:100'],
-            'billing_details.address.country' => ['nullable', 'string', 'alpha', 'size:2'],
+            'billing_details.address.country' => ['nullable', 'string', new CountryCode],
             'billing_details.address.line1' => ['nullable', 'string', 'max:200'],
             'billing_details.address.line2' => ['nullable', 'string', 'max:200'],
             'billing_details.address.postal_code' => ['nullable', 'string', 'max:30'],
@@ -328,7 +330,7 @@ class PaymentMethodService
     private function details(array $current, array $changes): array
     {
         foreach ($changes as $key => $value) {
-            $current[$key] = $key === 'address' && is_array($value) ? array_merge($current['address'] ?? [], $value) : $value;
+            $current[$key] = $key === 'address' && is_array($value) ? array_merge($current['address'] ?? [], Countries::normalizeAddress($value)) : $value;
         }
 
         $current['address'] = array_filter($current['address'] ?? [], fn ($v) => $v !== null && $v !== '');

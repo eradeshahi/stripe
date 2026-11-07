@@ -3,6 +3,7 @@
 namespace App\Filament\Resources\TaxRates;
 
 use App\Billing\Services\TaxRateService;
+use App\Billing\Support\Countries;
 use App\Billing\Support\Locale;
 use App\Filament\Concerns\AuthorizesByRole;
 use App\Filament\Concerns\TranslatesResourceLabels;
@@ -49,7 +50,7 @@ class TaxRateResource extends Resource
                 ->rules(['regex:/^\d{1,3}(\.\d{1,4})?$/'])->suffix('%')->helperText(__('Cannot be changed later.')),
             Toggle::make('inclusive')->label('Inclusive (already part of the price)')->default(false)->inline(false)->helperText(__('Cannot be changed later.')),
             TextInput::make('jurisdiction')->maxLength(50),
-            TextInput::make('country')->label('Country (ISO code)')->alpha()->length(2),
+            Select::make('country')->label('Country (ISO code)')->options(fn () => Countries::names())->searchable(),
             TextInput::make('state')->maxLength(10),
             Select::make('tax_type')->options(collect(TaxRateService::TAX_TYPES)->mapWithKeys(fn ($t) => [$t => Locale::value($t, true)])->all())->searchable(),
             Textarea::make('description')->maxLength(5000)->columnSpanFull(),

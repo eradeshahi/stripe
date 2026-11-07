@@ -11,6 +11,7 @@ use App\Billing\Support\Page;
 use App\Http\Controllers\Api\V1\Concerns\RejectsUnknownParameters;
 use App\Http\Controllers\Controller;
 use App\Http\Resources\CustomerResource;
+use App\Http\Rules\CountryCode;
 use App\Http\Rules\Metadata;
 use App\Models\Customer;
 use Illuminate\Http\JsonResponse;
@@ -132,7 +133,7 @@ class CustomersController extends Controller
             "{$prefix}.city" => ['nullable', 'string', 'max:100'],
             "{$prefix}.state" => ['nullable', 'string', 'max:100'],
             "{$prefix}.postal_code" => ['nullable', 'string', 'max:30'],
-            "{$prefix}.country" => ['nullable', 'string', 'alpha', 'size:2'],
+            "{$prefix}.country" => ['nullable', 'string', new CountryCode],
         ];
 
         return [

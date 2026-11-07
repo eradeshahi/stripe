@@ -103,7 +103,7 @@ class AccountResourceTest extends TestCase
         ]));
 
         Livewire::test(AccountSettingsPage::class)
-            ->fillForm(['country' => 'ir', 'default_currency' => 'eur', 'locale' => 'fa'])->call('save')->assertHasNoFormErrors();
+            ->fillForm(['country' => 'IR', 'default_currency' => 'eur', 'locale' => 'fa'])->call('save')->assertHasNoFormErrors();
 
         $this->assertSame(['IR', 'eur'], [$account->fresh()->country, $this->getJson('/v1/account', $this->apiHeaders())->json('default_currency')]);
         $this->assertCount(1, $this->events($account, false));

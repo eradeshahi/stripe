@@ -4,6 +4,7 @@ namespace App\Billing\Services;
 
 use App\Billing\Enums\SubscriptionStatus;
 use App\Billing\Support\BillingContext;
+use App\Billing\Support\Countries;
 use App\Http\Rules\Metadata;
 use App\Models\Customer;
 use App\Models\SubscriptionSchedule;
@@ -109,6 +110,14 @@ class CustomerService
      */
     private function attributes(array $data, Customer $customer): array
     {
+        if (is_array($data['address'] ?? null)) {
+            $data['address'] = Countries::normalizeAddress($data['address']);
+        }
+
+        if (is_array($data['shipping']['address'] ?? null)) {
+            $data['shipping']['address'] = Countries::normalizeAddress($data['shipping']['address']);
+        }
+
         foreach (self::NESTED as $key) {
             if (! array_key_exists($key, $data)) {
                 continue;

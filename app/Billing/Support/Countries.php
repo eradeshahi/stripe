@@ -23,4 +23,36 @@ final class Countries
     {
         return $code !== null && in_array(strtoupper($code), self::codes(), true);
     }
+
+    /** Uppercased code, or the input untouched when it is not a string (validation rejects those). */
+    public static function normalize(mixed $code): mixed
+    {
+        return is_string($code) ? strtoupper(trim($code)) : $code;
+    }
+
+    /** The country field of an address uppercased; other keys untouched. @param  array<string, mixed>  $address */
+    public static function normalizeAddress(array $address): array
+    {
+        if (isset($address['country'])) {
+            $address['country'] = self::normalize($address['country']);
+        }
+
+        return $address;
+    }
+
+    /** Country names keyed by code in the locale (PHP intl; the code itself when intl is missing). @return array<string, string> */
+    public static function names(?string $locale = null): array
+    {
+        $locale ??= app()->getLocale();
+        $names = [];
+
+        foreach (self::codes() as $code) {
+            $name = class_exists(\Locale::class) ? \Locale::getDisplayRegion('-'.$code, $locale) : '';
+            $names[$code] = $name !== '' && $name !== '-'.$code ? $name : $code;
+        }
+
+        asort($names);
+
+        return $names;
+    }
 }

@@ -33,7 +33,7 @@ class TaxDashboardTest extends TestCase
 
         Livewire::test(ManageTaxRules::class)
             ->mountAction('create')
-            ->fillForm(['country' => 'ir', 'display_name' => 'VAT', 'percentage' => '10', 'tax_type' => 'vat'])
+            ->fillForm(['country' => 'IR', 'display_name' => 'VAT', 'percentage' => '10', 'tax_type' => 'vat'])
             ->callMountedAction()
             ->assertHasNoFormErrors();
 
@@ -66,7 +66,7 @@ class TaxDashboardTest extends TestCase
 
         Livewire::test(ManageTaxRegistrations::class)
             ->mountAction('create')
-            ->fillForm(['country' => 'ir', 'active_from' => now()->subDay()->toDateTimeString()])
+            ->fillForm(['country' => 'IR', 'active_from' => now()->subDay()->toDateTimeString()])
             ->callMountedAction()
             ->assertHasNoFormErrors();
 
@@ -77,7 +77,7 @@ class TaxDashboardTest extends TestCase
         $this->assertSame('expired', $registration->fresh()->status());
 
         Livewire::test(TaxSettingsPage::class)
-            ->fillForm(['tax_behavior' => 'inclusive', 'address' => ['country' => 'ir', 'city' => 'Tehran']])
+            ->fillForm(['tax_behavior' => 'inclusive', 'address' => ['country' => 'IR', 'city' => 'Tehran']])
             ->call('save')
             ->assertHasNoFormErrors();
         $settings = TaxSettings::current();

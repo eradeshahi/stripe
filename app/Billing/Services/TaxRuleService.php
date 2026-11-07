@@ -3,6 +3,7 @@
 namespace App\Billing\Services;
 
 use App\Billing\Exceptions\BillingException;
+use App\Http\Rules\CountryCode;
 use App\Models\TaxRule;
 use Illuminate\Support\Facades\Validator;
 use Illuminate\Validation\Rule;
@@ -48,7 +49,7 @@ class TaxRuleService
         $required = $partial ? 'sometimes' : 'required';
 
         $data = Validator::make($input, [
-            'country' => [$required, 'string', 'alpha', 'size:2'],
+            'country' => [$required, 'string', new CountryCode],
             'state' => ['nullable', 'string', 'max:10'],
             'percentage' => [$required, 'numeric', 'regex:/^\d{1,3}(\.\d{1,4})?$/', 'between:0,100'],
             'display_name' => [$required, 'string', 'max:50'],

@@ -4,6 +4,7 @@ namespace App\Billing\Services;
 
 use App\Billing\Support\Patch;
 use App\Http\Resources\TaxRateResource;
+use App\Http\Rules\CountryCode;
 use App\Http\Rules\Metadata;
 use App\Models\TaxRate;
 use Illuminate\Support\Facades\DB;
@@ -26,7 +27,7 @@ class TaxRateService
             'display_name' => ['required', 'string', 'max:50'],
             'percentage' => ['required', 'numeric', 'regex:/^\d{1,3}(\.\d{1,4})?$/', 'between:0,100'],
             'inclusive' => ['required', 'boolean'],
-            'country' => ['nullable', 'string', 'alpha', 'size:2'],
+            'country' => ['nullable', 'string', new CountryCode],
             'state' => ['nullable', 'string', 'max:10'],
             'tax_type' => ['nullable', Rule::in(self::TAX_TYPES)],
         ])->validate();

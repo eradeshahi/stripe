@@ -8,6 +8,7 @@ use App\Billing\Enums\SubscriptionStatus;
 use App\Billing\Exceptions\BillingException;
 use App\Billing\Payments\Gateways\GatewayResolver;
 use App\Billing\Support\Clock;
+use App\Http\Rules\CountryCode;
 use App\Models\BillingPortalConfiguration;
 use App\Models\BillingPortalSession;
 use App\Models\Customer;
@@ -392,7 +393,7 @@ class PortalService
             "{$prefix}.city" => ['nullable', 'string', 'max:100'],
             "{$prefix}.state" => ['nullable', 'string', 'max:100'],
             "{$prefix}.postal_code" => ['nullable', 'string', 'max:30'],
-            "{$prefix}.country" => ['nullable', 'string', 'alpha', 'size:2'],
+            "{$prefix}.country" => ['nullable', 'string', new CountryCode],
         ];
 
         $rules = [
