@@ -27,7 +27,7 @@ use Illuminate\Database\Eloquent\Builder;
  *
  * Revenue is what invoices were paid (the invoice payment ledger, out-of-band included) minus succeeded refunds
  * and post-payment credit notes. Pre-payment credit notes never reach the ledger. A refund recorded with a
- * payment and also named by a credit note's refund (by its re_ id or its reference) counts once, through the credit note.
+ * payment and also named by a credit note of its invoice (by its re_ id or its reference) counts once, through the note.
  * Refunds count only for payments the ledger counts (Payment::inLedger): an unkept amount mismatch, or money that
  * arrived for an invoice already paid or void (payment.requires_refund), returns money that was never revenue.
  */
@@ -113,14 +113,20 @@ class ReportingService
             $invoices[$key][$payment->invoice_id] = true;
         }
 
-        $viaCreditNote = CreditNote::query()->where('status', 'issued')->whereNotNull('refunds')->pluck('refunds')
-            ->flatten(1)->pluck('reference')->filter()->all();
+        // "<invoice>|<reference>": a credit note names refunds of its own invoice, as the reversal of a refund reads it.
+        $viaCreditNote = [];
+
+        foreach (CreditNote::query()->where('status', 'issued')->whereNotNull('refunds')->select(['invoice_id', 'refunds'])->cursor() as $note) {
+            foreach ($note->refunds as $entry) {
+                filled($entry['reference'] ?? null) && $viaCreditNote[$note->invoice_id.'|'.$entry['reference']] = true;
+            }
+        }
 
         $refunds = $only(Refund::query()->where('status', RefundStatus::Succeeded)->whereBetween('created_at', [$from, $to])
             ->whereHas('payment', fn (Builder $q) => $q->where('status', PaymentStatus::Succeeded)->inLedger()), 'currency');
 
         foreach ($refunds->cursor() as $refund) {
-            if (! in_array($refund->reference, $viaCreditNote, true) && ! in_array($refund->id, $viaCreditNote, true)) {
+            if (! isset($viaCreditNote[$refund->invoice_id.'|'.$refund->reference]) && ! isset($viaCreditNote[$refund->invoice_id.'|'.$refund->id])) {
                 $totals[$bucket($refund->created_at, $refund->customer_id, $refund->currency)]['refunds'] += $refund->amount;
             }
         }

@@ -15,7 +15,7 @@ Code: `app/Billing/Services/ReportingService.php` (numbers), `ReportRunService.p
 | Figure | Definition |
 |---|---|
 | Revenue, gross | Sum of the invoice payment ledger (`invoice_payments`, so partial payments and out-of-band payments count) by `paid_at` month and currency. |
-| Refunds | `refunds` with status `succeeded`, by the month they were recorded, of payments whose money is in the ledger (see below). A refund named by an issued credit note's refund list (by its `re_` id, as Stripe's `refunds[].refund`, or by its `reference`) counts once, through the credit note. A refund reversed later (failed or canceled after it succeeded) stops counting. |
+| Refunds | `refunds` with status `succeeded`, by the month they were recorded, of payments whose money is in the ledger (see below). A refund named by the refund list of an issued credit note of the same invoice (by its `re_` id, as Stripe's `refunds[].refund`, or by its `reference`) counts once, through the credit note. A refund reversed later (failed or canceled after it succeeded) stops counting. |
 | Credit notes | `post_payment_amount` of issued credit notes (customer balance credit, refunds and out-of-band returns), by `effective_at`. Pre-payment credit notes reduce `amount_due` before payment, so they never reach the ledger. |
 | Revenue, net | gross - refunds - credit notes. |
 | Top customers | The same net revenue, grouped by customer, one currency, top 10. |
