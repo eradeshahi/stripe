@@ -393,7 +393,7 @@ class PriceService
     private function recurringAttributes(?array $recurring): array
     {
         if ($recurring === null) {
-            return ['type' => 'one_time', 'recurring_interval' => null, 'recurring_interval_count' => null, 'usage_type' => null, 'meter_id' => null];
+            return ['type' => 'one_time', 'recurring_interval' => null, 'recurring_interval_count' => null, 'usage_type' => null, 'meter_id' => null, 'aggregate_usage' => null];
         }
 
         $interval = $recurring['interval'];
@@ -416,7 +416,21 @@ class PriceService
             }
         }
 
-        return ['type' => 'recurring', 'recurring_interval' => $interval, 'recurring_interval_count' => $count, 'usage_type' => $usage, 'meter_id' => $meter];
+        $aggregate = $recurring['aggregate_usage'] ?? null;
+
+        if ($aggregate !== null && $usage !== 'metered') {
+            throw BillingException::invalid('recurring[aggregate_usage] requires usage_type=metered.', 'recurring[aggregate_usage]');
+        }
+
+        // A meter-backed price aggregates as its meter does (Stripe's current API).
+        if ($aggregate !== null && $meter !== null) {
+            throw BillingException::invalid('recurring[aggregate_usage] cannot be combined with recurring[meter]; the meter sets the aggregation.', 'recurring[aggregate_usage]');
+        }
+
+        return [
+            'type' => 'recurring', 'recurring_interval' => $interval, 'recurring_interval_count' => $count, 'usage_type' => $usage, 'meter_id' => $meter,
+            'aggregate_usage' => $usage === 'metered' && $meter === null ? ($aggregate ?? 'sum') : null,
+        ];
     }
 
     /**
@@ -463,6 +477,7 @@ class PriceService
             'recurring.interval_count' => ['nullable', 'integer', 'min:1'],
             'recurring.usage_type' => ['nullable', Rule::in(['licensed', 'metered'])],
             'recurring.meter' => ['nullable', 'string', new TenantExists(BillingMeter::class)],
+            'recurring.aggregate_usage' => ['nullable', Rule::in(Price::AGGREGATE_USAGE)],
             'lookup_key' => ['nullable', 'string', 'max:200'],
             'transfer_lookup_key' => ['boolean'],
             'nickname' => ['nullable', 'string', 'max:250'],

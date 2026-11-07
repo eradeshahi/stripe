@@ -31,7 +31,11 @@ final class PriceForm
             Select::make('usage_type')->options(['licensed' => __('Licensed (fixed or per seat)'), 'metered' => __('Metered (usage based)')])
                 ->default('licensed')->required()->live()->visible($recurring),
             Select::make('meter')->options(fn () => BillingMeter::query()->where('status', 'active')->orderBy('display_name')->pluck('display_name', 'id')->all())
-                ->helperText(__('Optional. Link the price to a billing meter.'))->visible($metered),
+                ->helperText(__('Optional. Link the price to a billing meter.'))->live()->visible($metered),
+            Select::make('aggregate_usage')->label('Usage aggregation')->default('sum')
+                ->options(['sum' => __('Sum of usage in the period'), 'max' => __('Highest usage in the period'), 'last_during_period' => __('Last usage in the period'), 'last_ever' => __('Last usage ever')])
+                ->helperText(__('For usage records; a meter sets its own aggregation.'))
+                ->visible(fn (Get $get) => $metered($get) && blank($get('meter'))),
             Select::make('billing_scheme')->label('Pricing model')->options(['per_unit' => __('Standard (per unit)'), 'tiered' => __('Tiered')])
                 ->default('per_unit')->required()->live(),
             TextInput::make('unit_amount')->label('Amount')->required()->rules($money)->visible($perUnit)
@@ -73,6 +77,7 @@ final class PriceForm
                 'interval_count' => (int) ($data['interval_count'] ?? 1),
                 'usage_type' => $data['usage_type'] ?? 'licensed',
                 'meter' => ($data['usage_type'] ?? null) === 'metered' && ! empty($data['meter']) ? $data['meter'] : null,
+                'aggregate_usage' => ($data['usage_type'] ?? null) === 'metered' && empty($data['meter']) ? ($data['aggregate_usage'] ?? 'sum') : null,
             ], fn ($v) => $v !== null);
         }
 

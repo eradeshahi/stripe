@@ -649,8 +649,11 @@ class SubscriptionService
         }
 
         $amounts = $this->prorations->discountedAmounts($subscription, $credit['lines']);
+        $full = (int) collect(array_keys($credit['lines']))->sum(fn (string $key) => $this->prorations->share($amounts[$key], $credit['period'], $now));
 
-        return (int) collect(array_keys($credit['lines']))->sum(fn (string $key) => $this->prorations->share($amounts[$key], $credit['period'], $now));
+        // The pause credit replaces a cancel_at credit: a pending one is dropped, an invoiced one is reversed on the
+        // same first invoice after resume, so only the difference is still to be credited.
+        return max(0, $full + (int) $this->invoicedCancelCredits($subscription)->sum('amount'));
     }
 
     /**
@@ -895,6 +898,11 @@ class SubscriptionService
      */
     private function applyDiscounts(Subscription $subscription, Customer $customer, array $options, int $firstInvoiceSubtotal): void
     {
+        // A new subscription has no discount to keep (reusing a customer's discount is not supported).
+        if ($kept = collect((array) ($options['discounts'] ?? []))->pluck('discount')->filter()->first()) {
+            throw BillingException::invalid('No such discount on this subscription: :id', 'discounts', replace: ['id' => $kept]);
+        }
+
         foreach ($this->discountSources($options) as [$coupon, $promotionCode]) {
             $source = $this->discounts->resolve($coupon, $promotionCode);
             $this->discounts->redeem($source, $customer, $subscription, [
@@ -955,12 +963,25 @@ class SubscriptionService
         }
     }
 
-    /** @param  list<array{coupon?: ?string, promotion_code?: ?string}>  $entries  replaces the item's discounts; empty clears */
+    /**
+     * Replaces the item's discounts; empty clears. An entry {discount: di_...} keeps that discount of the item instead of
+     * redeeming its coupon again; one that ended meanwhile (a pending update applied later) stays ended.
+     *
+     * @param  list<array{coupon?: ?string, promotion_code?: ?string, discount?: ?string}>  $entries
+     */
     private function replaceItemDiscounts(Subscription $subscription, SubscriptionItem $item, array $entries): void
     {
-        $resolved = array_map(fn (array $e) => $this->discounts->resolve($e['coupon'] ?? null, $e['promotion_code'] ?? null), $entries);
+        $keep = array_values(array_filter(array_column($entries, 'discount')));
+        $known = $item->exists ? Discount::withTrashed()->where('subscription_item_id', $item->id)->pluck('id')->all() : [];
 
-        $subscription->discounts()->where('subscription_item_id', $item->id)->get()->each(fn ($d) => $this->discounts->end($d));
+        if ($unknown = array_diff($keep, $known)) {
+            throw BillingException::invalid('No such discount on this subscription item: :id', 'items', replace: ['id' => reset($unknown)]);
+        }
+
+        $resolved = array_map(fn (array $e) => $this->discounts->resolve($e['coupon'] ?? null, $e['promotion_code'] ?? null),
+            array_values(array_filter($entries, fn (array $e) => empty($e['discount']))));
+
+        $subscription->discounts()->where('subscription_item_id', $item->id)->whereNotIn('id', $keep)->get()->each(fn ($d) => $this->discounts->end($d));
 
         foreach ($resolved as $source) {
             $this->discounts->redeem($source, $subscription->customer, $subscription, [
@@ -1271,36 +1292,42 @@ class SubscriptionService
     /** Pending cancel_at credits are dropped; ones already invoiced are reversed by an opposite pending item. */
     private function purgeCancelCredits(Subscription $subscription): void
     {
-        $credits = InvoiceItem::query()->where('subscription_id', $subscription->id)->where('metadata->source', 'cancel_at');
-
-        (clone $credits)->whereNull('invoice_id')->get()->each(function (InvoiceItem $item): void {
-            $this->events->record('invoiceitem.deleted', $item);
-            $item->delete();
-        });
-
-        (clone $credits)->whereNotNull('invoice_id')->with('invoice')->get()
-            ->reject(fn (InvoiceItem $item) => ($item->metadata['reversed'] ?? false) || $item->invoice?->status === InvoiceStatus::Void)
-            ->each(function (InvoiceItem $item): void {
-                $this->createPendingItem([
-                    'customer_id' => $item->customer_id,
-                    'subscription_id' => $item->subscription_id,
-                    'subscription_item_id' => $item->subscription_item_id,
-                    'price_id' => $item->price_id,
-                    'tax_rate_ids' => $item->tax_rate_ids,
-                    'description' => "Reversal of: {$item->description}",
-                    'quantity' => 1,
-                    'unit_amount' => -$item->amount,
-                    'amount' => -$item->amount,
-                    'currency' => $item->currency,
-                    'proration' => true,
-                    'discountable' => false,
-                    'period_start' => $item->period_start,
-                    'period_end' => $item->period_end,
-                    'metadata' => ['source' => 'cancel_at_reversal'],
-                ]);
-
-                $item->update(['metadata' => ['reversed' => true] + $item->metadata]);
+        InvoiceItem::query()->where('subscription_id', $subscription->id)->where('metadata->source', 'cancel_at')
+            ->whereNull('invoice_id')->get()->each(function (InvoiceItem $item): void {
+                $this->events->record('invoiceitem.deleted', $item);
+                $item->delete();
             });
+
+        $this->invoicedCancelCredits($subscription)->each(function (InvoiceItem $item): void {
+            $this->createPendingItem([
+                'customer_id' => $item->customer_id,
+                'subscription_id' => $item->subscription_id,
+                'subscription_item_id' => $item->subscription_item_id,
+                'price_id' => $item->price_id,
+                'tax_rate_ids' => $item->tax_rate_ids,
+                'description' => "Reversal of: {$item->description}",
+                'quantity' => 1,
+                'unit_amount' => -$item->amount,
+                'amount' => -$item->amount,
+                'currency' => $item->currency,
+                'proration' => true,
+                'discountable' => false,
+                'period_start' => $item->period_start,
+                'period_end' => $item->period_end,
+                'metadata' => ['source' => 'cancel_at_reversal'],
+            ]);
+
+            $item->update(['metadata' => ['reversed' => true] + $item->metadata]);
+        });
+    }
+
+    /** @return Collection<int, InvoiceItem> cancel_at credits on a live invoice, not reversed yet */
+    private function invoicedCancelCredits(Subscription $subscription): Collection
+    {
+        return InvoiceItem::query()->where('subscription_id', $subscription->id)->where('metadata->source', 'cancel_at')
+            ->whereNotNull('invoice_id')->with('invoice')->get()
+            ->reject(fn (InvoiceItem $item) => ($item->metadata['reversed'] ?? false) || $item->invoice?->status === InvoiceStatus::Void)
+            ->values();
     }
 
     private function resolveCancelAt(mixed $value, Period $period, CarbonImmutable $now): CarbonImmutable

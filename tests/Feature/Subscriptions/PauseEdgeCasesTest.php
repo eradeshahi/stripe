@@ -95,6 +95,23 @@ class PauseEdgeCasesTest extends TestCase
         $this->assertSame(-2100, $this->pendingCredit($subscription), 'only Jan 11 - Feb 1 is unused');
     }
 
+    public function test_the_pause_preview_nets_out_a_cancel_at_credit_that_was_already_invoiced(): void
+    {
+        $pending = $this->paidSubscription();
+        $invoiced = $this->paidSubscription();
+        $this->services()->update($pending, ['cancel_at' => $this->at('+20 days')->getTimestamp()]);
+        $this->services()->update($invoiced, ['cancel_at' => $this->at('+20 days')->getTimestamp(), 'proration_behavior' => 'always_invoice']);
+        $this->assertSame([-1100, 0], [$this->pendingCredit($pending), $this->pendingCredit($invoiced)]);
+        $this->travelTo($this->at('+10 days'));
+
+        // The pending 1100 is dropped; the invoiced one is reversed (+1100) next to the 2100 pause credit.
+        $this->assertSame([2100, 1000], [$this->services()->pauseCredit($pending), $this->services()->pauseCredit($invoiced)]);
+
+        $this->services()->pause($pending);
+        $this->services()->pause($invoiced);
+        $this->assertSame([-2100, -1000], [$this->pendingCredit($pending), $this->pendingCredit($invoiced)]);
+    }
+
     public function test_resuming_before_cancel_at_bills_only_up_to_cancel_at(): void
     {
         $subscription = $this->paidSubscription();

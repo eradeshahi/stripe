@@ -56,8 +56,10 @@ twice (15000). A balance credit never consumed (the customer leaves) never reduc
 reversed refund's share that a credit note moved to the balance. Refunds paid out of the balance later (a new refund
 plus a balance debit) count once, as refunds.
 
-History comes from events, so it is as accurate as the events: like the overview's MRR trend it ignores customer-level
-discounts that no event snapshot lists.
+History comes from events, so it is as accurate as the events. Like the overview's MRR trend it also applies
+customer-level discounts, which no subscription event lists: while a subscription has no discount of its own the
+customer's running ones count (oldest first, as on invoices), and the MRR is re-valued when one starts, ends or is
+removed.
 
 ## Dashboard: Reports
 

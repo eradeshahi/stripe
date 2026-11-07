@@ -9,6 +9,7 @@ use App\Billing\Support\BillingContext;
 use App\Billing\Support\DnsResolver;
 use App\Billing\Support\SystemDnsResolver;
 use App\Billing\Support\TransactionGuard;
+use App\Models\Discount;
 use App\Models\Invoice;
 use App\Models\Subscription;
 use App\Models\SubscriptionItem;
@@ -39,6 +40,15 @@ class AppServiceProvider extends ServiceProvider
             $model::saved(fn ($row) => MetricsSnapshots::bump($row->account_id, (bool) $row->livemode));
             $model::deleted(fn ($row) => MetricsSnapshots::bump($row->account_id, (bool) $row->livemode));
         }
+
+        // Customer, subscription and item discounts change MRR; invoice-level ones do not.
+        $discountWrite = function (Discount $row): void {
+            if ($row->invoice_id === null && $row->invoice_item_id === null) {
+                MetricsSnapshots::bump($row->account_id, (bool) $row->livemode);
+            }
+        };
+        Discount::saved($discountWrite);
+        Discount::deleted($discountWrite);
 
         // Workers only (the sync queue runs jobs inside the caller's transaction, e.g. a test's).
         Event::listen(Looping::class, fn () => TransactionGuard::reset(force: true));

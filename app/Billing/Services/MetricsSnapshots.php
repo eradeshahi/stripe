@@ -9,7 +9,7 @@ use Illuminate\Support\Facades\Cache;
 
 /**
  * Cached MetricsService::overview() per account + mode + currency, so the dashboard does not replay history on
- * every load. A snapshot is keyed by a per-account+mode version; subscription, item and invoice writes bump that
+ * every load. A snapshot is keyed by a per-account+mode version; subscription, item, invoice and (non-invoice) discount writes bump that
  * version (one cache increment). A reader takes the current-version snapshot, otherwise the previous one while it
  * is younger than billing.metrics.max_stale_seconds (default 120, 0 = always recompute after a write), otherwise recomputes. `billing:metrics:refresh` recomputes
  * every account on a schedule, so busy accounts are served from a snapshot at most one refresh old.

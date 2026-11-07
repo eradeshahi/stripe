@@ -242,7 +242,6 @@ class SubscriptionsController extends Controller
             'cancellation_details.comment' => ['nullable', 'string', 'max:5000'],
             'cancellation_details.feedback' => ['nullable', Rule::in(self::FEEDBACK)],
             'trial_end' => ['nullable', 'regex:/^(now|\d{1,11})$/'],
-            'discounts.*.discount' => ['nullable', 'string'],
             ...$this->sharedRules(),
             ...$this->itemRules(),
         ];
@@ -261,6 +260,7 @@ class SubscriptionsController extends Controller
             'discounts' => ['nullable', 'array', 'max:20'],
             'discounts.*.coupon' => ['nullable', 'string'],
             'discounts.*.promotion_code' => ['nullable', 'string'],
+            'discounts.*.discount' => ['nullable', 'string'],
             'add_invoice_items' => ['nullable', 'array', 'max:20'],
             'add_invoice_items.*.price' => ['required', 'string'],
             'add_invoice_items.*.quantity' => ['nullable', 'integer', 'min:1', 'max:999999999'],
@@ -292,6 +292,7 @@ class SubscriptionsController extends Controller
             'items.*.discounts' => ['nullable', 'array', 'max:20'],
             'items.*.discounts.*.coupon' => ['nullable', 'string'],
             'items.*.discounts.*.promotion_code' => ['nullable', 'string'],
+            'items.*.discounts.*.discount' => ['nullable', 'string'],
         ];
     }
 

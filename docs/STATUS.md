@@ -20,7 +20,7 @@ described in the generated OpenAPI 3.1 spec, plus a Filament dashboard at `/dash
 | Credit notes: pre/post payment, lines, credit to balance or refund reference, `refunds[]` checked against the invoice's recorded refunds, preview, void, hosted page and PDF | yes | yes |
 | Subscriptions: items, prorations, anchors, trials, cancel_at / at period end, pause (full freeze, credit for unused time, new period at resume, scheduled resume), pause_collection, payment_behavior, search | yes | yes (create, change items, cancel, pause with credit preview, resume) |
 | Subscription schedules: phases, iterations, end_behavior, release/cancel | yes | yes |
-| Usage billing: billing meters (sum/count/last), meter events, summaries, legacy usage records | yes | meters |
+| Usage billing: billing meters (sum/count/last), meter events, summaries, legacy usage records (`aggregate_usage` sum, max, last_during_period, last_ever) | yes | meters, price aggregation |
 | Renewal and dunning: engine, grace window, payment requests, past_due, retry days, final action, incomplete expiry, billing settings | yes | billing settings |
 | Payments: payment objects, refunds as references or issued at the gateway, invoice_payments; [payment gateways](features/payment-gateways.md): merchant connections (`pgw_`) to pluggable drivers (GatewayDriver contract, server-side return verification, driver-signed webhooks, POST redirects), platform providers (external, fake) as fallback, billing unchanged with no gateway; drivers: Zarinpal, Saman/SEP (Iran, rial/toman), Stripe, PayPal, written against faked responses, sandbox checks pending; reconciliation of open gateway payments every 10 minutes, including payments the merchant reported under their own reference; refunds marked `issued_via` (gateway, mirrored, recorded), merchant-recorded ones stay editable on every gateway; a report under the gateway reference for less than it collected flags the difference; Stripe and PayPal dashboard refunds mirrored, and reversed when the gateway later reports them failed; succeeded refunds of record-only gateways reversed by hand (API, dashboard "Reverse refund"), credit notes naming a reversed, failed or canceled refund credit the customer balance; money billing does not keep flagged (`requires_refund_at`, list filter) until refunded | yes | yes (Settings > Payment gateways) |
 | Events and webhooks: event catalog, endpoints, signing, rotation, SSRF guard, retries, auto-disable, deliveries, resend, test event | yes | yes (deliveries, resend, rotate, reveal secret audited) |
@@ -106,7 +106,9 @@ Verified scenarios (round 7, real deliveries to a local receiver):
 
 - **Automated suite** (round 16, after merging the integrity and country branches): 881 tests,
   8256 assertions on SQLite (864 passed, 17 skipped); the same suite on MySQL 8.4 (`phpunit.mysql.xml`): 881 tests,
-  877 passed, 4 skipped, 8727 assertions. Skips are the
+  877 passed, 4 skipped, 8727 assertions. After the engine-gaps branch (aggregate_usage, item discount ids, customer
+  discounts in MRR history, pause preview, country clean-up): 890 tests on SQLite, 873 passed, 17 skipped, 8332
+  assertions (MySQL not re-run on that branch). Skips are the
   SQLite-only query-plan checks on MySQL, and on SQLite the MySQL-only collation throttle test and the fourteen concurrency
   tests (real parallel processes, MySQL only). The SDK has its own unit suite
   (`vendor/bin/phpunit -c sdk/php/phpunit.xml`, 251 tests), and a route parity test keeps it in step with `/v1`.
@@ -198,28 +200,35 @@ The dashboard (`/dashboard`) follows OWASP ASVS L2 / NIST 800-63B; full list and
 ## Known limitations and open decisions for the owner
 
 - **Pause credit after a void**: if the merchant voids the paused period's unpaid invoice after the pause, the pause
-  credit stays (upgrade/downgrade prorations behave the same, as in Stripe). The dashboard's pause preview shows the
-  full pause credit even when it replaces an existing `cancel_at` credit.
+  credit stays (upgrade/downgrade prorations behave the same, as in Stripe). The dashboard's pause preview shows what
+  the first invoice after resume deducts: a pending `cancel_at` credit the pause credit replaces is dropped, an
+  invoiced one is reversed on that invoice, so the preview nets it out.
 - **Team page**: pending invitations are listed with Revoke and Resend (password confirmation, owners only like the
   rest of the page). Role changes and removals lock the account row and re-check "one owner remains" inside the
   transaction (a real lock on MySQL/Postgres; SQLite serializes writers anyway).
 - **Engine throughput**: the gap-free invoice counter caps shard speed-up (a few deadlocks per 18,000 renewals, retried
   next minute); the dashboard overview serves `MetricsService::overview()` from a cached snapshot per account, mode and
   currency (`MetricsSnapshots`), refreshed by `billing:metrics:refresh` every 10 minutes and outdated by a version
-  bump on every subscription, item or invoice model write (audited: the query-builder mass updates in `app/` touch only
+  bump on every subscription, item or invoice model write and every customer, subscription or item discount write (audited: the query-builder mass updates in `app/` touch only
   invoice collection fields such as `held_at`, `dunning_ended_at`, `auto_advance` and `hosted_link_renewed_at`, none of which
   the overview reads; a new mass update on MRR data, i.e.
   subscription status, items, discounts or invoice status, amounts and due dates, must call `MetricsSnapshots::bump()` once per batch). After a write the page may show the previous snapshot for up to
   `BILLING_METRICS_MAX_STALE` seconds (default 120, 0 = recompute at once) and says "Updated N min ago"; the first
   load after that window still pays the full computation on a large account. Needs a shared cache (redis/database).
-- **aggregate_usage** on legacy metered prices is not supported (meters cover sum/count/last); `max` is not offered.
+- **aggregate_usage** on legacy metered prices (no meter): `sum` (default), `max`, `last_during_period` and
+  `last_ever` (the latest record before the period end, from any earlier period) bill as in Stripe, in summaries,
+  previews and invoices. Stripe's few-minute clock-skew grace for `sum` (late records joining the previous period) is
+  not implemented: a record must fall inside the current period. Meter-backed prices take their meter's aggregation.
 - **Amount cap**: single amounts, invoice totals and customer balances above 10^15 minor units are refused (400).
 - **Metered renewals** wait one hour for late meter events, so their grace window starts at finalization, not at
   `current_period_end`; after scheduler downtime that start is late too.
 - **Test clocks** left `advancing` by a killed request can be advanced again (to at least the interrupted target)
   or deleted after 15 minutes; until then they stay locked.
-- **Keeping discounts by id** (`discounts[][discount]=di_...`) works for subscription-level discounts only, not for
-  `items[].discounts[]`. MRR history replays subscription and item discounts but not customer-level ones.
+- **Keeping discounts by id** (`discounts[][discount]=di_...`, `items[][discounts][][discount]=di_...`) keeps a
+  discount the subscription or that item already has, on update and in pending updates (an item discount that ended
+  before a pending update applies stays ended). A new subscription or item has none, so an id there is a 400: Stripe's
+  reuse of a customer's (ancestor) discount is not supported. MRR history replays customer-level discounts too, while
+  the subscription has none of its own (as invoices apply them), and re-values them when one starts or ends.
 - **`unpaid` subscriptions** get no automatic requests on any open invoice (manual `request_payment` still works).
   An invoice that was still in grace is held and does not block recovery: once the overdue invoices are paid the
   subscription recovers and that invoice's collection resumes (escalating to `past_due` if its grace has passed). With
@@ -263,8 +272,12 @@ The dashboard (`/dashboard`) follows OWASP ASVS L2 / NIST 800-63B; full list and
   balance credit from credit notes lowers revenue once, when a later invoice consumes it; credit never consumed never
   does.
 - **Country codes**: every country input is checked against the ISO 3166-1 list (officially assigned codes plus `XK`,
-  Kosovo, as Stripe accepts) and stored uppercase. Values saved before the check are not migrated and still read; automatic tax still
-  uses a stored two-letter code that is not in the list. In the dashboard a lowercase code shows uppercase, while a
+  Kosovo, as Stripe accepts) and stored uppercase. Values saved before the check still read; run
+  `php artisan billing:countries:normalize` once after deploying: it lists them (accounts, customer addresses and
+  shipping, payment method billing details, tax rates, registrations, rules and head office) and `--fix` uppercases
+  them and maps `UK` to `GB` and `EL` to `GR`. Any other value is listed for the merchant to correct and left as it
+  is; invoice and checkout snapshots are records and are not touched. Until then automatic tax still uses a stored
+  two-letter code that is not in the list. In the dashboard a lowercase code shows uppercase, while a
   code outside the list leaves the country select empty and the customer form asks for a valid country on save. A
   country a gateway sends that is not in the list is left out of the saved payment method's billing details.
 - Out of scope for v1: Stripe Tax as a service (automatic tax uses the account's own registrations and rules),

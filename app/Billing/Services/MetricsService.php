@@ -24,7 +24,8 @@ use Illuminate\Support\Collection;
  * MRR counts active and past_due subscriptions only, normalizes licensed items to a month, excludes metered
  * items and tax, and subtracts discounts that recur (forever, or repeating while still running). Current
  * figures read live subscription rows; history (trend, new/churned) is replayed from subscription events.
- * Replayed history knows the subscription and item discounts each event snapshot lists, not customer-level ones.
+ * Replayed history applies the subscription and item discounts each event snapshot lists, and the customer-level
+ * discounts running at each moment (re-valued when one starts or ends), with the invoice's stacking rules.
  */
 class MetricsService
 {
@@ -44,6 +45,9 @@ class MetricsService
 
     /** @var array<string, ?Discount> */
     private array $discountRows = [];
+
+    /** @var array<string, Collection<int, Discount>> customer-level discounts (ended ones too) by customer, during replay() */
+    private array $customerDiscountRows = [];
 
     /** @return list<string> currencies of subscriptions (busiest first), then any other invoice currencies */
     public function currencies(): array
@@ -112,7 +116,7 @@ class MetricsService
         $monthStart = $now->startOfMonth();
 
         [$mrr, $subscribers] = $this->liveMrr($currency, $now);
-        $history = $this->replay($currency, $monthStart->getTimestamp(), $this->trendEnds($now));
+        $history = $this->replay($currency, $monthStart->getTimestamp(), $this->trendEnds($now), until: $now->getTimestamp());
 
         $denominator = $history['start_active'] + $history['new'] + $history['reactivated'];
         $renewals = $this->upcomingRenewals(7, $now)->where('currency', $currency);
@@ -386,7 +390,7 @@ class MetricsService
      * @param  (callable(int, int, int, bool): void)|null  $onChange  (event time, customer MRR before, after, first time positive) for each change
      * @return array{trend: list<int>, new: int, reactivated: int, churned: int, start_active: int}
      */
-    private function replay(string $currency, int $windowStart, array $trendEnds, ?callable $onChange = null): array
+    private function replay(string $currency, int $windowStart, array $trendEnds, ?callable $onChange = null, ?int $until = null): array
     {
         $trend = [];
         $total = 0;
@@ -397,23 +401,22 @@ class MetricsService
         $startActive = null;
         $counts = ['new' => 0, 'reactivated' => 0, 'churned' => 0];
 
-        foreach ($this->subscriptionEvents() as $event) {
-            $snapshot = $event->data;
+        // A customer-level discount starting or ending changes the MRR of that customer's subscriptions without any
+        // subscription event, so their latest snapshots are kept and re-valued at each such moment.
+        $this->customerDiscountRows = Discount::withTrashed()->customerLevel()->with('coupon')->get()->groupBy('customer_id')->all();
+        $boundaries = $this->customerDiscountBoundaries($until ?? CarbonImmutable::now()->getTimestamp());
+        $next = 0;
+        $snapshots = [];
 
-            if (strtolower((string) ($snapshot['currency'] ?? '')) !== $currency || ! is_string($snapshot['customer'] ?? null)) {
-                continue;
-            }
-
-            $at = $event->created_at->getTimestamp();
+        $advance = function (int $at) use (&$trend, &$total, &$startActive, &$positive, $trendEnds, $windowStart): void {
             $startActive ??= $at >= $windowStart ? $positive : null;
 
             while (count($trend) < count($trendEnds) && $at > $trendEnds[count($trend)]) {
                 $trend[] = $total;
             }
+        };
 
-            $subscriptionId = (string) $snapshot['id'];
-            $customerId = $snapshot['customer'];
-            $mrr = $this->snapshotMrr($snapshot, $at);
+        $apply = function (string $subscriptionId, string $customerId, int $mrr, int $at) use (&$total, &$subscriptionMrr, &$customerMrr, &$everPositive, &$positive, &$counts, $onChange, $windowStart): void {
             $before = $customerMrr[$customerId] ?? 0;
             $after = $before - ($subscriptionMrr[$subscriptionId] ?? 0) + $mrr;
 
@@ -433,13 +436,82 @@ class MetricsService
                 $positive--;
                 $at >= $windowStart && $counts['churned']++;
             }
+        };
+
+        $boundariesUpTo = function (int $at) use (&$next, &$snapshots, $boundaries, $advance, $apply): void {
+            while ($next < count($boundaries) && $boundaries[$next][0] <= $at) {
+                [$moment, $customerId] = $boundaries[$next++];
+                $advance($moment);
+
+                foreach ($snapshots[$customerId] ?? [] as $subscriptionId => $snapshot) {
+                    $apply((string) $subscriptionId, $customerId, $this->snapshotMrr($snapshot, $moment), $moment);
+                }
+            }
+        };
+
+        foreach ($this->subscriptionEvents() as $event) {
+            $snapshot = $event->data;
+
+            if (strtolower((string) ($snapshot['currency'] ?? '')) !== $currency || ! is_string($snapshot['customer'] ?? null)) {
+                continue;
+            }
+
+            $at = $event->created_at->getTimestamp();
+            $boundariesUpTo($at);
+            $advance($at);
+
+            $subscriptionId = (string) $snapshot['id'];
+            $customerId = $snapshot['customer'];
+
+            if (isset($this->customerDiscountRows[$customerId])) {
+                $snapshots[$customerId][$subscriptionId] = array_intersect_key($snapshot, array_flip(['customer', 'status', 'currency', 'items', 'discounts', 'discount']));
+            }
+
+            $apply($subscriptionId, $customerId, $this->snapshotMrr($snapshot, $at), $at);
         }
+
+        $boundariesUpTo(PHP_INT_MAX);
 
         while (count($trend) < count($trendEnds)) {
             $trend[] = $total;
         }
 
         return ['trend' => $trend, 'start_active' => $startActive ?? $positive] + $counts;
+    }
+
+    /** @return list<array{0: int, 1: string}> moments (up to $until) a customer-level discount started or ended, oldest first */
+    private function customerDiscountBoundaries(int $until): array
+    {
+        $boundaries = [];
+
+        foreach ($this->customerDiscountRows as $customerId => $discounts) {
+            foreach ($discounts as $discount) {
+                foreach ([$discount->start, $this->endOf($discount)] as $moment) {
+                    if ($moment !== null && $moment->getTimestamp() <= $until) {
+                        $boundaries[$moment->getTimestamp().'|'.$customerId] = [$moment->getTimestamp(), (string) $customerId];
+                    }
+                }
+            }
+        }
+
+        usort($boundaries, fn (array $a, array $b) => $a[0] <=> $b[0]);
+
+        return $boundaries;
+    }
+
+    /** When a discount stopped applying: its scheduled end or its removal, whichever came first. */
+    private function endOf(Discount $discount): ?CarbonImmutable
+    {
+        $deleted = $discount->deleted_at ? CarbonImmutable::make($discount->deleted_at) : null;
+
+        return $discount->end && $deleted ? $discount->end->min($deleted) : ($discount->end ?? $deleted);
+    }
+
+    private function activeAt(Discount $discount, int $at): bool
+    {
+        $end = $this->endOf($discount);
+
+        return $discount->start !== null && $discount->start->getTimestamp() <= $at && ($end === null || $end->getTimestamp() > $at);
     }
 
     /**
@@ -509,21 +581,27 @@ class MetricsService
 
         foreach ($snapshot['items']['data'] ?? [] as $item) {
             $price = $this->price((string) ($item['price']['id'] ?? ''));
-            $line = $price ? $this->itemLine($this->line($price, $item['quantity'] ?? null, $currency), $this->snapshotSpecs($item['discounts'] ?? [], $at), $currency) : null;
+            $line = $price ? $this->itemLine($this->line($price, $item['quantity'] ?? null, $currency), $this->specs($this->snapshotDiscounts($item['discounts'] ?? [], $at)), $currency) : null;
             $line && $lines[] = $line;
         }
 
-        $ids = $snapshot['discounts'] ?? (isset($snapshot['discount']) ? [$snapshot['discount']] : []);
+        $own = $this->snapshotDiscounts($snapshot['discounts'] ?? (isset($snapshot['discount']) ? [$snapshot['discount']] : []), $at);
 
-        return $this->mrrFrom($lines, $this->snapshotSpecs($ids, $at), $currency);
+        // As on invoices: the subscription's own running discounts win, otherwise the customer's apply, oldest first.
+        $discounts = $own->isNotEmpty() ? $own : collect($this->customerDiscountRows[$snapshot['customer'] ?? ''] ?? [])
+            ->filter(fn (Discount $discount) => $this->activeAt($discount, $at));
+
+        return $this->mrrFrom($lines, $this->specs($discounts), $currency);
     }
 
     /**
-     * Discounts a snapshot lists (ids or expanded objects), read from their rows so stacking and applies_to count.
+     * Discounts a snapshot lists (ids or expanded objects) still running at $at, read from their rows so stacking and
+     * applies_to count.
      *
      * @param  list<string|array<string, mixed>>  $ids
+     * @return Collection<int, Discount>
      */
-    private function snapshotSpecs(array $ids, int $at): array
+    private function snapshotDiscounts(array $ids, int $at): Collection
     {
         $ids = array_values(array_filter(array_map(fn ($id) => is_array($id) ? ($id['id'] ?? null) : $id, $ids), 'is_string'));
         $missing = array_diff($ids, array_keys($this->discountRows));
@@ -533,8 +611,8 @@ class MetricsService
                 + array_fill_keys($missing, null);
         }
 
-        return $this->specs(collect($ids)->map(fn (string $id) => $this->discountRows[$id])
-            ->filter(fn (?Discount $discount) => $discount && ($discount->end === null || $discount->end->getTimestamp() > $at)));
+        return collect($ids)->map(fn (string $id) => $this->discountRows[$id])
+            ->filter(fn (?Discount $discount) => $discount && (($end = $this->endOf($discount)) === null || $end->getTimestamp() > $at))->values();
     }
 
     private function price(string $id): ?Price

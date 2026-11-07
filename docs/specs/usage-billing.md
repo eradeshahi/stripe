@@ -160,7 +160,8 @@ A price links to a meter via `recurring.meter` (string meter id) together with `
 - `recurring.usage_type`: `licensed` (default) or `metered`. `metered` requires `recurring.meter` in the meter-based model.
 - Legacy (non-meter) metered prices carried `recurring.aggregate_usage`: `sum` (default), `last_during_period`,
   `last_ever`, `max`. New API versions removed it for meter-backed prices; aggregation now comes from the meter. SKIP
-  `aggregate_usage` except as read-only/derived when serving legacy usage records (section 6).
+  `aggregate_usage` except as read-only/derived when serving legacy usage records (section 6). Implemented (2026-12):
+  prices without a meter accept and return `recurring.aggregate_usage` (null for meter-backed and licensed prices).
 - `billing_scheme`: `per_unit` (price `unit_amount` x usage) or `tiered` (`tiers_mode` graduated|volume, `tiers[]`).
   `transform_quantity{divide_by, round up|down}` is allowed for per_unit and cannot be combined with `tiers`.
   Metered price quantity = aggregated usage after clamp(>=0), then `transform_quantity`, then tier math.

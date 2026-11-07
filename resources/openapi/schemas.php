@@ -808,6 +808,11 @@ return [
             'recurring' => [
                 'type' => ['object', 'null'],
                 'properties' => [
+                    'aggregate_usage' => [
+                        'type' => ['string', 'null'],
+                        'enum' => ['sum', 'last_during_period', 'last_ever', 'max', null],
+                        'description' => 'How usage records are aggregated (legacy metered prices without a meter); null otherwise.',
+                    ],
                     'interval' => [
                         'type' => 'string',
                         'enum' => ['day', 'week', 'month', 'year'],
@@ -965,6 +970,11 @@ return [
                         'enum' => ['licensed', 'metered'],
                     ],
                     'meter' => ['type' => 'string'],
+                    'aggregate_usage' => [
+                        'type' => 'string',
+                        'enum' => ['sum', 'last_during_period', 'last_ever', 'max'],
+                        'description' => 'Metered prices without a meter only (default sum).',
+                    ],
                 ],
                 'required' => ['interval'],
             ],
@@ -2878,7 +2888,14 @@ return [
                         ],
                         'discounts' => [
                             'type' => 'array',
-                            'items' => ['$ref' => '#/components/schemas/DiscountParam'],
+                            'items' => [
+                                'type' => 'object',
+                                'properties' => [
+                                    'coupon' => ['type' => 'string'],
+                                    'promotion_code' => ['type' => 'string'],
+                                    'discount' => ['type' => 'string', 'description' => 'A discount (di_) of this item to keep.'],
+                                ],
+                            ],
                             'maxItems' => 20,
                         ],
                     ],
