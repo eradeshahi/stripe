@@ -4,8 +4,10 @@ namespace App\Billing\Payments\Gateways;
 
 use App\Billing\Payments\PaymentResult;
 use App\Billing\Payments\RefundRecorder;
+use App\Billing\Payments\RefundStatus;
 use App\Models\Payment;
 use App\Models\PaymentMethod;
+use App\Models\Refund;
 use Illuminate\Http\Request;
 
 /** Base for drivers: holds the connection and refuses every capability the driver does not override. */
@@ -55,10 +57,13 @@ abstract class AbstractGatewayDriver implements GatewayDriver
 
     /**
      * Idempotency key of a gateway refund: a retry of an unrecorded refund (a timeout) repeats it, while a second
-     * refund of the same amount gets a new key once the first is recorded, pending or not.
+     * refund of the same amount gets a new key once the first is recorded, pending or not. A refund that failed gives
+     * its amount back, so the failed ones are counted too: the next attempt must not replay the failed one.
      */
     protected function refundKey(Payment $payment, int $amount): string
     {
-        return "refund_{$payment->id}_".app(RefundRecorder::class)->refundable($payment)."_{$amount}";
+        $failed = Refund::query()->where('payment_id', $payment->id)->whereIn('status', [RefundStatus::Failed, RefundStatus::Canceled])->count();
+
+        return "refund_{$payment->id}_".app(RefundRecorder::class)->refundable($payment)."_{$amount}".($failed > 0 ? "_{$failed}" : '');
     }
 }

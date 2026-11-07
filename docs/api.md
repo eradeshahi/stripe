@@ -425,19 +425,22 @@ invoice is not paid; `payment.requires_refund` follows when the driver did not r
 connection payment still open 48 hours after it started, canceled by `billing:payments:reconcile`; money that arrives
 later still pays the invoice). `provider_details` (object, read-only) holds gateway values kept for reconciliation:
 SEP `ref_num`, `trace_no`, `rrn`, and `reported_amount` / `reported_currency` of a refused mismatch.
+`requires_refund_at` (unix time or null) is set with `payment.requires_refund` (a refused mismatch, or money collected
+for an invoice that was already paid or void) and cleared once that money is fully refunded (`refunded_amount` reaches
+what the gateway collected); a refund of it that the gateway later fails or cancels sets it again.
 Connection payments left `requires_action` or `pending` (a verify that timed out, a customer who never came back) are
 re-checked with the gateway every 10 minutes by `billing:payments:reconcile`; see
 [features/payment-gateways.md](features/payment-gateways.md#reconciliation-billingpaymentsreconcile).
 
 | Method and path | Description |
 |---|---|
-| `GET /v1/payments` | List. Filters: `invoice`, `customer`, `provider`, `payment_gateway`, `status`. Expand `data.invoice`, `data.customer`. |
+| `GET /v1/payments` | List. Filters: `invoice`, `customer`, `provider`, `payment_gateway`, `status`, `requires_refund` (`true`/`false`). Expand `data.invoice`, `data.customer`. |
 | `POST /v1/payments` | Start a payment for an open invoice: `invoice` (required), `payment_gateway` (defaults to the default or only active connection that collects the currency and amount), `provider` (an explicit platform provider), `return_url` (https only in live mode), `metadata`. The response carries `redirect_url` for the customer (a hosted auto-submitting form for gateways that need a POST). No gateway able to collect, several without a default, or an unusable `payment_gateway`: `400 payment_gateway_unavailable`. |
 | `GET /v1/payments/{id}` | Retrieve. Expand `invoice`, `customer`. |
 | `GET /v1/payments/{id}/refunds` | List refunds. |
-| `POST /v1/payments/{id}/refunds` | **Record** a refund you issued: `reference`, `amount` (defaults to the remainder), `status` (`pending|succeeded`), `reason` (`duplicate|fraudulent|requested_by_customer|other`), `metadata`. Without `reference` the refund is **issued** through the payment's gateway when it has the `refunds` capability (else 400); a gateway refusal is `400 gateway_refund_failed`. Refunds made in the Stripe or PayPal dashboard are recorded from their webhooks under the gateway refund id; record such a refund by hand only with that id as `reference`. |
+| `POST /v1/payments/{id}/refunds` | **Record** a refund you issued: `reference`, `amount` (defaults to the remainder), `status` (`pending|succeeded`), `reason` (`duplicate|fraudulent|requested_by_customer|other`), `metadata`. Without `reference` the refund is **issued** through the payment's gateway when it has the `refunds` capability (else 400); a gateway refusal is `400 gateway_refund_failed`. Refunds made in the Stripe or PayPal dashboard are recorded from their webhooks under the gateway refund id; record such a refund by hand only with that id as `reference`. Refundable payments: `succeeded` ones, and `failed` ones with `failure_code` `amount_mismatch` whose money was kept (`provider_details.reported_amount`): those refund up to the reported amount, in `reported_currency` (the refund's `currency`). |
 | `GET /v1/payments/{id}/refunds/{re}` | Retrieve. |
-| `POST /v1/payments/{id}/refunds/{re}` | Update `status` (`succeeded|failed|canceled`). |
+| `POST /v1/payments/{id}/refunds/{re}` | Update the `status` of a `pending` refund (`succeeded|failed|canceled`); a final refund answers 409. Sends `refund.updated` (and `refund.failed`). A succeeded Stripe or PayPal refund the gateway later reports failed or canceled is reversed from its webhook: its status changes, `refunded_amount` and the refundable amount get the money back. |
 
 ## Payment gateways
 
@@ -451,7 +454,7 @@ driver, per mode (test-mode connections use the gateway sandbox). Guide: [featur
 | `POST /v1/payment_gateways` | Connect: `driver` (required), `credentials{...}` (the driver's fields), `name`, `active`, `is_default` (clears the other defaults, each emitting `payment_gateway.updated` with `previous_attributes.is_default`), `currencies` (subset of the driver's), `metadata`. |
 | `GET /v1/payment_gateways/{id}` | Retrieve. |
 | `POST /v1/payment_gateways/{id}` | Update the same fields except `driver`; `credentials` merge (an empty value removes one, required ones must stay). |
-| `DELETE /v1/payment_gateways/{id}` | Delete. 409 while a payment is pending or a redirect is younger than 24 hours. |
+| `DELETE /v1/payment_gateways/{id}` | Delete. 409 while a payment is pending or a redirect is younger than 24 hours. Deleting the default makes the only other active connection of the mode the default (`payment_gateway.updated`, `previous_attributes.is_default` false); with several left, none is. |
 
 Credentials are encrypted and write-only: responses carry `credentials` hints (`••••1234` for secret fields, the value
 for non-secret ones), events `payment_gateway.created|updated|deleted` carry none. `webhook_url` is the URL to register

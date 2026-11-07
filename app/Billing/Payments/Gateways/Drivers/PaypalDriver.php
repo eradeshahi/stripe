@@ -237,7 +237,8 @@ class PaypalDriver extends AbstractGatewayDriver
 
     public function refund(Payment $payment, int $amount, ?string $reason = null): RefundResult
     {
-        $value = $this->decimal($amount, $payment->currency);
+        $currency = $payment->collectedCurrency();
+        $value = $this->decimal($amount, $currency);
         $order = $this->send('get', "/v2/checkout/orders/{$payment->provider_reference}");
         $capture = collect($order->json('purchase_units.0.payments.captures') ?? [])->first(fn ($c) => in_array($c['status'] ?? null, ['COMPLETED', 'PARTIALLY_REFUNDED'], true));
 
@@ -246,7 +247,7 @@ class PaypalDriver extends AbstractGatewayDriver
         }
 
         $response = $this->send('post', "/v2/payments/captures/{$capture['id']}/refund", array_filter([
-            'amount' => ['currency_code' => strtoupper($payment->currency), 'value' => $value],
+            'amount' => ['currency_code' => strtoupper($currency), 'value' => $value],
             'note_to_payer' => $reason ? Str::limit($reason, 255, '') : null,
         ]), ['PayPal-Request-Id' => $this->refundKey($payment, $amount)]);
 

@@ -374,8 +374,14 @@ class PaypalDriverTest extends TestCase
         $send('WH-R5', 'PAYMENT.CAPTURE.REFUNDED', $refund('RF-P', 'COMPLETED', '2.00'))->assertOk();
         $this->assertSame(600, Payment::query()->find($id)->refunded_amount);
 
+        // A completed refund PayPal reports FAILED later is reversed once.
+        $send('WH-R5b', 'PAYMENT.CAPTURE.REFUNDED', $refund('RF-P', 'FAILED', '2.00'))->assertOk();
+        $send('WH-R5c', 'PAYMENT.CAPTURE.REFUNDED', $refund('RF-P', 'CANCELLED', '2.00'))->assertOk();
+        $this->assertSame(400, Payment::query()->find($id)->refunded_amount);
+        $this->assertSame(1, Event::query()->where('type', 'refund.failed')->count());
+
         $send('WH-R6', 'PAYMENT.CAPTURE.REVERSED', $refund('RV-1', 'REVERSED', '4.00'))->assertOk();
-        $this->assertSame(1000, Payment::query()->find($id)->refunded_amount);
+        $this->assertSame(800, Payment::query()->find($id)->refunded_amount);
         $this->assertSame(4, Refund::query()->count());
 
         // A refund of an order that is not ours, or beyond what is left, changes nothing.

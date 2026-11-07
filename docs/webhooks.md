@@ -193,8 +193,10 @@ Sent when a payment provider reports back (hosted invoice, Checkout); not sent f
 |---|---|---|
 | `payment.succeeded` / `failed` | The provider reported success or failure (a `canceled` outcome, including `abandoned` by reconciliation, sends no event). | payment |
 | `payment.requires_action` | The provider needs the customer to act. | payment |
-| `payment.requires_refund` | Money was collected that billing does not keep: a payment succeeded for an invoice that no longer needs it (voided, already paid), or a gateway reported another amount than the payment and its driver did not refund it (sent after `payment.failed`, `failure_code` `amount_mismatch`, the reported values in `provider_details`). Refund it at your provider. | payment |
-| `payment.refunded` | A refund was recorded. | payment |
+| `payment.requires_refund` | Money was collected that billing does not keep: a payment succeeded for an invoice that no longer needs it (voided, already paid), or a gateway reported another amount than the payment and its driver did not refund it (sent after `payment.failed`, `failure_code` `amount_mismatch`, the reported values in `provider_details`). Refund it at your provider, then record it (`POST /v1/payments/{id}/refunds`, up to the reported amount in its currency) unless the gateway's webhook does; `requires_refund_at` is cleared once it is fully refunded. Sent again when such a refund fails later. | payment |
+| `payment.refunded` | A refund was recorded as succeeded (directly, or a pending one completed). `previous_attributes.refunded_amount`; `previous_attributes.requires_refund_at` when it cleared the "refund required" flag. | payment |
+| `refund.updated` | A recorded refund changed status: a pending one completed, failed or was canceled, or a succeeded one the gateway (Stripe, PayPal) later reported failed or canceled, which gives its amount back to `refunded_amount` and the refundable amount. `previous_attributes.status`. | refund |
+| `refund.failed` | A refund ended `failed` (sent after `refund.updated`). If the payment's money was never kept (see `payment.requires_refund`), `payment.requires_refund` is sent again. | refund |
 
 ### Usage and checkout
 

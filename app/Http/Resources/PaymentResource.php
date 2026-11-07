@@ -32,6 +32,7 @@ class PaymentResource extends JsonResource
             'redirect_url' => $this->redirect_url,
             'failure_code' => $this->failure_code,
             'failure_message' => $this->failure_message,
+            'requires_refund_at' => $this->requires_refund_at?->getTimestamp(),
             'metadata' => (object) ($this->metadata ?? []),
             'created' => $this->created_at?->getTimestamp(),
         ];

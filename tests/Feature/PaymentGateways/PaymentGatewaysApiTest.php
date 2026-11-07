@@ -123,6 +123,27 @@ class PaymentGatewaysApiTest extends TestCase
         $this->assertNotNull($third);
     }
 
+    public function test_deleting_the_default_promotes_the_only_other_active_connection_of_its_mode(): void
+    {
+        $default = $this->create(['is_default' => true])->json('id');
+        $other = $this->create(['name' => 'Other'])->json('id');
+        $inactive = $this->create(['name' => 'Off', 'active' => false])->json('id');
+        $this->inMode(true, fn () => PaymentGateway::create(['driver' => 'acme', 'name' => 'Live', 'credentials' => ['merchant_id' => 'm', 'api_key' => 'k']]));
+
+        $this->deleteJson("/v1/payment_gateways/{$default}", [], $this->apiHeaders())->assertOk();
+
+        $this->getJson("/v1/payment_gateways/{$other}", $this->apiHeaders())->assertJsonPath('is_default', true);
+        $this->assertSame(['is_default' => false], Event::query()->where('type', 'payment_gateway.updated')->where('object_id', $other)->sole()->previous_attributes);
+        $this->assertFalse(PaymentGateway::query()->findOrFail($inactive)->is_default);
+
+        // With two candidates left nobody is promoted.
+        $this->postJson("/v1/payment_gateways/{$inactive}", ['active' => true], $this->apiHeaders())->assertOk();
+        $this->create(['name' => 'Third']);
+        $this->deleteJson("/v1/payment_gateways/{$other}", [], $this->apiHeaders())->assertOk();
+        $this->assertSame(0, PaymentGateway::query()->where('is_default', true)->count());
+        $this->assertSame(0, $this->inMode(true, fn () => PaymentGateway::query()->where('is_default', true)->count()));
+    }
+
     public function test_a_connection_whose_driver_was_uninstalled_shows_as_unavailable_and_can_be_deleted(): void
     {
         $id = $this->create()->json('id');

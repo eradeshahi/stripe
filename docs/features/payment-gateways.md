@@ -61,7 +61,7 @@ contract. They are used only when the account has no active connection that can 
    | `lookupPayment(Payment $p): ?PaymentResult` | any (optional) | reconciliation: ask the gateway server-to-server for the outcome, completing it (verify, capture) as the return would; `null` = nothing decided; default `null` (the payment is then only canceled at the cut-off) |
    | `verifyWebhook(Request $req): ?PaymentResult` | `webhook` | throw `GatewayException::invalidSignature()` on a bad signature; `null` for events that are not about a payment |
    | `canChargeOffSession(?PaymentMethod $m): bool` and `chargeOffSession(PaymentRequest $r, ?PaymentMethod $m): PaymentResult` | `off_session` | charge `$m->provider_reference`; never `requires_action` (the core turns it into `authentication_required`) |
-   | `refund(Payment $p, int $amount, ?string $reason): RefundResult` | `refunds` | `RefundResult::succeeded($refundId)`, `pending($refundId)` or `failed($code, $message)` |
+   | `refund(Payment $p, int $amount, ?string $reason): RefundResult` | `refunds` | `RefundResult::succeeded($refundId)`, `pending($refundId)` or `failed($code, $message)`; `$amount` is in `$p->collectedCurrency()` (the reported currency of an unkept mismatch) |
 
    `PaymentRequest` carries `payment` (the `pay_` row), `invoice`, `amount` (minor units), `currency` (lowercase),
    `description`, `returnUrl`, `cancelUrl`, `customerEmail`, `customerName`, `customerPhone` and `idempotencyKey()`
@@ -92,7 +92,11 @@ Settlement rules the core enforces for every path: a success must report `amount
 equal to the payment's. Otherwise the payment fails with `failure_code` `amount_mismatch`, the reported values are
 kept in `provider_details` (`reported_amount`, `reported_currency`), `payment.failed` and `payment.requires_refund`
 are emitted (nobody refunded that money) and the invoice is left as it is: not paid, no dunning attempt counted. The
-dashboard marks the payment "Refund required". Drivers that refund or reverse a mismatch themselves (the four below)
+payment gets `requires_refund_at` and the dashboard marks it "Refund required" (filter "Refund required" on the
+payments list, `GET /v1/payments?requires_refund=true`), as it does for money collected for an invoice that was
+already paid or void. To close it, refund the collected money: `POST /v1/payments/{id}/refunds` with the `reference`
+of a refund made at the gateway, or without one to issue it through the driver when it has `refunds`; the amount is
+at most `reported_amount`, in `reported_currency`. Once the refunds cover it, `requires_refund_at` is cleared. Drivers that refund or reverse a mismatch themselves (the four below)
 return `failed('amount_mismatch')` instead and get no `payment.requires_refund`. Platform callbacks
 (`/webhooks/payments/{provider}`) still answer `400 amount_mismatch` and store nothing: they are reports the sender
 can correct and send again, and their amount is optional. `reference` must be the gateway's globally unique id
@@ -244,7 +248,7 @@ Capabilities: redirect, return verification, webhook, off-session, refunds.
   (`/webhooks/gateways/{pgw_id}`), events `checkout.session.completed`, `checkout.session.async_payment_succeeded`,
   `checkout.session.async_payment_failed`, `checkout.session.expired`, `payment_intent.succeeded`,
   `payment_intent.payment_failed`, and for refunds made in the Stripe dashboard `charge.refunded`, `refund.created`,
-  `refund.updated`, `charge.refund.updated`. Create the connection first (the URL needs its id), then paste the signing secret
+  `refund.updated`, `refund.failed`, `charge.refund.updated`. Create the connection first (the URL needs its id), then paste the signing secret
   into it. Without a secret every webhook is refused (401); returns still settle by retrieving the session.
 - **Flow**: `POST /v1/checkout/sessions` (`mode=payment`, `price_data` for the invoice amount, `success_url` = our
   `/pay/return/{token}`, `cancel_url` = the page that started the payment, metadata `payment_id`). The return retrieves
@@ -257,8 +261,9 @@ Capabilities: redirect, return verification, webhook, off-session, refunds.
   zero-decimal jpy, krw, vnd, clp). A collected amount or currency that differs from the payment is refunded at Stripe
   and the payment fails with `amount_mismatch`. Minimums follow Stripe's per-currency minimum charge (usd 0.50 ...).
 - **Refunds**: `POST /v1/refunds` on the PaymentIntent. The idempotency key is the payment, the amount still
-  refundable (pending refunds included) and the refund amount, so a retried request never refunds twice and a second
-  refund of the same amount is a new refund. PayPal uses the same key as `PayPal-Request-Id`.
+  refundable (pending refunds included), the refund amount and, once a refund failed or was canceled, their count, so
+  a retried request never refunds twice, a second refund of the same amount is a new refund and a refund retried after
+  a failed one is not answered with the failed one. PayPal uses the same key as `PayPal-Request-Id`.
 - **Refunds made in the Stripe dashboard** are mirrored: the refund events find the payment through the refund's
   `payment_id` metadata (refunds we issued) or the PaymentIntent's (`GET /v1/payment_intents/{id}`); `charge.refunded`
   lists the charge's refunds (`GET /v1/refunds?charge=&limit=100`). Each goes through `RefundRecorder` keyed by the
@@ -266,8 +271,11 @@ Capabilities: redirect, return verification, webhook, off-session, refunds.
   updates its row, and a refund beyond the refundable amount is logged (`Gateway refund not mirrored.`), not recorded.
   The same rules hold for PayPal: a refund of a payment that never succeeded here (a mismatch the driver refunded
   itself) changes nothing, and one of a payment still open answers `409 payment_not_settled` without a ledger row, so
-  the gateway resends it after the payment settled. A succeeded refund that the gateway later reports `failed` keeps
-  its succeeded row (only pending refunds change status); correct it by hand.
+  the gateway resends it after the payment settled. A succeeded refund that the gateway later reports `failed` or
+  `canceled` is reversed under the same locks as a status change: the refund takes that status, its amount leaves
+  `refunded_amount` and is refundable again, `refund.updated` (and `refund.failed`) are sent, and a payment whose money
+  billing never kept gets `requires_refund_at` and `payment.requires_refund` again. Repeats change nothing; a failed
+  refund never becomes succeeded again.
 
 ## PayPal (`paypal`)
 
@@ -297,7 +305,7 @@ Capabilities: `redirect`, `return_verify`, `webhook`, `refunds`. No `off_session
   `PAYMENT.CAPTURE.REFUNDED` (register that event, and `PAYMENT.CAPTURE.REVERSED` for chargebacks): the order comes
   from the event or from the capture behind its `up` link (`GET /v2/payments/captures/{id}`), and the PayPal refund id
   is the reference, so a refund we issued or a later status change is never recorded twice. A reversal is recorded as a
-  succeeded refund.
+  succeeded refund. A completed refund reported again with status `FAILED` or `CANCELLED` is reversed as for Stripe.
 - **Webhook verification** posts the exact received body to `/v1/notifications/verify-webhook-signature`; the OAuth
   token is cached encrypted per credentials and mode and refreshed on a 401.
 
@@ -339,7 +347,8 @@ gateway's sandbox (or with a test terminal) with real credentials and confirm:
   approved order answers (a `404` is treated as nothing decided), and how long PayPal keeps a `PayPal-Request-Id`
   (a capture by reconciliation racing the customer's return must not run twice); that `PAYMENT.CAPTURE.REFUNDED` /
   `REVERSED` carry the refund id, `status` and `amount` in `resource` plus an `up` link to the capture (and whether
-  `supplementary_data.related_ids.order_id` is present on the capture lookup).
+  `supplementary_data.related_ids.order_id` is present on the capture lookup); which event, if any, PayPal sends when a
+  completed refund fails afterwards (the driver only reads `FAILED`/`CANCELLED` refunds from those two events).
 
 Everywhere: `APP_URL` equals the public host (the signed `/pay/redirect` link and the return URL depend on it), and
 the server's outbound IP is allowed by the gateway when it filters by IP (SEP, often Zarinpal).
@@ -347,6 +356,11 @@ the server's outbound IP is allowed by the gateway when it filters by IP (SEP, o
 ## Management rules
 
 - One default per mode: the connections that lose `is_default` get their own `payment_gateway.updated` event and audit entry.
+- Deleting the default connection makes the only other active connection of that mode (with an installed driver) the
+  default, with `payment_gateway.updated` (`previous_attributes.is_default` false) and an audit entry; when several or
+  none remain, there is no default (payments then need the customer's choice or `payment_gateway`).
+- A dashboard credentials change writes one audit row, `payment_gateway.credentials_updated` (fields changed and
+  removed, never values); the event is still `payment_gateway.updated`.
 - The dashboard removes an optional credential with the "Remove these optional credentials" list of the credentials
   action (password confirmation, audit `removed`); the API does it with an empty value.
 - Updating a payment link so that sessions take a payment right away (removing the trial), changing its currency or
@@ -368,6 +382,14 @@ the server's outbound IP is allowed by the gateway when it filters by IP (SEP, o
   with your own `reference`, or the dashboard "Record refund") is mirrored again under the gateway's id: use the
   gateway refund id (`re_...`, the PayPal refund id) as the reference, or let the webhook record it. `charge.refunded`
   lists every refund of the charge, including ones made before this release.
-- A refund that succeeded and later fails at the gateway (rare at Stripe) is not reversed here.
-- A core-detected amount mismatch (`failure_code=amount_mismatch` with `provider_details.reported_amount`) stays flagged
-  "Refund required" after the refund was made at the gateway: refunds of a payment that did not succeed are not recorded.
+- A succeeded refund can be reversed only by the gateway's webhook (Stripe, PayPal). A refund recorded by hand for a
+  record-only gateway (Zarinpal, SEP) that bounces cannot be marked failed through the API (only pending refunds
+  change status there): record the money again with `POST /v1/invoices/{id}/pay` or a credit note as fits.
+- Reversing a refund does not touch credit notes that name it (`refund_reference`, `refunds[]`): void or reissue the
+  credit note if it no longer holds. Revenue reports stop counting the reversed refund in its month.
+- For an unkept mismatch, `refunded_amount` and the refunds are in the currency the gateway collected
+  (`provider_details.reported_currency`), which may differ from the payment's `currency`. Their refunds are left out of
+  revenue (that money was never revenue). Refunds of a succeeded payment that arrived for an already paid or void
+  invoice still reduce revenue although that payment never reached the invoice payment ledger.
+- `requires_refund_at` was backfilled from the `payment.requires_refund` events still stored when the column was added
+  (events are pruned after 30 days): older payments of that kind are not flagged.

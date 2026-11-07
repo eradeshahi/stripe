@@ -4,15 +4,20 @@ namespace Tests\Feature\PaymentGateways;
 
 use App\Billing\Enums\InvoiceStatus;
 use App\Billing\Enums\PaymentStatus;
+use App\Billing\Enums\UserRole;
 use App\Billing\Services\BillingEngine;
 use App\Billing\Services\InvoiceService;
+use App\Billing\Services\ReportingService;
+use App\Filament\Resources\Payments\Pages\ListPayments;
 use App\Models\Event;
 use App\Models\Invoice;
 use App\Models\Payment;
 use App\Models\PaymentGateway;
+use App\Models\User;
 use Carbon\CarbonImmutable;
 use Illuminate\Http\Client\Request as HttpRequest;
 use Illuminate\Support\Facades\Http;
+use Livewire\Livewire;
 use Tests\Support\Gateways\AcmeDriver;
 use Tests\TestCase;
 
@@ -241,5 +246,40 @@ class GatewayPaymentFlowTest extends TestCase
 
         Http::assertSent(fn (HttpRequest $r) => $r['amount'] === '4.00');
         $this->assertSame(400, $payment->fresh()->refunded_amount);
+    }
+
+    public function test_an_unkept_mismatch_is_closed_by_refunding_what_the_gateway_collected(): void
+    {
+        $this->freezeSecond();
+        $gateway = $this->gateway();
+        $invoice = $this->openInvoice();
+        Http::fake([
+            self::SANDBOX.'/v1/payments' => Http::response(['id' => 'acme_m', 'url' => self::SANDBOX.'/m']),
+            self::SANDBOX.'/v1/payments/acme_m/refunds' => Http::response(['id' => 'rf_m', 'status' => 'refunded']),
+        ]);
+        $id = $this->postJson('/v1/payments', ['invoice' => $invoice->id], $this->apiHeaders())->assertOk()->json('id');
+        $this->webhook($gateway, ['id' => 'evt_m', 'type' => 'payment.updated', 'payment' => ['id' => 'acme_m', 'status' => 'paid', 'amount' => '50000', 'currency' => 'IRR']])->assertOk();
+        $url = "/v1/payments/{$id}/refunds";
+
+        $this->getJson('/v1/payments?requires_refund=true', $this->apiHeaders())->assertJsonCount(1, 'data')->assertJsonPath('data.0.id', $id)
+            ->assertJsonPath('data.0.requires_refund_at', now()->getTimestamp());
+        $this->actingAs(User::create(['name' => 'T', 'email' => 'admin@example.com', 'password' => 'secret-pass', 'account_id' => $this->billingAccount()->id, 'role' => UserRole::Admin]));
+        $other = Payment::create(['invoice_id' => $invoice->id, 'customer_id' => $invoice->customer_id, 'provider' => 'acme', 'amount' => 1000, 'currency' => 'usd', 'status' => PaymentStatus::Failed]);
+        Livewire::test(ListPayments::class)->filterTable('requires_refund')
+            ->assertCanSeeTableRecords([Payment::query()->findOrFail($id)])->assertCanNotSeeTableRecords([$other]);
+
+        // The collected money is refundable in the reported currency, recorded by reference or issued at the gateway.
+        $this->postJson($url, ['reference' => 'rf_hand', 'amount' => 50001], $this->apiHeaders())->assertStatus(400)->assertJsonPath('error.code', 'amount_too_large');
+        $this->postJson($url, ['reference' => 'rf_hand', 'amount' => 20000], $this->apiHeaders())->assertOk()->assertJsonPath('currency', 'irr');
+        $this->getJson("/v1/payments/{$id}", $this->apiHeaders())->assertJsonPath('refunded_amount', 20000)->assertJsonPath('requires_refund_at', now()->getTimestamp());
+        $this->postJson($url, [], $this->apiHeaders())->assertOk()->assertJsonPath('reference', 'rf_m')->assertJsonPath('amount', 30000);
+
+        Http::assertSent(fn (HttpRequest $r) => str_ends_with($r->url(), '/acme_m/refunds') && $r['amount'] === '30000');
+        $this->getJson("/v1/payments/{$id}", $this->apiHeaders())->assertJsonPath('status', 'failed')
+            ->assertJsonPath('refunded_amount', 50000)->assertJsonPath('requires_refund_at', null);
+        $this->getJson('/v1/payments?requires_refund=true', $this->apiHeaders())->assertJsonCount(0, 'data');
+        $this->get("/dashboard/payments/{$id}")->assertOk()->assertDontSee('it was not refunded');
+        $this->assertSame(InvoiceStatus::Open, $invoice->fresh()->status);
+        $this->assertSame([], app(ReportingService::class)->revenueByMonth(now()->subMonth()->toImmutable(), now()->addDay()->toImmutable(), 'irr'));
     }
 }

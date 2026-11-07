@@ -1694,6 +1694,7 @@
     "Currency reported by the gateway": "ارز گزارش‌شده توسط درگاه",
     "Refund required": "نیاز به بازپرداخت",
     "The gateway reported :amount instead of :expected and it was not refunded. Refund it in the gateway panel.": "درگاه به‌جای :expected مبلغ :amount را گزارش کرد و این مبلغ بازپرداخت نشد. آن را در پنل درگاه بازپرداخت کنید.",
+    "This payment was collected for an invoice that no longer needs it. Refund it at the gateway and record the refund here.": "این پرداخت برای صورتحسابی دریافت شده که دیگر به آن نیازی ندارد. آن را در درگاه بازپرداخت کنید و بازپرداخت را اینجا ثبت کنید.",
     "Gateway details": "جزئیات درگاه",
     ":field can only be used with billing_scheme=tiered.": ":field فقط با billing_scheme=tiered قابل استفاده است.",
     ":field cannot be used with billing_scheme=tiered.": ":field با billing_scheme=tiered قابل استفاده نیست.",

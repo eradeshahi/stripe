@@ -4196,6 +4196,11 @@ paths:
           schema:
             type: string
             enum: [pending, requires_action, succeeded, failed, canceled]
+        - name: requires_refund
+          in: query
+          required: false
+          description: 'true: only payments whose collected money still needs a refund (requires_refund_at set); false: the others.'
+          schema: {type: boolean}
         - name: 'expand[]'
           in: query
           style: form
@@ -4328,7 +4333,7 @@ paths:
       summary: Record or issue a refund
       operationId: postPaymentsPaymentRefunds
       description: |-
-        With `reference`: records a refund you issued at your processor. Without it: issues the refund through the payment's gateway when that gateway has the refunds capability.
+        With `reference`: records a refund you issued at your processor. Without it: issues the refund through the payment's gateway when that gateway has the refunds capability. Succeeded payments and amount_mismatch payments whose money was kept (provider_details.reported_amount) can be refunded; the latter up to the reported amount, in the reported currency.
 
         Restricted keys need scope `payments:write`.
       x-required-scope: 'payments:write'
@@ -10140,7 +10145,9 @@ components:
           description: 'Gateway values kept for reconciliation: SEP ref_num, trace_no and rrn; reported_amount and reported_currency when a gateway reported another amount (failure_code amount_mismatch, payment.requires_refund).'
         amount: {type: integer}
         amount_received: {type: integer}
-        refunded_amount: {type: integer}
+        refunded_amount:
+          type: integer
+          description: Succeeded refunds, in the currency the gateway collected (provider_details.reported_currency for an amount_mismatch payment).
         currency: {type: string, description: Lowercase ISO 4217 code., minLength: 3, maxLength: 3, example: usd}
         status:
           type: string
@@ -10153,6 +10160,10 @@ components:
           description: 'Why it failed or was canceled: the gateway decline code, amount_mismatch (the money was refused; payment.requires_refund when it was not refunded automatically), abandoned (canceled by billing:payments:reconcile after the cut-off).'
         failure_message:
           type: [string, 'null']
+        requires_refund_at:
+          type: [integer, 'null']
+          format: unix-time
+          description: 'Set when payment.requires_refund was sent (money collected that billing does not keep), null again once that money is fully refunded; set again if such a refund fails at the gateway.'
         metadata: {$ref: '#/components/schemas/Metadata'}
         created: {type: integer, format: unix-time}
       required: [id, object, amount, currency, status]
@@ -10301,7 +10312,10 @@ components:
           type: string
           description: 'Your refund id at the processor. Omit it to issue the refund through the payment''s gateway (capability refunds).'
           maxLength: 255
-        amount: {type: integer, minimum: 1, description: Defaults to the unrefunded remainder.}
+        amount:
+          type: integer
+          minimum: 1
+          description: 'Defaults to the unrefunded remainder of what the gateway collected: the payment amount, or provider_details.reported_amount (in reported_currency) for an amount_mismatch payment.'
         status:
           type: string
           enum: [pending, succeeded]

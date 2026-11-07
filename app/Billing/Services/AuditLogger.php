@@ -37,6 +37,8 @@ final class AuditLogger
 
     private bool $paused = false;
 
+    private int $muted = 0;
+
     public function begin(User $user, ?string $ip): void
     {
         $this->user = $user;
@@ -50,6 +52,26 @@ final class AuditLogger
     }
 
     /**
+     * Runs the callback without writing any audit row, automatic or explicit: for an action whose caller records
+     * one more specific row itself.
+     *
+     * @template T
+     *
+     * @param  callable(): T  $callback
+     * @return T
+     */
+    public function muted(callable $callback): mixed
+    {
+        $this->muted++;
+
+        try {
+            return $callback();
+        } finally {
+            $this->muted--;
+        }
+    }
+
+    /**
      * @param  array<string, mixed>|null  $before
      * @param  array<string, mixed>|null  $after
      */
@@ -57,7 +79,7 @@ final class AuditLogger
     {
         $user = $this->user ?? Auth::user();
 
-        if (! $user instanceof User || ! app(BillingContext::class)->active()) {
+        if ($this->muted > 0 || ! $user instanceof User || ! app(BillingContext::class)->active()) {
             return null;
         }
 
@@ -89,7 +111,7 @@ final class AuditLogger
         $context = app(BillingContext::class);
         $key = $context->apiKey();
 
-        if ($this->user !== null || Auth::user() instanceof User || $key === null || ! $context->active()) {
+        if ($this->muted > 0 || $this->user !== null || Auth::user() instanceof User || $key === null || ! $context->active()) {
             return null;
         }
 
@@ -119,7 +141,7 @@ final class AuditLogger
      */
     public function recordPortal(string $customerId, string $action, Model $object, ?array $before = null, ?array $after = null, ?string $ip = null): ?AuditLog
     {
-        if (! app(BillingContext::class)->active()) {
+        if ($this->muted > 0 || ! app(BillingContext::class)->active()) {
             return null;
         }
 
@@ -142,7 +164,7 @@ final class AuditLogger
 
     public function capture(string $operation, Model $model): void
     {
-        if ($this->user === null || $this->paused || in_array($model::class, self::IGNORED, true)
+        if ($this->user === null || $this->paused || $this->muted > 0 || in_array($model::class, self::IGNORED, true)
             || ! app(BillingContext::class)->active() || ! in_array(BelongsToAccount::class, class_uses_recursive($model), true)) {
             return;
         }

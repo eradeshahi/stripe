@@ -119,7 +119,7 @@ class AcmeDriver extends AbstractGatewayDriver
 
     public function refund(Payment $payment, int $amount, ?string $reason = null): RefundResult
     {
-        $response = $this->http()->post("/v1/payments/{$payment->provider_reference}/refunds", ['amount' => GatewayAmount::toDecimal($amount, $payment->currency)]);
+        $response = $this->http()->post("/v1/payments/{$payment->provider_reference}/refunds", ['amount' => GatewayAmount::toDecimal($amount, $payment->collectedCurrency())]);
 
         return $response->json('status') === 'refunded'
             ? RefundResult::succeeded((string) $response->json('id'))

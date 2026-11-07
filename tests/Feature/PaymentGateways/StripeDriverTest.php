@@ -344,7 +344,8 @@ class StripeDriverTest extends TestCase
             self::API.'/v1/refunds' => Http::sequence()
                 ->push(['id' => 're_1', 'status' => 'succeeded'])
                 ->push(['id' => 're_2', 'status' => 'pending'])
-                ->push(['error' => ['type' => 'invalid_request_error', 'code' => 'charge_already_refunded', 'message' => 'Charge already refunded.']], 400),
+                ->push(['error' => ['type' => 'invalid_request_error', 'code' => 'charge_already_refunded', 'message' => 'Charge already refunded.']], 400)
+                ->push(['id' => 're_3', 'status' => 'succeeded']),
         ]);
         $url = "/v1/payments/{$payment->id}/refunds";
 
@@ -357,6 +358,11 @@ class StripeDriverTest extends TestCase
         // A pending refund still counts: the next refund gets its own key instead of replaying an earlier one.
         Http::assertSent(fn (HttpRequest $r) => $r->url() === self::API.'/v1/refunds' && $r->hasHeader('Idempotency-Key', "refund_{$payment->id}_500_500"));
         $this->assertSame(400, $payment->fresh()->refunded_amount);
+
+        // A failed refund gives its amount back; the retry of that amount must not replay the failed one's key.
+        $this->postJson("{$url}/".Refund::query()->where('reference', 're_2')->value('id'), ['status' => 'failed'], $this->apiHeaders())->assertOk();
+        $this->postJson($url, ['amount' => 100], $this->apiHeaders())->assertOk()->assertJsonPath('reference', 're_3');
+        Http::assertSent(fn (HttpRequest $r) => $r->url() === self::API.'/v1/refunds' && $r->hasHeader('Idempotency-Key', "refund_{$payment->id}_600_100_1"));
     }
 
     public function test_test_and_live_connections_are_isolated(): void
@@ -425,6 +431,7 @@ class StripeDriverTest extends TestCase
             'invoice_id' => $invoice->id, 'customer_id' => $invoice->customer_id, 'provider' => 'stripe', 'payment_gateway_id' => $gateway->id,
             'provider_reference' => 'cs_paid', 'amount' => 1000, 'currency' => 'usd', 'status' => PaymentStatus::Succeeded,
         ]);
+        app(InvoiceService::class)->markPaid($invoice, $payment);
         $refund = fn (string $id, int $amount, string $status, array $extra = []) => $extra + [
             'id' => $id, 'object' => 'refund', 'amount' => $amount, 'currency' => 'usd', 'status' => $status, 'payment_intent' => 'pi_paid',
             'charge' => 'ch_1', 'reason' => null, 'livemode' => false, 'metadata' => [],
@@ -460,8 +467,15 @@ class StripeDriverTest extends TestCase
 
         $this->webhook($gateway, $this->event('evt_r3', 'charge.refund.updated', $refund('re_d2', 200, 'succeeded')))->assertOk();
         $this->assertSame(600, $payment->fresh()->refunded_amount);
+        // A succeeded refund Stripe later fails is reversed once: refunded_amount and the refundable amount get it back.
         $this->webhook($gateway, $this->event('evt_r4', 'refund.updated', $refund('re_d2', 200, 'failed')))->assertOk();
-        $this->assertSame(600, $payment->fresh()->refunded_amount);
+        $this->webhook($gateway, $this->event('evt_r4b', 'refund.failed', $refund('re_d2', 200, 'failed')))->assertOk();
+        $this->webhook($gateway, $this->event('evt_r4c', 'charge.refund.updated', $refund('re_d2', 200, 'canceled')))->assertOk();
+        $this->assertSame(400, $payment->fresh()->refunded_amount);
+        $this->assertSame('failed', Refund::query()->where('reference', 're_d2')->value('status')->value);
+        $this->assertSame(['status' => 'succeeded'], Event::query()->where('type', 'refund.updated')->orderByDesc('id')->first()->previous_attributes);
+        $this->assertSame(1, Event::query()->where('type', 'refund.failed')->count());
+        $this->assertNull($payment->fresh()->requires_refund_at);
 
         // Another payment's refund, one beyond what is left and one of another mode change nothing.
         $this->webhook($gateway, $this->event('evt_r5', 'refund.created', $refund('re_x', 100, 'succeeded', ['payment_intent' => 'pi_foreign'])))->assertOk()->assertJsonPath('ignored', true);
@@ -469,7 +483,7 @@ class StripeDriverTest extends TestCase
         $this->webhook($gateway, $this->event('evt_r6', 'refund.created', $refund('re_big', 900, 'succeeded')))->assertOk();
         $this->webhook($gateway, $this->event('evt_r7', 'refund.created', $refund('re_live', 100, 'succeeded')) + ['livemode' => true])->assertOk()->assertJsonPath('ignored', true);
         $this->assertSame(3, Refund::query()->count());
-        $this->assertSame(600, $payment->fresh()->refunded_amount);
+        $this->assertSame(400, $payment->fresh()->refunded_amount);
         Log::shouldHaveReceived('warning')->withArgs(fn ($message, $context) => ($context['reference'] ?? null) === 're_big' && $context['code'] === 'amount_too_large')->once();
 
         // The refund of a mismatch the driver refunded changes nothing; one of a payment not settled yet is resent later.
@@ -483,5 +497,30 @@ class StripeDriverTest extends TestCase
         $this->webhook($gateway, $this->event('evt_r9', 'refund.created', $refund('re_early', 100, 'succeeded', ['metadata' => ['payment_id' => $open->id]])))->assertStatus(409);
         $this->assertSame(3, Refund::query()->count());
         $this->assertFalse(ProviderCallback::query()->where('callback_id', 'evt_r9')->exists());
+    }
+
+    public function test_money_collected_for_a_voided_invoice_stays_flagged_until_refunded_and_again_when_the_refund_fails(): void
+    {
+        $gateway = $this->gateway();
+        $invoice = $this->openInvoice();
+        $payment = $this->start($invoice);
+        app(InvoiceService::class)->void($invoice);
+        $refund = fn (string $status) => ['id' => 're_v', 'object' => 'refund', 'amount' => $payment->amount, 'currency' => 'usd', 'status' => $status,
+            'payment_intent' => 'pi_1', 'livemode' => false, 'metadata' => ['payment_id' => $payment->id]];
+
+        Http::fake([self::API.'/v1/payment_intents/pi_1*' => Http::response($this->intent($payment))]);
+        $this->webhook($gateway, $this->event('evt_v1', 'checkout.session.completed', $this->checkout($payment, ['payment_intent' => 'pi_1'])))->assertOk();
+
+        $this->assertSame(PaymentStatus::Succeeded, $payment->fresh()->status);
+        $this->assertNotNull($payment->fresh()->requires_refund_at);
+        $this->assertSame(InvoiceStatus::Void, $invoice->fresh()->status);
+
+        $this->webhook($gateway, $this->event('evt_v2', 'refund.created', $refund('succeeded')))->assertOk();
+        $this->assertNull($payment->fresh()->requires_refund_at);
+
+        $this->webhook($gateway, $this->event('evt_v3', 'refund.updated', $refund('failed')))->assertOk();
+        $this->assertSame(0, $payment->fresh()->refunded_amount);
+        $this->assertNotNull($payment->fresh()->requires_refund_at);
+        $this->assertSame(2, Event::query()->where('type', 'payment.requires_refund')->where('object_id', $payment->id)->count());
     }
 }

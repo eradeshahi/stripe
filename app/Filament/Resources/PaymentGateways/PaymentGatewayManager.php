@@ -48,7 +48,8 @@ class PaymentGatewayManager
 
         $typed = array_filter($credentials, 'filled');
         $removed = array_values(array_diff($remove, array_keys($typed)));
-        $updated = $this->gateways->update($gateway, ['credentials' => $typed + array_fill_keys($removed, '')]);
+        // One audit row, the specific one: no generic payment_gateway.updated next to it.
+        $updated = $this->audit->muted(fn () => $this->gateways->update($gateway, ['credentials' => $typed + array_fill_keys($removed, '')]));
         $this->audit->record('payment_gateway.credentials_updated', $gateway, after: ['fields' => array_keys($typed), 'removed' => $removed]);
 
         return $updated;
