@@ -10,6 +10,7 @@ use App\Billing\Payments\Gateways\GatewayResolver;
 use App\Billing\Payments\Gateways\GatewayTarget;
 use App\Billing\Support\Amount;
 use App\Billing\Support\BillingContext;
+use App\Billing\Support\CustomText;
 use App\Billing\Support\Period;
 use App\Billing\Support\RedirectUrlGuard;
 use App\Http\Rules\Metadata;
@@ -19,6 +20,7 @@ use App\Models\CheckoutSessionItem;
 use App\Models\Customer;
 use App\Models\Invoice;
 use App\Models\Payment;
+use App\Models\PaymentLink;
 use App\Models\Price;
 use App\Models\PromotionCode;
 use Carbon\CarbonImmutable;
@@ -44,6 +46,7 @@ class CheckoutService
         'mode', 'ui_mode', 'line_items', 'success_url', 'cancel_url', 'customer', 'customer_email', 'client_reference_id',
         'allow_promotion_codes', 'discounts', 'subscription_data', 'payment_method_collection', 'billing_address_collection',
         'expires_at', 'locale', 'metadata', 'submit_type', 'currency', 'automatic_tax', 'customer_creation',
+        'custom_text', 'phone_number_collection',
     ];
 
     public function __construct(
@@ -65,6 +68,10 @@ class CheckoutService
     {
         $input = $this->booleans($input);
         CouponService::rejectUnknownParameters($input, self::FIELDS);
+
+        if (array_key_exists('custom_text', $input)) {
+            $input['custom_text'] = CustomText::prepare($input['custom_text']);
+        }
 
         $data = Validator::validate($input, [
             'mode' => ['required', 'string'],
@@ -102,6 +109,9 @@ class CheckoutService
             'customer_creation' => ['nullable', Rule::in(['always', 'if_required'])],
             'automatic_tax' => ['nullable', 'array'],
             'automatic_tax.enabled' => ['required_with:automatic_tax', 'boolean'],
+            'phone_number_collection' => ['nullable', 'array'],
+            'phone_number_collection.enabled' => ['required_with:phone_number_collection', 'boolean'],
+            ...CustomText::rules(),
             'expires_at' => ['nullable', 'integer'],
             'locale' => ['nullable', 'string', 'max:20'],
             'metadata' => ['nullable', new Metadata],
@@ -132,14 +142,15 @@ class CheckoutService
         [$token, $hash] = CheckoutSession::newSecret();
         $due = $this->dueToday($items, $subscriptionData);
         $itemDiscounts = $this->estimateDiscounts($items, $discountEntries, $due, $currency);
+        $tax = $automaticTax ? $this->estimateTax($items, $due, $itemDiscounts, $customer, $currency) : null;
 
         // Something to pay right away needs a gateway; a session with nothing due now (a trial) does not.
         if (Amount::sum($due) - array_sum($itemDiscounts) > 0 && ! $this->gateways->canCollect($currency)) {
             throw GatewayException::unavailable('No payment gateway can collect '.strtoupper($currency).' payments, so this session could not be paid. Connect a payment gateway, or bill the customer with an invoice and report the payment.');
         }
 
-        return DB::transaction(function () use ($data, $success, $cancel, $customer, $subscriptionData, $discountEntries, $items, $expiresAt, $currency, $token, $hash, $due, $itemDiscounts, $automaticTax, $billingAddress): CheckoutSession {
-            $subtotal = Amount::sum($due);
+        return DB::transaction(function () use ($data, $success, $cancel, $customer, $subscriptionData, $discountEntries, $items, $expiresAt, $currency, $token, $hash, $due, $itemDiscounts, $automaticTax, $billingAddress, $tax): CheckoutSession {
+            $subtotal = $tax['subtotal'] ?? Amount::sum($due);
             $discount = array_sum($itemDiscounts);
 
             $session = CheckoutSession::create([
@@ -155,12 +166,15 @@ class CheckoutService
                 'currency' => $currency,
                 'amount_subtotal' => $subtotal,
                 'amount_discount' => $discount,
-                'amount_total' => $subtotal - $discount,
+                'amount_tax' => $tax['tax'] ?? 0,
+                'amount_total' => $tax['total'] ?? $subtotal - $discount,
                 'discounts' => $discountEntries ?: null,
                 'allow_promotion_codes' => (bool) ($data['allow_promotion_codes'] ?? false),
                 'payment_method_collection' => $data['payment_method_collection'] ?? 'always',
                 'billing_address_collection' => $billingAddress,
                 'automatic_tax_enabled' => $automaticTax,
+                'phone_number_collection' => (bool) ($data['phone_number_collection']['enabled'] ?? false),
+                'custom_text' => CustomText::merge(null, $data['custom_text'] ?? []),
                 'subscription_data' => $subscriptionData ?: null,
                 'locale' => $data['locale'] ?? null,
                 'metadata' => Metadata::normalize($data['metadata'] ?? null) ?: null,
@@ -178,7 +192,8 @@ class CheckoutService
                     'unit_amount' => $item['price']->billedIn($currency)->unit_amount,
                     'amount_subtotal' => $item['amount'],
                     'amount_discount' => $itemDiscounts[$index],
-                    'amount_total' => $item['amount'] - $itemDiscounts[$index],
+                    'amount_tax' => $tax['items'][$index]['tax'] ?? 0,
+                    'amount_total' => $item['amount'] - $itemDiscounts[$index] + ($tax['items'][$index]['exclusive'] ?? 0),
                     'currency' => $currency,
                     'recurring' => $item['price']->isRecurring(),
                     'tax_rates' => $item['tax_rates'] ?: null,
@@ -187,6 +202,38 @@ class CheckoutService
 
             return $session->refresh()->load('items');
         });
+    }
+
+    /**
+     * The tax an open session shows before payment, from the same automatic tax rules and invoice math as the first
+     * invoice. Null while the buyer has no tax location (the final tax is computed at completion either way).
+     *
+     * @param  list<array{price: Price, amount: int}>  $items
+     * @param  list<int>  $due
+     * @param  list<int>  $itemDiscounts
+     * @return array{subtotal: int, total: int, tax: int, items: list<array{tax: int, exclusive: int}>}|null
+     */
+    private function estimateTax(array $items, array $due, array $itemDiscounts, ?Customer $customer, string $currency): ?array
+    {
+        $automatic = app(AutomaticTaxService::class);
+
+        if ($automatic->status($customer) === AutomaticTaxService::REQUIRES_LOCATION) {
+            return null;
+        }
+
+        $lines = array_map(fn (array $item, int $i) => [
+            'amount' => $due[$i] - $itemDiscounts[$i], 'price_id' => $item['price']->id, 'product_id' => $item['price']->product_id,
+        ], $items, array_keys($items));
+
+        ['lines' => $lines] = $automatic->apply($lines, $customer, $currency);
+        $result = app(InvoiceCalculator::class)->compute($lines, [], $currency, [], $this->invoices->isTaxExempt($customer));
+
+        return [
+            'subtotal' => Amount::sum($due) - array_sum(array_column($result['lines'], 'exempt_amount')),
+            'total' => $result['total'],
+            'tax' => (int) array_sum(array_column($result['taxes'], 'amount')),
+            'items' => array_map(fn (array $line) => ['tax' => (int) array_sum(array_column($line['taxes'], 'amount')), 'exclusive' => $line['tax_amount']], $result['lines']),
+        ];
     }
 
     /**
@@ -295,7 +342,9 @@ class CheckoutService
 
             $session->load('items');
             $payment = $session->mode === 'payment';
-            $customer = $this->resolveCustomer($session, $input);
+            $phone = $this->phone($session, $input);
+            $link = $this->lockLink($session);
+            $customer = $this->resolveCustomer($session, $input, $phone);
             [$items, $oneTime] = $this->subscriptionLines($session, (array) ($input['quantities'] ?? []));
 
             if ($payment) {
@@ -321,6 +370,7 @@ class CheckoutService
                     'email' => $customer->email,
                     'name' => $customer->name,
                     'address' => $customer->address,
+                    'phone' => $phone,
                     'tax_exempt' => $customer->tax_exempt ?? 'none',
                     'tax_ids' => [],
                 ],
@@ -345,6 +395,7 @@ class CheckoutService
                 }
             }
 
+            $link?->increment('completed_sessions_count');
             $this->events->record('checkout.session.completed', $session);
 
             return $session;
@@ -639,8 +690,30 @@ class CheckoutService
         return $at;
     }
 
+    /** The row lock serializes completions of one link, so a burst cannot pass its completed_sessions limit. */
+    private function lockLink(CheckoutSession $session): ?PaymentLink
+    {
+        $link = $session->payment_link_id ? PaymentLink::query()->lockForUpdate()->find($session->payment_link_id) : null;
+
+        if ($link?->limitReached()) {
+            throw new BillingException($link->inactive_message ?: __('This payment link is no longer available.'), status: 410, errorCode: 'payment_link_limit_reached');
+        }
+
+        return $link;
+    }
+
     /** @param  array<string, mixed>  $input */
-    private function resolveCustomer(CheckoutSession $session, array $input): Customer
+    private function phone(CheckoutSession $session, array $input): ?string
+    {
+        if (! $session->phone_number_collection) {
+            return null;
+        }
+
+        return Validator::make($input, ['phone' => ['required', 'string', 'regex:/^\+?[0-9 ()\-.]{5,20}$/']])->validate()['phone'];
+    }
+
+    /** @param  array<string, mixed>  $input */
+    private function resolveCustomer(CheckoutSession $session, array $input, ?string $phone = null): Customer
     {
         $address = $session->billing_address_collection === 'required' ? $this->address((array) ($input['address'] ?? [])) : null;
 
@@ -662,6 +735,7 @@ class CheckoutService
             'email' => $session->customer_email ?? $data['email'],
             'name' => $data['name'] ?? null,
             'address' => $address,
+            'phone' => $phone,
             'guest' => $guest ?: null,
         ]));
     }

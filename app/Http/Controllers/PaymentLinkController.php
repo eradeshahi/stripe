@@ -24,8 +24,8 @@ class PaymentLinkController extends Controller
     public function show(Request $request, string $token): BaseResponse
     {
         return $this->withLink($token, function (PaymentLink $link, Account $account) use ($request) {
-            if (! $link->active) {
-                return $this->unavailable($account);
+            if (! $link->accepting()) {
+                return $this->unavailable($account, $link->inactive_message);
             }
 
             // Link checkers and unfurlers probe with HEAD: answer without opening a session that would only expire.
@@ -77,9 +77,9 @@ class PaymentLinkController extends Controller
         ]);
     }
 
-    private function unavailable(Account $account): Response
+    private function unavailable(Account $account, ?string $message = null): Response
     {
-        return $this->secure(response(View::make('checkout.gone', ['account' => $account, 'message' => 'This payment link is no longer available.']), 410));
+        return $this->secure(response(View::make('checkout.gone', ['account' => $account, 'message' => $message ?: __('This payment link is no longer available.')]), 410));
     }
 
     private function secure(BaseResponse $response): BaseResponse

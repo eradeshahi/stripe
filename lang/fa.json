@@ -1783,5 +1783,17 @@
     "phases[:i][start_date] must equal the end of the previous phase.": "phases[:i][start_date] باید با پایان مرحله قبل برابر باشد.",
     "phases[:i][trial_end] must fall inside the phase.": "phases[:i][trial_end] باید داخل مرحله باشد.",
     "start_time and end_time must be aligned to the :value_grouping_window.": "start_time و end_time باید با :value_grouping_window هم‌تراز باشند.",
-    "trial_end cannot be set on a :value subscription.": "trial_end را نمی‌توان روی اشتراک در وضعیت :value تنظیم کرد."
+    "trial_end cannot be set on a :value subscription.": "trial_end را نمی‌توان روی اشتراک در وضعیت :value تنظیم کرد.",
+    "Collect phone number": "دریافت شماره تلفن",
+    "Stop after this many completed sessions": "توقف پس از این تعداد نشست تکمیل‌شده",
+    "Optional. Once reached, the link shows its inactive message.": "اختیاری. پس از رسیدن به این تعداد، لینک پیام غیرفعال خود را نشان می‌دهد.",
+    "Message when the link is inactive": "پیام هنگام غیرفعال بودن لینک",
+    "Text next to the pay button": "متن کنار دکمه پرداخت",
+    "Text below the pay button": "متن زیر دکمه پرداخت",
+    "Completed sessions": "نشست‌های تکمیل‌شده",
+    "Limit reached": "سقف پر شد",
+    "Phone number": "شماره تلفن",
+    "Estimated tax: :amount, included in the total. The final tax is calculated when you pay.": "مالیات تخمینی: :amount، در مبلغ کل لحاظ شده است. مالیات نهایی هنگام پرداخت محاسبه می‌شود.",
+    "Tax is calculated from your address when you pay.": "مالیات هنگام پرداخت بر اساس نشانی شما محاسبه می‌شود.",
+    "This payment link is no longer available.": "این لینک پرداخت دیگر در دسترس نیست."
 }

@@ -34,6 +34,9 @@
         @if ($hasTrial)
             <p class="muted">{{ $trialDays ? __(':days-day trial.', ['days' => \App\Billing\Support\Locale::digits($trialDays)]) : __('Free trial.') }}@if ($session->amount_total <= 0) {{ __('You will not be charged today.') }}@endif</p>
         @endif
+        @if ($session->automatic_tax_enabled)
+            <p class="muted">{{ $session->amount_tax > 0 ? __('Estimated tax: :amount, included in the total. The final tax is calculated when you pay.', ['amount' => Money::format($session->amount_tax, $session->currency)]) : __('Tax is calculated from your address when you pay.') }}</p>
+        @endif
         @if (! $hasTrial || $session->amount_total > 0)
             <p><strong>{{ __('Total due today: :amount', ['amount' => Money::format($session->amount_total, $session->currency)]) }}</strong></p>
         @endif
@@ -51,6 +54,11 @@
             <input id="name" type="text" name="name" value="{{ old('name') }}" maxlength="255">
         @endunless
 
+        @if ($session->phone_number_collection)
+            <label for="phone">{{ __('Phone number') }}</label>
+            <input id="phone" type="tel" name="phone" value="{{ old('phone') }}" required maxlength="20" autocomplete="tel">
+        @endif
+
         @if ($session->billing_address_collection === 'required')
             <label>{{ __('Address line 1') }}</label><input name="address[line1]" value="{{ old('address.line1') }}" required>
             <label>{{ __('Address line 2') }}</label><input name="address[line2]" value="{{ old('address.line2') }}">
@@ -67,10 +75,12 @@
 
         @include('checkout._gateways')
 
+        @isset ($session->custom_text['submit']['message'])<p class="muted" style="white-space:pre-line">{{ $session->custom_text['submit']['message'] }}</p>@endisset
         <div class="row">
             <button class="btn" type="submit">{{ $session->mode === 'payment' ? __('Pay now') : __('Subscribe') }}</button>
             @if ($session->cancel_url)<a class="muted" href="{{ $session->cancel_url }}">{{ __('Back to :name', ['name' => $account->name]) }}</a>@endif
         </div>
+        @isset ($session->custom_text['after_submit']['message'])<p class="muted" style="white-space:pre-line">{{ $session->custom_text['after_submit']['message'] }}</p>@endisset
     </form>
 </div>
 @endsection

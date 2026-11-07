@@ -2,6 +2,7 @@
 
 namespace App\Http\Resources;
 
+use App\Billing\Support\CustomText;
 use App\Billing\Support\Expand;
 use App\Models\CheckoutSession;
 use Illuminate\Http\Request;
@@ -26,6 +27,8 @@ class CheckoutSessionResource extends JsonResource
             'success_url' => $this->success_url,
             'cancel_url' => $this->cancel_url,
             'client_reference_id' => $this->client_reference,
+            'custom_text' => CustomText::resource($this->custom_text),
+            'phone_number_collection' => ['enabled' => (bool) $this->phone_number_collection],
             'customer' => Expand::value($request, 'customer', $this->customer_id, Expand::has($request, 'customer') ? $this->customer : null, CustomerResource::class),
             'customer_email' => $this->customer_email,
             'customer_details' => $this->customer_details,
