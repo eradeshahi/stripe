@@ -4417,7 +4417,10 @@ paths:
       tags: [Refunds]
       summary: Update a refund status
       operationId: postPaymentsPaymentRefundsRefund
-      description: 'Restricted keys need scope `payments:write`.'
+      description: |-
+        Reports the outcome of a `pending` refund, or that a `succeeded` one bounced (`failed` or `canceled`): the amount counts as refundable again, `requires_refund_at` is set again when billing never kept the payment, and an issued credit note naming the refund turns that share into customer balance credit. Refunds of a gateway with the `refund_webhooks` capability (Stripe, PayPal) only change from its webhooks: 400 `refund_managed_by_gateway`. A `failed` or `canceled` refund answers 409.
+
+        Restricted keys need scope `payments:write`.
       x-required-scope: 'payments:write'
       parameters:
         - name: payment
@@ -9147,9 +9150,15 @@ components:
           items:
             type: object
             properties:
-              id: {type: string}
+              id: {type: string, example: cnrf_01hx...}
               amount: {type: integer}
-              refund: {type: string}
+              status:
+                type: string
+                enum: [recorded, reversed]
+                description: 'reversed: the refund failed or was canceled after it succeeded; its amount moved to credit_amount (customer balance).'
+              reference:
+                type: [string, 'null']
+                description: 'The re_ id or the reference of the refund (refunds[].refund or refund_reference).'
           description: Refund references you recorded (no money moves).
         lines:
           type: object
@@ -10223,7 +10232,7 @@ components:
           type: array
           items:
             type: string
-            enum: [redirect, return_verify, webhook, off_session, refunds]
+            enum: [redirect, return_verify, webhook, off_session, refunds, refund_webhooks]
         credentials:
           type: object
           additionalProperties: {type: string}
@@ -10300,7 +10309,7 @@ components:
           type: array
           items:
             type: string
-            enum: [redirect, return_verify, webhook, off_session, refunds]
+            enum: [redirect, return_verify, webhook, off_session, refunds, refund_webhooks]
     Refund:
       type: object
       properties:

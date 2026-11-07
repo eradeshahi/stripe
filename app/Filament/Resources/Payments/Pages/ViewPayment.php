@@ -12,6 +12,6 @@ class ViewPayment extends ViewRecord
 
     protected function getHeaderActions(): array
     {
-        return [PaymentActions::recordRefund(), PaymentActions::settleRefund()];
+        return [PaymentActions::recordRefund(), PaymentActions::settleRefund(), PaymentActions::reverseRefund()];
     }
 }

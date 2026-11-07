@@ -15,7 +15,7 @@ Code: `app/Billing/Services/ReportingService.php` (numbers), `ReportRunService.p
 | Figure | Definition |
 |---|---|
 | Revenue, gross | Sum of the invoice payment ledger (`invoice_payments`, so partial payments and out-of-band payments count) by `paid_at` month and currency. |
-| Refunds | `refunds` with status `succeeded`, by the month they were recorded. A refund named by an issued credit note's refund list (by its `re_` id, as Stripe's `refunds[].refund`, or by its `reference`) counts once, through the credit note. |
+| Refunds | `refunds` with status `succeeded`, by the month they were recorded, of payments whose money is in the ledger (see below). A refund named by an issued credit note's refund list (by its `re_` id, as Stripe's `refunds[].refund`, or by its `reference`) counts once, through the credit note. A refund reversed later (failed or canceled after it succeeded) stops counting. |
 | Credit notes | `post_payment_amount` of issued credit notes (customer balance credit, refunds and out-of-band returns), by `effective_at`. Pre-payment credit notes reduce `amount_due` before payment, so they never reach the ledger. |
 | Revenue, net | gross - refunds - credit notes. |
 | Top customers | The same net revenue, grouped by customer, one currency, top 10. |
@@ -23,6 +23,16 @@ Code: `app/Billing/Services/ReportingService.php` (numbers), `ReportRunService.p
 | Subscriptions by status | Month-end count per status, replayed from subscription events. |
 | Failed payments | `failed_attempts`: `invoice.payment_failed` events in the month. `invoices`: invoices that entered dunning that month (`dunning_started_at`), with their outcome: `recovered` (paid), `uncollectible`, `canceled` (the subscription was canceled for `payment_failed`), `in_progress` (still in dunning), `unpaid` (dunning ended and the invoice is still open, or voided). `recovery_rate` = recovered / (invoices - in_progress), `null` while nothing is resolved. |
 | AR aging | Unchanged, on the Overview page; the Reports page has an "AR aging" button that links there. |
+
+**Which refunds reduce revenue.** Revenue is the invoice payment ledger, so a refund reduces it only when the
+payment it returns was counted there: the ledger has a row of that payment (`invoice_payments.payment_id`), or the
+merchant reported it on the same invoice under the payment's `provider_reference` (`POST /v1/invoices/{id}/pay`, the
+dashboard "Mark paid"), which billing treats as the same money. Money that never reached the ledger is left out on
+both sides: an unkept amount mismatch (`failure_code` `amount_mismatch`) and a payment that succeeded for an invoice
+that was already paid or void under another reference (`payment.requires_refund`) add nothing to gross, and refunding
+them takes nothing from net. A refund named by a credit note is counted through the credit note either way; when that
+refund is reversed, the credit note's share becomes customer balance credit and the credit note still counts once
+([payment-gateways.md](payment-gateways.md#reversed-refunds-and-credit-notes)).
 
 History comes from events, so it is as accurate as the events: like the overview's MRR trend it ignores customer-level
 discounts that no event snapshot lists.

@@ -463,6 +463,10 @@ class StripeDriverTest extends TestCase
         $this->assertSame([300, 'succeeded', 'requested_by_customer', $payment->id], [$recorded->amount, $recorded->status->value, $recorded->reason, $recorded->payment_id]);
         $this->assertSame(300, $payment->fresh()->refunded_amount);
         $this->assertSame(1, Event::query()->where('type', 'payment.refunded')->count());
+        // Stripe is the source of truth for its refunds: they are never reversed by hand.
+        $this->postJson("/v1/payments/{$payment->id}/refunds/{$recorded->id}", ['status' => 'failed'], $this->apiHeaders())
+            ->assertStatus(400)->assertJsonPath('error.code', 'refund_managed_by_gateway');
+        $this->assertSame('succeeded', $recorded->fresh()->status->value);
         Http::assertSent(fn (HttpRequest $r) => str_starts_with($r->url(), self::API.'/v1/payment_intents/pi_paid') && $r->method() === 'GET');
 
         // A refund we issued ourselves is matched by its reference and not recorded twice by the charge event.

@@ -282,4 +282,33 @@ class GatewayPaymentFlowTest extends TestCase
         $this->assertSame(InvoiceStatus::Open, $invoice->fresh()->status);
         $this->assertSame([], app(ReportingService::class)->revenueByMonth(now()->subMonth()->toImmutable(), now()->addDay()->toImmutable(), 'irr'));
     }
+
+    public function test_money_the_merchant_reported_under_the_gateway_reference_is_the_same_money_for_flags_and_revenue(): void
+    {
+        $gateway = $this->gateway();
+        Http::fake([self::SANDBOX.'/v1/payments' => Http::sequence()->push(['id' => 'acme_same', 'url' => self::SANDBOX.'/s'])->push(['id' => 'acme_other', 'url' => self::SANDBOX.'/o'])]);
+        $paid = fn (string $id) => ['id' => "evt_{$id}", 'type' => 'payment.updated', 'payment' => ['id' => $id, 'status' => 'paid', 'amount' => '10.00', 'currency' => 'USD']];
+        $same = $this->openInvoice();
+        $sameId = $this->postJson('/v1/payments', ['invoice' => $same->id], $this->apiHeaders())->assertOk()->json('id');
+        $other = $this->openInvoice();
+        $otherId = $this->postJson('/v1/payments', ['invoice' => $other->id], $this->apiHeaders())->assertOk()->json('id');
+
+        // The merchant reports the gateway's own reference for one invoice, an unrelated one for the other.
+        $this->postJson("/v1/invoices/{$same->id}/pay", ['payment_reference' => 'acme_same'], $this->apiHeaders())->assertOk()->assertJsonPath('status', 'paid');
+        $this->postJson("/v1/invoices/{$other->id}/pay", ['payment_reference' => 'bank_transfer_7'], $this->apiHeaders())->assertOk();
+        $this->webhook($gateway, $paid('acme_same'))->assertOk();
+        $this->webhook($gateway, $paid('acme_other'))->assertOk();
+
+        $this->assertSame([PaymentStatus::Succeeded, null], [Payment::query()->findOrFail($sameId)->status, Payment::query()->findOrFail($sameId)->requires_refund_at]);
+        $this->assertNotNull(Payment::query()->findOrFail($otherId)->requires_refund_at);
+        $this->assertSame([$otherId], Event::query()->where('type', 'payment.requires_refund')->pluck('object_id')->all());
+        $this->assertSame([1, 1000], [$same->invoicePayments()->count(), $same->fresh()->amount_paid]);
+
+        // Refunding the extra money returns what was never revenue; a refund of the reported money is a refund.
+        $this->postJson("/v1/payments/{$otherId}/refunds", ['reference' => 'rf_extra'], $this->apiHeaders())->assertOk();
+        $this->postJson("/v1/payments/{$sameId}/refunds", ['reference' => 'rf_same', 'amount' => 300], $this->apiHeaders())->assertOk();
+        $row = collect(app(ReportingService::class)->revenueByMonth(now()->subDay()->toImmutable(), now()->addDay()->toImmutable(), 'usd'))->sole();
+        $this->assertSame([2000, 300, 1700], [$row['gross'], $row['refunds'], $row['net']]);
+        $this->assertNull(Payment::query()->findOrFail($otherId)->requires_refund_at);
+    }
 }

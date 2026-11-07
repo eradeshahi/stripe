@@ -199,4 +199,33 @@ class ReconciliationTest extends TestCase
         $this->get('/dashboard/payments')->assertOk()->assertSee('Refund required');
         $this->get("/dashboard/payments/{$id}")->assertOk()->assertSee('9.99 USD')->assertSee('it was not refunded')->assertSee('Amount reported by the gateway');
     }
+
+    public function test_a_lookup_settling_money_the_merchant_reported_meanwhile_under_its_reference_is_not_flagged(): void
+    {
+        $this->gateway();
+        $same = $this->openInvoice();
+        $other = $this->openInvoice();
+        // The merchant reports a payment while the lookup is in flight: once with the gateway's reference, once with its own.
+        $reportedDuringLookup = fn (Invoice $invoice, string $reference, string $id) => function () use ($invoice, $reference, $id) {
+            app(InvoiceService::class)->recordPayment($invoice->fresh(), ['reference' => $reference]);
+
+            return Http::response($this->paid($id));
+        };
+        Http::fake([
+            self::SANDBOX.'/v1/payments' => Http::sequence()->push(['id' => 'acme_s', 'url' => self::SANDBOX.'/s'])->push(['id' => 'acme_o', 'url' => self::SANDBOX.'/o']),
+            self::SANDBOX.'/v1/payments/acme_s' => $reportedDuringLookup($same, 'acme_s', 'acme_s'),
+            self::SANDBOX.'/v1/payments/acme_o' => $reportedDuringLookup($other, 'cash_1', 'acme_o'),
+        ]);
+        $sameId = $this->start($same);
+        $otherId = $this->start($other);
+
+        $this->travel(6)->minutes();
+        $this->reconcile();
+
+        $this->assertSame([PaymentStatus::Succeeded, null], [Payment::query()->findOrFail($sameId)->status, Payment::query()->findOrFail($sameId)->requires_refund_at]);
+        $this->assertSame(PaymentStatus::Succeeded, Payment::query()->findOrFail($otherId)->status);
+        $this->assertNotNull(Payment::query()->findOrFail($otherId)->requires_refund_at);
+        $this->assertSame([$otherId], Event::query()->where('type', 'payment.requires_refund')->pluck('object_id')->all());
+        $this->assertSame(1, $same->invoicePayments()->count());
+    }
 }

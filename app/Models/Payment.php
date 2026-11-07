@@ -3,10 +3,13 @@
 namespace App\Models;
 
 use App\Billing\Enums\PaymentStatus;
+use App\Billing\Payments\Gateways\GatewayCapability;
+use App\Billing\Payments\Gateways\GatewayRegistry;
 use App\Billing\Support\BelongsToAccount;
 use App\Billing\Support\HasPrefixedId;
 use Illuminate\Database\Eloquent\Attributes\Hidden;
 use Illuminate\Database\Eloquent\Attributes\Unguarded;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
@@ -61,6 +64,30 @@ class Payment extends Model
     public function isRefundable(): bool
     {
         return $this->status === PaymentStatus::Succeeded || $this->isUnkeptMismatch();
+    }
+
+    /**
+     * Money the invoice payment ledger counts: a row of this payment, or the merchant's report of its provider reference
+     * on its invoice (recordPayment treats that reference as the same money and records nothing twice).
+     */
+    public function scopeInLedger(Builder $query): void
+    {
+        $query->whereExists(fn ($ledger) => $ledger->selectRaw('1')->from('invoice_payments')
+            ->where(fn ($q) => $q->whereColumn('invoice_payments.payment_id', 'payments.id')
+                ->orWhere(fn ($q) => $q->whereColumn('invoice_payments.invoice_id', 'payments.invoice_id')
+                    ->whereRaw('invoice_payments.reference = coalesce(payments.provider_reference, payments.id)'))));
+    }
+
+    public function reachedLedger(): bool
+    {
+        return static::query()->whereKey($this->id)->inLedger()->exists();
+    }
+
+    /** Its connection reports refunds made at the gateway (Stripe, PayPal), so their status is the gateway's alone. */
+    public function gatewayReportsRefunds(): bool
+    {
+        return $this->payment_gateway_id !== null
+            && (app(GatewayRegistry::class)->definition($this->provider)?->supports(GatewayCapability::RefundWebhooks) ?? false);
     }
 
     public function invoice(): BelongsTo

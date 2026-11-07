@@ -14,4 +14,6 @@ enum GatewayCapability: string
     case OffSession = 'off_session';
     /** refund() issues the refund at the gateway; without it refunds are only recorded. */
     case Refunds = 'refunds';
+    /** verifyWebhook() reports refunds made at the gateway (RefundNotice): their status is the gateway's, never changed by hand. */
+    case RefundWebhooks = 'refund_webhooks';
 }

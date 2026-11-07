@@ -4,10 +4,13 @@ namespace Tests\Feature\Dashboard;
 
 use App\Billing\Enums\PaymentStatus;
 use App\Billing\Enums\UserRole;
+use App\Billing\Payments\RefundRecorder;
+use App\Billing\Payments\RefundStatus;
 use App\Filament\Resources\Payments\Pages\ListPayments;
 use App\Filament\Resources\Payments\Pages\ViewPayment;
 use App\Models\Invoice;
 use App\Models\Payment;
+use App\Models\PaymentGateway;
 use App\Models\User;
 use Livewire\Livewire;
 use Tests\TestCase;
@@ -69,5 +72,31 @@ class PaymentScreensTest extends TestCase
 
         Livewire::test(ViewPayment::class, ['record' => $payment->id])->assertActionHidden('recordRefund');
         $this->get("/dashboard/payments/{$payment->id}")->assertOk();
+    }
+
+    public function test_admin_reverses_a_bounced_refund_with_a_fresh_password_unless_the_gateway_reports_refunds(): void
+    {
+        $payment = $this->succeededPayment();
+        $refund = app(RefundRecorder::class)->record($payment, ['reference' => 're_bounced', 'amount' => 400]);
+        $this->actAs(UserRole::Admin);
+        $this->travel(16)->minutes();
+        $form = ['refund' => $refund->id, 'status' => 'failed'];
+
+        Livewire::test(ViewPayment::class, ['record' => $payment->id])->mountAction('reverseRefund')
+            ->fillForm($form + ['confirm_password' => 'wrong'])->callMountedAction()->assertHasFormErrors(['confirm_password']);
+        $this->assertSame(RefundStatus::Succeeded, $refund->fresh()->status);
+
+        Livewire::test(ViewPayment::class, ['record' => $payment->id])->mountAction('reverseRefund')
+            ->fillForm($form + ['confirm_password' => 'secret-pass'])->callMountedAction()->assertHasNoFormErrors();
+        $this->assertSame([RefundStatus::Failed, 0], [$refund->fresh()->status, $payment->fresh()->refunded_amount]);
+        $this->assertDatabaseHas('audit_logs', ['action' => 'payment.refund_reversed']);
+
+        $gateway = PaymentGateway::create(['driver' => 'stripe', 'name' => 'Stripe', 'active' => true, 'credentials' => ['secret_key' => 'sk_test_51SecretKeyValue9876', 'webhook_secret' => 'whsec_test']]);
+        $stripe = Payment::create([
+            'invoice_id' => $payment->invoice_id, 'customer_id' => $payment->customer_id, 'provider' => 'stripe', 'payment_gateway_id' => $gateway->id,
+            'provider_reference' => 'cs_1', 'amount' => 1000, 'currency' => 'usd', 'status' => PaymentStatus::Succeeded,
+        ]);
+        app(RefundRecorder::class)->record($stripe, ['reference' => 're_stripe', 'amount' => 100]);
+        Livewire::test(ViewPayment::class, ['record' => $stripe->id])->assertActionHidden('reverseRefund')->assertActionVisible('recordRefund');
     }
 }

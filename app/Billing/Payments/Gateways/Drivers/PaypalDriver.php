@@ -54,7 +54,7 @@ class PaypalDriver extends AbstractGatewayDriver
             ],
             currencies: ['aud', 'brl', 'cad', 'chf', 'cny', 'czk', 'dkk', 'eur', 'gbp', 'hkd', 'huf', 'ils', 'jpy', 'mxn', 'myr', 'nok', 'nzd', 'php', 'pln', 'sek', 'sgd', 'thb', 'twd', 'usd'],
             minimumAmounts: ['huf' => 100, 'twd' => 100],
-            capabilities: [GatewayCapability::Redirect, GatewayCapability::ReturnVerify, GatewayCapability::Webhook, GatewayCapability::Refunds],
+            capabilities: [GatewayCapability::Redirect, GatewayCapability::ReturnVerify, GatewayCapability::Webhook, GatewayCapability::Refunds, GatewayCapability::RefundWebhooks],
             description: 'International PayPal checkout (cards and PayPal balance) through the Orders API.',
         );
     }

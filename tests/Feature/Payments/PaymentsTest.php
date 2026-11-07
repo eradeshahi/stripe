@@ -6,6 +6,7 @@ use App\Billing\Enums\InvoiceStatus;
 use App\Billing\Enums\PaymentStatus;
 use App\Billing\Payments\CallbackGuard;
 use App\Billing\Payments\PaymentManager;
+use App\Billing\Services\InvoiceService;
 use App\Billing\Services\PaymentService;
 use App\Billing\Support\BillingContext;
 use App\Models\Account;
@@ -241,13 +242,43 @@ class PaymentsTest extends TestCase
 
         $this->postJson("{$url}/{$pending['id']}", ['status' => 'succeeded'], $headers)->assertOk()->assertJsonPath('status', 'succeeded');
         $this->assertSame(['status' => 'pending'], Event::query()->where('type', 'refund.updated')->sole()->previous_attributes);
-        $this->postJson("{$url}/{$pending['id']}", ['status' => 'failed'], $headers)->assertStatus(409);
         $this->getJson("/v1/payments/{$payment['id']}", $headers)->assertJsonPath('refunded_amount', $total);
 
         $event = Event::query()->where('type', 'payment.refunded')->orderByDesc('id')->first();
         $this->assertSame(['refunded_amount' => 300], $event->previous_attributes);
         $this->getJson($url, $headers)->assertJsonCount(2, 'data');
         $this->getJson("{$url}/{$first['id']}", $this->apiHeaders(account: $this->createAccount('Mallory')))->assertStatus(404);
+    }
+
+    public function test_a_succeeded_refund_that_bounced_is_reversed_by_hand_and_unkept_money_is_flagged_again(): void
+    {
+        $headers = $this->apiHeaders();
+        $kept = $this->startPayment();
+        $this->sendCallback(['callback_id' => 'cb_k', 'payment_id' => $kept['id'], 'status' => 'succeeded'])->assertOk();
+        $refund = $this->postJson("/v1/payments/{$kept['id']}/refunds", ['reference' => 'bank_re_1', 'amount' => 300], $headers)->assertOk()->json();
+        $url = "/v1/payments/{$kept['id']}/refunds/{$refund['id']}";
+
+        $this->postJson($url, ['status' => 'failed'], $headers)->assertOk()->assertJsonPath('status', 'failed');
+        $this->postJson($url, ['status' => 'failed'], $headers)->assertOk();
+        $this->postJson($url, ['status' => 'succeeded'], $headers)->assertStatus(409);
+
+        $this->getJson("/v1/payments/{$kept['id']}", $headers)->assertJsonPath('refunded_amount', 0)->assertJsonPath('requires_refund_at', null);
+        $this->assertSame(['status' => 'succeeded'], Event::query()->where('type', 'refund.updated')->sole()->previous_attributes);
+        $this->assertSame(1, Event::query()->where('type', 'refund.failed')->count());
+
+        // Money collected for a voided invoice was refunded, then the refund bounced: it needs a refund again.
+        $invoice = $this->openInvoice();
+        $unkept = $this->startPayment($invoice);
+        app(InvoiceService::class)->void($invoice);
+        $this->sendCallback(['callback_id' => 'cb_u', 'payment_id' => $unkept['id'], 'status' => 'succeeded'])->assertOk();
+        $back = $this->postJson("/v1/payments/{$unkept['id']}/refunds", ['reference' => 'bank_re_2'], $headers)->assertOk()->json();
+        $this->assertNull(Payment::query()->findOrFail($unkept['id'])->requires_refund_at);
+
+        $this->postJson("/v1/payments/{$unkept['id']}/refunds/{$back['id']}", ['status' => 'canceled'], $headers)->assertOk()->assertJsonPath('status', 'canceled');
+
+        $payment = Payment::query()->findOrFail($unkept['id']);
+        $this->assertSame([0, true], [$payment->refunded_amount, $payment->requires_refund_at !== null]);
+        $this->assertSame(2, Event::query()->where('type', 'payment.requires_refund')->where('object_id', $unkept['id'])->count());
     }
 
     public function test_payment_list_filters_and_key_scopes(): void

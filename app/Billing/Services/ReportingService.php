@@ -28,7 +28,8 @@ use Illuminate\Database\Eloquent\Builder;
  * Revenue is what invoices were paid (the invoice payment ledger, out-of-band included) minus succeeded refunds
  * and post-payment credit notes. Pre-payment credit notes never reach the ledger. A refund recorded with a
  * payment and also named by a credit note's refund (by its re_ id or its reference) counts once, through the credit note.
- * Refunds of a payment that never succeeded (an unkept amount mismatch) return money that was never revenue.
+ * Refunds count only for payments the ledger counts (Payment::inLedger): an unkept amount mismatch, or money that
+ * arrived for an invoice already paid or void (payment.requires_refund), returns money that was never revenue.
  */
 class ReportingService
 {
@@ -116,7 +117,7 @@ class ReportingService
             ->flatten(1)->pluck('reference')->filter()->all();
 
         $refunds = $only(Refund::query()->where('status', RefundStatus::Succeeded)->whereBetween('created_at', [$from, $to])
-            ->whereHas('payment', fn (Builder $q) => $q->where('status', PaymentStatus::Succeeded)), 'currency');
+            ->whereHas('payment', fn (Builder $q) => $q->where('status', PaymentStatus::Succeeded)->inLedger()), 'currency');
 
         foreach ($refunds->cursor() as $refund) {
             if (! in_array($refund->reference, $viaCreditNote, true) && ! in_array($refund->id, $viaCreditNote, true)) {

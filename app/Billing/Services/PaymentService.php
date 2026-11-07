@@ -530,8 +530,9 @@ class PaymentService
 
                 if (in_array($invoice->status, [InvoiceStatus::Open, InvoiceStatus::Uncollectible], true)) {
                     $this->invoices->markPaid($invoice, $payment);
-                } else {
-                    // Money arrived for an invoice that is already paid or void: needs a refund by a human.
+                } elseif (! $payment->reachedLedger()) {
+                    // Money arrived for an invoice that is already paid or void: needs a refund by a human. Not when the
+                    // merchant already reported this very payment (its provider reference) on the invoice, as markPaid matches.
                     $payment->update(['requires_refund_at' => now()]);
                     $this->events->record('payment.requires_refund', $payment);
                 }
