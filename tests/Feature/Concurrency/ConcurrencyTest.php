@@ -2,7 +2,9 @@
 
 namespace Tests\Feature\Concurrency;
 
+use App\Billing\Enums\PaymentStatus;
 use App\Billing\Enums\UserRole;
+use App\Billing\Payments\RefundRecorder;
 use App\Billing\Services\CreditGrantService;
 use App\Billing\Services\InvoiceItemService;
 use App\Billing\Services\InvoiceService;
@@ -14,10 +16,12 @@ use App\Models\Account;
 use App\Models\AuditLog;
 use App\Models\CheckoutSession;
 use App\Models\CreditBalanceTransaction;
+use App\Models\CreditNote;
 use App\Models\Customer;
 use App\Models\Event;
 use App\Models\Invoice;
 use App\Models\InvoicePayment;
+use App\Models\Payment;
 use App\Models\PaymentLink;
 use App\Models\Subscription;
 use App\Models\User;
@@ -564,6 +568,38 @@ class ConcurrencyTest extends TestCase
                 $this->assertSame($advanced ? 1 : 0, $renewals, "round {$round}: one renewal exactly when the period advanced once");
                 $this->assertSame('paused', $subscription->status->value);
             }
+        }
+    }
+
+    public function test_credit_notes_naming_one_refund_at_once_never_claim_more_than_it_returned(): void
+    {
+        $account = $this->billingAccount();
+        $customer = $this->newCustomer($account);
+        $invoices = [];
+
+        $results = $this->race(4, 3, function (int $round) use ($account, $customer, &$invoices): array {
+            $invoices[$round] = $id = $this->openInvoice($account, $customer, 1000);
+            $refund = $this->inMode(false, function () use ($id, $round): string {
+                $invoice = Invoice::query()->findOrFail($id);
+                $payment = Payment::create([
+                    'invoice_id' => $id, 'customer_id' => $invoice->customer_id, 'provider' => 'fake', 'provider_reference' => "cn_race_{$round}_{$this->run}",
+                    'amount' => 1000, 'currency' => 'usd', 'status' => PaymentStatus::Succeeded,
+                ]);
+                app(InvoiceService::class)->markPaid($invoice, $payment);
+
+                return app(RefundRecorder::class)->record($payment, ['reference' => "re_race_{$round}_{$this->run}", 'amount' => 600])->id;
+            }, $account);
+
+            return $this->http($account, '/v1/credit_notes', ['invoice' => $id, 'amount' => 400, 'refunds' => [['refund' => $refund, 'amount_refunded' => 400]]], times: 4);
+        });
+
+        foreach ($results as $round => $outcomes) {
+            $statuses = collect($outcomes)->pluck('status');
+            $codes = collect($outcomes)->where('status', 400)->pluck('body.error.code')->unique()->values()->all();
+
+            $this->assertSame(1, $statuses->filter(fn ($status) => $status === 200)->count(), "round {$round}: one note fits the 600 refunded");
+            $this->assertSame(['credit_note_refund_exceeds_refund'], $codes, "round {$round}: the others are refused, not crashed");
+            $this->assertSame(1, CreditNote::withoutGlobalScopes()->where('invoice_id', $invoices[$round])->where('status', 'issued')->count());
         }
     }
 

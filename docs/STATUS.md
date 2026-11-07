@@ -250,7 +250,7 @@ The dashboard (`/dashboard`) follows OWASP ASVS L2 / NIST 800-63B; full list and
   recorded on a Stripe or PayPal payment, can be settled or reversed by hand. Refunds that existed before `issued_via`
   were classified by reference shape (`re_`/`pyr_` for Stripe, 17 uppercase characters for PayPal). A credit note that
   names a refund later reversed, failed or canceled turns that share into customer balance credit; the refund-row lock
-  that keeps concurrent notes from over-claiming one refund has no MySQL race test yet. SEP's test host is a
+  and the invoice lock keep concurrent notes from over-claiming one refund (MySQL race test, which fails without them). SEP's test host is a
   placeholder; PayPal has no off-session renewals; Zarinpal and SEP refunds stay record-only. Refunds made in the
   Stripe or PayPal dashboard are mirrored from their webhooks, keyed by the gateway refund id (a refund recorded by hand
   under another reference may be counted twice; a refused one is logged, not recorded). A reversal is refused as a whole
