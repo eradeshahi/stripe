@@ -237,8 +237,8 @@ The dashboard (`/dashboard`) follows OWASP ASVS L2 / NIST 800-63B; full list and
   [persian.md](features/persian.md#known-gaps). The platform accounts list reads live MRR from the last
   `billing:metrics:refresh` (at most 10 minutes old, not bumped by writes) and computes live only for accounts that were
   never refreshed.
-- **Payment gateways** ([details](features/payment-gateways.md#known-gaps)): the Zarinpal, SEP, Stripe and PayPal
-  drivers were written from documentation without network access and are tested only against faked responses; each
+- **Payment gateways** ([details](features/payment-gateways.md#known-gaps)): the Zarinpal, SEP, Mellat, Parsian,
+  Pasargad, Stripe and PayPal drivers were written from documentation without network access and are tested only against faked responses; each
   needs one sandbox run with real credentials before live use (list in the feature guide). `billing:payments:reconcile`
   (every 10 minutes) re-checks connection payments still open with the gateway (a verify that timed out, a PayPal
   order approved without a return) and cancels them as `abandoned` after 48 hours; a SEP verify whose answer was lost
@@ -250,8 +250,11 @@ The dashboard (`/dashboard`) follows OWASP ASVS L2 / NIST 800-63B; full list and
   recorded on a Stripe or PayPal payment, can be settled or reversed by hand. Refunds that existed before `issued_via`
   were classified by reference shape (`re_`/`pyr_` for Stripe, 17 uppercase characters for PayPal). A credit note that
   names a refund later reversed, failed or canceled turns that share into customer balance credit; the refund-row lock
-  that keeps concurrent notes from over-claiming one refund has no MySQL race test yet. SEP's test host is a
-  placeholder; PayPal has no off-session renewals; Zarinpal and SEP refunds stay record-only. Refunds made in the
+  that keeps concurrent notes from over-claiming one refund has no MySQL race test yet. The SEP, Mellat, Parsian and
+  Pasargad test hosts are placeholders; PayPal has no off-session renewals; SEP, Mellat, Parsian and Pasargad refunds
+  stay record-only, Zarinpal refunds go through its refund API only when the connection has an access token (no
+  idempotency key: a refund whose answer was lost must be checked in the Zarinpal panel before a retry); Mellat and
+  Parsian do not return the amount on verify, so a mismatch is detected only from the amount the bank posts back. Refunds made in the
   Stripe or PayPal dashboard are mirrored from their webhooks, keyed by the gateway refund id (a refund recorded by hand
   under another reference may be counted twice; a refused one is logged, not recorded). A reversal is refused as a whole
   when the customer balance is in another currency (a webhook reversal is then only logged). Same money is recognised
@@ -283,8 +286,8 @@ The dashboard (`/dashboard`) follows OWASP ASVS L2 / NIST 800-63B; full list and
    Rotate with `APP_PREVIOUS_KEYS`.
 6. **Mail**: configure a real mailer (password reset, unlock, invitations and security alerts depend on it).
 7. **First owner**: `billing:account` prints a one-time password; the owner must change it and enroll 2FA at first sign-in.
-8. **Payment gateways**: run each driver once in its sandbox with real credentials (Zarinpal sandbox merchant id,
-   a Saman test terminal and its real test host, Stripe test keys plus a webhook endpoint, a PayPal sandbox app plus
+8. **Payment gateways**: run each driver once in its sandbox with real credentials (Zarinpal sandbox merchant id
+   and a refund access token, test terminals of Saman, Mellat, Parsian and Pasargad and their real test hosts, Stripe test keys plus a webhook endpoint, a PayPal sandbox app plus
    webhook id) and confirm the points listed in [payment-gateways.md](features/payment-gateways.md#before-going-live-sandbox-checks-per-gateway);
    register the server's outbound IP where the gateway filters by IP. Then connect live credentials per merchant in
    Settings > Payment gateways.

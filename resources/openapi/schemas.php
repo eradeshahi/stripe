@@ -3717,7 +3717,7 @@ return [
             'provider_details' => [
                 'type' => 'object',
                 'additionalProperties' => ['type' => ['string', 'integer', 'null']],
-                'description' => 'Gateway values kept for reconciliation: SEP ref_num, trace_no and rrn; reported_amount and reported_currency when a gateway reported another amount (failure_code amount_mismatch, payment.requires_refund); over_collected_amount when the merchant reported this payment under its provider_reference for less than the gateway collected (payment.requires_refund until refunds reach it).',
+                'description' => 'Gateway values kept for reconciliation: SEP ref_num, trace_no and rrn, Mellat sale_reference_id, Parsian rrn and trace_no, Pasargad reference_number and track_id, the bank order_id of Mellat, Parsian and Pasargad, the Zarinpal ref_id; reported_amount and reported_currency when a gateway reported another amount (failure_code amount_mismatch, payment.requires_refund); over_collected_amount when the merchant reported this payment under its provider_reference for less than the gateway collected (payment.requires_refund until refunds reach it).',
             ],
             'amount' => ['type' => 'integer'],
             'amount_received' => ['type' => 'integer'],
