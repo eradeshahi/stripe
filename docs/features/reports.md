@@ -16,7 +16,7 @@ Code: `app/Billing/Services/ReportingService.php` (numbers), `ReportRunService.p
 |---|---|
 | Revenue, gross | Sum of the invoice payment ledger (`invoice_payments`, so partial payments and out-of-band payments count) by `paid_at` month and currency. |
 | Refunds | `refunds` with status `succeeded`, by the month they were recorded, of payments whose money is in the ledger (see below). A refund named by the refund list of an issued credit note of the same invoice (by its `re_` id, as Stripe's `refunds[].refund`, or by its `reference`) counts once, through the credit note. A refund reversed later (failed or canceled after it succeeded) stops counting. |
-| Credit notes | `post_payment_amount` of issued credit notes (customer balance credit, refunds and out-of-band returns), by `effective_at`. Pre-payment credit notes reduce `amount_due` before payment, so they never reach the ledger. |
+| Credit notes | What issued credit notes returned after payment: `post_payment_amount - credit_amount` (refunds and out-of-band returns), by `effective_at`. Their customer balance credit (`credit_amount`) is left out: it lowers revenue once, when a later invoice consumes it (see below). Pre-payment credit notes reduce `amount_due` before payment, so they never reach the ledger. |
 | Revenue, net | gross - refunds - credit notes. |
 | Top customers | The same net revenue, grouped by customer, one currency, top 10. |
 | MRR movements | Replayed from subscription events with `MetricsService` (same MRR rules and the same per-customer classification as the overview): `new` (first time a customer has MRR), `reactivation` (MRR again after churning), `expansion` / `contraction` (MRR goes up / down while it stays above zero), `churn` (MRR falls to zero). Contraction and churn are positive numbers; `net_new = new + expansion + reactivation - contraction - churn`; `mrr` is the month-end level. |
@@ -30,9 +30,31 @@ merchant reported it on the same invoice under the payment's `provider_reference
 dashboard "Mark paid"), which billing treats as the same money. Money that never reached the ledger is left out on
 both sides: an unkept amount mismatch (`failure_code` `amount_mismatch`) and a payment that succeeded for an invoice
 that was already paid or void under another reference (`payment.requires_refund`) add nothing to gross, and refunding
-them takes nothing from net. A refund named by a credit note is counted through the credit note either way; when that
-refund is reversed, the credit note's share becomes customer balance credit and the credit note still counts once
+them takes nothing from net. The same holds for the part of a gateway payment beyond what the merchant reported
+under its `provider_reference` (`provider_details.over_collected_amount`): the first refunds of that payment, up to that
+amount, are left out. A refund named by a credit note is counted through the credit note either way; when that refund
+is reversed, the credit note's share becomes customer balance credit and counts as balance credit below
 ([payment-gateways.md](payment-gateways.md#reversed-refunds-and-credit-notes)).
+
+### Customer balance credit counts once
+
+Revenue is money the ledger received, and the customer balance is not part of it: an invoice that a balance credit
+pays partly only puts the rest in the ledger (`invoice_payments`), and balance adjustments, overpayment credits and
+balance debits never show. A post-payment credit note that credits the balance therefore does not reduce revenue when
+it is issued; the reduction is the money a later invoice does not collect because it consumes the balance. Counting
+it at issue as well would take it off twice. Worked example (usd, minor units):
+
+| When | What happens | Ledger | Credit notes | Net |
+|---|---|---|---|---|
+| Jan 10 | Invoice A of 10000 is paid | 10000 | 0 | 10000 |
+| Jan 15 | Credit note of 3000 on A: 2000 to the balance (`credit_amount`), 1000 returned out of band | 0 | 1000 | -1000 |
+| Feb 5 | Invoice B of 10000 consumes the 2000 balance (`starting_balance` -2000) and 8000 is paid | 8000 | 0 | 8000 |
+
+January nets 9000, February 8000: 17000 in total, the 18000 the customer paid minus the 1000 handed back. Before this
+rule January netted 7000 (the 2000 counted at issue) and February still showed only 8000, so the 2000 were taken off
+twice (15000). A balance credit never consumed (the customer leaves) never reduces revenue, and the same applies to a
+reversed refund's share that a credit note moved to the balance. Refunds paid out of the balance later (a new refund
+plus a balance debit) count once, as refunds.
 
 History comes from events, so it is as accurate as the events: like the overview's MRR trend it ignores customer-level
 discounts that no event snapshot lists.

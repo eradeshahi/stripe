@@ -127,7 +127,7 @@ class CreditNotesTest extends TestCase
         $this->assertSame(5940, $this->getJson('/v1/credit_notes?invoice='.$invoice['id'], $this->h())->collect('data')->sum('total'));
     }
 
-    public function test_a_reversed_refund_named_by_a_credit_note_becomes_balance_credit_and_leaves_invoice_and_revenue_alone(): void
+    public function test_a_reversed_refund_named_by_a_credit_note_becomes_balance_credit_that_leaves_the_invoice_alone_and_revenue_until_consumed(): void
     {
         $invoice = Invoice::query()->where('subscription_id', $this->makeSubscription()->id)->firstOrFail();
         $payment = Payment::create([
@@ -160,6 +160,58 @@ class CreditNotesTest extends TestCase
 
         $invoice->refresh();
         $this->assertSame(['paid', 1000, 0, 500], [$invoice->status->value, $invoice->amount_paid, $invoice->amount_remaining, $invoice->post_payment_credit_notes_amount]);
-        $this->assertSame([1000, 0, 500, 500], $revenue());
+        // The 300 are balance credit now: not revenue lost until a later invoice consumes them.
+        $this->assertSame([1000, 0, 200, 800], $revenue());
+    }
+
+    public function test_named_refunds_must_return_this_invoices_money_and_are_never_claimed_beyond_their_amount(): void
+    {
+        $paidWith = function (string $reference): array {
+            $invoice = Invoice::query()->where('subscription_id', $this->makeSubscription()->id)->firstOrFail();
+            $payment = Payment::create([
+                'invoice_id' => $invoice->id, 'customer_id' => $invoice->customer_id, 'provider' => 'fake', 'provider_reference' => $reference,
+                'amount' => 1000, 'currency' => 'usd', 'status' => PaymentStatus::Succeeded,
+            ]);
+            app(InvoiceService::class)->markPaid($invoice, $payment);
+
+            return [$invoice, "/v1/payments/{$payment->id}/refunds"];
+        };
+        [$invoice, $url] = $paidWith('prov_a');
+        [$other, $otherUrl] = $paidWith('prov_b');
+        $refund = $this->postJson($url, ['reference' => 'bank_re_1', 'amount' => 400], $this->h())->assertOk()->json();
+        $failed = $this->postJson($url, ['reference' => 'bank_re_2', 'amount' => 100, 'status' => 'pending'], $this->h())->assertOk()->json();
+        $this->postJson("{$url}/{$failed['id']}", ['status' => 'failed'], $this->h())->assertOk();
+        $foreign = $this->postJson($otherUrl, ['reference' => 'bank_re_3', 'amount' => 300], $this->h())->assertOk()->json();
+        $note = fn (int $amount, array $refunds) => $this->postJson('/v1/credit_notes', ['invoice' => $invoice->id, 'amount' => $amount, 'refunds' => $refunds], $this->h());
+        [$liveInvoice] = $this->inMode(true, fn () => $paidWith('prov_live'));
+
+        $note(100, [['refund' => 're_missing', 'amount_refunded' => 100]])->assertStatus(400)
+            ->assertJsonPath('error.code', 'resource_missing')->assertJsonPath('error.param', 'refunds.0.refund');
+        $note(300, [['refund' => $foreign['id'], 'amount_refunded' => 300]])->assertStatus(400)->assertJsonPath('error.code', 'credit_note_refund_not_on_invoice');
+        $note(100, [['refund' => 'bank_re_2', 'amount_refunded' => 100]])->assertStatus(400)->assertJsonPath('error.code', 'credit_note_refund_not_creditable');
+        $this->getJson('/v1/credit_notes/preview?'.http_build_query(['invoice' => $invoice->id, 'amount' => 500, 'refunds' => [['refund' => $refund['id'], 'amount_refunded' => 500]]]), $this->h())
+            ->assertStatus(400)->assertJsonPath('error.code', 'credit_note_refund_exceeds_refund');
+        $this->postJson('/v1/credit_notes', ['invoice' => $liveInvoice->id, 'amount' => 100, 'refunds' => [['refund' => $refund['id'], 'amount_refunded' => 100]]], $this->apiHeaders(true))
+            ->assertStatus(400)->assertJsonPath('error.code', 'resource_missing');
+
+        // 250 by id now, then 150 by its reference: the 400 are claimed, a third claim of 1 is refused, also as refund_reference.
+        $note(250, [['refund' => $refund['id'], 'amount_refunded' => 250]])->assertOk();
+        $note(200, [['refund' => 'bank_re_1', 'amount_refunded' => 150], ['refund' => 'bank_re_1', 'amount_refunded' => 50]])->assertStatus(400)
+            ->assertJsonPath('error.code', 'credit_note_refund_exceeds_refund')->assertJsonPath('error.message', "Credit notes cannot claim more of refund {$refund['id']} than its amount (150 left to claim).");
+        $note(150, [['refund' => 'bank_re_1', 'amount_refunded' => 150]])->assertOk();
+        $this->postJson('/v1/credit_notes', ['invoice' => $invoice->id, 'amount' => 1, 'refund_amount' => 1, 'refund_reference' => $refund['id']], $this->h())
+            ->assertStatus(400)->assertJsonPath('error.param', 'refund_reference');
+        // A refund made outside billing is still a free reference.
+        $this->postJson('/v1/credit_notes', ['invoice' => $invoice->id, 'amount' => 100, 'refund_amount' => 100, 'refund_reference' => 'cash_back_9'], $this->h())->assertOk();
+
+        // A pending refund can be named; when it fails instead, its share becomes balance credit as for a reversed one.
+        $pending = $this->postJson($url, ['reference' => 'bank_re_4', 'amount' => 100, 'status' => 'pending'], $this->h())->assertOk()->json();
+        $named = $note(100, [['refund' => $pending['id'], 'amount_refunded' => 100]])->assertOk()->json();
+        $this->postJson("{$url}/{$pending['id']}", ['status' => 'canceled'], $this->h())->assertOk();
+        $this->getJson("/v1/credit_notes/{$named['id']}", $this->h())->assertJsonPath('credit_amount', 100)->assertJsonPath('refunds.0.status', 'reversed');
+        $this->getJson("/v1/customers/{$invoice->customer_id}", $this->h())->assertJsonPath('balance', -100);
+
+        $this->assertSame(4, $invoice->creditNotes()->count());
+        $this->assertSame(0, $other->creditNotes()->count());
     }
 }

@@ -62,7 +62,7 @@ contract. They are used only when the account has no active connection that can 
    | `verifyWebhook(Request $req): ?PaymentResult` | `webhook` | throw `GatewayException::invalidSignature()` on a bad signature; `null` for events that are not about a payment |
    | `canChargeOffSession(?PaymentMethod $m): bool` and `chargeOffSession(PaymentRequest $r, ?PaymentMethod $m): PaymentResult` | `off_session` | charge `$m->provider_reference`; never `requires_action` (the core turns it into `authentication_required`) |
    | `refund(Payment $p, int $amount, ?string $reason): RefundResult` | `refunds` | `RefundResult::succeeded($refundId)`, `pending($refundId)` or `failed($code, $message)`; `$amount` is in `$p->collectedCurrency()` (the reported currency of an unkept mismatch) |
-   | `verifyWebhook()` returning `PaymentResult::refunded(...)` with `RefundNotice`s | `refund_webhooks` | refunds made at the gateway, mirrored by the core; with this capability the gateway owns their status, so the merchant cannot reverse them by hand |
+   | `verifyWebhook()` returning `PaymentResult::refunded(...)` with `RefundNotice`s | `refund_webhooks` | refunds made at the gateway, mirrored by the core; with this capability the gateway owns the status of the refunds it issued or reported (`issued_via` `gateway` or `mirrored`), so the merchant cannot change those by hand; refunds the merchant recorded stay the merchant's |
 
    `PaymentRequest` carries `payment` (the `pay_` row), `invoice`, `amount` (minor units), `currency` (lowercase),
    `description`, `returnUrl`, `cancelUrl`, `customerEmail`, `customerName`, `customerPhone` and `idempotencyKey()`
@@ -95,9 +95,11 @@ kept in `provider_details` (`reported_amount`, `reported_currency`), `payment.fa
 are emitted (nobody refunded that money) and the invoice is left as it is: not paid, no dunning attempt counted. The
 payment gets `requires_refund_at` and the dashboard marks it "Refund required" (filter "Refund required" on the
 payments list, `GET /v1/payments?requires_refund=true`), as it does for money collected for an invoice that was
-already paid or void. To close it, refund the collected money: `POST /v1/payments/{id}/refunds` with the `reference`
+already paid or void, and for the part of a payment the merchant reported under its `provider_reference` for less
+than the gateway collected (`provider_details.over_collected_amount`, see [Known gaps](#known-gaps)). To close it, refund the collected money: `POST /v1/payments/{id}/refunds` with the `reference`
 of a refund made at the gateway, or without one to issue it through the driver when it has `refunds`; the amount is
-at most `reported_amount`, in `reported_currency`. Once the refunds cover it, `requires_refund_at` is cleared. Drivers that refund or reverse a mismatch themselves (the four below)
+at most `reported_amount`, in `reported_currency`. Once the refunds cover it (for an over-collection: reach
+`over_collected_amount`), `requires_refund_at` is cleared. Drivers that refund or reverse a mismatch themselves (the four below)
 return `failed('amount_mismatch')` instead and get no `payment.requires_refund`. Platform callbacks
 (`/webhooks/payments/{provider}`) still answer `400 amount_mismatch` and store nothing: they are reports the sender
 can correct and send again, and their amount is optional. `reference` must be the gateway's globally unique id
@@ -115,7 +117,9 @@ Scheduled every 10 minutes (`withoutOverlapping`, `onOneServer`). It only looks 
 - **Lookups**: payments still `requires_action` or `pending` with a `provider_reference`, older than
   `billing.payments.reconcile.min_age_minutes` (5, `BILLING_PAYMENT_RECONCILE_MIN_AGE_MINUTES`) and younger than
   `cutoff_hours` (48, `BILLING_PAYMENT_RECONCILE_CUTOFF_HOURS`), whose invoice can still be paid (open or
-  uncollectible: nothing is verified or captured for an invoice that no longer needs the money). The driver's
+  uncollectible: nothing is verified or captured for an invoice that no longer needs the money), or whose invoice
+  the merchant paid with a report under this payment's own `provider_reference` (that report is this money: the
+  payment settles as the same money, no second ledger row, no `requires_refund` unless the report was for less). The driver's
   `lookupPayment()` answers and the result goes through the same `apply()` as a return: row locks, the amount check,
   the invoice paid once, events once; a decline the gateway reports counts as a failed attempt, as on a return.
   Each payment is asked at most every 9 minutes, older ones less often (a quarter of their age: about every 6 hours
@@ -280,8 +284,12 @@ Capabilities: redirect, return verification, webhook, off-session, refunds, refu
   billing never kept gets `requires_refund_at` and `payment.requires_refund` again; an issued credit note naming the
   refund turns that share into customer balance credit (see [Credit notes](#reversed-refunds-and-credit-notes)).
   Repeats change nothing; a failed refund never becomes succeeded again. Because the gateway is the source of truth
-  (`refund_webhooks`), `POST /v1/payments/{id}/refunds/{re}` cannot reverse these refunds by hand
-  (`400 refund_managed_by_gateway`).
+  (`refund_webhooks`) for the refunds it issued or reported (`issued_via` `gateway` for refunds issued through
+  `POST /v1/payments/{id}/refunds` without a reference, `mirrored` for ones recorded from its webhooks, including one
+  recorded by hand under the gateway's refund id once a webhook reports it), `POST /v1/payments/{id}/refunds/{re}` and
+  the dashboard cannot change their status by hand, pending ones included (`400 refund_managed_by_gateway`). A refund
+  the merchant recorded under its own reference (`issued_via` `recorded`) never gets a webhook and stays the
+  merchant's to settle or reverse.
 
 ## PayPal (`paypal`)
 
@@ -381,23 +389,34 @@ the server's outbound IP is allowed by the gateway when it filters by IP (SEP, o
   that reached the bank but whose answer was lost is "already verified" (code 2) afterwards and is not settled
   automatically: after 48 hours the payment is `abandoned`; find it in the SEP panel by `ResNum` (the `pay_` id) or
   `ref_num` and report the money with `POST /v1/invoices/{id}/pay`.
-- Payments of an invoice that was paid or voided meanwhile are not looked up (nothing is captured for them); one the
-  gateway settled by itself (Stripe) is only noticed through its webhook (`payment.requires_refund`). When the merchant
-  reported that money itself with the gateway's own reference (`POST /v1/invoices/{id}/pay` or the dashboard "Mark paid"
-  with `payment_reference` = the payment's `provider_reference`), the webhook or a lookup that settles the payment
-  recognises it as the same money (as `markPaid` does): no `requires_refund_at`, no `payment.requires_refund`, and its
-  refunds count in revenue. A report under any other reference still flags it.
+- Payments of an invoice that was paid or voided meanwhile by other money are canceled and not looked up (nothing is
+  captured for them); one the gateway settled by itself (Stripe) is only noticed through its webhook
+  (`payment.requires_refund`). When the merchant reported that money itself with the gateway's own reference
+  (`POST /v1/invoices/{id}/pay` or the dashboard "Mark paid" with `payment_reference` = the payment's
+  `provider_reference`), the payment is not canceled when the invoice is paid: its return, webhook or a lookup settles
+  it as the same money (as `markPaid` does): no second ledger row, no `requires_refund_at`, no `payment.requires_refund`,
+  and its refunds count in revenue. A lookup that never confirms it within 48 hours still abandons it (the merchant's
+  report stays). A report under any other reference still flags it.
+- Same money is recognised by reference, and its amount is checked: when the reports under the payment's reference
+  (plus what a settling report credited to the customer balance as overpaid) are less than the gateway collected, the
+  difference is flagged (`requires_refund_at`, `payment.requires_refund`, `provider_details.over_collected_amount`) and
+  cleared once refunds reach it; equal amounts stay unflagged. The difference is not applied to the invoice (an invoice
+  left open by a partial report stays open). Revenue leaves out refunds of that payment up to that amount (the first
+  ones by time), since that money never reached the ledger.
 - Refunds made in the dashboard of Zarinpal or SEP are not mirrored (no webhook); record them with a reference.
 - A Stripe or PayPal refund that was also recorded by hand with another reference (`POST /v1/payments/{id}/refunds`
   with your own `reference`, or the dashboard "Record refund") is mirrored again under the gateway's id: use the
   gateway refund id (`re_...`, the PayPal refund id) as the reference, or let the webhook record it. `charge.refunded`
   lists every refund of the charge, including ones made before this release.
-- A succeeded refund that bounced is reversed by hand only where the gateway does not report refunds itself
-  (Zarinpal, SEP, the platform provider, or a payment with no connection): `POST /v1/payments/{id}/refunds/{re}` with
-  `status` `failed` or `canceled`, or the dashboard "Reverse refund" (password confirmation, audit entry
-  `payment.refund_reversed`). Refunds of a Stripe or PayPal connection change only from their webhooks, also one
-  recorded there by hand under your own reference (`400 refund_managed_by_gateway`; such a refund never gets a
-  webhook either, so record it under the gateway refund id).
+- Manual status changes (`POST /v1/payments/{id}/refunds/{re}`, the dashboard "Update pending refund" and "Reverse
+  refund", the reversal with password confirmation and audit entry `payment.refund_reversed`) apply to every refund the
+  merchant recorded (`issued_via` `recorded`) and to every refund of a gateway that does not report refunds itself
+  (Zarinpal, SEP, the platform provider, a payment with no connection). Refunds Stripe or PayPal issued or reported
+  (`gateway`, `mirrored`) change only from their webhooks (`400 refund_managed_by_gateway`).
+- `issued_via` was backfilled when the column was added: a refund of a Stripe connection payment whose reference looks
+  like a Stripe refund id (`re_...`, `pyr_...`) or of a PayPal one with a 17-character PayPal refund id became
+  `gateway` (issued and mirrored refunds were not told apart before), every other refund `recorded`. A merchant
+  reference that happens to have that shape is treated as the gateway's.
 - A reversed refund never becomes succeeded again; refund the customer anew with a new refund.
 - A reversal is refused as a whole when a credit note naming the refund cannot credit the customer balance (a balance
   already in another currency: `currency_mismatch`); a webhook reversal is then logged (`Gateway refund not mirrored.`).
@@ -410,17 +429,21 @@ the server's outbound IP is allowed by the gateway when it filters by IP (SEP, o
 
 ### Reversed refunds and credit notes
 
-A credit note's `refunds[]` entry names a refund (its `re_` id or its `reference`). When that refund is reversed,
-the money is back with the merchant but the credit note still says the customer is owed it. Stripe keeps the credit
+A credit note's `refunds[]` entry names a refund (its `re_` id or its `reference`), checked at creation: a pending or
+succeeded refund of money paid on that invoice, never claimed beyond its amount by the issued notes of the invoice
+([api.md](../api.md#credit-notes)). When that refund is reversed (or a named pending refund ends failed or canceled),
+the money is with the merchant but the credit note still says the customer is owed it. Stripe keeps the credit
 note unchanged and leaves the merchant to make it good; here the reversal does it in the same transaction: each entry
 naming the refund (issued credit notes of the same invoice) gets `status` `reversed`, its amount moves to the note's
 `credit_amount` and is credited to the customer balance (`customer_balance_transaction` type `credit_note`, the note's
 `customer_balance_transaction` is set when it had none) and `credit_note.updated` is sent with `previous_attributes`
 `credit_amount` and `refunds`. Voiding is not possible after payment (as on Stripe) and would drop what the customer
 is owed; unlinking alone would leave the note's allocation short of its `post_payment_amount`. Moving the share to
-balance credit is the option that keeps every figure consistent: the note's `total` and `post_payment_amount`, the invoice (`amount_paid`, `amount_remaining`,
-`post_payment_credit_notes_amount`) and revenue reports (the note still counts once as a credit note, the reversed
-refund no longer counts) are unchanged, and the customer balance now holds what is still owed. To return that money
-later as a real refund, record the new refund and debit the balance by the same amount
-(`POST /v1/customers/{id}/balance_transactions`); revenue reports count that new refund once more as a refund,
-because balance adjustments are not part of them.
+balance credit is the option that keeps every figure consistent: the note's `total` and `post_payment_amount` and the
+invoice (`amount_paid`, `amount_remaining`, `post_payment_credit_notes_amount`) are unchanged, and the customer balance
+now holds what is still owed. Revenue reports treat that share like any balance credit
+([reports.md](reports.md#customer-balance-credit-counts-once)): neither the reversed refund nor the note's share reduce
+revenue any more, and it reduces revenue once, when a later invoice consumes the balance. To return that money later
+as a real refund, record the new refund and debit the balance by the same amount
+(`POST /v1/customers/{id}/balance_transactions`); revenue reports count that new refund once, as a refund, because
+balance adjustments are not part of them.

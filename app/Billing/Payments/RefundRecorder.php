@@ -14,7 +14,7 @@ use Illuminate\Support\Facades\DB;
  * Records refunds that happened outside this system, identified by the external reference. No money moves here.
  * Pending and succeeded refunds both use up the refundable amount; payments.refunded_amount counts succeeded ones only.
  * Refundable is what the gateway holds: a succeeded payment, or the reported amount of an unkept mismatch, in the
- * currency it was collected in. A payment flagged requires_refund_at loses the flag once that is fully refunded.
+ * currency it was collected in. A payment flagged requires_refund_at loses the flag once refunds reach Payment::refundDue().
  */
 class RefundRecorder
 {
@@ -23,7 +23,7 @@ class RefundRecorder
     /**
      * Repeating the same reference for the same payment and amount returns the original refund.
      *
-     * @param  array{reference: string, amount?: ?int, status?: ?string, reason?: ?string, metadata?: ?array}  $data
+     * @param  array{reference: string, amount?: ?int, status?: ?string, reason?: ?string, metadata?: ?array, issued_via?: ?string}  $data
      */
     public function record(Payment $payment, array $data): Refund
     {
@@ -65,6 +65,7 @@ class RefundRecorder
                 'currency' => $payment->collectedCurrency(),
                 'status' => $status,
                 'reference' => $data['reference'],
+                'issued_via' => $data['issued_via'] ?? Refund::VIA_RECORDED,
                 'reason' => $data['reason'] ?? null,
                 'metadata' => $data['metadata'] ?? null,
             ]);
@@ -96,16 +97,17 @@ class RefundRecorder
 
     /**
      * The merchant reports a refund's outcome (API, dashboard): a pending one settles, a succeeded one that bounced is
-     * reversed. Refunds of a gateway that reports them itself (refund_webhooks: Stripe, PayPal) follow its webhooks only.
+     * reversed. Refunds the gateway issued or reported and whose outcome it reports itself (refund_webhooks: Stripe,
+     * PayPal) follow its webhooks only; ones the merchant recorded stay the merchant's.
      */
     public function report(Refund $refund, RefundStatus $to): Refund
     {
-        if ($refund->status !== RefundStatus::Succeeded || $to->holdsAmount()) {
-            return $this->transition($refund, $to);
+        if ($refund->managedByGateway()) {
+            throw new BillingException('This refund was made through a payment gateway that reports refund outcomes itself; only its webhooks can change its status.', errorCode: 'refund_managed_by_gateway');
         }
 
-        if (Payment::query()->findOrFail($refund->payment_id)->gatewayReportsRefunds()) {
-            throw new BillingException('This refund was made through a payment gateway that reports refund outcomes itself; only its webhooks can mark it failed or canceled.', errorCode: 'refund_managed_by_gateway');
+        if ($refund->status !== RefundStatus::Succeeded || $to->holdsAmount()) {
+            return $this->transition($refund, $to);
         }
 
         return $this->reverse($refund, $to);
@@ -141,7 +143,8 @@ class RefundRecorder
 
             $this->events->record('refund.updated', $refund, ['status' => $from->value]);
             $to === RefundStatus::Failed && $this->events->record('refund.failed', $refund);
-            $reverses && app(CreditNoteService::class)->refundReversed($refund);
+            // A credit note may name a pending refund: one that ends failed or canceled returned nothing either.
+            $to->holdsAmount() || app(CreditNoteService::class)->refundReversed($refund);
 
             return $refund;
         });
@@ -161,18 +164,19 @@ class RefundRecorder
     {
         $previous = $payment->refunded_amount;
         $flagged = $payment->requires_refund_at;
-        $cleared = $flagged !== null && $previous + $amount >= $payment->collectedAmount();
+        $cleared = $flagged !== null && $previous + $amount >= $payment->refundDue();
         $payment->update(['refunded_amount' => $previous + $amount] + ($cleared ? ['requires_refund_at' => null] : []));
 
         $this->events->record('payment.refunded', $payment, ['refunded_amount' => $previous] + ($cleared ? ['requires_refund_at' => $flagged->getTimestamp()] : []));
     }
 
-    /** Money billing never kept: an unkept mismatch, or a succeeded payment that paid no invoice (payment.requires_refund). */
+    /** Money billing never kept: an unkept mismatch, a succeeded payment that paid no invoice, or its over-collected part (payment.requires_refund). */
     private function flagIfUnkept(Payment $payment): void
     {
-        $unkept = $payment->isUnkeptMismatch() || ($payment->status === PaymentStatus::Succeeded && ! $payment->reachedLedger());
+        $unkept = $payment->isUnkeptMismatch()
+            || ($payment->status === PaymentStatus::Succeeded && ($payment->overCollectedAmount() > 0 || ! $payment->reachedLedger()));
 
-        if ($payment->requires_refund_at === null && $unkept && $payment->refunded_amount < $payment->collectedAmount()) {
+        if ($payment->requires_refund_at === null && $unkept && $payment->refunded_amount < $payment->refundDue()) {
             $payment->update(['requires_refund_at' => now()]);
             $this->events->record('payment.requires_refund', $payment);
         }

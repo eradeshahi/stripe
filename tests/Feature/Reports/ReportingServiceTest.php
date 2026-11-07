@@ -76,6 +76,24 @@ class ReportingServiceTest extends ReportsTestCase
         $this->assertSame([4000, 500, 300, 3200], [$feb['gross'], $feb['refunds'], $feb['credit_notes'], $feb['net']]);
     }
 
+    public function test_balance_credit_of_a_credit_note_lowers_revenue_once_when_a_later_invoice_consumes_it(): void
+    {
+        $this->travelTo($this->at('2026-01-10 12:00'));
+        $customer = $this->makeCustomer();
+        $first = $this->paidInvoice($customer, 10000);
+        $this->travelTo($this->at('2026-01-15 12:00'));
+        app(CreditNoteService::class)->create($first->fresh(), ['amount' => 3000, 'credit_amount' => 2000, 'out_of_band_amount' => 1000]);
+        $this->travelTo($this->at('2026-02-05 12:00'));
+        $second = $this->paidInvoice($customer, 10000);
+        $net = fn (string $from, string $to) => collect($this->reports()->revenueByMonth($this->at($from), $this->at($to), 'usd'))
+            ->map(fn (array $row) => [$row['month'], $row['gross'], $row['credit_notes'], $row['net']])->all();
+
+        // Cash in: 10000 + 8000; returned out of band: 1000. The 2000 credit shows up as the 2000 the second invoice did not collect.
+        $this->assertSame([-2000, 8000], [$second->starting_balance, $second->amount_paid]);
+        $this->assertSame([['2026-01', 10000, 1000, 9000], ['2026-02', 8000, 0, 8000]], $net('2026-01-01', '2026-02-28'));
+        $this->assertSame(0, $customer->fresh()->balance);
+    }
+
     public function test_top_customers_rank_by_net_revenue(): void
     {
         $this->seedRevenue();

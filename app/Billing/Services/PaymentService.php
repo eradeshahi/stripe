@@ -16,7 +16,9 @@ use App\Billing\Payments\RefundRecorder;
 use App\Billing\Payments\RefundStatus;
 use App\Billing\Support\BillingContext;
 use App\Models\Account;
+use App\Models\CustomerBalanceTransaction;
 use App\Models\Invoice;
+use App\Models\InvoicePayment;
 use App\Models\Payment;
 use App\Models\PaymentGateway;
 use App\Models\PaymentMethod;
@@ -254,12 +256,16 @@ class PaymentService
             try {
                 $existing = Refund::query()->where('payment_id', $payment->id)->where('reference', $notice->reference)->first();
 
+                // Recorded by hand under the gateway's refund id: from now on the gateway reports its outcome.
+                $existing?->issued_via === Refund::VIA_RECORDED && $existing->update(['issued_via' => Refund::VIA_MIRRORED]);
+
                 match (true) {
                     $existing === null => $this->refunds->record($payment, [
                         'reference' => $notice->reference,
                         'amount' => $notice->amount,
                         'status' => $notice->status->value,
                         'reason' => $notice->reason,
+                        'issued_via' => Refund::VIA_MIRRORED,
                     ]),
                     $existing->status === RefundStatus::Pending && $notice->status !== RefundStatus::Pending => $this->refunds->transition($existing, $notice->status),
                     $existing->status === RefundStatus::Succeeded && ! $notice->status->holdsAmount() => $this->refunds->reverse($existing, $notice->status),
@@ -319,7 +325,9 @@ class PaymentService
     /**
      * Reconciliation (billing:payments:reconcile): asks the connection's driver for the outcome of a payment still
      * open on our side and settles it like a return. Only payments of an invoice that can still be paid are looked
-     * up, so nothing is captured for an invoice that no longer needs the money. Driver exceptions propagate.
+     * up, so nothing is captured for an invoice that no longer needs the money, plus payments the merchant already
+     * reported on their invoice under their own provider reference: that is this money, so it settles as the same
+     * money (nothing paid twice, no requires_refund) instead of being abandoned. Driver exceptions propagate.
      */
     public function reconcile(Payment $found): Payment
     {
@@ -334,7 +342,7 @@ class PaymentService
             $invoice = $payment ? Invoice::query()->find($payment->invoice_id) : null;
 
             if (! $payment || ! in_array($payment->status, [PaymentStatus::RequiresAction, PaymentStatus::Pending], true)
-                || ! in_array($invoice?->status, [InvoiceStatus::Open, InvoiceStatus::Uncollectible], true)) {
+                || ! (in_array($invoice?->status, [InvoiceStatus::Open, InvoiceStatus::Uncollectible], true) || ($payment->provider_reference !== null && $payment->reachedLedger()))) {
                 return $payment ?? $found;
             }
 
@@ -420,7 +428,7 @@ class PaymentService
 
             // A refund the gateway created but failed is kept, so the next attempt gets a new idempotency key.
             if ($result?->status === RefundStatus::Failed && filled($result->reference)) {
-                $this->refunds->record($payment, ['reference' => $result->reference, 'amount' => $amount, 'status' => RefundStatus::Failed->value, 'reason' => $data['reason'] ?? null]);
+                $this->refunds->record($payment, ['reference' => $result->reference, 'amount' => $amount, 'status' => RefundStatus::Failed->value, 'reason' => $data['reason'] ?? null, 'issued_via' => Refund::VIA_GATEWAY]);
             }
 
             if ($result === null || $result->status === RefundStatus::Failed || blank($result->reference)) {
@@ -433,6 +441,7 @@ class PaymentService
                 'status' => $result->status->value,
                 'reason' => $data['reason'] ?? null,
                 'metadata' => $data['metadata'] ?? null,
+                'issued_via' => Refund::VIA_GATEWAY,
             ]);
         });
     }
@@ -530,11 +539,14 @@ class PaymentService
 
                 if (in_array($invoice->status, [InvoiceStatus::Open, InvoiceStatus::Uncollectible], true)) {
                     $this->invoices->markPaid($invoice, $payment);
+                    $this->flagOverCollection($invoice, $payment);
                 } elseif (! $payment->reachedLedger()) {
                     // Money arrived for an invoice that is already paid or void: needs a refund by a human. Not when the
                     // merchant already reported this very payment (its provider reference) on the invoice, as markPaid matches.
                     $payment->update(['requires_refund_at' => now()]);
                     $this->events->record('payment.requires_refund', $payment);
+                } else {
+                    $this->flagOverCollection($invoice, $payment);
                 }
             } elseif ($result->status === PaymentStatus::Failed && $countAttempt && $invoice->isOpen()) {
                 $invoice->update([
@@ -546,6 +558,37 @@ class PaymentService
 
             return $payment;
         });
+    }
+
+    /**
+     * The merchant reported this payment's money on the invoice under its provider reference, but for less than the
+     * gateway collected: the same money, yet the difference reached no invoice, so it is flagged for a refund
+     * (provider_details.over_collected_amount, payment.requires_refund). A report that settled the invoice with more
+     * than was due credited the rest to the customer balance, which counts as reported.
+     */
+    private function flagOverCollection(Invoice $invoice, Payment $payment): void
+    {
+        $reference = $payment->provider_reference ?? $payment->id;
+        $report = InvoicePayment::query()->where('invoice_id', $invoice->id)->where('reference', $reference)->whereNull('payment_id')->first();
+
+        if ($report === null) {
+            return;
+        }
+
+        $credited = $invoice->status === InvoiceStatus::Paid && $invoice->last_payment_reference === $reference
+            ? -(int) CustomerBalanceTransaction::query()->where('invoice_id', $invoice->id)->where('type', 'invoice_overpaid')->sum('amount')
+            : 0;
+        $over = $payment->amount - $report->amount - $credited;
+
+        if ($over < 1) {
+            return;
+        }
+
+        $payment->update([
+            'provider_details' => array_merge($payment->provider_details ?? [], ['over_collected_amount' => $over]),
+            'requires_refund_at' => now(),
+        ]);
+        $this->events->record('payment.requires_refund', $payment);
     }
 
     /**

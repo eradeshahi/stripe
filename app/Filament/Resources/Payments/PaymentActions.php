@@ -14,6 +14,7 @@ use Filament\Actions\Action;
 use Filament\Forms\Components\Select;
 use Filament\Forms\Components\TextInput;
 use Filament\Support\Icons\Heroicon;
+use Illuminate\Database\Eloquent\Relations\HasMany;
 
 /** Refunds are references to money returned elsewhere; nothing here moves money. */
 final class PaymentActions
@@ -23,6 +24,13 @@ final class PaymentActions
     public static function refundable(Payment $payment): int
     {
         return app(RefundRecorder::class)->refundable($payment);
+    }
+
+    /** Refunds of this status the merchant may change: all of them, except the gateway's own where it reports outcomes. */
+    private static function changeable(Payment $payment, RefundStatus $status): HasMany
+    {
+        return $payment->refunds()->where('status', $status)
+            ->when($payment->gatewayReportsRefunds(), fn ($q) => $q->where('issued_via', Refund::VIA_RECORDED));
     }
 
     public static function recordRefund(): Action
@@ -55,16 +63,16 @@ final class PaymentActions
     public static function settleRefund(): Action
     {
         return Action::make('settleRefund')->label('Update pending refund')->icon(Heroicon::OutlinedArrowPath)->color('gray')
-            ->visible(fn (Payment $record) => BillingActions::canWrite() && $record->refunds()->where('status', RefundStatus::Pending)->exists())
+            ->visible(fn (Payment $record) => BillingActions::canWrite() && self::changeable($record, RefundStatus::Pending)->exists())
             ->schema(fn (Payment $record) => [
                 Select::make('refund')->required()
-                    ->options(fn () => $record->refunds()->where('status', RefundStatus::Pending)->pluck('reference', 'id')->all()),
+                    ->options(fn () => self::changeable($record, RefundStatus::Pending)->pluck('reference', 'id')->all()),
                 Select::make('status')->required()
                     ->options(['succeeded' => __('Succeeded'), 'failed' => __('Failed'), 'canceled' => __('Canceled')]),
             ])
             ->action(fn (Payment $record, array $data) => BillingActions::run(
                 'payment.refund_updated',
-                fn () => app(RefundRecorder::class)->transition(
+                fn () => app(RefundRecorder::class)->report(
                     Refund::query()->where('payment_id', $record->id)->findOrFail($data['refund']),
                     RefundStatus::from($data['status']),
                 ),
@@ -72,19 +80,18 @@ final class PaymentActions
             ));
     }
 
-    /** A succeeded refund that bounced, for gateways that do not report refunds themselves (Zarinpal, SEP, platform). */
+    /** A succeeded refund that bounced: any the merchant recorded, and gateway refunds where the gateway does not report outcomes (Zarinpal, SEP, platform). */
     public static function reverseRefund(): Action
     {
         return SensitiveAction::protect(Action::make('reverseRefund'), fn (Payment $record) => [
             Select::make('refund')->label('Refund')->required()
-                ->options(fn () => $record->refunds()->where('status', RefundStatus::Succeeded)->pluck('reference', 'id')->all()),
+                ->options(fn () => self::changeable($record, RefundStatus::Succeeded)->pluck('reference', 'id')->all()),
             Select::make('status')->required()->default('failed')
                 ->options(['failed' => __('Failed'), 'canceled' => __('Canceled')]),
         ])
             ->label('Reverse refund')->icon(Heroicon::OutlinedExclamationTriangle)->color('danger')
             ->modalDescription(__('Only when the refund did not reach the customer: the money counts as kept again and a credit note naming the refund turns that share into customer balance credit.'))
-            ->visible(fn (Payment $record) => BillingActions::canWrite() && ! $record->gatewayReportsRefunds()
-                && $record->refunds()->where('status', RefundStatus::Succeeded)->exists())
+            ->visible(fn (Payment $record) => BillingActions::canWrite() && self::changeable($record, RefundStatus::Succeeded)->exists())
             ->action(fn (Payment $record, array $data) => BillingActions::run(
                 'payment.refund_reversed',
                 function () use ($record, $data): Refund {

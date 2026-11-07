@@ -26,10 +26,13 @@ use Illuminate\Database\Eloquent\Builder;
  * currency per row, and include tax.
  *
  * Revenue is what invoices were paid (the invoice payment ledger, out-of-band included) minus succeeded refunds
- * and post-payment credit notes. Pre-payment credit notes never reach the ledger. A refund recorded with a
- * payment and also named by a credit note of its invoice (by its re_ id or its reference) counts once, through the note.
+ * and the money post-payment credit notes returned (refunds, out-of-band). Pre-payment credit notes never reach the
+ * ledger. Customer balance is not revenue: a note's balance credit (credit_amount) is left out, it lowers revenue once,
+ * when a later invoice consumes it and collects that much less. A refund recorded with a payment and also named by a
+ * credit note of its invoice (by its re_ id or its reference) counts once, through the note.
  * Refunds count only for payments the ledger counts (Payment::inLedger): an unkept amount mismatch, or money that
- * arrived for an invoice already paid or void (payment.requires_refund), returns money that was never revenue.
+ * arrived for an invoice already paid or void (payment.requires_refund), returns money that was never revenue, and so
+ * does the over-collected part of a payment the merchant reported for less under its reference.
  */
 class ReportingService
 {
@@ -124,19 +127,22 @@ class ReportingService
 
         $refunds = $only(Refund::query()->where('status', RefundStatus::Succeeded)->whereBetween('created_at', [$from, $to])
             ->whereHas('payment', fn (Builder $q) => $q->where('status', PaymentStatus::Succeeded)->inLedger()), 'currency');
+        $overCollected = $this->overCollectedRefunds();
 
         foreach ($refunds->cursor() as $refund) {
-            if (! isset($viaCreditNote[$refund->invoice_id.'|'.$refund->reference]) && ! isset($viaCreditNote[$refund->invoice_id.'|'.$refund->id])) {
-                $totals[$bucket($refund->created_at, $refund->customer_id, $refund->currency)]['refunds'] += $refund->amount;
+            $amount = $refund->amount - ($overCollected[$refund->id] ?? 0);
+
+            if ($amount > 0 && ! isset($viaCreditNote[$refund->invoice_id.'|'.$refund->reference]) && ! isset($viaCreditNote[$refund->invoice_id.'|'.$refund->id])) {
+                $totals[$bucket($refund->created_at, $refund->customer_id, $refund->currency)]['refunds'] += $amount;
             }
         }
 
-        $notes = $only(CreditNote::query()->where('status', 'issued')->where('post_payment_amount', '>', 0)
+        $notes = $only(CreditNote::query()->where('status', 'issued')->whereColumn('post_payment_amount', '>', 'credit_amount')
             ->whereRaw('coalesce(effective_at, created_at) between ? and ?', [$this->db($from), $this->db($to)]), 'currency');
 
         foreach ($notes->cursor() as $note) {
             $at = $note->effective_at ?? $note->created_at;
-            $totals[$bucket($at, $note->customer_id, $note->currency)]['credit_notes'] += $note->post_payment_amount;
+            $totals[$bucket($at, $note->customer_id, $note->currency)]['credit_notes'] += $note->post_payment_amount - $note->credit_amount;
         }
 
         foreach ($totals as $key => $row) {
@@ -145,6 +151,35 @@ class ReportingService
         }
 
         return $totals;
+    }
+
+    /**
+     * The gateway collected more than the merchant reported under the payment's reference: that part never reached the
+     * ledger, so the first succeeded refunds of the payment return it and are left out, up to that amount.
+     *
+     * @return array<string, int> refund id => amount left out
+     */
+    private function overCollectedRefunds(): array
+    {
+        $out = [];
+        $payments = Payment::query()->where('status', PaymentStatus::Succeeded)->whereNotNull('provider_details->over_collected_amount')
+            ->select(['id', 'status', 'provider_details'])->cursor();
+
+        foreach ($payments as $payment) {
+            $left = $payment->overCollectedAmount();
+            $refunds = Refund::query()->where('payment_id', $payment->id)->where('status', RefundStatus::Succeeded)->orderBy('created_at')->orderBy('id')->get(['id', 'amount']);
+
+            foreach ($refunds as $refund) {
+                if ($left < 1) {
+                    break;
+                }
+
+                $out[$refund->id] = min($left, $refund->amount);
+                $left -= $out[$refund->id];
+            }
+        }
+
+        return $out;
     }
 
     /**

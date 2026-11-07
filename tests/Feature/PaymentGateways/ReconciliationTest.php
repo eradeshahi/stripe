@@ -228,4 +228,39 @@ class ReconciliationTest extends TestCase
         $this->assertSame([$otherId], Event::query()->where('type', 'payment.requires_refund')->pluck('object_id')->all());
         $this->assertSame(1, $same->invoicePayments()->count());
     }
+
+    public function test_a_payment_whose_invoice_the_merchant_paid_with_its_reference_is_looked_up_and_settles_as_that_money(): void
+    {
+        $this->gateway();
+        $invoices = ['acme_same' => $this->openInvoice(), 'acme_less' => $this->openInvoice(), 'acme_else' => $this->openInvoice()];
+        Http::fake([
+            self::SANDBOX.'/v1/payments' => Http::sequence()->push(['id' => 'acme_same', 'url' => self::SANDBOX.'/1'])
+                ->push(['id' => 'acme_less', 'url' => self::SANDBOX.'/2'])->push(['id' => 'acme_else', 'url' => self::SANDBOX.'/3']),
+            self::SANDBOX.'/v1/payments/acme_same' => Http::response($this->paid('acme_same')),
+            self::SANDBOX.'/v1/payments/acme_less' => Http::response($this->paid('acme_less')),
+            self::SANDBOX.'/v1/payments/acme_else' => Http::response($this->paid('acme_else')),
+        ]);
+        $ids = array_map(fn (Invoice $invoice) => $this->start($invoice), $invoices);
+        // Reported before any lookup: the whole amount and 600 of it under the gateway's reference, the third under another one.
+        app(InvoiceService::class)->recordPayment($invoices['acme_same'], ['reference' => 'acme_same']);
+        app(InvoiceService::class)->recordPayment($invoices['acme_less'], ['reference' => 'bank_1', 'amount' => 400]);
+        app(InvoiceService::class)->recordPayment($invoices['acme_less']->fresh(), ['reference' => 'acme_less', 'amount' => 600]);
+        app(InvoiceService::class)->recordPayment($invoices['acme_else'], ['reference' => 'cash_1']);
+
+        $this->travel(6)->minutes();
+        $this->assertSame(['requires_action', 'requires_action', 'canceled'], array_map(fn (string $id) => Payment::query()->findOrFail($id)->status->value, array_values($ids)));
+        $this->artisan('billing:payments:reconcile')->expectsOutput('Checked 2 payment(s): 2 settled, 0 abandoned, 0 error(s).');
+        $this->travel(49)->hours();
+        $this->reconcile();
+
+        $payments = array_map(fn (string $id) => Payment::query()->findOrFail($id), $ids);
+        $this->assertSame([PaymentStatus::Succeeded, null], [$payments['acme_same']->status, $payments['acme_same']->requires_refund_at]);
+        $this->assertSame([PaymentStatus::Succeeded, 400], [$payments['acme_less']->status, $payments['acme_less']->provider_details['over_collected_amount']]);
+        $this->assertNotNull($payments['acme_less']->requires_refund_at);
+        // Paid by other money: canceled with the invoice paid and never asked, so nothing is verified or captured for it.
+        Http::assertNotSent(fn (HttpRequest $r) => $r->url() === self::SANDBOX.'/v1/payments/acme_else');
+        $this->assertSame([PaymentStatus::Canceled, null], [$payments['acme_else']->status, $payments['acme_else']->failure_code]);
+        $this->assertSame([1, 2, 1], [$invoices['acme_same']->invoicePayments()->count(), $invoices['acme_less']->invoicePayments()->count(), $invoices['acme_else']->invoicePayments()->count()]);
+        $this->assertSame([$ids['acme_less']], Event::query()->where('type', 'payment.requires_refund')->pluck('object_id')->all());
+    }
 }

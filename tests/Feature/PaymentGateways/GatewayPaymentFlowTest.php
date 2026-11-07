@@ -311,4 +311,51 @@ class GatewayPaymentFlowTest extends TestCase
         $this->assertSame([2000, 300, 1700], [$row['gross'], $row['refunds'], $row['net']]);
         $this->assertNull(Payment::query()->findOrFail($otherId)->requires_refund_at);
     }
+
+    public function test_a_report_under_the_gateway_reference_for_less_than_it_collected_flags_the_difference_until_refunded(): void
+    {
+        $gateway = $this->gateway();
+        $references = ['acme_part', 'acme_rest', 'acme_over'];
+        Http::fake([
+            self::SANDBOX.'/v1/payments' => Http::sequence()->push(['id' => 'acme_part', 'url' => self::SANDBOX.'/1'])
+                ->push(['id' => 'acme_rest', 'url' => self::SANDBOX.'/2'])->push(['id' => 'acme_over', 'url' => self::SANDBOX.'/3']),
+            self::SANDBOX.'/v1/payments/acme_part/refunds' => Http::sequence()->push(['id' => 'rf_p1', 'status' => 'refunded'])->push(['id' => 'rf_p2', 'status' => 'refunded']),
+        ]);
+        $invoices = $ids = [];
+
+        foreach ($references as $reference) {
+            $invoices[$reference] = $this->openInvoice();
+            $ids[$reference] = $this->postJson('/v1/payments', ['invoice' => $invoices[$reference]->id], $this->apiHeaders())->assertOk()->json('id');
+        }
+
+        // 600 of the 1000 under the gateway's reference; 400 elsewhere then 600 under it; 300 elsewhere then 1000 under it (700 due, 300 to the balance).
+        $pay = fn (string $reference, string $as, int $amount) => $this->postJson("/v1/invoices/{$invoices[$reference]->id}/pay", ['payment_reference' => $as, 'amount' => $amount], $this->apiHeaders())->assertOk();
+        $pay('acme_part', 'acme_part', 600);
+        $pay('acme_rest', 'bank_1', 400);
+        $pay('acme_rest', 'acme_rest', 600);
+        $pay('acme_over', 'bank_2', 300);
+        $pay('acme_over', 'acme_over', 1000)->assertJsonPath('status', 'paid');
+
+        foreach ($references as $reference) {
+            $this->webhook($gateway, ['id' => "evt_{$reference}", 'type' => 'payment.updated', 'payment' => ['id' => $reference, 'status' => 'paid', 'amount' => '10.00', 'currency' => 'USD']])->assertOk();
+        }
+
+        $payments = collect($ids)->map(fn (string $id) => Payment::query()->findOrFail($id));
+        $this->assertSame(['acme_part' => 400, 'acme_rest' => 400, 'acme_over' => null], $payments->map(fn (Payment $p) => $p->provider_details['over_collected_amount'] ?? null)->all());
+        $this->assertSame(['acme_part' => true, 'acme_rest' => true, 'acme_over' => false], $payments->map(fn (Payment $p) => $p->status === PaymentStatus::Succeeded && $p->requires_refund_at !== null)->all());
+        $this->assertEqualsCanonicalizing([$ids['acme_part'], $ids['acme_rest']], Event::query()->where('type', 'payment.requires_refund')->pluck('object_id')->all());
+        $this->assertSame([1, 400], [$invoices['acme_part']->invoicePayments()->count(), $invoices['acme_part']->fresh()->amount_remaining]);
+
+        // Refunding the 400 at the gateway clears the flag; that money was never in the ledger, so revenue keeps its 600.
+        $url = "/v1/payments/{$ids['acme_part']}/refunds";
+        $this->postJson($url, ['amount' => 300], $this->apiHeaders())->assertOk();
+        $this->assertNotNull($payments['acme_part']->fresh()->requires_refund_at);
+        $this->postJson($url, ['amount' => 100], $this->apiHeaders())->assertOk();
+        $this->assertNull($payments['acme_part']->fresh()->requires_refund_at);
+        $this->getJson("/v1/payments/{$ids['acme_part']}", $this->apiHeaders())->assertJsonPath('provider_details.over_collected_amount', 400)->assertJsonPath('refunded_amount', 400);
+
+        $customer = $invoices['acme_part']->customer_id;
+        $row = collect(app(ReportingService::class)->topCustomers(now()->subDay()->toImmutable(), now()->addDay()->toImmutable(), 'usd'))->firstWhere('customer', $customer);
+        $this->assertSame([600, 0, 600], [$row['gross'], $row['refunds'], $row['net']]);
+    }
 }

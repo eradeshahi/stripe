@@ -1151,10 +1151,12 @@ class InvoiceService
         app(PendingUpdateService::class)->invoicePaid($invoice);
     }
 
+    /** One the merchant reported under its own provider reference is this money: it stays open so its return or a lookup settles it. */
     private function cancelOpenPayments(Invoice $invoice): void
     {
         Payment::query()->where('invoice_id', $invoice->id)
             ->whereIn('status', [PaymentStatus::Pending, PaymentStatus::RequiresAction])
+            ->where(fn ($q) => $q->whereNull('provider_reference')->orWhereNotIn('provider_reference', $invoice->invoicePayments()->whereNotNull('reference')->select('reference')))
             ->get()
             ->each(fn (Payment $payment) => $payment->update(['status' => PaymentStatus::Canceled]));
     }

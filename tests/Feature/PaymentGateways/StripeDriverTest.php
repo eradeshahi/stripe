@@ -5,6 +5,7 @@ namespace Tests\Feature\PaymentGateways;
 use App\Billing\Enums\InvoiceStatus;
 use App\Billing\Enums\PaymentStatus;
 use App\Billing\Payments\Gateways\Drivers\StripeDriver;
+use App\Billing\Payments\RefundRecorder;
 use App\Billing\Services\BillingEngine;
 use App\Billing\Services\InvoiceService;
 use App\Models\Event;
@@ -332,7 +333,7 @@ class StripeDriverTest extends TestCase
 
     public function test_refunds_go_through_stripe_for_session_and_payment_intent_references(): void
     {
-        $this->gateway();
+        $gateway = $this->gateway();
         $invoice = $this->openInvoice();
         $make = fn (string $reference) => Payment::create([
             'invoice_id' => $invoice->id, 'customer_id' => $invoice->customer_id, 'provider' => 'stripe', 'payment_gateway_id' => PaymentGateway::query()->value('id'),
@@ -361,8 +362,15 @@ class StripeDriverTest extends TestCase
         Http::assertSent(fn (HttpRequest $r) => $r->url() === self::API.'/v1/refunds' && $r->hasHeader('Idempotency-Key', "refund_{$payment->id}_500_500"));
         $this->assertSame(400, $payment->fresh()->refunded_amount);
 
-        // A failed refund gives its amount back; the retry of that amount must not replay the failed one's key.
-        $this->postJson("{$url}/".Refund::query()->where('reference', 're_2')->value('id'), ['status' => 'failed'], $this->apiHeaders())->assertOk();
+        // Stripe reports the outcome of a refund it issued: not changed by hand. A failed refund gives its amount back;
+        // the retry of that amount must not replay the failed one's key.
+        $this->postJson("{$url}/".Refund::query()->where('reference', 're_2')->value('id'), ['status' => 'failed'], $this->apiHeaders())
+            ->assertStatus(400)->assertJsonPath('error.code', 'refund_managed_by_gateway');
+        $this->webhook($gateway, $this->event('evt_re_2', 'refund.updated', [
+            'id' => 're_2', 'object' => 'refund', 'amount' => 100, 'currency' => 'usd', 'status' => 'failed', 'payment_intent' => 'pi_paid',
+            'livemode' => false, 'metadata' => ['payment_id' => $payment->id],
+        ]))->assertOk();
+        $this->assertSame(['failed', 'gateway'], [Refund::query()->where('reference', 're_2')->value('status')->value, Refund::query()->where('reference', 're_2')->value('issued_via')]);
         $this->postJson($url, ['amount' => 100], $this->apiHeaders())->assertOk()->assertJsonPath('reference', 're_3');
         Http::assertSent(fn (HttpRequest $r) => $r->url() === self::API.'/v1/refunds' && $r->hasHeader('Idempotency-Key', "refund_{$payment->id}_600_100_1"));
 
@@ -535,5 +543,66 @@ class StripeDriverTest extends TestCase
         $this->assertSame(0, $payment->fresh()->refunded_amount);
         $this->assertNotNull($payment->fresh()->requires_refund_at);
         $this->assertSame(2, Event::query()->where('type', 'payment.requires_refund')->where('object_id', $payment->id)->count());
+    }
+
+    public function test_only_refunds_stripe_issued_or_reported_follow_its_webhooks_and_the_merchants_own_stay_changeable(): void
+    {
+        $gateway = $this->gateway();
+        $invoice = $this->openInvoice();
+        $payment = Payment::create([
+            'invoice_id' => $invoice->id, 'customer_id' => $invoice->customer_id, 'provider' => 'stripe', 'payment_gateway_id' => $gateway->id,
+            'provider_reference' => 'cs_paid', 'amount' => 1000, 'currency' => 'usd', 'status' => PaymentStatus::Succeeded,
+        ]);
+        app(InvoiceService::class)->markPaid($invoice, $payment);
+        Http::fake([
+            self::API.'/v1/checkout/sessions/cs_paid' => Http::response(['id' => 'cs_paid', 'payment_intent' => 'pi_paid']),
+            self::API.'/v1/refunds' => Http::response(['id' => 're_issued', 'status' => 'pending']),
+        ]);
+        $url = "/v1/payments/{$payment->id}/refunds";
+        $notice = fn (string $id, string $status) => ['id' => $id, 'object' => 'refund', 'amount' => 100, 'currency' => 'usd', 'status' => $status,
+            'payment_intent' => 'pi_paid', 'livemode' => false, 'metadata' => ['payment_id' => $payment->id]];
+
+        $issued = $this->postJson($url, ['amount' => 100], $this->apiHeaders())->assertOk()->assertJsonPath('issued_via', 'gateway')->json('id');
+        $this->webhook($gateway, $this->event('evt_m1', 'refund.created', $notice('re_dash', 'succeeded')))->assertOk();
+        $byHand = $this->postJson($url, ['reference' => 're_typed', 'amount' => 100, 'status' => 'pending'], $this->apiHeaders())->assertOk()->assertJsonPath('issued_via', 'recorded')->json('id');
+        $own = $this->postJson($url, ['reference' => 'bank_back_1', 'amount' => 100, 'status' => 'pending'], $this->apiHeaders())->assertOk()->json('id');
+        $mirrored = Refund::query()->where('reference', 're_dash')->sole();
+        $this->getJson("{$url}/{$mirrored->id}", $this->apiHeaders())->assertJsonPath('issued_via', 'mirrored');
+
+        foreach ([[$issued, 'succeeded'], [$mirrored->id, 'failed']] as [$id, $status]) {
+            $this->postJson("{$url}/{$id}", ['status' => $status], $this->apiHeaders())->assertStatus(400)->assertJsonPath('error.code', 'refund_managed_by_gateway');
+        }
+
+        // The merchant's own refund changes by hand, both ways; the one typed under Stripe's id becomes Stripe's once reported.
+        $this->postJson("{$url}/{$own}", ['status' => 'succeeded'], $this->apiHeaders())->assertOk()->assertJsonPath('status', 'succeeded');
+        $this->postJson("{$url}/{$own}", ['status' => 'failed'], $this->apiHeaders())->assertOk()->assertJsonPath('status', 'failed');
+        $this->webhook($gateway, $this->event('evt_m2', 'refund.updated', $notice('re_typed', 'succeeded')))->assertOk();
+        $this->getJson("{$url}/{$byHand}", $this->apiHeaders())->assertJsonPath('status', 'succeeded')->assertJsonPath('issued_via', 'mirrored');
+        $this->postJson("{$url}/{$byHand}", ['status' => 'failed'], $this->apiHeaders())->assertStatus(400);
+        $this->assertSame(200, $payment->fresh()->refunded_amount);
+    }
+
+    public function test_the_backfill_marks_refunds_with_the_gateways_id_shape_as_the_gateways(): void
+    {
+        $gateway = $this->gateway();
+        $invoice = $this->openInvoice();
+        $make = fn (string $provider, ?string $connection, array $references) => collect($references)->map(function (string $reference) use ($invoice, $provider, $connection) {
+            $payment = Payment::create([
+                'invoice_id' => $invoice->id, 'customer_id' => $invoice->customer_id, 'provider' => $provider, 'payment_gateway_id' => $connection,
+                'provider_reference' => "{$provider}_{$reference}", 'amount' => 1000, 'currency' => 'usd', 'status' => PaymentStatus::Succeeded,
+            ]);
+
+            return app(RefundRecorder::class)->record($payment, ['reference' => $reference, 'amount' => 100])->id;
+        });
+        $stripe = $make('stripe', $gateway->id, ['re_3Pq9', 'pyr_1Ab', 'bank-77']);
+        $paypal = $make('paypal', $gateway->id, ['8MC585209K746392H', 'my-ref']);
+        $platform = $make('fake', null, ['re_3Zz']);
+        $migration = require database_path('migrations/2026_12_06_000100_integrity_add_issued_via_to_refunds.php');
+
+        $migration->down();
+        $migration->up();
+
+        $via = Refund::query()->pluck('issued_via', 'id');
+        $this->assertSame(['gateway', 'gateway', 'recorded', 'gateway', 'recorded', 'recorded'], $stripe->merge($paypal)->merge($platform)->map(fn ($id) => $via[$id])->all());
     }
 }
