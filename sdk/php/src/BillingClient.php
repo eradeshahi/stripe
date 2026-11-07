@@ -41,6 +41,7 @@ use InvalidArgumentException;
  * @property-read Service\EventService $events
  * @property-read Service\WebhookEndpointService $webhookEndpoints
  * @property-read Service\BillingSettingsService $billingSettings
+ * @property-read Service\AccountService $account
  * @property-read Service\PaymentLinkService $paymentLinks
  * @property-read Service\PricingTableService $pricingTables
  * @property-read Service\Checkout\CheckoutServiceFactory $checkout

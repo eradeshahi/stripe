@@ -3,6 +3,7 @@
 namespace App\Billing\Services;
 
 use App\Billing\Jobs\DeliverWebhook;
+use App\Billing\Support\BillingContext;
 use App\Billing\Support\Clock;
 use App\Billing\Support\EventCatalog;
 use App\Models\Event;
@@ -33,6 +34,15 @@ class EventRecorder
             (bool) $object->getAttribute('livemode'),
             fn (string $accountId, bool $livemode) => $this->subscribers($accountId, $livemode, $type),
         );
+    }
+
+    /** An event for the active account and mode whose object is not a tenant model (account.updated). */
+    public function recordSnapshot(string $type, string $objectId, array $snapshot, array $previousAttributes = []): Event
+    {
+        $context = app(BillingContext::class);
+
+        return $this->store($type, $objectId, $snapshot, $previousAttributes, (string) $context->accountId(), $context->livemode(),
+            fn (string $accountId, bool $livemode) => $this->subscribers($accountId, $livemode, $type));
     }
 
     /**

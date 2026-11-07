@@ -171,8 +171,8 @@ invoice consumes it writes off exactly what was left (applied plus written off e
 
 - The credit shares are per application, not per grant priority at the time of the note; a flat note's share is
   spread over all applications in proportion, not matched to the lines it "stands for".
-- There is no hosted credit note page, only its PDF (`/cn/{token}/pdf`); that PDF, the dashboard credit note page and
-  the invoice PDF and hosted page show the credits applied.
+- The hosted credit note page (`/cn/{token}`, linked from the credit note email and the hosted invoice page) and its PDF
+  show the credits applied, like the dashboard credit note page and the invoice PDF and hosted page.
 
 ## Dashboard
 

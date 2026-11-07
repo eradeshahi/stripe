@@ -52,6 +52,11 @@ class CreditNote extends Model
         return $this->hasMany(CreditNoteLine::class);
     }
 
+    public function hostedUrl(): ?string
+    {
+        return $this->hosted_token ? url('/cn/'.$this->hosted_token) : null;
+    }
+
     public function pdfUrl(): ?string
     {
         return $this->hosted_token ? url('/cn/'.$this->hosted_token.'/pdf') : null;

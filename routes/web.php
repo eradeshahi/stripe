@@ -11,6 +11,7 @@ Route::middleware('throttle:60,1')->group(function (): void {
     Route::get('/i/{token}', [HostedInvoiceController::class, 'show']);
     Route::get('/i/{token}/pdf', [HostedInvoiceController::class, 'pdf']);
     Route::post('/i/{token}/pay', [HostedInvoiceController::class, 'pay']);
+    Route::get('/cn/{token}', [HostedInvoiceController::class, 'creditNote']);
     Route::get('/cn/{token}/pdf', [HostedInvoiceController::class, 'creditNotePdf']);
 });
 

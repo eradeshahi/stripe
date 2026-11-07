@@ -8,6 +8,7 @@
 
 return [
     'controller_tags' => [
+        'AccountController' => 'Account',
         'BillingMetersController' => 'Billing meters',
         'BillingPortalConfigurationsController' => 'Customer portal',
         'BillingPortalSessionsController' => 'Customer portal',
@@ -260,6 +261,7 @@ Test mode only (live keys get `400`).',
             ],
         ],
         'GET /v1/billing_portal/configurations/{configuration}' => ['summary' => 'Retrieve a portal configuration'],
+        'GET /v1/account' => ['summary' => 'Retrieve the account', 'description' => 'The authenticated merchant account. Account data is the same in test and live mode. Fails with 403 account_suspended while the account is suspended, like every other call.'],
         'GET /v1/billing_settings' => ['summary' => 'Retrieve billing settings'],
         'GET /v1/tax/registrations' => ['summary' => 'List tax registrations', 'description' => 'Filter with status=all|active|scheduled|expired.'],
         'POST /v1/tax/registrations' => ['summary' => 'Create a tax registration', 'description' => 'Automatic tax only charges where the account has an active registration.'],

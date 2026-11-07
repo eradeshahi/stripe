@@ -3906,6 +3906,38 @@ return [
         ],
         'required' => ['status'],
     ],
+    'Account' => [
+        'type' => 'object',
+        'properties' => [
+            'id' => ['type' => 'string', 'description' => 'acct_...'],
+            'object' => ['type' => 'string', 'enum' => ['account']],
+            'name' => ['type' => 'string'],
+            'email' => ['type' => ['string', 'null'], 'description' => 'Support email, the sender of customer emails.'],
+            'country' => ['type' => ['string', 'null'], 'description' => 'Two-letter ISO country code, null until set in the dashboard.'],
+            'default_currency' => ['type' => 'string', 'description' => 'Lowercase three-letter code used when a request names no currency.'],
+            'settings' => [
+                'type' => 'object',
+                'properties' => [
+                    'locale' => ['type' => 'string', 'enum' => ['en', 'fa']],
+                    'timezone' => ['type' => 'string'],
+                    'persian_digits' => ['type' => 'boolean'],
+                    'irr_display' => ['type' => 'string', 'enum' => ['irr', 'irt']],
+                ],
+            ],
+            'live_mode' => [
+                'type' => 'object',
+                'description' => 'Whether the platform approved live mode.',
+                'properties' => [
+                    'enabled' => ['type' => 'boolean'],
+                    'requested_at' => ['type' => ['integer', 'null']],
+                    'approved_at' => ['type' => ['integer', 'null']],
+                ],
+            ],
+            'suspended' => ['type' => 'boolean'],
+            'suspended_at' => ['type' => ['integer', 'null']],
+            'created' => ['type' => 'integer'],
+        ],
+    ],
     'BillingSettings' => [
         'type' => 'object',
         'properties' => [

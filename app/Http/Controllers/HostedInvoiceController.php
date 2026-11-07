@@ -89,23 +89,43 @@ class HostedInvoiceController extends Controller
         });
     }
 
+    public function creditNote(string $token): Response
+    {
+        return $this->withNote($token, fn (CreditNote $note, Account $account): Response => $this->secure(response(View::make('hosted.credit-note', $this->noteData($note, $account) + [
+            'testMode' => ! $note->livemode,
+            'pdfUrl' => $note->pdfUrl(),
+            'invoiceUrl' => $note->invoice?->hosted_token ? $note->invoice->hostedUrl() : null,
+        ]))));
+    }
+
     public function creditNotePdf(string $token): Response
     {
-        $note = strlen($token) >= 32 ? CreditNote::withoutGlobalScopes()->where('hosted_token', $token)->first() : null;
-        $account = $note ? Account::query()->find($note->account_id) : null;
+        return $this->withNote($token, fn (CreditNote $note, Account $account): Response => $this->secure(Pdf::loadView('hosted.pdf-credit-note', $this->noteData($note, $account))->download('credit-note-'.($note->number ?? $note->id).'.pdf')));
+    }
 
-        abort_unless($note && $account, 404);
+    /** @param  callable(CreditNote, Account): mixed  $callback */
+    private function withNote(string $token, callable $callback): mixed
+    {
+        $found = strlen($token) >= 32 ? CreditNote::withoutGlobalScopes()->where('hosted_token', $token)->first() : null;
+        $account = $found ? Account::query()->find($found->account_id) : null;
 
-        return $this->context->runAs($account, (bool) $note->livemode, fn () => Locale::run(Locale::forCustomerId($note->customer_id, $account), function () use ($note, $account): Response {
-            $note = CreditNote::query()->with(['lines', 'invoice', 'customer'])->findOrFail($note->id);
+        abort_unless($found && $account, 404);
 
-            return $this->secure(Pdf::loadView('hosted.pdf-credit-note', [
-                'note' => $note,
-                'invoice' => $note->invoice,
-                'account' => $account,
-                'rates' => $this->rates($note->total_taxes ?? []),
-            ])->download('credit-note-'.($note->number ?? $note->id).'.pdf'));
-        }));
+        return $this->context->runAs($account, (bool) $found->livemode, fn () => Locale::run(Locale::forCustomerId($found->customer_id, $account), fn () => $callback(
+            CreditNote::query()->with(['lines', 'invoice', 'customer'])->findOrFail($found->id),
+            $account,
+        )));
+    }
+
+    /** @return array<string, mixed> */
+    private function noteData(CreditNote $note, Account $account): array
+    {
+        return [
+            'note' => $note,
+            'invoice' => $note->invoice,
+            'account' => $account,
+            'rates' => $this->rates($note->total_taxes ?? []),
+        ];
     }
 
     /** @param  callable(Invoice, Account): mixed  $callback */

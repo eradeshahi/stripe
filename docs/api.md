@@ -14,7 +14,7 @@ The platform **never moves money**. Collection is reported to it: `POST /v1/invo
 - [Invoices](#invoices) · [Invoice items](#invoice-items) · [Credit notes](#credit-notes)
 - [Subscriptions](#subscriptions) · [Subscription items](#subscription-items) · [Usage records](#usage-records) · [Subscription schedules](#subscription-schedules)
 - [Billing meters](#billing-meters) · [Meter events](#meter-events) · [Meter event summaries](#meter-event-summaries)
-- [Payments and refunds](#payments-and-refunds) · [Payment gateways](#payment-gateways) · [Billing settings](#billing-settings)
+- [Payments and refunds](#payments-and-refunds) · [Payment gateways](#payment-gateways) · [Billing settings](#billing-settings) · [Account](#account)
 - [Events](#events) · [Webhook endpoints and deliveries](#webhook-endpoints-and-deliveries)
 - [Test clocks](#test-clocks) · [Checkout sessions](#checkout-sessions) · [Customer portal](#customer-portal)
 - [Inbound payment callbacks](#inbound-payment-callbacks) · [Inbound gateway calls](#inbound-gateway-calls)
@@ -304,6 +304,11 @@ refund side is a **reference** you record: credit the customer balance (`credit_
 | `POST /v1/credit_notes/{id}` | Update `memo`, `metadata`. |
 | `POST /v1/credit_notes/{id}/void` | Void; only allowed for a credit note that reduced the amount due of a still open invoice (`credit_note_not_voidable` otherwise). |
 
+A credit note has two customer-facing links built from its unguessable token, with no `hosted_credit_note_url` field
+(Stripe's credit note only has `pdf`): the page `{APP_URL}/cn/{token}` and the PDF in the `pdf` field
+(`{APP_URL}/cn/{token}/pdf`). The page uses the same layout, security headers, language and Jalali dates as the hosted
+invoice page, is not indexed, and does not expire. The credit note email and the hosted invoice page link to it.
+
 ## Subscriptions
 
 Scopes: `subscriptions`. Object `subscription` (`sub_`). Status: `incomplete`, `incomplete_expired`, `trialing`,
@@ -456,6 +461,17 @@ driver, per mode (test-mode connections use the gateway sandbox). Guide: [featur
 Credentials are encrypted and write-only: responses carry `credentials` hints (`••••1234` for secret fields, the value
 for non-secret ones), events `payment_gateway.created|updated|deleted` carry none. `webhook_url` is the URL to register
 at the gateway; `return_url` is the prefix of the per-payment return URLs.
+
+## Account
+
+Scope: `account` (read). `GET /v1/account` returns the authenticated merchant account (`object` `account`, id `acct_...`):
+`name`, `email` (support email), `country` (ISO code, set in Dashboard > Settings > Account, otherwise `null`),
+`default_currency`, `settings` (`locale`, `timezone`, `persian_digits`, `irr_display`), `live_mode`
+(`enabled`, `requested_at`, `approved_at`: the platform's approval), `suspended`, `suspended_at`, `created`. It is the
+same in test and live mode and has no secrets, keys, MFA settings or operator notes (the suspension reason is not
+included). There is no write endpoint; the dashboard owner edits the settings. A suspended account gets `403
+account_suspended` here like on every other call, so the suspension is visible to integrations through the error and the
+`account.updated` webhook ([webhooks.md](webhooks.md)).
 
 ## Billing settings
 
@@ -610,6 +626,7 @@ wildcard default). Any route that declares no scope is closed to restricted keys
 | `payments` | payments, refunds |
 | `payment_gateways` | payment gateway connections and the driver list |
 | `billing_settings` | renewal and dunning settings |
+| `account` | the account resource (read only) |
 | `events` | events (resend needs `webhook_endpoints` write) |
 | `webhook_endpoints` | endpoints, deliveries, rotate, test, resend |
 | `test_clocks` | test clocks (test mode only) |

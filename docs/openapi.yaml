@@ -56,6 +56,27 @@ tags:
   - {name: Quotes}
   - {name: Customer portal}
 paths:
+  /v1/account:
+    get:
+      tags: [Account]
+      summary: Retrieve the account
+      operationId: getAccount
+      description: |-
+        The authenticated merchant account. Account data is the same in test and live mode. Fails with 403 account_suspended while the account is suspended, like every other call.
+
+        Restricted keys need scope `account:read`.
+      x-required-scope: 'account:read'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Account'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
   /v1/billing/credit_balance_summary:
     get:
       tags: [Credit balance]
@@ -10316,6 +10337,47 @@ components:
           type: string
           enum: [succeeded, failed, canceled]
       required: [status]
+    Account:
+      type: object
+      properties:
+        id: {type: string, description: acct_...}
+        object:
+          type: string
+          enum: [account]
+        name: {type: string}
+        email:
+          type: [string, 'null']
+          description: Support email, the sender of customer emails.
+        country:
+          type: [string, 'null']
+          description: Two-letter ISO country code, null until set in the dashboard.
+        default_currency:
+          type: string
+          description: Lowercase three-letter code used when a request names no currency.
+        settings:
+          type: object
+          properties:
+            locale:
+              type: string
+              enum: [en, fa]
+            timezone: {type: string}
+            persian_digits: {type: boolean}
+            irr_display:
+              type: string
+              enum: [irr, irt]
+        live_mode:
+          type: object
+          description: Whether the platform approved live mode.
+          properties:
+            enabled: {type: boolean}
+            requested_at:
+              type: [integer, 'null']
+            approved_at:
+              type: [integer, 'null']
+        suspended: {type: boolean}
+        suspended_at:
+          type: [integer, 'null']
+        created: {type: integer}
     BillingSettings:
       type: object
       properties:

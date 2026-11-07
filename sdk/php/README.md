@@ -139,6 +139,7 @@ then `array $params = []`, then `array $opts = []`, and return a `BillingObject`
 | `events` | `all` `retrieve` `resend` |
 | `webhookEndpoints` | `all` `retrieve` `create` `update` `delete` `rotateSecret` `test` `allDeliveries` `retrieveDelivery` `resendDelivery` |
 | `billingSettings` | `retrieve` `update` |
+| `account` | `retrieve` |
 | `checkout->sessions` | `all` `retrieve` `create` `expire` `allLineItems` |
 | `billingPortal->sessions` / `->configurations` | `create` / `all` `retrieve` `create` `update` |
 | `billing->meters` | `all` `retrieve` `create` `update` `deactivate` `reactivate` `allEventSummaries` |

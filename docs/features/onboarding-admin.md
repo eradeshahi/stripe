@@ -1,8 +1,8 @@
 # Self-service onboarding and platform admin
 
 Two additions: anyone can sign up for a test-mode account (behind a flag), and the platform operator gets a
-separate panel to approve live access and suspend accounts. There are no new `/v1` endpoints and no new events;
-the only API-visible change is two new 403 error codes.
+separate panel to approve live access and suspend accounts. The API-visible changes are two new 403 error codes,
+the read-only `GET /v1/account` and the `account.updated` event.
 
 ## Signup (`/dashboard/register`)
 
@@ -114,6 +114,17 @@ Reasoning: suspension stops the merchant from operating through the API/dashboar
 subscriptions would mis-bill their customers and drop events they rely on. If an account should stop billing
 entirely, the operator cancels its subscriptions through the merchant or does it as a separate decision.
 
+## Account resource and `account.updated`
+
+`GET /v1/account` (scope `account`, read) returns the account's safe settings and its approval and suspension state
+(details in [api.md](../api.md#account)). `account.updated` fires, with `previous_attributes`, when the platform
+approves or revokes live access, suspends or unsuspends (`PlatformAccounts`), and when the owner saves a changed
+name, support email, country, default currency, language, time zone, Persian digits or rial display on Dashboard >
+Settings > Account (`AccountEvents`). A save that changes nothing exposed (for example only the two-factor requirement)
+emits nothing. The payload is the API resource: no keys, no MFA setting, no suspension reason. Country
+(`accounts.country`, migration `2026_12_04_000100_add_account_country_misc`) is new; the default currency is
+`settings.default_currency`, now editable on the account page.
+
 ## Errors
 
 ```json
@@ -147,6 +158,8 @@ account `charges_enabled` for connected accounts and restricted accounts. The 40
 
 ## Known gaps
 
-- The accounts list computes live MRR live (not from the `MetricsSnapshots` cache) for the accounts on the page; a page of
-  very large accounts pays a full subscription scan each load.
-- There is no `/v1/account` resource, so live approval and suspension emit no `account.updated` event.
+- The accounts list reads live MRR from the `MetricsSnapshots` cache (`billing:metrics:refresh`, at most 10 minutes old,
+  not bumped by writes) and computes it live in one batch only for accounts that were never refreshed, so the first load
+  after signup of a very large account pays a full subscription scan.
+- A suspended account cannot read `GET /v1/account` (403 like every call), so the `account.updated` webhook is how an
+  integration learns about a suspension.

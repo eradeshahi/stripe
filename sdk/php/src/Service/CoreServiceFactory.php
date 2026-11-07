@@ -5,6 +5,7 @@ namespace BillingPlatform\Sdk\Service;
 class CoreServiceFactory extends AbstractServiceFactory
 {
     protected array $classMap = [
+        'account' => AccountService::class,
         'customers' => CustomerService::class,
         'products' => ProductService::class,
         'prices' => PriceService::class,

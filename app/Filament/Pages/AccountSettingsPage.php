@@ -2,9 +2,11 @@
 
 namespace App\Filament\Pages;
 
+use App\Billing\Services\AccountEvents;
 use App\Billing\Services\AuditLogger;
 use App\Billing\Support\BillingContext;
 use App\Billing\Support\Locale;
+use App\Filament\Support\Currencies;
 use App\Filament\Support\NavGroups;
 use App\Filament\Support\SensitiveAction;
 use App\Security\PasswordConfirmation;
@@ -32,7 +34,7 @@ use UnitEnum;
  */
 class AccountSettingsPage extends Page
 {
-    private const FIELDS = ['name', 'email', 'locale', 'timezone', 'persian_digits', 'irr_display'];
+    private const FIELDS = ['name', 'email', 'country', 'locale', 'timezone', 'persian_digits', 'irr_display'];
 
     protected static string|BackedEnum|null $navigationIcon = Heroicon::OutlinedBuildingOffice2;
 
@@ -63,7 +65,7 @@ class AccountSettingsPage extends Page
     public function mount(): void
     {
         $account = app(BillingContext::class)->account();
-        $this->form->fill($account->only(self::FIELDS) + ['require_mfa' => (bool) ($account->settings['require_mfa'] ?? false)]);
+        $this->form->fill($account->only(self::FIELDS) + ['default_currency' => Currencies::default(), 'require_mfa' => (bool) ($account->settings['require_mfa'] ?? false)]);
     }
 
     public function form(Schema $schema): Schema
@@ -74,6 +76,9 @@ class AccountSettingsPage extends Page
                 ->columns(2)->schema([
                     TextInput::make('name')->required()->maxLength(255),
                     TextInput::make('email')->label('Support email')->email()->required()->maxLength(255),
+                    TextInput::make('country')->label('Country')->placeholder('US')->length(2)->alpha()
+                        ->helperText(__('Two-letter country code (ISO 3166-1), shown by GET /v1/account.')),
+                    Select::make('default_currency')->label('Default currency')->required()->options(Currencies::options()),
                 ]),
             Section::make(__('Language and time'))
                 ->description(__('The default language of the dashboard, hosted pages and customer emails (customers can override it with preferred_locales), and the time zone dates are shown in.'))
@@ -122,10 +127,13 @@ class AccountSettingsPage extends Page
             'locale' => [Rule::in(Locale::SUPPORTED)],
             'timezone' => [Rule::in(timezone_identifiers_list())],
             'irr_display' => [Rule::in(['irr', 'irt'])],
+            'default_currency' => [Rule::in(array_keys(Currencies::options()))],
         ])->validate();
 
         $account = app(BillingContext::class)->account();
         $before = $account->only(self::FIELDS);
+        $events = app(AccountEvents::class);
+        $snapshot = $events->snapshot($account);
         $requireMfa = (bool) ($state['require_mfa'] ?? false);
         $mfaBefore = (bool) ($account->settings['require_mfa'] ?? false);
 
@@ -136,12 +144,15 @@ class AccountSettingsPage extends Page
         $account->forceFill([
             'name' => trim($state['name']),
             'email' => trim($state['email']),
+            'country' => ($state['country'] ?? '') === '' ? null : strtoupper($state['country']),
             'locale' => $state['locale'],
             'timezone' => $state['timezone'],
             'persian_digits' => (bool) $state['persian_digits'],
             'irr_display' => $state['irr_display'],
-            'settings' => ['require_mfa' => $requireMfa] + ($account->settings ?? []),
+            'settings' => ['require_mfa' => $requireMfa, 'default_currency' => $state['default_currency']] + ($account->settings ?? []),
         ])->save();
+
+        $events->updated($account, $snapshot);
 
         if ($account->wasChanged(self::FIELDS)) {
             app(AuditLogger::class)->record('account.updated', $account, $before, $account->only(self::FIELDS));
