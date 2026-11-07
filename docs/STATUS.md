@@ -1,6 +1,6 @@
 # Project status
 
-For the product owner. Snapshot after round 15 (2026-11-07): a succeeded refund of a record-only gateway can be reversed by hand (API and dashboard; Stripe and PayPal refunds only by their webhooks), a credit note naming a reversed refund turns that share into customer balance credit, a gateway payment the merchant already reported under its provider reference is no longer flagged `requires_refund`, revenue counts only refunds of money in the invoice payment ledger, raising the limit of an exhausted payment link re-checks the gateway (with a dashboard "Change limit" action and a MySQL race test of the limit), and the account page keeps following the configured default currency until one is chosen and checks the country against ISO 3166-1, merged on top of round 14. Round 14: gateway refunds reported failed after succeeding are reversed, money billing does not keep is flagged (`requires_refund_at`) until refunded and kept amount mismatches can be refunded, the remaining gateway becomes the default when the default is deleted, payment links gained completed-session limits, an inactive message, custom text, phone collection and estimated tax, and a hosted credit note page, `GET /v1/account` with `account.updated` and Persian templates for the remaining exception messages are merged on top of round 13. Round 13: gateway reconciliation (`billing:payments:reconcile`, abandoned payments, kept amount mismatches with `payment.requires_refund`), Stripe and PayPal dashboard refunds mirrored from webhooks, gateway management gaps (default-flag events, dashboard credential removal, payment link re-checks) and translated interpolated exceptions plus platform MRR from snapshots are merged on top of round 12. Round 12: payment gateways (pluggable drivers, merchant connections, Zarinpal, SEP, Stripe and PayPal drivers; billing works with no gateway) are merged on top of round 11. Round 11: the group A branches (concurrency tests, platform and pending-update edges, quote locking, credits in previews and credit notes, multi-currency entry points, Persian UI) and the round 11 branches (more MySQL races, flat credit note credit shares, quotes with archived prices, tax on one-time checkout, Persian for signed-out pages) are merged. Architecture and rules: [PLAN.md](PLAN.md).
+For the product owner. Snapshot after round 16 (2026-11-07): credit note `refunds[]` must name a pending or succeeded refund of this invoice's money and the issued notes never claim more of one refund than its amount, refunds carry `issued_via` (gateway, mirrored, recorded) so only refunds Stripe or PayPal issued or reported are locked to their webhooks, revenue counts customer balance credit from credit notes once (when a later invoice consumes it), a gateway payment the merchant reported for less under its reference has the difference flagged (`provider_details.over_collected_amount`) until refunded, such a payment is no longer canceled when the invoice is paid but looked up and settled as the same money, and every country input is checked against ISO 3166-1 and stored uppercase (dashboard country selects with English or Persian names), merged on top of round 15. Round 15: a succeeded refund of a record-only gateway can be reversed by hand (API and dashboard; Stripe and PayPal refunds only by their webhooks), a credit note naming a reversed refund turns that share into customer balance credit, a gateway payment the merchant already reported under its provider reference is no longer flagged `requires_refund`, revenue counts only refunds of money in the invoice payment ledger, raising the limit of an exhausted payment link re-checks the gateway (with a dashboard "Change limit" action and a MySQL race test of the limit), and the account page keeps following the configured default currency until one is chosen and checks the country against ISO 3166-1, merged on top of round 14. Round 14: gateway refunds reported failed after succeeding are reversed, money billing does not keep is flagged (`requires_refund_at`) until refunded and kept amount mismatches can be refunded, the remaining gateway becomes the default when the default is deleted, payment links gained completed-session limits, an inactive message, custom text, phone collection and estimated tax, and a hosted credit note page, `GET /v1/account` with `account.updated` and Persian templates for the remaining exception messages are merged on top of round 13. Round 13: gateway reconciliation (`billing:payments:reconcile`, abandoned payments, kept amount mismatches with `payment.requires_refund`), Stripe and PayPal dashboard refunds mirrored from webhooks, gateway management gaps (default-flag events, dashboard credential removal, payment link re-checks) and translated interpolated exceptions plus platform MRR from snapshots are merged on top of round 12. Round 12: payment gateways (pluggable drivers, merchant connections, Zarinpal, SEP, Stripe and PayPal drivers; billing works with no gateway) are merged on top of round 11. Round 11: the group A branches (concurrency tests, platform and pending-update edges, quote locking, credits in previews and credit notes, multi-currency entry points, Persian UI) and the round 11 branches (more MySQL races, flat credit note credit shares, quotes with archived prices, tax on one-time checkout, Persian for signed-out pages) are merged. Architecture and rules: [PLAN.md](PLAN.md).
 Merchant integration: [integration-guide.md](integration-guide.md). API: [api.md](api.md), [openapi.yaml](openapi.yaml).
 
 ## What the platform does
@@ -13,16 +13,16 @@ described in the generated OpenAPI 3.1 spec, plus a Filament dashboard at `/dash
 | Module | API | Dashboard |
 |---|---|---|
 | Platform: accounts (`GET /v1/account`, `account.updated`), test/live mode, secret and restricted keys with scopes, idempotency, expand, pagination, request ids, rate limits | yes | API keys, request logs, audit log, team (roles owner/admin/developer/viewer, email invitations), account settings, per-user security page |
-| Customers: CRUD, search, addresses, tax ids, balance and balance transactions, customer emails | yes | yes |
+| Customers: CRUD, search, addresses (ISO 3166-1 countries, stored uppercase), tax ids, balance and balance transactions, customer emails | yes | yes (country select) |
 | Catalog: products, prices (one-time/recurring, licensed/metered, per-unit/tiered graduated/volume, transform_quantity, lookup keys), tax rates (inclusive/exclusive) | yes | yes |
 | Discounts: coupons, promotion codes with restrictions, discounts on customers/subscriptions/invoices/items | yes | yes |
 | Invoices: draft/open/paid/void/uncollectible, invoice items, line editing, numbering, upcoming and create_preview, hosted page and PDF, send | yes | yes, including draft editing |
-| Credit notes: pre/post payment, lines, credit to balance or refund reference, preview, void, hosted page and PDF | yes | yes |
+| Credit notes: pre/post payment, lines, credit to balance or refund reference, `refunds[]` checked against the invoice's recorded refunds, preview, void, hosted page and PDF | yes | yes |
 | Subscriptions: items, prorations, anchors, trials, cancel_at / at period end, pause (full freeze, credit for unused time, new period at resume, scheduled resume), pause_collection, payment_behavior, search | yes | yes (create, change items, cancel, pause with credit preview, resume) |
 | Subscription schedules: phases, iterations, end_behavior, release/cancel | yes | yes |
 | Usage billing: billing meters (sum/count/last), meter events, summaries, legacy usage records | yes | meters |
 | Renewal and dunning: engine, grace window, payment requests, past_due, retry days, final action, incomplete expiry, billing settings | yes | billing settings |
-| Payments: payment objects, refunds as references or issued at the gateway, invoice_payments; [payment gateways](features/payment-gateways.md): merchant connections (`pgw_`) to pluggable drivers (GatewayDriver contract, server-side return verification, driver-signed webhooks, POST redirects), platform providers (external, fake) as fallback, billing unchanged with no gateway; drivers: Zarinpal, Saman/SEP (Iran, rial/toman), Stripe, PayPal, written against faked responses, sandbox checks pending; reconciliation of open gateway payments every 10 minutes; Stripe and PayPal dashboard refunds mirrored, and reversed when the gateway later reports them failed; succeeded refunds of record-only gateways reversed by hand (API, dashboard "Reverse refund"), credit notes naming a reversed refund credit the customer balance; money billing does not keep flagged (`requires_refund_at`, list filter) until refunded | yes | yes (Settings > Payment gateways) |
+| Payments: payment objects, refunds as references or issued at the gateway, invoice_payments; [payment gateways](features/payment-gateways.md): merchant connections (`pgw_`) to pluggable drivers (GatewayDriver contract, server-side return verification, driver-signed webhooks, POST redirects), platform providers (external, fake) as fallback, billing unchanged with no gateway; drivers: Zarinpal, Saman/SEP (Iran, rial/toman), Stripe, PayPal, written against faked responses, sandbox checks pending; reconciliation of open gateway payments every 10 minutes, including payments the merchant reported under their own reference; refunds marked `issued_via` (gateway, mirrored, recorded), merchant-recorded ones stay editable on every gateway; a report under the gateway reference for less than it collected flags the difference; Stripe and PayPal dashboard refunds mirrored, and reversed when the gateway later reports them failed; succeeded refunds of record-only gateways reversed by hand (API, dashboard "Reverse refund"), credit notes naming a reversed, failed or canceled refund credit the customer balance; money billing does not keep flagged (`requires_refund_at`, list filter) until refunded | yes | yes (Settings > Payment gateways) |
 | Events and webhooks: event catalog, endpoints, signing, rotation, SSRF guard, retries, auto-disable, deliveries, resend, test event | yes | yes (deliveries, resend, rotate, reveal secret audited) |
 | Test clocks | yes | yes |
 | Checkout sessions and customer portal (hosted pages, portal configurations) | yes | yes |
@@ -104,9 +104,9 @@ Verified scenarios (round 7, real deliveries to a local receiver):
 
 ## How it was verified
 
-- **Automated suite** (round 15, after merging the refund reversal and payment link/account edge branches): 866 tests,
-  8083 assertions on SQLite (849 passed, 17 skipped); the same suite on MySQL 8.4 (`phpunit.mysql.xml`): 866 tests,
-  862 passed, 4 skipped, 8555 assertions. Skips are the
+- **Automated suite** (round 16, after merging the integrity and country branches): 881 tests,
+  8256 assertions on SQLite (864 passed, 17 skipped); the same suite on MySQL 8.4 (`phpunit.mysql.xml`): 881 tests,
+  877 passed, 4 skipped, 8727 assertions. Skips are the
   SQLite-only query-plan checks on MySQL, and on SQLite the MySQL-only collation throttle test and the fourteen concurrency
   tests (real parallel processes, MySQL only). The SDK has its own unit suite
   (`vendor/bin/phpunit -c sdk/php/phpunit.xml`, 251 tests), and a route parity test keeps it in step with `/v1`.
@@ -128,6 +128,7 @@ Verified scenarios (round 7, real deliveries to a local receiver):
 | 13 | review of reconciliation, kept amount mismatches, mirrored gateway refunds, gateway management and translated exceptions before merging | 2 extended | 2 (mirrored refunds refused for exceeding the refundable amount vanished without a trace because `BillingException` is never reported, and the driver's own mismatch refunds were reported as errors; reactivating a pay-now payment link skipped the gateway check) |
 | 14 | review of refund reversals, kept mismatch refunds, default gateway promotion, payment link options, the hosted credit note page, the account resource and the remaining Persian templates before merging | 1 extended | 2 (a refund Stripe or PayPal created already failed was not kept, so every retry reused its idempotency key and got the failed refund back; the re-flag check after a reversed refund missed payments that markPaid matched by reference), plus 2 `custom_text` messages that were still interpolated |
 | 15 | review of manual refund reversal, credit notes of reversed refunds, same-money detection by provider reference, revenue of ledger money, the payment link limit re-check and race test, and the account currency and country edges before merging | 1 race test checked against a removed lock (it fails without the link row lock) | 0 code defects; a new test compared JSON `previous_attributes` key order, which MySQL reorders; the credit note refund status shown untranslated on the dashboard now uses Persian labels |
+| 16 | review of credit note refund claims, the `issued_via` refund marker and its backfill, balance credit in revenue (worked example checked by hand), over-collection under the same reference, same-money reconciliation and the country check before merging | 1 new, 1 extended | 3 in the country check, all on existing data: automatic tax refused renewals of customers whose stored two-letter code is not in the list (`customer_tax_location_invalid` at finalization), a gateway billing country outside the list (Stripe's `XK`) dropped the saved payment method, and the dashboard customer form could not be saved for a customer stored with a lowercase code |
 
 ## Dashboard security
 
@@ -196,10 +197,6 @@ The dashboard (`/dashboard`) follows OWASP ASVS L2 / NIST 800-63B; full list and
 
 ## Known limitations and open decisions for the owner
 
-- **Country codes**: every country input is checked against the ISO 3166-1 list and stored uppercase. Values saved
-  before this check are not migrated and still read; a customer with such a value shows an empty country select in
-  the dashboard, and saving the form clears it. Automatic tax treats an unknown stored code as no tax location.
-
 - **Pause credit after a void**: if the merchant voids the paused period's unpaid invoice after the pause, the pause
   credit stays (upgrade/downgrade prorations behave the same, as in Stripe). The dashboard's pause preview shows the
   full pause credit even when it replaces an existing `cancel_at` credit.
@@ -248,17 +245,28 @@ The dashboard (`/dashboard`) follows OWASP ASVS L2 / NIST 800-63B; full list and
   ("already verified" afterwards) still needs a manual check in the SEP panel. A gateway reporting another amount
   without refunding it fails the payment (`amount_mismatch`) with `payment.requires_refund`; the payment stays flagged
   (`requires_refund_at`) until refunds of the reported amount, in the reported currency, are recorded or issued, and is
-  flagged again when the gateway reports such a refund failed. A succeeded refund of a record-only gateway (Zarinpal,
-  SEP, platform provider) can be reversed by hand (Stripe and PayPal ones only by their webhooks), and a credit note
-  that names a reversed refund turns that share into customer balance credit. SEP's test host is a
+  flagged again when the gateway reports such a refund failed. Refunds Stripe or PayPal issued or reported
+  (`issued_via` `gateway` or `mirrored`) change only by their webhooks; every other refund, including one the merchant
+  recorded on a Stripe or PayPal payment, can be settled or reversed by hand. Refunds that existed before `issued_via`
+  were classified by reference shape (`re_`/`pyr_` for Stripe, 17 uppercase characters for PayPal). A credit note that
+  names a refund later reversed, failed or canceled turns that share into customer balance credit; the refund-row lock
+  that keeps concurrent notes from over-claiming one refund has no MySQL race test yet. SEP's test host is a
   placeholder; PayPal has no off-session renewals; Zarinpal and SEP refunds stay record-only. Refunds made in the
   Stripe or PayPal dashboard are mirrored from their webhooks, keyed by the gateway refund id (a refund recorded by hand
   under another reference may be counted twice; a refused one is logged, not recorded). A reversal is refused as a whole
-  when the customer balance is in another currency (a webhook reversal is then only logged); a Stripe or PayPal refund
-  recorded by hand under the merchant's own reference can never be reversed (record it under the gateway refund id).
-  Same money is recognised by reference only: a report under the gateway's reference for less than it collected hides
-  the difference. Customer balance credit from credit notes reduces revenue when issued and again when a later invoice
-  consumes it (balance applications are not in the ledger), which now also applies to the share of a reversed refund.
+  when the customer balance is in another currency (a webhook reversal is then only logged). Same money is recognised
+  by reference: a report under the gateway's reference for less than it collected flags the difference
+  (`provider_details.over_collected_amount`, `requires_refund_at`) until refunds reach it, but does not apply it to an
+  invoice the report left open. A payment the merchant reported under its own reference stays open when the invoice is
+  paid and reconciliation settles it, which can verify or capture it (Zarinpal verify, PayPal capture of an approved
+  order) because the report says that money was received; one never confirmed is abandoned after 48 hours. Customer
+  balance credit from credit notes lowers revenue once, when a later invoice consumes it; credit never consumed never
+  does.
+- **Country codes**: every country input is checked against the ISO 3166-1 list (officially assigned codes only, so
+  not `XK`) and stored uppercase. Values saved before the check are not migrated and still read; automatic tax still
+  uses a stored two-letter code that is not in the list. In the dashboard a lowercase code shows uppercase, while a
+  code outside the list leaves the country select empty and the customer form asks for a valid country on save. A
+  country a gateway sends that is not in the list is left out of the saved payment method's billing details.
 - Out of scope for v1: Stripe Tax as a service (automatic tax uses the account's own registrations and rules),
   multi-currency customer balances.
 
