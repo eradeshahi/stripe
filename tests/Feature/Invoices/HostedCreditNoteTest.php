@@ -4,6 +4,7 @@ namespace Tests\Feature\Invoices;
 
 use App\Mail\CustomerNotificationMail;
 use App\Models\CreditNote;
+use App\Models\Invoice;
 use Illuminate\Support\Facades\Mail;
 use Tests\TestCase;
 
@@ -34,7 +35,7 @@ class HostedCreditNoteTest extends TestCase
         $this->assertSame('noindex, nofollow', $page->headers->get('X-Robots-Tag'));
         $this->assertStringContainsString('no-store', $page->headers->get('Cache-Control'));
         $this->assertSame('DENY', $page->headers->get('X-Frame-Options'));
-        $page->assertSee('/i/'.\App\Models\Invoice::query()->findOrFail($invoiceId)->hosted_token, false);
+        $page->assertSee('/i/'.Invoice::query()->findOrFail($invoiceId)->hosted_token, false);
 
         $this->get("/i/{$note->invoice->hosted_token}")->assertOk()->assertSee("/cn/{$note->hosted_token}", false);
         $this->get("/cn/{$note->hosted_token}/pdf")->assertOk()->assertHeader('content-type', 'application/pdf');

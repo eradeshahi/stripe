@@ -3,7 +3,6 @@
 namespace Tests\Feature\PaymentLinks;
 
 use App\Billing\Enums\UserRole;
-use App\Billing\Services\CheckoutService;
 use App\Filament\Resources\PaymentLinks\Pages\ManagePaymentLinks;
 use App\Models\CheckoutSession;
 use App\Models\Customer;
