@@ -260,7 +260,8 @@ The dashboard (`/dashboard`) follows OWASP ASVS L2 / NIST 800-63B; full list and
   were classified by reference shape (`re_`/`pyr_` for Stripe, 17 uppercase characters for PayPal). A credit note that
   names a refund later reversed, failed or canceled turns that share into customer balance credit; the refund-row lock
   and the invoice lock keep concurrent notes from over-claiming one refund (MySQL race test, which fails without them). SEP's test host is a
-  placeholder; PayPal has no off-session renewals; Zarinpal and SEP refunds stay record-only. Refunds made in the
+  placeholder; PayPal charges renewals off-session only with the connection's `vault` option (Vault enabled at PayPal,
+  vault requests and `vault_id` charges still to be checked in the sandbox); Zarinpal and SEP refunds stay record-only. Refunds made in the
   Stripe or PayPal dashboard are mirrored from their webhooks, keyed by the gateway refund id (a refund recorded by hand
   under another reference may be counted twice; a refused one is logged, not recorded). A reversal is refused as a whole
   when the customer balance is in another currency (a webhook reversal is then only logged). Same money is recognised

@@ -35,7 +35,14 @@ final readonly class PaymentResult
         public ?array $details = null,
         // Refunds the gateway reports for the payment (a webhook about them); such a result never settles the payment.
         public array $refunds = [],
+        // A saved token the gateway deleted (a webhook about it): the payment method is detached, no payment changes.
+        public ?string $deletedToken = null,
     ) {}
+
+    public static function paymentMethodDeleted(string $token, string $callbackId): self
+    {
+        return new self(PaymentStatus::Pending, callbackId: $callbackId, deletedToken: $token);
+    }
 
     /** @param  list<RefundNotice>  $refunds */
     public static function refunded(string $paymentId, string $callbackId, array $refunds): self

@@ -2,6 +2,7 @@
 
 namespace App\Billing\Payments\Gateways\Drivers;
 
+use App\Billing\Enums\CollectionMethod;
 use App\Billing\Payments\Gateways\AbstractGatewayDriver;
 use App\Billing\Payments\Gateways\CredentialField;
 use App\Billing\Payments\Gateways\GatewayAmount;
@@ -15,6 +16,7 @@ use App\Billing\Payments\Gateways\RefundResult;
 use App\Billing\Payments\PaymentResult;
 use App\Billing\Payments\RefundStatus;
 use App\Models\Payment;
+use App\Models\PaymentMethod;
 use Illuminate\Contracts\Encryption\DecryptException;
 use Illuminate\Http\Client\PendingRequest;
 use Illuminate\Http\Client\Response;
@@ -29,6 +31,8 @@ use stdClass;
 /**
  * PayPal Orders v2 (intent CAPTURE): create an order, send the customer to the approve link, capture on return.
  * The browser's ?token= only names the order; the capture response (or a signature-verified webhook) decides.
+ * With the connection's `vault` option on, automatically collected invoices also save the PayPal account (vault
+ * through Orders v2) and renewals are charged with its vault id, without the customer.
  */
 class PaypalDriver extends AbstractGatewayDriver
 {
@@ -42,6 +46,8 @@ class PaypalDriver extends AbstractGatewayDriver
     /** Capture refusals that are the customer's or the funding source's, not ours: a failed attempt. */
     private const DECLINES = ['INSTRUMENT_DECLINED', 'TRANSACTION_REFUSED', 'PAYEE_ACCOUNT_RESTRICTED', 'PAYER_CANNOT_PAY'];
 
+    private const VAULT_ON = ['on', 'true', 'yes', '1'];
+
     public static function definition(): GatewayDefinition
     {
         return new GatewayDefinition(
@@ -51,11 +57,15 @@ class PaypalDriver extends AbstractGatewayDriver
                 new CredentialField('client_id', 'Client ID', secret: false),
                 new CredentialField('client_secret', 'Client secret'),
                 new CredentialField('webhook_id', 'Webhook ID', secret: false, required: false, help: 'From the webhook you register at PayPal; without it webhooks are refused (returns still settle payments).'),
+                new CredentialField('vault', 'Save PayPal accounts for renewals', secret: false, required: false, help: 'Enter "on" once PayPal has enabled Vault for this REST app: automatically collected invoices then save the PayPal account and renewals are charged without the customer. Empty: checkout only.'),
             ],
             currencies: ['aud', 'brl', 'cad', 'chf', 'cny', 'czk', 'dkk', 'eur', 'gbp', 'hkd', 'huf', 'ils', 'jpy', 'mxn', 'myr', 'nok', 'nzd', 'php', 'pln', 'sek', 'sgd', 'thb', 'twd', 'usd'],
             minimumAmounts: ['huf' => 100, 'twd' => 100],
-            capabilities: [GatewayCapability::Redirect, GatewayCapability::ReturnVerify, GatewayCapability::Webhook, GatewayCapability::Refunds, GatewayCapability::RefundWebhooks],
-            description: 'International PayPal checkout (cards and PayPal balance) through the Orders API.',
+            capabilities: [
+                GatewayCapability::Redirect, GatewayCapability::ReturnVerify, GatewayCapability::Webhook,
+                GatewayCapability::OffSession, GatewayCapability::Refunds, GatewayCapability::RefundWebhooks,
+            ],
+            description: 'International PayPal checkout (cards and PayPal balance) through the Orders API; with Vault on, saved PayPal accounts are charged for renewals.',
         );
     }
 
@@ -67,20 +77,22 @@ class PaypalDriver extends AbstractGatewayDriver
             return PaymentResult::failed('amount_not_supported', 'PayPal cannot collect this amount in this currency.');
         }
 
+        $paypal = ['experience_context' => [
+            'user_action' => 'PAY_NOW',
+            'shipping_preference' => 'NO_SHIPPING',
+            'return_url' => $request->returnUrl,
+            'cancel_url' => $request->cancelUrl ?? $request->returnUrl,
+        ]];
+
+        // As Stripe's setup_future_usage: only invoices collected automatically ask to keep the account for renewals.
+        if ($this->vaulting() && $request->invoice->collection_method === CollectionMethod::ChargeAutomatically) {
+            $paypal['attributes'] = ['vault' => ['store_in_vault' => 'ON_SUCCESS', 'usage_type' => 'MERCHANT', 'customer_type' => 'CONSUMER']];
+        }
+
         $response = $this->send('post', '/v2/checkout/orders', [
             'intent' => 'CAPTURE',
-            'purchase_units' => [[
-                'reference_id' => $request->payment->id,
-                'custom_id' => $request->payment->id,
-                'description' => Str::limit($request->description, 127, ''),
-                'amount' => ['currency_code' => strtoupper($request->currency), 'value' => $value],
-            ]],
-            'payment_source' => ['paypal' => ['experience_context' => [
-                'user_action' => 'PAY_NOW',
-                'shipping_preference' => 'NO_SHIPPING',
-                'return_url' => $request->returnUrl,
-                'cancel_url' => $request->cancelUrl ?? $request->returnUrl,
-            ]]],
+            'purchase_units' => [$this->unit($request, $value)],
+            'payment_source' => ['paypal' => $paypal],
         ], ['PayPal-Request-Id' => $request->idempotencyKey()]);
 
         $link = collect((array) $response->json('links'))->first(fn ($l) => in_array($l['rel'] ?? null, ['payer-action', 'approve'], true));
@@ -91,6 +103,55 @@ class PaypalDriver extends AbstractGatewayDriver
         }
 
         return PaymentResult::requiresAction(PaymentRedirect::get($approve), $response->json('id'));
+    }
+
+    public function canChargeOffSession(?PaymentMethod $method): bool
+    {
+        return $this->vaulting() && $method?->provider === 'paypal' && (string) $method->provider_reference !== '';
+    }
+
+    /**
+     * Renewal: an order paid with the saved vault id, which PayPal completes at once. A payer who must approve again
+     * (PAYER_ACTION_REQUIRED) cannot be asked here: authentication_required, the customer pays on the hosted invoice.
+     */
+    public function chargeOffSession(PaymentRequest $request, ?PaymentMethod $method): PaymentResult
+    {
+        $value = $this->decimal($request->amount, $request->currency);
+
+        if ($value === null || ! $this->canChargeOffSession($method)) {
+            return PaymentResult::failed('payment_method_unavailable', 'The saved PayPal account cannot be charged for this amount.');
+        }
+
+        $response = $this->send('post', '/v2/checkout/orders', [
+            'intent' => 'CAPTURE',
+            'purchase_units' => [$this->unit($request, $value)],
+            'payment_source' => ['paypal' => ['vault_id' => $method->provider_reference]],
+        ], ['PayPal-Request-Id' => $request->idempotencyKey()]);
+
+        if ($response->serverError()) {
+            throw new RuntimeException('PayPal order creation failed.');
+        }
+
+        $body = (array) $response->json();
+        $order = is_string($body['id'] ?? null) ? $body['id'] : null;
+        $issue = $response->json('details.0.issue');
+
+        if (! $response->successful() || $order === null) {
+            return match (true) {
+                $issue === 'PAYER_ACTION_REQUIRED' => $this->needsCustomer($order),
+                in_array($issue, self::DECLINES, true) => PaymentResult::failed(strtolower($issue), 'PayPal declined the payment.', $order),
+                default => PaymentResult::failed(is_string($issue) ? strtolower($issue) : 'gateway_error', 'PayPal refused the payment.', $order),
+            };
+        }
+
+        $captured = $body['purchase_units'][0]['payments']['captures'][0] ?? null;
+
+        return match (true) {
+            is_array($captured) => $this->fromCapture($captured, $order, $request->payment, body: $body),
+            ($body['status'] ?? null) === 'APPROVED' => $this->capture($request->payment, $order),
+            ($body['status'] ?? null) === 'PAYER_ACTION_REQUIRED' => $this->needsCustomer($order),
+            default => PaymentResult::failed('gateway_error', 'PayPal did not complete the payment.', $order),
+        };
     }
 
     public function verifyReturn(Payment $payment, Request $request): PaymentResult
@@ -131,7 +192,7 @@ class PaypalDriver extends AbstractGatewayDriver
         $captured = $get->json('purchase_units.0.payments.captures.0');
 
         return match (true) {
-            is_array($captured) => $this->fromCapture($captured, $order, $payment),
+            is_array($captured) => $this->fromCapture($captured, $order, $payment, body: (array) $get->json()),
             $get->json('status') === 'APPROVED' => $this->capture($payment, $order),
             $get->json('status') === 'VOIDED' => PaymentResult::canceled($order),
             default => null,
@@ -162,7 +223,7 @@ class PaypalDriver extends AbstractGatewayDriver
         $captured = $body['purchase_units'][0]['payments']['captures'][0] ?? null;
 
         if (is_array($captured)) {
-            return $this->fromCapture($captured, $order, $payment);
+            return $this->fromCapture($captured, $order, $payment, body: $body);
         }
 
         return ($body['status'] ?? null) === 'VOIDED' ? PaymentResult::canceled($order) : PaymentResult::pending($order);
@@ -175,6 +236,13 @@ class PaypalDriver extends AbstractGatewayDriver
         $event = json_decode($request->getContent(), true);
         $resource = is_array($event) ? ($event['resource'] ?? null) : null;
         $type = is_array($event) ? ($event['event_type'] ?? null) : null;
+
+        // The payer removed the saved account at PayPal (or the token was deleted there): renewals can no longer use it.
+        if ($type === 'VAULT.PAYMENT-TOKEN.DELETED') {
+            return is_string($resource['id'] ?? null) && is_string($event['id'] ?? null) && $event['id'] !== ''
+                ? PaymentResult::paymentMethodDeleted($resource['id'], $event['id'])
+                : null;
+        }
 
         if (is_array($resource) && in_array($type, ['PAYMENT.CAPTURE.REFUNDED', 'PAYMENT.CAPTURE.REVERSED'], true)) {
             return $this->refundByWebhook($resource, (string) ($event['id'] ?? ''));
@@ -262,11 +330,13 @@ class PaypalDriver extends AbstractGatewayDriver
     }
 
     /**
-     * A completed capture for the wrong amount is refunded at once and never settles the invoice.
+     * A completed capture for the wrong amount is refunded at once and never settles the invoice. $body is the order,
+     * when known: a PayPal account vaulted with it is saved on the customer (the vault id is the token).
      *
      * @param  array<string, mixed>  $capture
+     * @param  array<string, mixed>  $body
      */
-    private function fromCapture(array $capture, string $order, Payment $payment, ?string $eventId = null): PaymentResult
+    private function fromCapture(array $capture, string $order, Payment $payment, ?string $eventId = null, array $body = []): PaymentResult
     {
         $custom = is_string($capture['custom_id'] ?? null) ? $capture['custom_id'] : null;
         $callback = $eventId !== null && $eventId !== '' ? $eventId : null;
@@ -290,12 +360,60 @@ class PaypalDriver extends AbstractGatewayDriver
                     return PaymentResult::failed('amount_mismatch', 'PayPal collected another amount; it was refunded.', $order, $custom, $callback);
                 }
 
-                return PaymentResult::succeeded($order, $amount, $currency, $custom, $callback);
+                [$method, $details] = $this->vaulted($body);
+
+                return PaymentResult::succeeded($order, $amount, $currency, $custom, $callback, $method, $details);
             case 'PENDING':
                 return PaymentResult::pending($order);
             default:
                 return PaymentResult::failed('capture_'.strtolower((string) ($capture['status'] ?? 'failed')), 'PayPal did not complete the payment.', $order, $custom, $callback);
         }
+    }
+
+    /**
+     * The vault PayPal created with this order; only a VAULTED one can be charged now (APPROVED is still being made).
+     *
+     * @param  array<string, mixed>  $body
+     * @return array{0: ?array<string, mixed>, 1: ?array<string, string>} the payment method and the payment's details
+     */
+    private function vaulted(array $body): array
+    {
+        $paypal = (array) ($body['payment_source']['paypal'] ?? []);
+        $vault = (array) ($paypal['attributes']['vault'] ?? []);
+
+        if (($vault['status'] ?? null) !== 'VAULTED' || ! is_string($vault['id'] ?? null) || $vault['id'] === '') {
+            return [null, null];
+        }
+
+        $name = trim(implode(' ', array_filter([$paypal['name']['given_name'] ?? null, $paypal['name']['surname'] ?? null], 'is_string')));
+        $billing = array_filter(['name' => $name, 'email' => $paypal['email_address'] ?? null], fn ($v) => is_string($v) && $v !== '');
+        $customer = $vault['customer']['id'] ?? null;
+
+        return [
+            array_filter(['type' => 'external', 'token' => $vault['id'], 'billing_details' => $billing ?: null]),
+            is_string($customer) && $customer !== '' ? ['paypal_customer_id' => $customer] : null,
+        ];
+    }
+
+    private function needsCustomer(?string $order): PaymentResult
+    {
+        return PaymentResult::failed('authentication_required', 'PayPal needs the customer to approve this payment; it cannot be charged off-session.', $order);
+    }
+
+    /** @return array<string, mixed> */
+    private function unit(PaymentRequest $request, string $value): array
+    {
+        return [
+            'reference_id' => $request->payment->id,
+            'custom_id' => $request->payment->id,
+            'description' => Str::limit($request->description, 127, ''),
+            'amount' => ['currency_code' => strtoupper($request->currency), 'value' => $value],
+        ];
+    }
+
+    private function vaulting(): bool
+    {
+        return in_array(strtolower(trim((string) $this->connection->credential('vault'))), self::VAULT_ON, true);
     }
 
     /** Asks PayPal to verify the signature of the raw body with this connection's webhook id. */

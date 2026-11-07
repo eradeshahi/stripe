@@ -195,6 +195,12 @@ class PaymentService
 
             $result = $target->driver->verifyWebhook($request);
 
+            if ($result?->deletedToken !== null) {
+                $this->detachDeleted($gateway, $result->deletedToken);
+
+                return null;
+            }
+
             if ($result === null || ($result->paymentId === null && $result->reference === null)) {
                 return null;
             }
@@ -224,6 +230,18 @@ class PaymentService
                 return $payment->refresh();
             });
         });
+    }
+
+    /** The gateway deleted a saved token (the customer revoked it): its method is detached; a repeat changes nothing. */
+    private function detachDeleted(PaymentGateway $gateway, string $token): void
+    {
+        $method = PaymentMethod::query()->where('payment_gateway_id', $gateway->id)->where('provider_reference', $token)->whereNotNull('customer_id')->first();
+
+        try {
+            $method && $this->methods->detach($method);
+        } catch (BillingException) {
+            // Detached meanwhile by a concurrent delivery of the same event.
+        }
     }
 
     /**

@@ -60,13 +60,27 @@ contract. They are used only when the account has no active connection that can 
    | `returnDetails(Payment $p, Request $req): array` | `return_verify` (optional) | values of the return a later lookup needs (SEP `RefNum`, trace number), stored as `provider_details` before `verifyReturn()` runs; default `[]` |
    | `lookupPayment(Payment $p): ?PaymentResult` | any (optional) | reconciliation: ask the gateway server-to-server for the outcome, completing it (verify, capture) as the return would; `null` = nothing decided; default `null` (the payment is then only canceled at the cut-off) |
    | `verifyWebhook(Request $req): ?PaymentResult` | `webhook` | throw `GatewayException::invalidSignature()` on a bad signature; `null` for events that are not about a payment |
-   | `canChargeOffSession(?PaymentMethod $m): bool` and `chargeOffSession(PaymentRequest $r, ?PaymentMethod $m): PaymentResult` | `off_session` | charge `$m->provider_reference`; never `requires_action` (the core turns it into `authentication_required`) |
+   | `canChargeOffSession(?PaymentMethod $m): bool` and `chargeOffSession(PaymentRequest $r, ?PaymentMethod $m): PaymentResult` | `off_session` | charge `$m->provider_reference`; never `requires_action` (the core turns it into `authentication_required`); a charge that needs the customer is `failed('authentication_required')` |
+   | `verifyWebhook()` returning `PaymentResult::paymentMethodDeleted($token, $eventId)` | `webhook` (optional) | the gateway deleted a saved token: the core detaches the payment method of this connection with that `provider_reference` (once; a repeat changes nothing) |
    | `refund(Payment $p, int $amount, ?string $reason): RefundResult` | `refunds` | `RefundResult::succeeded($refundId)`, `pending($refundId)` or `failed($code, $message)`; `$amount` is in `$p->collectedCurrency()` (the reported currency of an unkept mismatch) |
    | `verifyWebhook()` returning `PaymentResult::refunded(...)` with `RefundNotice`s | `refund_webhooks` | refunds made at the gateway, mirrored by the core; with this capability the gateway owns the status of the refunds it issued or reported (`issued_via` `gateway` or `mirrored`), so the merchant cannot change those by hand; refunds the merchant recorded stay the merchant's |
 
    `PaymentRequest` carries `payment` (the `pay_` row), `invoice`, `amount` (minor units), `currency` (lowercase),
    `description`, `returnUrl`, `cancelUrl`, `customerEmail`, `customerName`, `customerPhone` and `idempotencyKey()`
    (the payment id; send it so a retried start never opens a second charge).
+
+### Capabilities of the included drivers
+
+| Driver | `redirect` | `return_verify` | `webhook` | `off_session` | `refunds` | `refund_webhooks` |
+|---|---|---|---|---|---|---|
+| Zarinpal (`zarinpal`) | yes | yes | - | - | - | - |
+| SEP (`sep`) | yes (POST) | yes | - | - | - | - |
+| Stripe (`stripe`) | yes | yes | yes | saved cards (`pm_`) | yes | yes |
+| PayPal (`paypal`) | yes | yes | yes | vaulted PayPal accounts, only with the connection's `vault` option on | yes | yes |
+
+`off_session` is declared per driver; whether a given saved method can be charged is `canChargeOffSession()` of its
+own connection. A connection that cannot charge it (PayPal without `vault`) is skipped and the invoice waits for the
+customer or the merchant's report, as with any redirect-only gateway.
 
 ## Return vs webhook
 
@@ -107,7 +121,8 @@ for the payment (it is unique per driver across all accounts); events fire once,
 called with no transaction open; an exception thrown by `createPayment` or `chargeOffSession` becomes a failed
 payment (`provider_error`) and is reported, one thrown by `verifyReturn` leaves the payment unchanged.
 A success may carry `paymentMethod: ['type' => 'card|external', 'token' => ..., 'card' => [...]]`; the token is saved
-on the customer with `payment_gateway_id`, and renewals then charge it through the same connection (`off_session`).
+on the customer with `payment_gateway_id`, and renewals then charge it through the same connection (`off_session`):
+Stripe `pm_` cards, PayPal vault ids.
 
 ## Reconciliation (`billing:payments:reconcile`)
 
@@ -294,20 +309,45 @@ Capabilities: redirect, return verification, webhook, off-session, refunds, refu
 ## PayPal (`paypal`)
 
 International checkout through PayPal Orders v2 (`app/Billing/Payments/Gateways/Drivers/PaypalDriver.php`).
-Capabilities: `redirect`, `return_verify`, `webhook`, `refunds`, `refund_webhooks`. No `off_session` (no vaulting): renewals of
-`charge_automatically` subscriptions stay open and the customer is asked to pay, as with any redirect-only gateway.
+Capabilities: `redirect`, `return_verify`, `webhook`, `off_session` (only with the `vault` option), `refunds`,
+`refund_webhooks`. Without `vault` a connection works as before: renewals of `charge_automatically` subscriptions stay
+open and the customer is asked to pay, as with any redirect-only gateway.
 
 - **Credentials** (REST app in the PayPal developer dashboard, one connection per mode): `client_id`, `client_secret`
   and, optional but needed for webhooks, `webhook_id`. A test-mode connection talks to `api-m.sandbox.paypal.com`
-  with the sandbox app's credentials, a live one to `api-m.paypal.com`.
+  with the sandbox app's credentials, a live one to `api-m.paypal.com`. Optional `vault` (not secret): `on` (also
+  `true`, `yes`, `1`) turns on saved PayPal accounts for renewals; set it only once PayPal has enabled Vault ("Save
+  payment methods") for the REST app, as orders asking to vault are refused otherwise. Empty = checkout only.
 - **Register at PayPal**: a webhook pointing at the connection's `webhook_url` (`/webhooks/gateways/pgw_...`, shown in
   Settings > Payment gateways), events `PAYMENT.CAPTURE.COMPLETED`, `PAYMENT.CAPTURE.DENIED`, `PAYMENT.CAPTURE.PENDING`,
-  and for refunds made at PayPal `PAYMENT.CAPTURE.REFUNDED` and `PAYMENT.CAPTURE.REVERSED`. Put the webhook's ID in `webhook_id`.
+  and for refunds made at PayPal `PAYMENT.CAPTURE.REFUNDED` and `PAYMENT.CAPTURE.REVERSED`; with `vault`, also
+  `VAULT.PAYMENT-TOKEN.DELETED`. Put the webhook's ID in `webhook_id`.
   No return URL is registered: it is sent with every order.
 - **Flow**: create order (`intent CAPTURE`, `PayPal-Request-Id` = the `pay_` id) -> customer approves at PayPal ->
   PayPal returns to `/pay/return/{token}?token=<order id>` -> we capture server-side. `COMPLETED` pays the invoice;
   an already captured order is read back, a declined instrument fails the attempt, a voided order cancels.
   A customer who clicks "Cancel and return" goes to the page that started the payment and the payment stays open.
+- **Saved PayPal account (vault)**: with `vault` on, orders for invoices collected automatically
+  (`charge_automatically`) add `payment_source.paypal.attributes.vault` = `{store_in_vault: ON_SUCCESS, usage_type:
+  MERCHANT, customer_type: CONSUMER}` (send_invoice invoices never do, as Stripe's `setup_future_usage`). When the
+  capture (or the order read by reconciliation) reports `payment_source.paypal.attributes.vault.status` `VAULTED`, its
+  `id` is saved through the same path as Stripe cards: a payment method `type` `external`, `provider` `paypal`,
+  `payment_gateway` = the connection, `provider_reference` = the vault id, `billing_details` name and email of the payer,
+  made the customer's (and the subscription's) default when none is set. PayPal's customer id
+  (`vault.customer.id`) is kept on the payment as `provider_details.paypal_customer_id`.
+- **Renewals and dunning retries** (`off_session`): `POST /v2/checkout/orders` with `intent CAPTURE`, the invoice amount,
+  `custom_id` = the `pay_` id, `payment_source.paypal.vault_id` = the saved token and `PayPal-Request-Id` = the `pay_`
+  id. A `COMPLETED` capture in the answer pays the invoice (amount checked and refunded on a mismatch, as on a return);
+  an `APPROVED` order is captured with the same key; a `PENDING` capture leaves the payment pending for the webhook or
+  reconciliation. A decline (`422` `INSTRUMENT_DECLINED`, `TRANSACTION_REFUSED`, `PAYER_CANNOT_PAY`,
+  `PAYEE_ACCOUNT_RESTRICTED`) fails the attempt with that issue as `failure_code` and dunning continues; a payer who must
+  act again (`PAYER_ACTION_REQUIRED`, as a `422` issue or as the order status) fails with `authentication_required`
+  (not retryable in `invoice.payment_requested`), and the customer pays on the hosted invoice. A 5xx is a
+  `provider_error`. Charges are only tried while the connection has `vault` on and the method belongs to it, in its
+  own mode.
+- **Token deleted** (`VAULT.PAYMENT-TOKEN.DELETED`, signature-verified like every event): the payment method of this
+  connection with that vault id is detached (`payment_method.detached`, defaults cleared); a repeat or a token of
+  another connection changes nothing. Later renewals wait for the customer or the merchant's report.
 - **Amounts** are exact decimal strings. `JPY` is sent without decimals; `HUF` and `TWD` are whole units only, so an
   amount with a fractional part is refused (`amount_not_supported`). A capture that differs from the payment is
   refunded at once and fails the attempt (`amount_mismatch`), also when it arrives by webhook. If PayPal refuses that
@@ -363,6 +403,21 @@ gateway's sandbox (or with a test terminal) with real credentials and confirm:
   `REVERSED` carry the refund id, `status` and `amount` in `resource` plus an `up` link to the capture (and whether
   `supplementary_data.related_ids.order_id` is present on the capture lookup); which event, if any, PayPal sends when a
   completed refund fails afterwards (the driver only reads `FAILED`/`CANCELLED` refunds from those two events).
+  **Vault** (with `vault` on, on a sandbox app with Vault enabled): that an order with
+  `payment_source.paypal.attributes.vault` (`store_in_vault ON_SUCCESS`, `usage_type MERCHANT`, `customer_type
+  CONSUMER`) together with `experience_context` is accepted, and what an app without Vault answers (the issue name);
+  whether `usage_pattern` or other fields are required for recurring merchant-initiated use; that the capture answers
+  `payment_source.paypal.attributes.vault` with `id`, `status` `VAULTED` and `customer.id` (or `APPROVED`, which the
+  driver does not save), and `email_address` / `name.given_name` / `name.surname`; whether `GET /v2/checkout/orders/{id}`
+  shows the same vault after capture (reconciliation saves it only from there); that an order with
+  `payment_source.paypal.vault_id` and no `experience_context` is completed in the create call (`status COMPLETED` with
+  `purchase_units[0].payments.captures[0]`) or answers `APPROVED` and needs the capture call; the answer for a declined
+  funding source (`422` issue names) and for a payer who must approve again (`PAYER_ACTION_REQUIRED` as an issue, or as
+  a `201` order status with a `payer-action` link); what an unknown or deleted vault id answers; that the same
+  `PayPal-Request-Id` on the create call returns the first order rather than charging twice; that
+  `VAULT.PAYMENT-TOKEN.DELETED` carries the vault id in `resource.id` and is sent when the payer removes the merchant in
+  their PayPal account and when the token is deleted through `DELETE /v3/vault/payment-tokens/{id}`; whether PayPal returns
+  the same vault id when a payer who is already vaulted saves again.
 
 Everywhere: `APP_URL` equals the public host (the signed `/pay/redirect` link and the return URL depend on it), and
 the server's outbound IP is allowed by the gateway when it filters by IP (SEP, often Zarinpal).
@@ -404,6 +459,14 @@ the server's outbound IP is allowed by the gateway when it filters by IP (SEP, o
   left open by a partial report stays open). Revenue leaves out refunds of that payment up to that amount (the first
   ones by time), since that money never reached the ledger.
 - Refunds made in the dashboard of Zarinpal or SEP are not mirrored (no webhook); record them with a reference.
+- PayPal vault: only a vault PayPal reports `VAULTED` in the capture (or in the order read by reconciliation) is saved;
+  one still `APPROVED` (created asynchronously, `VAULT.PAYMENT-TOKEN.CREATED`) is not, and a payment settled first by
+  the `PAYMENT.CAPTURE.COMPLETED` webhook (its resource is the capture, without the vault) saves nothing, so the next
+  renewal asks the customer to pay. Detaching a PayPal method here (API, dashboard, portal) does not delete the token at
+  PayPal; if PayPal hands the same vault id back on a later checkout, the detached method is not attached again.
+  Turning `vault` off stops renewal charges at once but keeps the saved methods (they are charged again once it is on).
+  A charge whose answer is lost (timeout) fails as `provider_error`; the next dunning attempt is a new payment with a new
+  `PayPal-Request-Id`, so check the PayPal activity before reporting such a payment by hand.
 - A Stripe or PayPal refund that was also recorded by hand with another reference (`POST /v1/payments/{id}/refunds`
   with your own `reference`, or the dashboard "Record refund") is mirrored again under the gateway's id: use the
   gateway refund id (`re_...`, the PayPal refund id) as the reference, or let the webhook record it. `charge.refunded`

@@ -5,13 +5,21 @@ namespace Tests\Feature\PaymentGateways;
 use App\Billing\Enums\InvoiceStatus;
 use App\Billing\Enums\PaymentStatus;
 use App\Billing\Payments\Gateways\Drivers\PaypalDriver;
+use App\Billing\Services\BillingEngine;
+use App\Billing\Services\InvoiceService;
+use App\Models\Customer;
 use App\Models\Event;
 use App\Models\Invoice;
 use App\Models\Payment;
 use App\Models\PaymentGateway;
+use App\Models\PaymentMethod;
 use App\Models\Refund;
+use App\Models\Subscription;
+use Carbon\CarbonImmutable;
 use Illuminate\Http\Client\Factory;
 use Illuminate\Http\Client\Request as HttpRequest;
+use Illuminate\Log\Events\MessageLogged;
+use Illuminate\Support\Facades\Event as EventBus;
 use Illuminate\Support\Facades\Http;
 use Tests\TestCase;
 
@@ -30,17 +38,44 @@ class PaypalDriverTest extends TestCase
         config(['billing.payments.drivers.paypal' => PaypalDriver::class]);
     }
 
-    private function gateway(): PaymentGateway
+    private function gateway(array $credentials = []): PaymentGateway
     {
         return PaymentGateway::create([
             'driver' => 'paypal', 'name' => 'PayPal', 'active' => true,
-            'credentials' => ['client_id' => 'AclientId', 'client_secret' => self::SECRET, 'webhook_id' => 'WH-1'],
+            'credentials' => $credentials + ['client_id' => 'AclientId', 'client_secret' => self::SECRET, 'webhook_id' => 'WH-1'],
         ]);
     }
 
-    private function openInvoice(array $price = []): Invoice
+    private function openInvoice(array $price = [], bool $auto = false): Invoice
     {
-        return Invoice::query()->where('subscription_id', $this->makeSubscription(items: $this->makePrice($price))->id)->firstOrFail();
+        $options = $auto ? ['collection_method' => 'charge_automatically'] : [];
+
+        return Invoice::query()->where('subscription_id', $this->makeSubscription(items: $this->makePrice($price), options: $options)->id)->firstOrFail();
+    }
+
+    /** A charge_automatically subscription whose first invoice is paid, renewing with a saved PayPal vault id. */
+    private function vaultedSubscription(PaymentGateway $gateway, string $vaultId = 'VAULT-1'): Subscription
+    {
+        $customer = $this->makeCustomer();
+        $method = $this->makePaymentMethod($customer, ['provider' => 'paypal', 'payment_gateway_id' => $gateway->id, 'provider_reference' => $vaultId]);
+        $customer->update(['invoice_settings' => ['default_payment_method' => $method->id]]);
+        $subscription = $this->makeSubscription($customer, options: ['collection_method' => 'charge_automatically']);
+        Invoice::query()->where('subscription_id', $subscription->id)->get()->each(fn (Invoice $i) => $i->isOpen() && app(InvoiceService::class)->markPaid($i, outOfBand: true));
+
+        return $subscription;
+    }
+
+    private function latestInvoice(Subscription $subscription): Invoice
+    {
+        return Invoice::query()->where('subscription_id', $subscription->id)->latest('created_at')->latest('id')->firstOrFail();
+    }
+
+    private function vaultedOrder(string $id = 'ORD-1', string $value = '10.00'): array
+    {
+        return $this->order($id, 'COMPLETED', $this->capture('COMPLETED', $value)) + ['payment_source' => ['paypal' => [
+            'email_address' => 'jenny@example.com', 'account_id' => 'PAYERID1', 'name' => ['given_name' => 'Jenny', 'surname' => 'Rosen'],
+            'attributes' => ['vault' => ['id' => 'VAULT-1', 'status' => 'VAULTED', 'customer' => ['id' => 'PPCUST-1']]],
+        ]]];
     }
 
     private function token(string $api = self::API): array
@@ -390,5 +425,161 @@ class PaypalDriverTest extends TestCase
             ->assertOk()->assertJsonPath('ignored', true);
         $send('WH-R8', 'PAYMENT.CAPTURE.REFUNDED', $refund('RF-BIG', 'COMPLETED', '5.00'))->assertOk();
         $this->assertSame(4, Refund::query()->count());
+    }
+
+    public function test_a_vaulting_connection_saves_the_paypal_account_on_the_first_automatic_payment_only(): void
+    {
+        $logged = [];
+        EventBus::listen(MessageLogged::class, function (MessageLogged $e) use (&$logged) {
+            $logged[] = $e->message.json_encode($e->context);
+        });
+        $gateway = $this->gateway(['vault' => 'on']);
+        $invoice = $this->openInvoice(auto: true);
+        [$paymentId, $returnToken] = $this->start($invoice);
+
+        Http::assertSent(fn (HttpRequest $r) => $r->url() === self::API.'/v2/checkout/orders' && $r->hasHeader('PayPal-Request-Id', $paymentId)
+            && $r['payment_source']['paypal']['attributes'] === ['vault' => ['store_in_vault' => 'ON_SUCCESS', 'usage_type' => 'MERCHANT', 'customer_type' => 'CONSUMER']]
+            && $r['payment_source']['paypal']['experience_context']['return_url'] === url("/pay/return/{$returnToken}"));
+
+        $this->fake([self::API.'/v2/checkout/orders/ORD-1/capture' => Http::response($this->vaultedOrder(), 201)]);
+        $this->get("/pay/return/{$returnToken}?token=ORD-1")->assertRedirect("https://shop.test/done?payment={$paymentId}&payment_status=succeeded");
+
+        $method = PaymentMethod::query()->where('provider_reference', 'VAULT-1')->firstOrFail();
+        $payment = Payment::query()->findOrFail($paymentId);
+        $this->assertSame(InvoiceStatus::Paid, $invoice->fresh()->status);
+        $this->assertSame(['paypal', $gateway->id, $invoice->customer_id, 'external'], [$method->provider, $method->payment_gateway_id, $method->customer_id, $method->type]);
+        $this->assertSame(['name' => 'Jenny Rosen', 'email' => 'jenny@example.com'], $method->billing_details);
+        $this->assertSame($method->id, Customer::query()->find($invoice->customer_id)->invoiceSettings()['default_payment_method']);
+        $this->assertSame($method->id, Subscription::query()->find($invoice->subscription_id)->default_payment_method);
+        $this->assertSame([$method->id, 'PPCUST-1'], [$payment->payment_method_id, $payment->provider_details['paypal_customer_id']]);
+
+        // The vault id is shown only as the payment method's provider_reference; credentials and the OAuth token nowhere.
+        $this->getJson("/v1/payment_methods/{$method->id}", $this->apiHeaders())->assertOk()->assertJsonPath('provider_reference', 'VAULT-1');
+        $paymentSide = json_encode([$logged, $this->getJson("/v1/payments/{$paymentId}", $this->apiHeaders())->json(), Event::query()->where('type', 'like', 'payment.%')->get()->toArray()]);
+        $this->assertStringNotContainsString('VAULT-1', $paymentSide);
+        $everything = json_encode([$paymentSide, Event::query()->get()->toArray(), $this->getJson("/v1/payment_gateways/{$gateway->id}", $this->apiHeaders())->json()]);
+        $this->assertStringNotContainsString(self::SECRET, $everything);
+        $this->assertStringNotContainsString(self::ACCESS, $everything);
+
+        // send_invoice invoices, and connections without the vault option, open plain checkouts as before.
+        $this->start($this->openInvoice(), 'ORD-S');
+        Http::assertSent(fn (HttpRequest $r) => $r->url() === self::API.'/v2/checkout/orders' && ! isset($r['payment_source']['paypal']['attributes']));
+        $gateway->update(['credentials' => ['client_id' => 'AclientId', 'client_secret' => self::SECRET]]);
+        $this->start($this->openInvoice(auto: true), 'ORD-O');
+        Http::assertSent(fn (HttpRequest $r) => $r->url() === self::API.'/v2/checkout/orders' && ! isset($r['payment_source']['paypal']['attributes']));
+    }
+
+    public function test_renewals_charge_the_vault_id_off_session_once_and_declines_and_payer_action_enter_dunning(): void
+    {
+        $this->travelTo(CarbonImmutable::parse('2026-11-01 12:00:00'));
+        $gateway = $this->gateway(['vault' => 'on']);
+        $subscription = $this->vaultedSubscription($gateway);
+        $orders = self::API.'/v2/checkout/orders';
+        $this->fake([$orders => Http::response($this->order('ORD-R1', 'COMPLETED', $this->capture()), 201)]);
+
+        $this->travelTo($subscription->current_period_end->addMinute());
+        app(BillingEngine::class)->run();
+        app(BillingEngine::class)->run();
+
+        $renewal = $this->latestInvoice($subscription);
+        $paymentId = Payment::query()->where('invoice_id', $renewal->id)->value('id');
+        Http::assertSent(fn (HttpRequest $r) => $r->method() === 'POST' && $r->url() === $orders && $r->hasHeader('Authorization', 'Bearer '.self::ACCESS)
+            && $r->hasHeader('PayPal-Request-Id', $paymentId) && $r['intent'] === 'CAPTURE' && $r['payment_source'] === ['paypal' => ['vault_id' => 'VAULT-1']]
+            && $r['purchase_units'][0]['amount'] === ['currency_code' => 'USD', 'value' => '10.00'] && $r['purchase_units'][0]['custom_id'] === $paymentId);
+        $this->assertSame(1, Http::recorded(fn (HttpRequest $r) => $r->url() === $orders)->count());
+        $this->assertSame(InvoiceStatus::Paid, $renewal->status);
+        $this->assertSame('ORD-R1', Payment::query()->find($paymentId)->provider_reference);
+
+        // PayPal's webhook for that capture arrives later and settles nothing twice.
+        $this->webhook($gateway, $this->captureEvent('WH-RN', 'PAYMENT.CAPTURE.COMPLETED', $this->capture(), 'ORD-R1'))->assertOk();
+        $this->assertSame(1, Event::query()->where('type', 'payment.succeeded')->count());
+        $this->assertSame(1, Payment::query()->where('invoice_id', $renewal->id)->count());
+
+        $this->fake([$orders => Http::response(['name' => 'UNPROCESSABLE_ENTITY', 'details' => [['issue' => 'INSTRUMENT_DECLINED']]], 422)]);
+        $this->travelTo($subscription->refresh()->current_period_end->addMinute());
+        app(BillingEngine::class)->run();
+        $declined = $this->latestInvoice($subscription);
+        $this->assertSame(InvoiceStatus::Open, $declined->status);
+        $this->assertSame('instrument_declined', $declined->last_payment_error['code']);
+        $this->assertNotNull($declined->next_payment_attempt);
+
+        // The retry needs the payer at PayPal: it cannot be charged now.
+        $this->fake([$orders => Http::response(['id' => 'ORD-R3', 'status' => 'PAYER_ACTION_REQUIRED', 'links' => [['rel' => 'payer-action', 'href' => 'https://www.sandbox.paypal.com/checkoutnow?token=ORD-R3']]])]);
+        $this->travelTo($declined->next_payment_attempt->addMinute());
+        app(BillingEngine::class)->run();
+        $this->assertSame('authentication_required', $declined->fresh()->last_payment_error['code']);
+        $this->assertSame(PaymentStatus::Failed, Payment::query()->where('provider_reference', 'ORD-R3')->value('status'));
+        $this->assertSame(InvoiceStatus::Open, $declined->fresh()->status);
+
+        $this->fake([$orders => Http::response($this->order('ORD-R4', 'COMPLETED', $this->capture()), 201)]);
+        $this->travelTo($declined->fresh()->next_payment_attempt->addMinute());
+        app(BillingEngine::class)->run();
+        $this->assertSame(InvoiceStatus::Paid, $declined->fresh()->status);
+
+        // With the vault option removed the connection is checkout-only again: renewals wait, PayPal is not called.
+        $gateway->update(['credentials' => ['client_id' => 'AclientId', 'client_secret' => self::SECRET, 'webhook_id' => 'WH-1']]);
+        $this->fake([]);
+        $this->travelTo($subscription->refresh()->current_period_end->addMinute());
+        app(BillingEngine::class)->run();
+        Http::assertNothingSent();
+        $this->assertSame(InvoiceStatus::Open, $this->latestInvoice($subscription)->status);
+    }
+
+    public function test_a_vault_token_deleted_at_paypal_detaches_its_payment_method_once(): void
+    {
+        $gateway = $this->gateway(['vault' => 'on']);
+        $subscription = $this->vaultedSubscription($gateway);
+        $method = PaymentMethod::query()->where('provider_reference', 'VAULT-1')->firstOrFail();
+        $other = $this->gateway(['client_id' => 'OtherId', 'webhook_id' => 'WH-2', 'vault' => 'on']);
+        $foreign = $this->makePaymentMethod($this->makeCustomer(), ['provider' => 'paypal', 'payment_gateway_id' => $other->id, 'provider_reference' => 'VAULT-2']);
+        $deleted = fn (string $id, string $token) => ['id' => $id, 'event_type' => 'VAULT.PAYMENT-TOKEN.DELETED', 'resource' => ['id' => $token, 'customer' => ['id' => 'PPCUST-1']]];
+
+        $this->webhook($gateway, $deleted('WH-V1', 'VAULT-1'), valid: false)->assertStatus(401);
+        $this->assertNull($method->fresh()->detached_at);
+
+        $this->webhook($gateway, $deleted('WH-V1', 'VAULT-1'))->assertOk();
+        $this->webhook($gateway, $deleted('WH-V1', 'VAULT-1'))->assertOk();
+        $this->webhook($gateway, $deleted('WH-V2', 'VAULT-2'))->assertOk();
+
+        $this->assertNotNull($method->fresh()->detached_at);
+        $this->assertNull($method->fresh()->customer_id);
+        $this->assertNull($foreign->fresh()->detached_at);
+        $this->assertNull(Customer::query()->find($subscription->customer_id)->invoiceSettings()['default_payment_method']);
+        $this->assertSame(1, Event::query()->where('type', 'payment_method.detached')->count());
+
+        // The renewal then waits for the customer or the merchant's report.
+        $this->fake([]);
+        $this->travelTo($subscription->current_period_end->addMinute());
+        app(BillingEngine::class)->run();
+        Http::assertNothingSent();
+        $this->assertSame(InvoiceStatus::Open, $this->latestInvoice($subscription)->status);
+    }
+
+    public function test_vaulted_renewals_stay_on_their_own_connection_and_mode(): void
+    {
+        $this->travelTo(CarbonImmutable::parse('2026-11-01 12:00:00'));
+        $live = $this->inMode(true, fn () => PaymentGateway::create([
+            'driver' => 'paypal', 'name' => 'Live PayPal', 'credentials' => ['client_id' => 'LiveId', 'client_secret' => 'LiveSecret_1', 'vault' => 'on'],
+        ]));
+        $liveSubscription = $this->inMode(true, fn () => $this->vaultedSubscription($live, 'VAULT-L'));
+        $testSubscription = $this->vaultedSubscription($this->gateway(['vault' => 'on']), 'VAULT-T');
+        $this->fake([
+            'https://api-m.paypal.com/v2/checkout/orders' => Http::response($this->order('ORD-L', 'COMPLETED', $this->capture()), 201),
+            self::API.'/v2/checkout/orders' => Http::response($this->order('ORD-T', 'COMPLETED', $this->capture()), 201),
+        ]);
+
+        // A test-mode payment method can never name the live connection.
+        $this->assertThrows(fn () => $this->makePaymentMethod($this->makeCustomer(), ['provider' => 'paypal', 'payment_gateway_id' => $live->id, 'provider_reference' => 'VAULT-X']));
+
+        $this->travelTo($liveSubscription->current_period_end->addMinute());
+        app(BillingEngine::class)->run();
+
+        $sent = fn (string $host, string $vault) => Http::recorded(fn (HttpRequest $r) => str_starts_with($r->url(), $host) && str_contains($r->body(), $vault))->count();
+        $this->assertSame([1, 0, 1, 0], [$sent('https://api-m.paypal.com/', 'VAULT-L'), $sent('https://api-m.paypal.com/', 'VAULT-T'), $sent(self::API, 'VAULT-T'), $sent(self::API, 'VAULT-L')]);
+        Http::assertSent(fn (HttpRequest $r) => $r->url() === 'https://api-m.paypal.com/v1/oauth2/token' && $r->hasHeader('Authorization', 'Basic '.base64_encode('LiveId:LiveSecret_1')));
+        Http::assertNotSent(fn (HttpRequest $r) => str_starts_with($r->url(), self::API) && $r->hasHeader('Authorization', 'Basic '.base64_encode('LiveId:LiveSecret_1')));
+        $this->assertSame(InvoiceStatus::Paid, $this->inMode(true, fn () => $this->latestInvoice($liveSubscription)->status));
+        $this->assertSame(InvoiceStatus::Paid, $this->latestInvoice($testSubscription)->status);
+        $this->assertSame(['ORD-T'], Payment::query()->whereNotNull('provider_reference')->pluck('provider_reference')->all());
     }
 }
