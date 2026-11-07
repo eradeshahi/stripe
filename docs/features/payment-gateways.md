@@ -262,7 +262,11 @@ Capabilities: redirect, return verification, webhook, off-session, refunds.
   `payment_id` metadata (refunds we issued) or the PaymentIntent's (`GET /v1/payment_intents/{id}`); `charge.refunded`
   lists the charge's refunds (`GET /v1/refunds?charge=&limit=100`). Each goes through `RefundRecorder` keyed by the
   Stripe refund id (`re_...`): a refund we issued is matched by that reference, a status change of a pending refund
-  updates its row, and a refund beyond the refundable amount is reported, not recorded.
+  updates its row, and a refund beyond the refundable amount is logged (`Gateway refund not mirrored.`), not recorded.
+  The same rules hold for PayPal: a refund of a payment that never succeeded here (a mismatch the driver refunded
+  itself) changes nothing, and one of a payment still open answers `409 payment_not_settled` without a ledger row, so
+  the gateway resends it after the payment settled. A succeeded refund that the gateway later reports `failed` keeps
+  its succeeded row (only pending refunds change status); correct it by hand.
 
 ## PayPal (`paypal`)
 
@@ -274,8 +278,8 @@ Capabilities: `redirect`, `return_verify`, `webhook`, `refunds`. No `off_session
   and, optional but needed for webhooks, `webhook_id`. A test-mode connection talks to `api-m.sandbox.paypal.com`
   with the sandbox app's credentials, a live one to `api-m.paypal.com`.
 - **Register at PayPal**: a webhook pointing at the connection's `webhook_url` (`/webhooks/gateways/pgw_...`, shown in
-  Settings > Payment gateways), events `PAYMENT.CAPTURE.COMPLETED`, `PAYMENT.CAPTURE.DENIED`, `PAYMENT.CAPTURE.PENDING`
-  (`PAYMENT.CAPTURE.REFUNDED` may be added, it is acknowledged and ignored). Put the webhook's ID in `webhook_id`.
+  Settings > Payment gateways), events `PAYMENT.CAPTURE.COMPLETED`, `PAYMENT.CAPTURE.DENIED`, `PAYMENT.CAPTURE.PENDING`,
+  and for refunds made at PayPal `PAYMENT.CAPTURE.REFUNDED` and `PAYMENT.CAPTURE.REVERSED`. Put the webhook's ID in `webhook_id`.
   No return URL is registered: it is sent with every order.
 - **Flow**: create order (`intent CAPTURE`, `PayPal-Request-Id` = the `pay_` id) -> customer approves at PayPal ->
   PayPal returns to `/pay/return/{token}?token=<order id>` -> we capture server-side. `COMPLETED` pays the invoice;
@@ -343,8 +347,8 @@ the server's outbound IP is allowed by the gateway when it filters by IP (SEP, o
 - One default per mode: the connections that lose `is_default` get their own `payment_gateway.updated` event and audit entry.
 - The dashboard removes an optional credential with the "Remove these optional credentials" list of the credentials
   action (password confirmation, audit `removed`); the API does it with an empty value.
-- Updating a payment link so that sessions take a payment right away (removing the trial) or changing its currency
-  answers `400 payment_gateway_unavailable` when no gateway can collect, as creation does.
+- Updating a payment link so that sessions take a payment right away (removing the trial), changing its currency or
+  activating it again answers `400 payment_gateway_unavailable` when no gateway can collect, as creation does.
 - Dashboard edits are audited like API ones; a connection whose driver is no longer installed is listed as "Driver not
   installed" and can only be deleted.
 
@@ -358,3 +362,10 @@ the server's outbound IP is allowed by the gateway when it filters by IP (SEP, o
 - Payments of an invoice that was paid or voided meanwhile are not looked up (nothing is captured for them); one the
   gateway settled by itself (Stripe) is only noticed through its webhook (`payment.requires_refund`).
 - Refunds made in the dashboard of Zarinpal or SEP are not mirrored (no webhook); record them with a reference.
+- A Stripe or PayPal refund that was also recorded by hand with another reference (`POST /v1/payments/{id}/refunds`
+  with your own `reference`, or the dashboard "Record refund") is mirrored again under the gateway's id: use the
+  gateway refund id (`re_...`, the PayPal refund id) as the reference, or let the webhook record it. `charge.refunded`
+  lists every refund of the charge, including ones made before this release.
+- A refund that succeeded and later fails at the gateway (rare at Stripe) is not reversed here.
+- A core-detected amount mismatch (`failure_code=amount_mismatch` with `provider_details.reported_amount`) stays flagged
+  "Refund required" after the refund was made at the gateway: refunds of a payment that did not succeed are not recorded.

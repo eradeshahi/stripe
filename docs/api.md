@@ -435,7 +435,7 @@ re-checked with the gateway every 10 minutes by `billing:payments:reconcile`; se
 | `POST /v1/payments` | Start a payment for an open invoice: `invoice` (required), `payment_gateway` (defaults to the default or only active connection that collects the currency and amount), `provider` (an explicit platform provider), `return_url` (https only in live mode), `metadata`. The response carries `redirect_url` for the customer (a hosted auto-submitting form for gateways that need a POST). No gateway able to collect, several without a default, or an unusable `payment_gateway`: `400 payment_gateway_unavailable`. |
 | `GET /v1/payments/{id}` | Retrieve. Expand `invoice`, `customer`. |
 | `GET /v1/payments/{id}/refunds` | List refunds. |
-| `POST /v1/payments/{id}/refunds` | **Record** a refund you issued: `reference`, `amount` (defaults to the remainder), `status` (`pending|succeeded`), `reason` (`duplicate|fraudulent|requested_by_customer|other`), `metadata`. Without `reference` the refund is **issued** through the payment's gateway when it has the `refunds` capability (else 400); a gateway refusal is `400 gateway_refund_failed`. |
+| `POST /v1/payments/{id}/refunds` | **Record** a refund you issued: `reference`, `amount` (defaults to the remainder), `status` (`pending|succeeded`), `reason` (`duplicate|fraudulent|requested_by_customer|other`), `metadata`. Without `reference` the refund is **issued** through the payment's gateway when it has the `refunds` capability (else 400); a gateway refusal is `400 gateway_refund_failed`. Refunds made in the Stripe or PayPal dashboard are recorded from their webhooks under the gateway refund id; record such a refund by hand only with that id as `reference`. |
 | `GET /v1/payments/{id}/refunds/{re}` | Retrieve. |
 | `POST /v1/payments/{id}/refunds/{re}` | Update `status` (`succeeded|failed|canceled`). |
 
@@ -542,7 +542,8 @@ Create: `mode` (required), `line_items[{price, quantity, adjustable_quantity{ena
 Lapsed sessions are expired by `billing:checkout:expire`.
 A session with something to pay now needs a payment gateway that collects its currency, else creation answers
 `400 payment_gateway_unavailable` (a trial session with nothing due is allowed). With several gateways the hosted page
-lets the customer choose. Payment links follow the same rule at creation (links with a trial are allowed).
+lets the customer choose. Payment links follow the same rule at creation (links with a trial are allowed) and on an
+update that removes the trial, changes the currency or activates the link again.
 
 ## Customer portal
 
