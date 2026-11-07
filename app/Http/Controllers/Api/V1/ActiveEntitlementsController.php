@@ -27,7 +27,7 @@ class ActiveEntitlementsController extends Controller
         }
 
         $customer = Customer::query()->find($id)
-            ?? throw new BillingException("No such customer: '{$id}'", param: 'customer', errorCode: 'resource_missing');
+            ?? throw new BillingException("No such customer: ':id'", param: 'customer', errorCode: 'resource_missing', replace: ['id' => $id]);
 
         $query = ActiveEntitlement::query()->where('customer_id', $customer->id)->with('feature');
 

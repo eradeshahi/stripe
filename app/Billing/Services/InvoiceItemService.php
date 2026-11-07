@@ -34,7 +34,7 @@ class InvoiceItemService
     public function create(Customer $customer, array $data): InvoiceItem
     {
         $invoice = isset($data['invoice'])
-            ? Invoice::query()->find($data['invoice']) ?? throw BillingException::noSuch("No such invoice: '{$data['invoice']}'", 'invoice')
+            ? Invoice::query()->find($data['invoice']) ?? throw BillingException::noSuch("No such invoice: ':id'", 'invoice', replace: ['id' => $data['invoice']])
             : null;
 
         if ($invoice) {
@@ -46,7 +46,7 @@ class InvoiceItemService
         }
 
         $subscription = isset($data['subscription'])
-            ? Subscription::query()->find($data['subscription']) ?? throw BillingException::noSuch("No such subscription: '{$data['subscription']}'", 'subscription')
+            ? Subscription::query()->find($data['subscription']) ?? throw BillingException::noSuch("No such subscription: ':id'", 'subscription', replace: ['id' => $data['subscription']])
             : null;
 
         if ($subscription && $subscription->customer_id !== $customer->id) {
@@ -223,7 +223,7 @@ class InvoiceItemService
      */
     public function updateLine(Invoice $invoice, string $lineId, array $data): InvoiceLineItem
     {
-        $invoice->lines()->find($lineId) ?? throw BillingException::missing("No such line item: '{$lineId}'", 'line_id');
+        $invoice->lines()->find($lineId) ?? throw BillingException::missing("No such line item: ':id'", 'line_id', replace: ['id' => $lineId]);
         $this->editLines($invoice, update: [$lineId => $data]);
 
         return InvoiceLineItem::query()->with('invoice')->findOrFail($lineId);
@@ -231,7 +231,7 @@ class InvoiceItemService
 
     private function line(Invoice $invoice, string $id): InvoiceLineItem
     {
-        return $invoice->lines()->find($id) ?? throw BillingException::noSuch("No such line item: '{$id}'", 'line_id');
+        return $invoice->lines()->find($id) ?? throw BillingException::noSuch("No such line item: ':id'", 'line_id', replace: ['id' => $id]);
     }
 
     /** @param  array<string, mixed>  $data */
@@ -246,7 +246,7 @@ class InvoiceItemService
         }
 
         $item = InvoiceItem::query()->whereNull('invoice_id')->find($data['invoice_item'])
-            ?? throw BillingException::noSuch("No such pending invoice item: '{$data['invoice_item']}'", 'invoice_item');
+            ?? throw BillingException::noSuch("No such pending invoice item: ':id'", 'invoice_item', replace: ['id' => $data['invoice_item']]);
 
         if ($item->customer_id !== $customer->id || $item->currency !== $invoice->currency) {
             throw BillingException::invalid("The invoice item does not match this invoice's customer and currency.", 'invoice_item');
@@ -416,7 +416,7 @@ class InvoiceItemService
 
     private function price(string $id): Price
     {
-        $price = Price::query()->with('product')->find($id) ?? throw BillingException::noSuch("No such price: '{$id}'", 'price');
+        $price = Price::query()->with('product')->find($id) ?? throw BillingException::noSuch("No such price: ':id'", 'price', replace: ['id' => $id]);
         $price->assertUsable();
 
         if ($price->type !== 'one_time') {

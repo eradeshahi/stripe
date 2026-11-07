@@ -30,7 +30,7 @@ class TaxRate extends Model
     public function assertUsable(): void
     {
         if (! $this->active) {
-            throw BillingException::invalid("The tax rate '{$this->id}' is inactive.", 'tax_rates');
+            throw BillingException::invalid("The tax rate ':id' is inactive.", 'tax_rates', replace: ['id' => $this->id]);
         }
     }
 }

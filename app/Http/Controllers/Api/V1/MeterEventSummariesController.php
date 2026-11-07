@@ -43,7 +43,7 @@ class MeterEventSummariesController extends Controller
         }
 
         if ($window !== null && ($from % $window !== 0 || $to % $window !== 0)) {
-            throw BillingException::invalid("start_time and end_time must be aligned to the {$data['value_grouping_window']}.", 'value_grouping_window');
+            throw BillingException::invalid('start_time and end_time must be aligned to the :value_grouping_window.', 'value_grouping_window', replace: ['value_grouping_window' => $data['value_grouping_window']]);
         }
 
         $size = $window ?? ($to - $from);
@@ -132,7 +132,7 @@ class MeterEventSummariesController extends Controller
             }
         }
 
-        throw BillingException::invalid("Invalid {$name}.", $name);
+        throw BillingException::invalid('Invalid :name.', $name, replace: ['name' => $name]);
     }
 
     private function encode(BillingMeter $meter, string $customer, int $start, int $end): string

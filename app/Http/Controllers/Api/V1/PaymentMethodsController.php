@@ -43,7 +43,7 @@ class PaymentMethodsController extends Controller
     public function showForCustomer(Request $request, Customer $customer, PaymentMethod $paymentMethod): PaymentMethodResource
     {
         if ($paymentMethod->customer_id !== $customer->id) {
-            throw BillingException::missing("No such PaymentMethod: '{$paymentMethod->id}'");
+            throw BillingException::missing("No such PaymentMethod: ':id'", replace: ['id' => $paymentMethod->id]);
         }
 
         return $this->show($request, $paymentMethod);
@@ -77,7 +77,7 @@ class PaymentMethodsController extends Controller
 
         $id = $request->validate(['customer' => ['required', 'string', 'max:64']])['customer'];
         $customer = Customer::query()->find($id)
-            ?? throw BillingException::noSuch("No such customer: '{$id}'", 'customer');
+            ?? throw BillingException::noSuch("No such customer: ':id'", 'customer', replace: ['id' => $id]);
 
         return $this->respond($this->methods->attach($paymentMethod, $customer));
     }

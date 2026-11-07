@@ -92,7 +92,7 @@ class CustomersController extends Controller
         Expand::parse($request, ['test_clock', 'tax_ids']);
 
         if ($customer->trashed() && $customer->test_clock_id) {
-            throw BillingException::missing("No such customer: '{$customer->id}'", 'customer');
+            throw BillingException::missing("No such customer: ':id'", 'customer', replace: ['id' => $customer->id]);
         }
 
         return $customer->trashed() ? $this->deleted($customer) : $this->respond($customer);

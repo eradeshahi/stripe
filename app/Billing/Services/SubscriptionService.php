@@ -1004,7 +1004,7 @@ class SubscriptionService
             $item = null;
 
             if (isset($change['id'])) {
-                $item = $items->firstWhere('id', $change['id']) ?? throw BillingException::noSuch("No such subscription item: '{$change['id']}'", 'items');
+                $item = $items->firstWhere('id', $change['id']) ?? throw BillingException::noSuch("No such subscription item: ':id'", 'items', replace: ['id' => $change['id']]);
             }
 
             if ($item && ($change['deleted'] ?? false)) {
@@ -1032,7 +1032,7 @@ class SubscriptionService
             }
 
             if ($items->first(fn ($i) => $i->price_id === $price->id && $i->id !== $item?->id)) {
-                throw BillingException::invalid("Price {$price->id} is already on this subscription.", 'items');
+                throw BillingException::invalid('Price :id is already on this subscription.', 'items', replace: ['id' => $price->id]);
             }
 
             if ($price->isMetered() && isset($change['quantity'])) {
@@ -1132,7 +1132,7 @@ class SubscriptionService
         $status = $subscription->status;
 
         if (! in_array($status, [SubscriptionStatus::Trialing, SubscriptionStatus::Active], true) && $value !== null) {
-            throw BillingException::invalid("trial_end cannot be set on a {$status->value} subscription.", 'trial_end');
+            throw BillingException::invalid('trial_end cannot be set on a :value subscription.', 'trial_end', replace: ['value' => $status->value]);
         }
 
         [$interval, $count] = $subscription->interval();
@@ -1567,7 +1567,7 @@ class SubscriptionService
             }
 
             if (collect($lines)->contains(fn ($line) => $line['price']->id === $price->id)) {
-                throw BillingException::invalid("Price {$price->id} appears twice.", 'items');
+                throw BillingException::invalid('Price :id appears twice.', 'items', replace: ['id' => $price->id]);
             }
 
             if ($price->isMetered() && isset($item['quantity'])) {
@@ -1588,11 +1588,11 @@ class SubscriptionService
 
     private function findPrice(string $id, string $param): Price
     {
-        $price = Price::query()->with('product')->find($id) ?? throw BillingException::noSuch("No such price: '{$id}'", $param);
+        $price = Price::query()->with('product')->find($id) ?? throw BillingException::noSuch("No such price: ':id'", $param, replace: ['id' => $id]);
         $price->assertUsable();
 
         if ($param === 'items' && ! $price->isRecurring()) {
-            throw BillingException::invalid("Price {$id} is not recurring; use add_invoice_items for one-time charges.", $param);
+            throw BillingException::invalid('Price :id is not recurring; use add_invoice_items for one-time charges.', $param, replace: ['id' => $id]);
         }
 
         return $price;
@@ -1607,7 +1607,7 @@ class SubscriptionService
         $resolved = [];
 
         foreach ($ids as $id) {
-            $rate = TaxRate::query()->find($id) ?? throw BillingException::noSuch("No such tax rate: '{$id}'", 'tax_rates');
+            $rate = TaxRate::query()->find($id) ?? throw BillingException::noSuch("No such tax rate: ':id'", 'tax_rates', replace: ['id' => $id]);
             $rate->assertUsable();
             $resolved[] = $rate->id;
         }
@@ -1618,7 +1618,7 @@ class SubscriptionService
     private function assertCurrency(Customer $customer, string $currency): void
     {
         if ($customer->currency && $customer->currency !== $currency) {
-            throw BillingException::invalid("Customer is billed in {$customer->currency}, not {$currency}.", 'items');
+            throw BillingException::invalid('Customer is billed in :currency, not :requested.', 'items', replace: ['currency' => $customer->currency, 'requested' => $currency]);
         }
     }
 

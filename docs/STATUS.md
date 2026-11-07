@@ -224,9 +224,13 @@ The dashboard (`/dashboard`) follows OWASP ASVS L2 / NIST 800-63B; full list and
   (a subscription item's price, a discount's coupon) are returned with the parent, as in Stripe.
 - **Feature limits** are listed per feature under "Known gaps" / "Not done" in `docs/features/*.md`; the ones that
   matter most: report history replays events, which `billing:webhooks:prune` deletes after 30 days; one-time payment links and checkout `mode=payment` guest buyers are hidden `customers` rows (`guest`, left out of `/v1/customers` lists and search, no
-  `customer.created`); billing exception messages with interpolated ids
-  stay English in Persian dashboard notifications (fixed messages are translated); the platform
-  accounts list computes live MRR per page instead of reading the snapshot cache.
+  `customer.created`); interpolated `BillingException` messages are translated in the Persian dashboard
+  when they carry a `:name` template plus `replace:` values (missing resources, price/currency/state errors, search and
+  filter errors; `lang/fa.json` holds the templates, the API text is unchanged), but a few stay English there: the
+  generic `Page` cursor lookup ("No such {type}"), the test clock `frozen_time` bounds, the masked API key in
+  "Invalid API Key provided", and the checkout/product-feature messages built with `new BillingException` that were
+  not converted. The platform accounts list reads live MRR from the last `billing:metrics:refresh` (at most 10 minutes
+  old, not bumped by writes) and computes live only for accounts that were never refreshed.
 - **Payment gateways** ([details](features/payment-gateways.md#known-gaps)): the Zarinpal, SEP, Stripe and PayPal
   drivers were written from documentation without network access and are tested only against faked responses; each
   needs one sandbox run with real credentials before live use (list in the feature guide). No reconciliation job

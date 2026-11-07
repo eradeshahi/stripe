@@ -92,7 +92,7 @@ class SubscriptionsController extends Controller
         $input = $this->input($request);
 
         $data = validator($input, $this->createRules($input))->validate();
-        $customer = Customer::query()->find($data['customer']) ?? throw BillingException::noSuch("No such customer: '{$data['customer']}'", 'customer');
+        $customer = Customer::query()->find($data['customer']) ?? throw BillingException::noSuch("No such customer: ':id'", 'customer', replace: ['id' => $data['customer']]);
         app(PaymentMethodService::class)->assertAttached($data['default_payment_method'] ?? null, $customer->id, 'default_payment_method');
 
         $options = collect($data)->except(['customer', 'items'])->all();
@@ -308,7 +308,7 @@ class SubscriptionsController extends Controller
 
         foreach (is_array($filter) ? $filter : ['gte' => $filter] as $op => $timestamp) {
             if (! isset($operators[$op]) || ! Timestamp::isValid($timestamp)) {
-                throw BillingException::invalid("Invalid {$column} filter.", $column);
+                throw BillingException::invalid('Invalid :column filter.', $column, replace: ['column' => $column]);
             }
 
             $query->where($column, $operators[$op], CarbonImmutable::createFromTimestampUTC((int) $timestamp));

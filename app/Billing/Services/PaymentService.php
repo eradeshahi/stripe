@@ -115,7 +115,7 @@ class PaymentService
     public function handleWebhook(string $provider, Request $request): Payment
     {
         if (! in_array($provider, $this->providers->available(), true)) {
-            throw BillingException::missing("Unknown payment provider '{$provider}'.");
+            throw BillingException::missing("Unknown payment provider ':provider'.", replace: ['provider' => $provider]);
         }
 
         // The callback must be signed with the secret of the mode its payment belongs to.

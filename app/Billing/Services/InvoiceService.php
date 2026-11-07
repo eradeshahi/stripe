@@ -121,7 +121,7 @@ class InvoiceService
         }
 
         $subscription = isset($data['subscription'])
-            ? Subscription::query()->find($data['subscription']) ?? throw BillingException::noSuch("No such subscription: '{$data['subscription']}'", 'subscription')
+            ? Subscription::query()->find($data['subscription']) ?? throw BillingException::noSuch("No such subscription: ':id'", 'subscription', replace: ['id' => $data['subscription']])
             : null;
 
         if ($subscription && $subscription->customer_id !== $customer->id) {
@@ -1051,7 +1051,7 @@ class InvoiceService
         $found = TaxRate::query()->whereIn('id', $ids)->get();
 
         foreach ($ids as $id) {
-            $rate = $found->firstWhere('id', $id) ?? throw BillingException::noSuch("No such tax rate: '{$id}'", 'tax_rates');
+            $rate = $found->firstWhere('id', $id) ?? throw BillingException::noSuch("No such tax rate: ':id'", 'tax_rates', replace: ['id' => $id]);
             $rate->assertUsable();
         }
 
@@ -1075,7 +1075,7 @@ class InvoiceService
 
         foreach ($specs as $spec) {
             if (! empty($spec['discount'])) {
-                $ids[] = Discount::query()->find($spec['discount'])?->id ?? throw BillingException::noSuch("No such discount: '{$spec['discount']}'", 'discounts');
+                $ids[] = Discount::query()->find($spec['discount'])?->id ?? throw BillingException::noSuch("No such discount: ':id'", 'discounts', replace: ['id' => $spec['discount']]);
 
                 continue;
             }

@@ -11,7 +11,11 @@ use RuntimeException;
 class BillingException extends RuntimeException
 {
     /**
+     * $message may hold `:name` placeholders filled from $replace; the API message is the filled text, the dashboard
+     * translates the template (lang/fa.json) and fills the same values.
+     *
      * @param  array<string, string>  $headers
+     * @param  array<string, scalar|null>  $replace
      */
     public function __construct(
         string $message,
@@ -20,39 +24,52 @@ class BillingException extends RuntimeException
         public readonly int $status = 400,
         public readonly ?string $errorCode = null,
         public readonly array $headers = [],
+        public readonly array $replace = [],
     ) {
-        parent::__construct($message);
+        $this->template = $message;
+        parent::__construct($replace === [] ? $message : self::fill($message, $replace));
     }
 
-    public static function invalid(string $message, ?string $param = null): self
+    public readonly string $template;
+
+    /** @param  array<string, scalar|null>  $replace */
+    private static function fill(string $template, array $replace): string
     {
-        return new self($message, param: $param, errorCode: 'parameter_invalid');
+        return strtr($template, array_combine(
+            array_map(fn ($key) => ':'.$key, array_keys($replace)),
+            array_map(fn ($value) => (string) $value, array_values($replace)),
+        ));
     }
 
-    public static function state(string $message): self
+    public static function invalid(string $message, ?string $param = null, array $replace = []): self
     {
-        return new self($message, status: 409, errorCode: 'state_conflict');
+        return new self($message, param: $param, errorCode: 'parameter_invalid', replace: $replace);
     }
 
-    public static function missing(string $message, ?string $param = null): self
+    public static function state(string $message, array $replace = []): self
     {
-        return new self($message, param: $param, status: 404, errorCode: 'resource_missing');
+        return new self($message, status: 409, errorCode: 'state_conflict', replace: $replace);
+    }
+
+    public static function missing(string $message, ?string $param = null, array $replace = []): self
+    {
+        return new self($message, param: $param, status: 404, errorCode: 'resource_missing', replace: $replace);
     }
 
     /** An id sent in the body or query that does not resolve (unknown, other account or other mode): 400, like Stripe. */
-    public static function noSuch(string $message, ?string $param = null): self
+    public static function noSuch(string $message, ?string $param = null, array $replace = []): self
     {
-        return new self($message, param: $param, errorCode: 'resource_missing');
+        return new self($message, param: $param, errorCode: 'resource_missing', replace: $replace);
     }
 
-    public static function unauthenticated(string $message, string $code = 'api_key_invalid'): self
+    public static function unauthenticated(string $message, string $code = 'api_key_invalid', array $replace = []): self
     {
-        return new self($message, status: 401, errorCode: $code, headers: ['WWW-Authenticate' => 'Bearer']);
+        return new self($message, status: 401, errorCode: $code, headers: ['WWW-Authenticate' => 'Bearer'], replace: $replace);
     }
 
-    public static function forbidden(string $message): self
+    public static function forbidden(string $message, array $replace = []): self
     {
-        return new self($message, status: 403, errorCode: 'api_key_permission_denied');
+        return new self($message, status: 403, errorCode: 'api_key_permission_denied', replace: $replace);
     }
 
     public static function idempotency(string $message, int $status = 400, string $code = 'idempotency_key_mismatch'): self
@@ -68,10 +85,9 @@ class BillingException extends RuntimeException
     /** The message for dashboard notifications: translated when the dashboard runs in Persian (lang/fa.json), else as thrown. The API keeps getMessage(). */
     public function dashboardMessage(): string
     {
-        $message = $this->getMessage();
-        $translated = __($message);
+        $translated = __($this->template, array_map(fn ($value) => (string) $value, $this->replace));
 
-        return is_string($translated) ? $translated : $message;
+        return is_string($translated) ? $translated : $this->getMessage();
     }
 
     public function render(): JsonResponse

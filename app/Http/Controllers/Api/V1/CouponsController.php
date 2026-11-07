@@ -23,7 +23,7 @@ class CouponsController extends Controller
         foreach (['starting_after', 'ending_before'] as $cursor) {
             if (is_string($public = $request->query($cursor)) && $public !== '') {
                 $request->query->set($cursor, Coupon::withTrashed()->where('public_id', $public)->value('id')
-                    ?? throw BillingException::invalid("Invalid {$cursor}.", $cursor));
+                    ?? throw BillingException::invalid('Invalid :cursor.', $cursor, replace: ['cursor' => $cursor]));
             }
         }
 
@@ -58,6 +58,6 @@ class CouponsController extends Controller
 
     private function find(string $id, bool $withTrashed = false): Coupon
     {
-        return Coupon::findPublic($id, $withTrashed) ?? throw BillingException::missing("No such coupon: '{$id}'");
+        return Coupon::findPublic($id, $withTrashed) ?? throw BillingException::missing("No such coupon: ':id'", replace: ['id' => $id]);
     }
 }

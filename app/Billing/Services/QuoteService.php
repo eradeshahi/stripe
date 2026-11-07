@@ -414,7 +414,7 @@ class QuoteService
 
     private function customer(string $id): Customer
     {
-        return Customer::query()->find($id) ?? throw BillingException::noSuch("No such customer: '{$id}'", 'customer');
+        return Customer::query()->find($id) ?? throw BillingException::noSuch("No such customer: ':id'", 'customer', replace: ['id' => $id]);
     }
 
     /**
@@ -509,7 +509,7 @@ class QuoteService
         }
 
         $source = $this->refresh(Quote::query()->find($data['from_quote']['quote'])
-            ?? throw BillingException::noSuch("No such quote: '{$data['from_quote']['quote']}'", 'from_quote'));
+            ?? throw BillingException::noSuch("No such quote: ':id'", 'from_quote', replace: ['id' => $data['from_quote']['quote']]));
 
         if ($revision && ! $source->isOpen()) {
             throw new BillingException("Quote {$source->id} is {$source->status}; only open quotes can be revised.", param: 'from_quote', errorCode: 'quote_not_open');
@@ -731,7 +731,7 @@ class QuoteService
             $inline = isset($spec['price_data']) || ! empty($spec['inline']);
             $price = isset($spec['price_data'])
                 ? $this->prices->create($spec['price_data'], active: false)->load('product')
-                : (Price::query()->with('product')->find($spec['price']) ?? throw BillingException::noSuch("No such price: '{$spec['price']}'", 'line_items'));
+                : (Price::query()->with('product')->find($spec['price']) ?? throw BillingException::noSuch("No such price: ':id'", 'line_items', replace: ['id' => $spec['price']]));
 
             if (! $inline) {
                 $price->assertUsable();

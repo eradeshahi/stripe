@@ -300,7 +300,7 @@ class InvoicesController extends Controller
     /** @param  list<string>  $with */
     private function find(string $id, array $with = []): Invoice
     {
-        return Invoice::query()->with($with)->find($id) ?? throw BillingException::missing("No such invoice: '{$id}'");
+        return Invoice::query()->with($with)->find($id) ?? throw BillingException::missing("No such invoice: ':id'", replace: ['id' => $id]);
     }
 
     /** @return list<string> */

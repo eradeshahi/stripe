@@ -264,7 +264,7 @@ class CreditNoteService
                 continue;
             }
 
-            $source = $invoiceLines[$spec['invoice_line_item'] ?? ''] ?? throw BillingException::noSuch("No such invoice line item: '".($spec['invoice_line_item'] ?? '')."'", "lines.{$i}.invoice_line_item");
+            $source = $invoiceLines[$spec['invoice_line_item'] ?? ''] ?? throw BillingException::noSuch("No such invoice line item: ':id'", "lines.{$i}.invoice_line_item", replace: ['id' => $spec['invoice_line_item'] ?? '']);
             $done = $previous->get($source->id, collect());
             $creditedTx = $issuedTx;
 
@@ -314,7 +314,7 @@ class CreditNoteService
         $sameSign = $sourceAmount > 0 ? ($amount >= 1 && $amount <= $leftAmount) : ($amount <= -1 && $amount >= $leftAmount);
 
         if (! $sameSign) {
-            throw BillingException::invalid("The amount exceeds what is left to credit on this invoice line ({$leftAmount}).", "{$param}.amount");
+            throw BillingException::invalid('The amount exceeds what is left to credit on this invoice line (:leftAmount).', "{$param}.amount", replace: ['leftAmount' => $leftAmount]);
         }
 
         $closing = $amount === $leftAmount;

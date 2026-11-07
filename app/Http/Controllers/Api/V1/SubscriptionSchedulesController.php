@@ -66,7 +66,7 @@ class SubscriptionSchedulesController extends Controller
             }
 
             $subscription = Subscription::query()->find((string) $input['from_subscription'])
-                ?? throw BillingException::noSuch("No such subscription: '{$input['from_subscription']}'", 'from_subscription');
+                ?? throw BillingException::noSuch("No such subscription: ':id'", 'from_subscription', replace: ['id' => $input['from_subscription']]);
 
             return $this->respond($request, fn () => $this->schedules->fromSubscription($subscription));
         }
@@ -79,7 +79,7 @@ class SubscriptionSchedulesController extends Controller
         ])->validate();
 
         $customer = Customer::query()->find($data['customer'])
-            ?? throw BillingException::noSuch("No such customer: '{$data['customer']}'", 'customer');
+            ?? throw BillingException::noSuch("No such customer: ':id'", 'customer', replace: ['id' => $data['customer']]);
 
         app(PaymentMethodService::class)->assertScheduleDefaults($customer->id, $data);
 
@@ -208,7 +208,7 @@ class SubscriptionSchedulesController extends Controller
 
         foreach (is_array($filter) ? $filter : ['gte' => $filter] as $op => $timestamp) {
             if (! isset($operators[$op]) || ! Timestamp::isValid($timestamp)) {
-                throw BillingException::invalid("Invalid {$column} filter.", $column);
+                throw BillingException::invalid('Invalid :column filter.', $column, replace: ['column' => $column]);
             }
 
             $query->where($column, $operators[$op], CarbonImmutable::createFromTimestampUTC((int) $timestamp));

@@ -46,7 +46,7 @@ class SchedulePhases
             $given = isset($spec['start_date']) ? CarbonImmutable::createFromTimestampUTC((int) $spec['start_date']) : null;
 
             if ($given && ! $given->equalTo($start)) {
-                throw BillingException::invalid("phases[{$i}][start_date] must equal the end of the previous phase.", "phases[{$i}][start_date]");
+                throw BillingException::invalid('phases[:i][start_date] must equal the end of the previous phase.', "phases[{$i}][start_date]", replace: ['i' => $i]);
             }
 
             if (($spec['billing_cycle_anchor'] ?? null) === 'phase_start') {
@@ -54,7 +54,7 @@ class SchedulePhases
             }
 
             if (isset($spec['currency']) && strtolower($spec['currency']) !== $currency) {
-                throw BillingException::invalid("All phases of a schedule must use the same currency ({$currency}).", "phases[{$i}][currency]");
+                throw BillingException::invalid('All phases of a schedule must use the same currency (:currency).', "phases[{$i}][currency]", replace: ['currency' => $currency]);
             }
 
             $rows[] = $this->row($spec, $start, $i, $firstPosition + $i, $anchor, $currency);
@@ -78,7 +78,7 @@ class SchedulePhases
         $id = (string) ($spec['items'][0]['price'] ?? '');
 
         return Price::query()->find($id)?->currency
-            ?? throw BillingException::noSuch("No such price: '{$id}'", 'phases[0][items]');
+            ?? throw BillingException::noSuch("No such price: ':id'", 'phases[0][items]', replace: ['id' => $id]);
     }
 
     /**
@@ -93,7 +93,7 @@ class SchedulePhases
         $trialEnd = isset($spec['trial_end']) ? CarbonImmutable::createFromTimestampUTC((int) $spec['trial_end']) : null;
 
         if ($trialEnd && ($trialEnd->lessThanOrEqualTo($start) || $trialEnd->greaterThan($end))) {
-            throw BillingException::invalid("phases[{$i}][trial_end] must fall inside the phase.", "phases[{$i}][trial_end]");
+            throw BillingException::invalid('phases[:i][trial_end] must fall inside the phase.', "phases[{$i}][trial_end]", replace: ['i' => $i]);
         }
 
         $method = $spec['collection_method'] ?? null;
@@ -104,7 +104,7 @@ class SchedulePhases
 
         foreach ([['billing_cycle_anchor', ['automatic', 'phase_start']], ['proration_behavior', self::PRORATION]] as [$field, $allowed]) {
             if (isset($spec[$field]) && ! in_array($spec[$field], $allowed, true)) {
-                throw BillingException::invalid("Invalid {$field}.", "phases[{$i}][{$field}]");
+                throw BillingException::invalid('Invalid :field.', "phases[{$i}][{$field}]", replace: ['field' => $field]);
             }
         }
 
@@ -145,11 +145,11 @@ class SchedulePhases
         foreach ($items as $item) {
             $id = (string) ($item['price'] ?? '');
             $price = Price::query()->with('product')->find($id)
-                ?? throw BillingException::noSuch("No such price: '{$id}'", "phases[{$i}][items]");
+                ?? throw BillingException::noSuch("No such price: ':id'", "phases[{$i}][items]", replace: ['id' => $id]);
             $price->assertUsable();
 
             if (! $price->isRecurring()) {
-                throw BillingException::invalid("Price {$price->id} is not recurring.", "phases[{$i}][items]");
+                throw BillingException::invalid('Price :id is not recurring.', "phases[{$i}][items]", replace: ['id' => $price->id]);
             }
 
             $reference ??= $price;
@@ -161,7 +161,7 @@ class SchedulePhases
             }
 
             if (collect($stored)->contains('price', $price->id)) {
-                throw BillingException::invalid("Price {$price->id} appears twice in a phase.", "phases[{$i}][items]");
+                throw BillingException::invalid('Price :id appears twice in a phase.', "phases[{$i}][items]", replace: ['id' => $price->id]);
             }
 
             if ($price->isMetered() && isset($item['quantity'])) {
@@ -190,7 +190,7 @@ class SchedulePhases
         $given = array_filter(array_intersect_key($spec, array_flip(['end_date', 'iterations', 'duration'])), fn ($v) => $v !== null);
 
         if (count($given) !== 1) {
-            throw BillingException::invalid("phases[{$i}] needs exactly one of end_date, iterations and duration.", "phases[{$i}]");
+            throw BillingException::invalid('phases[:i] needs exactly one of end_date, iterations and duration.', "phases[{$i}]", replace: ['i' => $i]);
         }
 
         if (isset($given['end_date'])) {
@@ -247,7 +247,7 @@ class SchedulePhases
     private function afterStart(CarbonImmutable $end, CarbonImmutable $start, int $i): CarbonImmutable
     {
         if ($end->lessThanOrEqualTo($start)) {
-            throw BillingException::invalid("phases[{$i}] must end after it starts.", "phases[{$i}][end_date]");
+            throw BillingException::invalid('phases[:i] must end after it starts.', "phases[{$i}][end_date]", replace: ['i' => $i]);
         }
 
         return $end;
@@ -263,7 +263,7 @@ class SchedulePhases
 
         foreach ($items as $item) {
             $id = (string) ($item['price'] ?? '');
-            $price = Price::query()->find($id) ?? throw BillingException::noSuch("No such price: '{$id}'", "phases[{$i}][add_invoice_items]");
+            $price = Price::query()->find($id) ?? throw BillingException::noSuch("No such price: ':id'", "phases[{$i}][add_invoice_items]", replace: ['id' => $id]);
 
             $price->assertCurrency($currency, "phases[{$i}][add_invoice_items]");
 
@@ -302,7 +302,7 @@ class SchedulePhases
         $resolved = [];
 
         foreach ($ids as $id) {
-            $rate = TaxRate::query()->find($id) ?? throw BillingException::noSuch("No such tax rate: '{$id}'", 'tax_rates');
+            $rate = TaxRate::query()->find($id) ?? throw BillingException::noSuch("No such tax rate: ':id'", 'tax_rates', replace: ['id' => $id]);
             $resolved[] = $rate->id;
         }
 

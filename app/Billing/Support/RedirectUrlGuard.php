@@ -24,11 +24,11 @@ final class RedirectUrlGuard
         $host = strtolower(trim($parts['host'] ?? '', '[]'));
 
         if (! $parts || ! in_array($scheme, ['http', 'https'], true) || $host === '' || isset($parts['user']) || isset($parts['pass'])) {
-            throw BillingException::invalid("Not a valid URL: {$param}.", $param);
+            throw BillingException::invalid('Not a valid URL: :param.', $param, replace: ['param' => $param]);
         }
 
         if ($scheme === 'http' && ($this->context->livemode() || ! $this->isLocal($host))) {
-            throw BillingException::invalid("{$param} must use https.", $param);
+            throw BillingException::invalid(':param must use https.', $param, replace: ['param' => $param]);
         }
 
         $allowed = array_values(array_filter(array_map('strtolower', (array) ($this->context->account()->settings['allowed_redirect_hosts'] ?? []))));
@@ -37,7 +37,7 @@ final class RedirectUrlGuard
         $own = strtolower((string) parse_url((string) config('app.url'), PHP_URL_HOST));
 
         if ($allowed !== [] && $host !== $own && ! $this->hostAllowed($host, $allowed)) {
-            throw BillingException::invalid("The host of {$param} is not in this account's allowed redirect hosts.", $param);
+            throw BillingException::invalid("The host of :param is not in this account's allowed redirect hosts.", $param, replace: ['param' => $param]);
         }
 
         return $url;

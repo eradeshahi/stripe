@@ -136,7 +136,7 @@ class ProductService
         $price = Price::query()->whereKey($priceId)->where('product_id', $product->id)->first();
 
         if (! $price) {
-            throw BillingException::invalid("No such price on this product: '{$priceId}'", 'default_price');
+            throw BillingException::invalid("No such price on this product: ':id'", 'default_price', replace: ['id' => $priceId]);
         }
 
         if (! $price->active) {

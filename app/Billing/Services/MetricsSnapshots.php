@@ -75,16 +75,50 @@ class MetricsSnapshots
 
         Account::query()->each(function (Account $account) use (&$written): void {
             foreach ([false, true] as $livemode) {
-                $this->context->runAs($account, $livemode, function () use (&$written): void {
+                $this->context->runAs($account, $livemode, function () use (&$written, $livemode, $account): void {
+                    $mrr = [];
+
                     foreach ($this->metrics->currencies() ?: ['usd'] as $currency) {
-                        $this->refresh($currency);
+                        $mrr[$currency] = $this->refresh($currency)['data']['mrr'];
                         $written++;
+                    }
+
+                    if ($livemode) {
+                        Cache::put(self::platformKey((string) $account->getKey()), ['mrr' => array_filter($mrr), 'computed_at' => now()->getTimestamp()], self::TTL_SECONDS);
                     }
                 });
             }
         });
 
         return $written;
+    }
+
+    /**
+     * Live MRR per currency of the given accounts as of their last full refresh (the platform accounts list reads
+     * this instead of replaying subscriptions per row). Accounts never refreshed are left out.
+     *
+     * @param  list<string>  $accountIds
+     * @return array<string, array<string, int>> account id => currency => MRR (zero MRR left out)
+     */
+    public function platformMrr(array $accountIds): array
+    {
+        $found = Cache::many(array_map(fn (string $id) => self::platformKey($id), $accountIds));
+        $byAccount = [];
+
+        foreach ($accountIds as $id) {
+            $snapshot = $found[self::platformKey($id)] ?? null;
+
+            if ($snapshot !== null) {
+                $byAccount[$id] = $snapshot['mrr'];
+            }
+        }
+
+        return $byAccount;
+    }
+
+    private static function platformKey(string $account): string
+    {
+        return "metrics:platform-mrr:{$account}";
     }
 
     public static function bump(?string $accountId, bool $livemode): void

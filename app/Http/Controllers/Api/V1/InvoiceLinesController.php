@@ -160,7 +160,7 @@ class InvoiceLinesController extends Controller
 
     private function find(string $id): Invoice
     {
-        return Invoice::query()->find($id) ?? throw BillingException::missing("No such invoice: '{$id}'");
+        return Invoice::query()->find($id) ?? throw BillingException::missing("No such invoice: ':id'", replace: ['id' => $id]);
     }
 
     private function respond(Invoice $invoice): JsonResponse

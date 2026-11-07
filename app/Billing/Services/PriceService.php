@@ -159,7 +159,7 @@ class PriceService
     {
         foreach (['tiers', 'tiers_mode'] as $field) {
             if (isset($data[$field])) {
-                throw BillingException::invalid("{$field} can only be used with billing_scheme=tiered.", $field);
+                throw BillingException::invalid(':field can only be used with billing_scheme=tiered.', $field, replace: ['field' => $field]);
             }
         }
 
@@ -189,7 +189,7 @@ class PriceService
     {
         foreach (['unit_amount', 'unit_amount_decimal', 'transform_quantity'] as $field) {
             if (isset($data[$field])) {
-                throw BillingException::invalid("{$field} cannot be used with billing_scheme=tiered.", $field);
+                throw BillingException::invalid(':field cannot be used with billing_scheme=tiered.', $field, replace: ['field' => $field]);
             }
         }
 
@@ -226,7 +226,7 @@ class PriceService
 
             foreach ([['unit_amount', 'unit_amount_decimal'], ['flat_amount', 'flat_amount_decimal']] as [$int, $decimal]) {
                 if (isset($tier[$int]) && isset($tier[$decimal])) {
-                    throw BillingException::invalid("Specify only one of {$int} or {$decimal} per tier.", "{$param}[{$index}][{$int}]");
+                    throw BillingException::invalid('Specify only one of :int or :decimal per tier.', "{$param}[{$index}][{$int}]", replace: ['int' => $int, 'decimal' => $decimal]);
                 }
             }
 
@@ -270,7 +270,7 @@ class PriceService
             }
 
             if ($currency === $default) {
-                throw BillingException::invalid("currency_options cannot include the price's own currency ({$default}).", $param);
+                throw BillingException::invalid("currency_options cannot include the price's own currency (:default).", $param, replace: ['default' => $default]);
             }
 
             $option = (array) $option;
@@ -312,7 +312,7 @@ class PriceService
 
             if ($option === null || $option === '' || $option === []) {
                 if (isset($current[$currency]) && $this->billsIn($price, $currency)) {
-                    throw BillingException::invalid("The {$currency} option is used by subscriptions billed in {$currency} and cannot be removed.", "currency_options[{$currency}]");
+                    throw BillingException::invalid('The :currency option is used by subscriptions billed in :currency and cannot be removed.', "currency_options[{$currency}]", replace: ['currency' => $currency]);
                 }
 
                 unset($current[$currency]);

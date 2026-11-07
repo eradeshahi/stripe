@@ -18,7 +18,7 @@ class ReportDownloadController extends Controller
     public function __invoke(Request $request, string $reportRun): StreamedResponse
     {
         $run = ReportRun::withoutGlobalScopes()->find($reportRun)
-            ?? throw BillingException::missing("No such report run: '{$reportRun}'");
+            ?? throw BillingException::missing("No such report run: ':id'", replace: ['id' => $reportRun]);
 
         $request->query->has('signature') ? $this->checkSignature($request) : $this->checkKey($request, $run);
 

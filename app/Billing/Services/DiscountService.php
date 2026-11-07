@@ -32,11 +32,11 @@ class DiscountService
 
         if ($promotionCode) {
             return PromotionCode::query()->with('coupon')->find($promotionCode)
-                ?? throw BillingException::noSuch("No such promotion code: '{$promotionCode}'", 'promotion_code');
+                ?? throw BillingException::noSuch("No such promotion code: ':id'", 'promotion_code', replace: ['id' => $promotionCode]);
         }
 
         return Coupon::findPublic($coupon, QuoteTerms::active())
-            ?? throw BillingException::noSuch("No such coupon: '{$coupon}'", 'coupon');
+            ?? throw BillingException::noSuch("No such coupon: ':id'", 'coupon', replace: ['id' => $coupon]);
     }
 
     /**
@@ -244,7 +244,7 @@ class DiscountService
         $locked = QuoteTerms::active();
 
         if ($coupon->trashed() && ! $locked) {
-            throw BillingException::noSuch("No such coupon: '{$coupon->public_id}'", 'coupon');
+            throw BillingException::noSuch("No such coupon: ':id'", 'coupon', replace: ['id' => $coupon->public_id]);
         }
 
         if ($coupon->isExpired() && ! $locked) {

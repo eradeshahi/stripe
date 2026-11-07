@@ -80,7 +80,7 @@ final class SubscriptionSearch
         $pattern = '/^(-)?([a-z_]+|metadata\[[\'"][A-Za-z0-9_.-]{1,40}[\'"]\])\s*(>=|<=|:|~|>|<)\s*(\'(?:[^\'\\\\]|\\\\.)*\'|"(?:[^"\\\\]|\\\\.)*"|-?\d+|null)$/';
 
         if (preg_match($pattern, $clause, $m) !== 1) {
-            throw BillingException::invalid("Invalid search clause: {$clause}", 'query');
+            throw BillingException::invalid('Invalid search clause: :clause', 'query', replace: ['clause' => $clause]);
         }
 
         [, $negated, $field, $operator, $raw] = $m;
@@ -106,21 +106,21 @@ final class SubscriptionSearch
             }
 
             if (! isset(self::FIELDS[$field])) {
-                throw BillingException::invalid("Unsupported search field: {$field}", 'query');
+                throw BillingException::invalid('Unsupported search field: :field', 'query', replace: ['field' => $field]);
             }
 
             [$column, $substring] = self::FIELDS[$field];
 
             if ($operator === '~' && ! $substring) {
-                throw BillingException::invalid("{$field} supports exact matches only.", 'query');
+                throw BillingException::invalid(':field supports exact matches only.', 'query', replace: ['field' => $field]);
             }
 
             if (! $isNull && $field === 'status' && SubscriptionStatus::tryFrom(strtolower((string) $value)) === null) {
-                throw BillingException::invalid("Invalid status: {$value}", 'query');
+                throw BillingException::invalid('Invalid status: :value', 'query', replace: ['value' => $value]);
             }
 
             if (! $isNull && $field === 'collection_method' && CollectionMethod::tryFrom(strtolower((string) $value)) === null) {
-                throw BillingException::invalid("Invalid collection_method: {$value}", 'query');
+                throw BillingException::invalid('Invalid collection_method: :value', 'query', replace: ['value' => $value]);
             }
 
             if ($field === 'price') {

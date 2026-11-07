@@ -106,7 +106,7 @@ class SubscriptionItemsController extends Controller
             throw new BillingException('Missing required param: subscription.', param: 'subscription', errorCode: 'parameter_missing');
         }
 
-        return Subscription::query()->find($id) ?? throw BillingException::noSuch("No such subscription: '{$id}'", 'subscription');
+        return Subscription::query()->find($id) ?? throw BillingException::noSuch("No such subscription: ':id'", 'subscription', replace: ['id' => $id]);
     }
 
     /** @return array<string, mixed> */

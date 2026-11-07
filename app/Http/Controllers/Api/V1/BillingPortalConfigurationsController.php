@@ -29,7 +29,7 @@ class BillingPortalConfigurationsController extends Controller
         foreach (['active' => 'active', 'is_default' => 'default_flag'] as $filter => $column) {
             if (($value = $request->query($filter)) !== null) {
                 if (! in_array($value, ['true', 'false', '1', '0', true, false], true)) {
-                    throw BillingException::invalid("Invalid {$filter} filter.", $filter);
+                    throw BillingException::invalid('Invalid :filter filter.', $filter, replace: ['filter' => $filter]);
                 }
 
                 $on = in_array($value, ['true', '1', true], true);

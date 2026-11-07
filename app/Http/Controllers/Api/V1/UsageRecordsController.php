@@ -99,7 +99,7 @@ class UsageRecordsController extends Controller
 
         foreach (['starting_after' => $after, 'ending_before' => $before] as $name => $cursor) {
             if ($cursor !== null && (! is_string($cursor) || ! in_array($cursor, $ids, true))) {
-                throw BillingException::invalid("Invalid {$name}.", $name);
+                throw BillingException::invalid('Invalid :name.', $name, replace: ['name' => $name]);
             }
         }
 

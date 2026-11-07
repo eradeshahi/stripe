@@ -87,7 +87,7 @@ final class Page
         }
 
         if (! is_string($value)) {
-            throw BillingException::invalid("Invalid {$name}.", $name);
+            throw BillingException::invalid('Invalid :name.', $name, replace: ['name' => $name]);
         }
 
         $model = $query->getModel();
@@ -103,7 +103,7 @@ final class Page
         $value = $request->query($name);
 
         if ($value !== null && ! is_string($value)) {
-            throw BillingException::invalid("Invalid {$name}: it must be a string.", $name);
+            throw BillingException::invalid('Invalid :name: it must be a string.', $name, replace: ['name' => $name]);
         }
 
         return $value === '' ? null : $value;

@@ -51,6 +51,6 @@ class ProductFeaturesController extends Controller
     private function link(Product $product, string $id): ProductFeature
     {
         return ProductFeature::query()->where('product_id', $product->id)->with('feature')->find($id)
-            ?? throw BillingException::missing("No such product feature: '{$id}'");
+            ?? throw BillingException::missing("No such product feature: ':id'", replace: ['id' => $id]);
     }
 }
