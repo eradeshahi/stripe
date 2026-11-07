@@ -1652,6 +1652,7 @@
     "Credentials": "اطلاعات اتصال",
     "Connect a payment gateway": "اتصال درگاه پرداخت",
     "Leave empty to keep the current value.": "برای نگه‌داشتن مقدار فعلی خالی بگذارید.",
+    "Remove these optional credentials": "حذف این اطلاعات اختیاری",
     "Used when several gateways can collect a payment and the customer is not asked to choose.": "وقتی چند درگاه می‌توانند پرداخت را دریافت کنند و از مشتری پرسیده نمی‌شود، این درگاه به کار می‌رود.",
     "All currencies of the driver": "همه ارزهای درگاه",
     "Optional: only collect these currencies (ISO codes such as irr or usd).": "اختیاری: فقط این ارزها دریافت شوند (کد ISO مانند irr یا usd).",

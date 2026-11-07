@@ -5,6 +5,7 @@ namespace Tests\Feature\PaymentGateways;
 use App\Billing\Enums\UserRole;
 use App\Filament\Resources\PaymentGateways\Pages\ManagePaymentGateways;
 use App\Models\AuditLog;
+use App\Models\Event;
 use App\Models\PaymentGateway;
 use App\Models\User;
 use Livewire\Livewire;
@@ -67,5 +68,50 @@ class PaymentGatewaysDashboardTest extends TestCase
         Livewire::test(ManagePaymentGateways::class)->assertActionHidden('connect')
             ->assertTableActionHidden('edit', PaymentGateway::query()->sole())
             ->assertTableActionHidden('credentials', PaymentGateway::query()->sole());
+    }
+
+    public function test_an_optional_credential_is_removed_behind_the_password_and_audited(): void
+    {
+        $gateway = PaymentGateway::create(['driver' => 'acme', 'name' => 'Acme', 'credentials' => ['merchant_id' => 'm', 'api_key' => 'k', 'webhook_secret' => 'whsec_x']]);
+        $this->signIn(UserRole::Admin);
+        $this->travel(1)->hours();
+
+        Livewire::test(ManagePaymentGateways::class)
+            ->callTableAction('credentials', $gateway, ['remove_credentials' => ['webhook_secret'], 'confirm_password' => 'wrong'])->assertHasTableActionErrors(['confirm_password']);
+        $this->assertArrayHasKey('webhook_secret', $gateway->fresh()->credentials);
+
+        Livewire::test(ManagePaymentGateways::class)
+            ->callTableAction('credentials', $gateway, ['remove_credentials' => ['webhook_secret'], 'confirm_password' => 'tester-password-1'])->assertHasNoTableActionErrors();
+        $this->assertSame(['api_key' => 'k', 'merchant_id' => 'm'], $gateway->fresh()->credentials);
+        $this->assertSame(['webhook_secret'], AuditLog::query()->where('action', 'payment_gateway.credentials_updated')->sole()->after['removed']);
+
+        Livewire::test(ManagePaymentGateways::class)
+            ->callTableAction('credentials', $gateway, ['remove_credentials' => ['api_key']])->assertNotified();
+        $this->assertSame('k', $gateway->fresh()->credentials['api_key']);
+    }
+
+    public function test_the_dashboard_default_switch_notifies_and_audits_the_connection_that_lost_it(): void
+    {
+        $old = PaymentGateway::create(['driver' => 'acme', 'name' => 'Old', 'credentials' => ['merchant_id' => 'm', 'api_key' => 'k'], 'is_default' => true]);
+        $new = PaymentGateway::create(['driver' => 'acme', 'name' => 'New', 'credentials' => ['merchant_id' => 'm', 'api_key' => 'k']]);
+        $this->signIn(UserRole::Admin);
+
+        Livewire::test(ManagePaymentGateways::class)
+            ->callTableAction('edit', $new, ['name' => 'New', 'active' => true, 'is_default' => true, 'currencies' => []])->assertHasNoTableActionErrors();
+
+        $this->assertFalse($old->fresh()->is_default);
+        $this->assertSame(['is_default' => true], Event::query()->where('type', 'payment_gateway.updated')->where('object_id', $old->id)->sole()->previous_attributes);
+        $this->assertSame(2, AuditLog::query()->where('action', 'payment_gateway.updated')->count());
+    }
+
+    public function test_a_connection_whose_driver_was_uninstalled_is_listed_without_actions_that_need_it(): void
+    {
+        $gateway = PaymentGateway::create(['driver' => 'gone', 'name' => 'Gone', 'credentials' => ['k' => 'v']]);
+        $this->signIn(UserRole::Admin);
+
+        Livewire::test(ManagePaymentGateways::class)->assertSuccessful()->assertCanSeeTableRecords([$gateway])->assertSee('Driver not installed')
+            ->assertTableActionHidden('edit', $gateway)->assertTableActionHidden('credentials', $gateway)->assertTableActionVisible('delete', $gateway)
+            ->callTableAction('delete', $gateway);
+        $this->assertSame(0, PaymentGateway::query()->count());
     }
 }

@@ -448,7 +448,7 @@ driver, per mode (test-mode connections use the gateway sandbox). Guide: [featur
 |---|---|
 | `GET /v1/payment_gateways/drivers` | The installed drivers: `id`, `label`, `credentials[{name, label, secret, required, help}]`, `currencies` (null = any), `minimum_amounts`, `capabilities` (`redirect`, `return_verify`, `webhook`, `off_session`, `refunds`). |
 | `GET /v1/payment_gateways` | List. |
-| `POST /v1/payment_gateways` | Connect: `driver` (required), `credentials{...}` (the driver's fields), `name`, `active`, `is_default` (clears the other defaults), `currencies` (subset of the driver's), `metadata`. |
+| `POST /v1/payment_gateways` | Connect: `driver` (required), `credentials{...}` (the driver's fields), `name`, `active`, `is_default` (clears the other defaults, each emitting `payment_gateway.updated` with `previous_attributes.is_default`), `currencies` (subset of the driver's), `metadata`. |
 | `GET /v1/payment_gateways/{id}` | Retrieve. |
 | `POST /v1/payment_gateways/{id}` | Update the same fields except `driver`; `credentials` merge (an empty value removes one, required ones must stay). |
 | `DELETE /v1/payment_gateways/{id}` | Delete. 409 while a payment is pending or a redirect is younger than 24 hours. |

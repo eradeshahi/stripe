@@ -101,6 +101,8 @@ class PaymentLinkService
         return DB::transaction(function () use ($link, $data): PaymentLink {
             $link = PaymentLink::query()->lockForUpdate()->findOrFail($link->id);
             $before = $this->snapshot($link);
+            $paidNowBefore = $this->paysNow($link);
+            $currencyBefore = $link->currency;
 
             foreach (['active', 'allow_promotion_codes'] as $field) {
                 if (isset($data[$field])) {
@@ -144,6 +146,12 @@ class PaymentLinkService
             }
 
             if ($link->isDirty() || $itemsChanged) {
+                $paysNow = $this->paysNow($link, $mode);
+
+                if ($paysNow && (! $paidNowBefore || $link->currency !== $currencyBefore)) {
+                    $this->assertCollectable($link->items()->get()->map(fn (PaymentLinkItem $item) => ['price_id' => $item->price_id])->all(), $link->currency, true);
+                }
+
                 $link->save();
                 $this->events->record('payment_link.updated', $link->load('items'), Patch::previous($before, $this->snapshot($link)));
             }
@@ -357,6 +365,15 @@ class PaymentLinkService
         if ($paysNow && $currency !== null && ! $this->gateways->canCollect($currency)) {
             throw GatewayException::unavailable('No payment gateway can collect '.strtoupper($currency).' payments, so this link could not be paid. Connect a payment gateway first, or add a trial.');
         }
+    }
+
+    private function paysNow(PaymentLink $link, ?string $mode = null): bool
+    {
+        $mode ??= $this->checkout->modeFor($this->checkoutLines($link->items()->get()->map(fn (PaymentLinkItem $item) => [
+            'price_id' => $item->price_id, 'quantity' => $item->quantity, 'adjustable_quantity' => $item->adjustable_quantity,
+        ])->all()));
+
+        return $mode === 'payment' || empty($link->subscription_data['trial_period_days']);
     }
 
     private function checkoutLines(array $items): array

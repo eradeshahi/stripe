@@ -338,6 +338,16 @@ gateway's sandbox (or with a test terminal) with real credentials and confirm:
 Everywhere: `APP_URL` equals the public host (the signed `/pay/redirect` link and the return URL depend on it), and
 the server's outbound IP is allowed by the gateway when it filters by IP (SEP, often Zarinpal).
 
+## Management rules
+
+- One default per mode: the connections that lose `is_default` get their own `payment_gateway.updated` event and audit entry.
+- The dashboard removes an optional credential with the "Remove these optional credentials" list of the credentials
+  action (password confirmation, audit `removed`); the API does it with an empty value.
+- Updating a payment link so that sessions take a payment right away (removing the trial) or changing its currency
+  answers `400 payment_gateway_unavailable` when no gateway can collect, as creation does.
+- Dashboard edits are audited like API ones; a connection whose driver is no longer installed is listed as "Driver not
+  installed" and can only be deleted.
+
 ## Known gaps
 
 - Reconciliation only helps within the gateway's own window: Iranian gateways reverse unverified payments after a
@@ -348,7 +358,3 @@ the server's outbound IP is allowed by the gateway when it filters by IP (SEP, o
 - Payments of an invoice that was paid or voided meanwhile are not looked up (nothing is captured for them); one the
   gateway settled by itself (Stripe) is only noticed through its webhook (`payment.requires_refund`).
 - Refunds made in the dashboard of Zarinpal or SEP are not mirrored (no webhook); record them with a reference.
-- Setting `is_default` on one connection clears it on the others without a `payment_gateway.updated` event for them.
-- The dashboard cannot remove an optional credential (the API can, with an empty value).
-- Updating a payment link (for example removing its trial) does not re-check that a gateway can collect it; creating
-  a checkout session from it still does.

@@ -38,13 +38,18 @@ class PaymentGatewayManager
         return $this->gateways->update($gateway, $data);
     }
 
-    /** @param  array<string, string>  $credentials  only the values the user typed; the rest are kept */
-    public function updateCredentials(PaymentGateway $gateway, array $credentials): PaymentGateway
+    /**
+     * @param  array<string, string>  $credentials  only the values the user typed; the rest are kept
+     * @param  list<string>  $remove  optional credentials to delete (the service refuses required ones)
+     */
+    public function updateCredentials(PaymentGateway $gateway, array $credentials, array $remove = []): PaymentGateway
     {
         $this->authorize(sensitive: true);
 
-        $updated = $this->gateways->update($gateway, ['credentials' => array_filter($credentials, 'filled')]);
-        $this->audit->record('payment_gateway.credentials_updated', $gateway, after: ['fields' => array_keys(array_filter($credentials, 'filled'))]);
+        $typed = array_filter($credentials, 'filled');
+        $removed = array_values(array_diff($remove, array_keys($typed)));
+        $updated = $this->gateways->update($gateway, ['credentials' => $typed + array_fill_keys($removed, '')]);
+        $this->audit->record('payment_gateway.credentials_updated', $gateway, after: ['fields' => array_keys($typed), 'removed' => $removed]);
 
         return $updated;
     }

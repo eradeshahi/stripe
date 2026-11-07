@@ -109,7 +109,7 @@ class PaymentGatewayService
 
             $after = $gateway->toResource()->resolve();
             $this->events->record('payment_gateway.updated', $gateway, Patch::previous($before, $after) + ($credentialsChanged ? ['credentials_updated' => true] : []));
-            $this->audit->recordApi('payment_gateway.updated', $gateway, null, ['changed' => array_keys(Patch::previous($before, $after)), 'credentials_updated' => $credentialsChanged]);
+            $this->auditAny('payment_gateway.updated', $gateway, null, ['changed' => array_keys(Patch::previous($before, $after)), 'credentials_updated' => $credentialsChanged]);
 
             return $gateway;
         });
@@ -129,7 +129,7 @@ class PaymentGatewayService
                 ->update(['status' => PaymentStatus::Canceled]);
 
             $this->events->record('payment_gateway.deleted', $gateway, extra: ['deleted' => true]);
-            $this->audit->recordApi('payment_gateway.deleted', $gateway, ['driver' => $gateway->driver, 'name' => $gateway->name]);
+            $this->auditAny('payment_gateway.deleted', $gateway, ['driver' => $gateway->driver, 'name' => $gateway->name]);
             $gateway->delete();
         });
     }
@@ -224,9 +224,20 @@ class PaymentGatewayService
         return $currencies;
     }
 
+    /** Whoever acts (API key or signed-in user) is the one recorded; the other logger call is a no-op. */
+    private function auditAny(string $action, PaymentGateway $gateway, ?array $before = null, ?array $after = null): void
+    {
+        $this->audit->recordApi($action, $gateway, $before, $after);
+        $this->audit->record($action, $gateway, $before, $after);
+    }
+
+    /** One default at a time: the connections that lose the flag get their own event and audit entry. */
     private function clearOtherDefaults(PaymentGateway $gateway): void
     {
-        PaymentGateway::query()->whereKeyNot($gateway->id)->where('is_default', true)->get()
-            ->each(fn (PaymentGateway $other) => $other->update(['is_default' => false]));
+        PaymentGateway::query()->whereKeyNot($gateway->id)->where('is_default', true)->get()->each(function (PaymentGateway $other) use ($gateway): void {
+            $other->update(['is_default' => false]);
+            $this->events->record('payment_gateway.updated', $other, ['is_default' => true]);
+            $this->auditAny('payment_gateway.updated', $other, null, ['changed' => ['is_default'], 'credentials_updated' => false, 'replaced_by' => $gateway->id]);
+        });
     }
 }
