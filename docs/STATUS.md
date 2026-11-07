@@ -242,8 +242,9 @@ The dashboard (`/dashboard`) follows OWASP ASVS L2 / NIST 800-63B; full list and
   ("already verified" afterwards) still needs a manual check in the SEP panel. A gateway reporting another amount
   without refunding it fails the payment (`amount_mismatch`) with `payment.requires_refund`; the payment stays flagged
   (`requires_refund_at`) until refunds of the reported amount, in the reported currency, are recorded or issued, and is
-  flagged again when the gateway reports such a refund failed. A succeeded refund cannot be reversed by hand (record-only
-  gateways such as Zarinpal and SEP), and a credit note that names a reversed refund is not changed. SEP's test host is a
+  flagged again when the gateway reports such a refund failed. A succeeded refund of a record-only gateway (Zarinpal,
+  SEP, platform provider) can be reversed by hand (Stripe and PayPal ones only by their webhooks), and a credit note
+  that names a reversed refund turns that share into customer balance credit. SEP's test host is a
   placeholder; PayPal has no off-session renewals; Zarinpal and SEP refunds stay record-only. Refunds made in the
   Stripe or PayPal dashboard are mirrored from their webhooks, keyed by the gateway refund id (a refund recorded by hand
   under another reference may be counted twice; a refused one is logged, not recorded).

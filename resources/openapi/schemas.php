@@ -2321,9 +2321,10 @@ return [
                 'items' => [
                     'type' => 'object',
                     'properties' => [
-                        'id' => ['type' => 'string'],
+                        'id' => ['type' => 'string', 'example' => 'cnrf_01hx...'],
                         'amount' => ['type' => 'integer'],
-                        'refund' => ['type' => 'string'],
+                        'status' => ['type' => 'string', 'enum' => ['recorded', 'reversed'], 'description' => 'reversed: the refund failed or was canceled after it succeeded; its amount moved to credit_amount (customer balance).'],
+                        'reference' => ['type' => ['string', 'null'], 'description' => 'The re_ id or the reference of the refund (refunds[].refund or refund_reference).'],
                     ],
                 ],
                 'description' => 'Refund references you recorded (no money moves).',
@@ -3785,7 +3786,7 @@ return [
             'active' => ['type' => 'boolean'],
             'is_default' => ['type' => 'boolean'],
             'currencies' => ['type' => ['array', 'null'], 'items' => ['type' => 'string'], 'description' => 'Subset of the driver currencies; null = all of them.'],
-            'capabilities' => ['type' => 'array', 'items' => ['type' => 'string', 'enum' => ['redirect', 'return_verify', 'webhook', 'off_session', 'refunds']]],
+            'capabilities' => ['type' => 'array', 'items' => ['type' => 'string', 'enum' => ['redirect', 'return_verify', 'webhook', 'off_session', 'refunds', 'refund_webhooks']]],
             'credentials' => ['type' => 'object', 'additionalProperties' => ['type' => 'string'], 'description' => 'Masked hints only: secret values as ••••1234, non-secret ones in full.'],
             'webhook_url' => ['type' => ['string', 'null'], 'description' => 'Register this URL at the gateway (drivers with the webhook capability).'],
             'return_url' => ['type' => ['string', 'null'], 'description' => 'Prefix of the per-payment return URLs (drivers with return_verify); some gateways ask you to allow it.'],
@@ -3840,7 +3841,7 @@ return [
             ],
             'currencies' => ['type' => ['array', 'null'], 'items' => ['type' => 'string'], 'description' => 'null = any currency.'],
             'minimum_amounts' => ['type' => 'object', 'additionalProperties' => ['type' => 'integer'], 'description' => 'Smallest amount per currency, in minor units.'],
-            'capabilities' => ['type' => 'array', 'items' => ['type' => 'string', 'enum' => ['redirect', 'return_verify', 'webhook', 'off_session', 'refunds']]],
+            'capabilities' => ['type' => 'array', 'items' => ['type' => 'string', 'enum' => ['redirect', 'return_verify', 'webhook', 'off_session', 'refunds', 'refund_webhooks']]],
         ],
     ],
     'Refund' => [

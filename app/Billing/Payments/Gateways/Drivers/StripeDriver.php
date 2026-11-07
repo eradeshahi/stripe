@@ -56,7 +56,7 @@ class StripeDriver extends AbstractGatewayDriver
             ],
             capabilities: [
                 GatewayCapability::Redirect, GatewayCapability::ReturnVerify, GatewayCapability::Webhook,
-                GatewayCapability::OffSession, GatewayCapability::Refunds,
+                GatewayCapability::OffSession, GatewayCapability::Refunds, GatewayCapability::RefundWebhooks,
             ],
             description: 'Cards and wallets through Stripe Checkout; saved cards are charged for renewals.',
         );

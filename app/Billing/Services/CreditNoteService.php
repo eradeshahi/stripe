@@ -11,9 +11,11 @@ use App\Billing\Support\PriceCalculator;
 use App\Billing\Support\TaxCalculator;
 use App\Models\CreditNote;
 use App\Models\CreditNoteLine;
+use App\Models\Customer;
 use App\Models\Invoice;
 use App\Models\InvoiceLineItem;
 use App\Models\Payment;
+use App\Models\Refund;
 use App\Models\TaxRate;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
@@ -129,6 +131,53 @@ class CreditNoteService
     }
 
     /**
+     * A refund that issued credit notes name (refunds[], by re_ id or reference) was reversed: the money is back with
+     * the merchant and the customer is still owed it, so each such share stays on the note as `reversed` and becomes
+     * customer balance credit (credit_amount). The note's total, the invoice and revenue are unchanged. Runs inside the
+     * reversal's transaction.
+     */
+    public function refundReversed(Refund $refund): void
+    {
+        $notes = CreditNote::query()->where('invoice_id', $refund->invoice_id)->where('status', 'issued')
+            ->whereNotNull('refunds')->orderBy('id')->lockForUpdate()->get();
+
+        foreach ($notes as $note) {
+            $moved = 0;
+            $entries = array_map(function (array $entry) use ($refund, &$moved): array {
+                if (($entry['status'] ?? 'recorded') === 'recorded' && in_array($entry['reference'] ?? null, [$refund->id, $refund->reference], true)) {
+                    $moved += (int) $entry['amount'];
+                    $entry['status'] = 'reversed';
+                }
+
+                return $entry;
+            }, $note->refunds);
+
+            if ($moved === 0) {
+                continue;
+            }
+
+            $previous = ['credit_amount' => $note->credit_amount, 'refunds' => $note->refunds];
+            $transaction = $this->balances->apply(Customer::withTrashed()->findOrFail($note->customer_id), -$moved, 'credit_note', $note->currency, [
+                'credit_note_id' => $note->id,
+                'invoice_id' => $note->invoice_id,
+                'description' => "Credit note {$note->number}: refund {$refund->reference} reversed",
+            ]);
+
+            if ($note->customer_balance_transaction_id === null) {
+                $previous['customer_balance_transaction'] = null;
+            }
+
+            $note->update([
+                'refunds' => $entries,
+                'credit_amount' => $note->credit_amount + $moved,
+                'customer_balance_transaction_id' => $note->customer_balance_transaction_id ?? $transaction->id,
+            ]);
+
+            $this->events->record('credit_note.updated', $note, $previous);
+        }
+    }
+
+    /**
      * @param  array{memo?: ?string, metadata?: ?array}  $data
      */
     public function update(CreditNote $note, array $data): CreditNote
@@ -205,7 +254,7 @@ class CreditNoteService
         }
 
         $refunded = CreditNote::query()->where('invoice_id', $invoice->id)->where('status', 'issued')->pluck('refunds')->filter()
-            ->flatten(1)->sum(fn ($refund) => (int) ($refund['amount'] ?? 0));
+            ->flatten(1)->reject(fn ($refund) => ($refund['status'] ?? null) === 'reversed')->sum(fn ($refund) => (int) ($refund['amount'] ?? 0));
         $refundable = $invoice->amount_paid - $refunded;
 
         if ($refunds && array_sum(array_column($refunds, 'amount')) > $refundable) {

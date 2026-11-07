@@ -2,7 +2,12 @@
 
 namespace Tests\Feature\Invoices;
 
+use App\Billing\Enums\PaymentStatus;
+use App\Billing\Services\InvoiceService;
+use App\Billing\Services\ReportingService;
 use App\Models\Event;
+use App\Models\Invoice;
+use App\Models\Payment;
 use App\Models\TaxRate;
 use Tests\TestCase;
 
@@ -120,5 +125,41 @@ class CreditNotesTest extends TestCase
         }
 
         $this->assertSame(5940, $this->getJson('/v1/credit_notes?invoice='.$invoice['id'], $this->h())->collect('data')->sum('total'));
+    }
+
+    public function test_a_reversed_refund_named_by_a_credit_note_becomes_balance_credit_and_leaves_invoice_and_revenue_alone(): void
+    {
+        $invoice = Invoice::query()->where('subscription_id', $this->makeSubscription()->id)->firstOrFail();
+        $payment = Payment::create([
+            'invoice_id' => $invoice->id, 'customer_id' => $invoice->customer_id, 'provider' => 'fake', 'provider_reference' => 'prov_cn',
+            'amount' => 1000, 'currency' => 'usd', 'status' => PaymentStatus::Succeeded,
+        ]);
+        app(InvoiceService::class)->markPaid($invoice, $payment);
+        $url = "/v1/payments/{$payment->id}/refunds";
+        $byId = $this->postJson($url, ['reference' => 'bank_re_a', 'amount' => 300], $this->h())->assertOk()->json();
+        $this->postJson($url, ['reference' => 'bank_re_b', 'amount' => 200], $this->h())->assertOk();
+        $named = $this->postJson('/v1/credit_notes', ['invoice' => $invoice->id, 'amount' => 300, 'refunds' => [['refund' => $byId['id'], 'amount_refunded' => 300]]], $this->h())->assertOk()->json();
+        $other = $this->postJson('/v1/credit_notes', ['invoice' => $invoice->id, 'amount' => 200, 'refund_amount' => 200, 'refund_reference' => 'bank_re_b'], $this->h())->assertOk()->json();
+        $revenue = function (): array {
+            $row = collect(app(ReportingService::class)->revenueByMonth(now()->subDay()->toImmutable(), now()->addDay()->toImmutable(), 'usd'))->sole();
+
+            return [$row['gross'], $row['refunds'], $row['credit_notes'], $row['net']];
+        };
+        $this->assertSame([1000, 0, 500, 500], $revenue());
+
+        $this->postJson("{$url}/{$byId['id']}", ['status' => 'failed'], $this->h())->assertOk();
+        $this->postJson("{$url}/{$byId['id']}", ['status' => 'failed'], $this->h())->assertOk();
+
+        $note = $this->getJson("/v1/credit_notes/{$named['id']}", $this->h())->assertJsonPath('total', 300)->assertJsonPath('post_payment_amount', 300)
+            ->assertJsonPath('credit_amount', 300)->assertJsonPath('refunds.0.status', 'reversed')->json();
+        $this->assertDatabaseHas('customer_balance_transactions', ['id' => $note['customer_balance_transaction'], 'amount' => -300, 'type' => 'credit_note', 'credit_note_id' => $named['id']]);
+        $this->getJson("/v1/customers/{$invoice->customer_id}", $this->h())->assertJsonPath('balance', -300);
+        $this->getJson("/v1/credit_notes/{$other['id']}", $this->h())->assertJsonPath('credit_amount', 0)->assertJsonPath('refunds.0.status', 'recorded');
+        $this->assertSame(['credit_amount' => 0, 'refunds' => $named['refunds'], 'customer_balance_transaction' => null],
+            Event::query()->where('type', 'credit_note.updated')->sole()->previous_attributes);
+
+        $invoice->refresh();
+        $this->assertSame(['paid', 1000, 0, 500], [$invoice->status->value, $invoice->amount_paid, $invoice->amount_remaining, $invoice->post_payment_credit_notes_amount]);
+        $this->assertSame([1000, 0, 500, 500], $revenue());
     }
 }

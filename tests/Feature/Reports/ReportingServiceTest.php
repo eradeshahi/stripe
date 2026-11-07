@@ -59,6 +59,23 @@ class ReportingServiceTest extends ReportsTestCase
         $this->assertSame(3500, collect($this->reports()->revenueByMonth($this->at('2026-01-01'), $this->at('2026-01-31'), 'usd'))->sum('net'));
     }
 
+    public function test_refunds_of_money_that_never_reached_the_ledger_leave_revenue_alone(): void
+    {
+        $this->seedRevenue();
+        $big = Invoice::query()->where('amount_paid', 4000)->firstOrFail();
+        // A second payment collected for the already paid invoice (payment.requires_refund), refunded in full.
+        $extra = Payment::create([
+            'invoice_id' => $big->id, 'customer_id' => $big->customer_id, 'provider' => 'fake', 'provider_reference' => 'prov_twice',
+            'amount' => 4000, 'currency' => 'usd', 'status' => 'succeeded', 'requires_refund_at' => now(),
+        ]);
+        $this->travelTo($this->at('2026-02-20 10:00'));
+        app(RefundRecorder::class)->record($extra, ['reference' => 're_extra', 'amount' => 4000]);
+
+        $feb = collect($this->reports()->revenueByMonth($this->at('2026-02-01'), $this->at('2026-02-28')))->firstWhere('currency', 'usd');
+
+        $this->assertSame([4000, 500, 300, 3200], [$feb['gross'], $feb['refunds'], $feb['credit_notes'], $feb['net']]);
+    }
+
     public function test_top_customers_rank_by_net_revenue(): void
     {
         $this->seedRevenue();

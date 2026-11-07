@@ -41,11 +41,12 @@ abstract class ReportsTestCase extends TestCase
         $this->paidInvoice($this->bob, 2500);
 
         $this->travelTo(CarbonImmutable::parse('2026-02-05 12:00'));
-        $big = $this->paidInvoice($this->ada, 4000);
+        $big = $this->makeSubscription($this->ada, $this->makePrice(['unit_amount' => 4000]))->latestInvoice->fresh();
         $payment = Payment::create([
             'invoice_id' => $big->id, 'customer_id' => $this->ada->id, 'provider' => 'fake', 'provider_reference' => 'prov_big',
             'amount' => 4000, 'currency' => 'usd', 'status' => 'succeeded',
         ]);
+        $big = app(InvoiceService::class)->markPaid($big, $payment);
         $this->travelTo(CarbonImmutable::parse('2026-02-08 12:00'));
         app(RefundRecorder::class)->record($payment, ['reference' => 're_ext_1', 'amount' => 500]);
         $this->travelTo(CarbonImmutable::parse('2026-02-12 12:00'));

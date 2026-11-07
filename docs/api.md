@@ -267,7 +267,9 @@ create only: `subscription`, `pending_invoice_items_behavior` (`include|exclude`
 **Pay** body: `payment_reference` (your charge id, max 255), `amount` (minor units; defaults to the amount due,
 a smaller amount is a partial payment), `paid_at` (unix), `paid_out_of_band` (boolean, payment happened outside the
 merchant's usual flow). Marks the invoice `paid` and, for a subscription invoice, returns it to `active` when nothing
-else is overdue.
+else is overdue. When the money came through a connected gateway, use the gateway payment's `provider_reference` as
+`payment_reference`: a later webhook or reconciliation of that payment is then recognised as the same money and not
+flagged `requires_refund`.
 
 **Payment failed** body: `failure_code`, `failure_message`. Counts as a failed attempt for dunning; it does not close
 the invoice.
@@ -308,6 +310,11 @@ A credit note has two customer-facing links built from its unguessable token, wi
 (Stripe's credit note only has `pdf`): the page `{APP_URL}/cn/{token}` and the PDF in the `pdf` field
 (`{APP_URL}/cn/{token}/pdf`). The page uses the same layout, security headers, language and Jalali dates as the hosted
 invoice page, is not indexed, and does not expire. The credit note email and the hosted invoice page link to it.
+
+`refunds[]` lists `{id, amount, status, reference}`; `reference` is the refund's `re_` id or reference you gave. When
+that refund is reversed later (`failed` or `canceled` after it succeeded), the entry's `status` becomes `reversed` and
+its amount moves to `credit_amount` as customer balance credit (`credit_note.updated`); `total`, `post_payment_amount`
+and the invoice do not change. See [features/payment-gateways.md](features/payment-gateways.md#reversed-refunds-and-credit-notes).
 
 ## Subscriptions
 
@@ -431,7 +438,8 @@ connection payment still open 48 hours after it started, canceled by `billing:pa
 later still pays the invoice). `provider_details` (object, read-only) holds gateway values kept for reconciliation:
 SEP `ref_num`, `trace_no`, `rrn`, and `reported_amount` / `reported_currency` of a refused mismatch.
 `requires_refund_at` (unix time or null) is set with `payment.requires_refund` (a refused mismatch, or money collected
-for an invoice that was already paid or void) and cleared once that money is fully refunded (`refunded_amount` reaches
+for an invoice that was already paid or void, unless the merchant already reported it there under the payment's
+`provider_reference`) and cleared once that money is fully refunded (`refunded_amount` reaches
 what the gateway collected); a refund of it that the gateway later fails or cancels sets it again.
 Connection payments left `requires_action` or `pending` (a verify that timed out, a customer who never came back) are
 re-checked with the gateway every 10 minutes by `billing:payments:reconcile`; see
@@ -445,7 +453,7 @@ re-checked with the gateway every 10 minutes by `billing:payments:reconcile`; se
 | `GET /v1/payments/{id}/refunds` | List refunds. |
 | `POST /v1/payments/{id}/refunds` | **Record** a refund you issued: `reference`, `amount` (defaults to the remainder), `status` (`pending|succeeded`), `reason` (`duplicate|fraudulent|requested_by_customer|other`), `metadata`. Without `reference` the refund is **issued** through the payment's gateway when it has the `refunds` capability (else 400); a gateway refusal is `400 gateway_refund_failed`. Refunds made in the Stripe or PayPal dashboard are recorded from their webhooks under the gateway refund id; record such a refund by hand only with that id as `reference`. Refundable payments: `succeeded` ones, and `failed` ones with `failure_code` `amount_mismatch` whose money was kept (`provider_details.reported_amount`): those refund up to the reported amount, in `reported_currency` (the refund's `currency`). |
 | `GET /v1/payments/{id}/refunds/{re}` | Retrieve. |
-| `POST /v1/payments/{id}/refunds/{re}` | Update the `status` of a `pending` refund (`succeeded|failed|canceled`); a final refund answers 409. Sends `refund.updated` (and `refund.failed`). A succeeded Stripe or PayPal refund the gateway later reports failed or canceled is reversed from its webhook: its status changes, `refunded_amount` and the refundable amount get the money back. |
+| `POST /v1/payments/{id}/refunds/{re}` | Update the `status` of a `pending` refund (`succeeded|failed|canceled`), or report that a `succeeded` one bounced (`failed|canceled`): it is reversed, `refunded_amount` and the refundable amount get the money back, `requires_refund_at` is set again when billing never kept that payment, and an issued credit note naming the refund turns that share into customer balance credit. Refunds of a connection with the `refund_webhooks` capability (Stripe, PayPal) are reversed only from the gateway's webhooks: `400 refund_managed_by_gateway`. A `failed` or `canceled` refund answers 409; repeating the same status changes nothing. Sends `refund.updated` (and `refund.failed`). |
 
 ## Payment gateways
 
@@ -454,7 +462,7 @@ driver, per mode (test-mode connections use the gateway sandbox). Guide: [featur
 
 | Method and path | Description |
 |---|---|
-| `GET /v1/payment_gateways/drivers` | The installed drivers: `id`, `label`, `credentials[{name, label, secret, required, help}]`, `currencies` (null = any), `minimum_amounts`, `capabilities` (`redirect`, `return_verify`, `webhook`, `off_session`, `refunds`). |
+| `GET /v1/payment_gateways/drivers` | The installed drivers: `id`, `label`, `credentials[{name, label, secret, required, help}]`, `currencies` (null = any), `minimum_amounts`, `capabilities` (`redirect`, `return_verify`, `webhook`, `off_session`, `refunds`, `refund_webhooks`: refunds made at the gateway are mirrored from its webhooks and only it changes their status). |
 | `GET /v1/payment_gateways` | List. |
 | `POST /v1/payment_gateways` | Connect: `driver` (required), `credentials{...}` (the driver's fields), `name`, `active`, `is_default` (clears the other defaults, each emitting `payment_gateway.updated` with `previous_attributes.is_default`), `currencies` (subset of the driver's), `metadata`. |
 | `GET /v1/payment_gateways/{id}` | Retrieve. |

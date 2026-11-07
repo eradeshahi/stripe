@@ -6,8 +6,10 @@ use App\Billing\Payments\RefundRecorder;
 use App\Billing\Payments\RefundStatus;
 use App\Billing\Support\Money;
 use App\Filament\Support\BillingActions;
+use App\Filament\Support\SensitiveAction;
 use App\Models\Payment;
 use App\Models\Refund;
+use App\Security\PasswordConfirmation;
 use Filament\Actions\Action;
 use Filament\Forms\Components\Select;
 use Filament\Forms\Components\TextInput;
@@ -67,6 +69,33 @@ final class PaymentActions
                     RefundStatus::from($data['status']),
                 ),
                 'Refund updated', $record, self::WATCH,
+            ));
+    }
+
+    /** A succeeded refund that bounced, for gateways that do not report refunds themselves (Zarinpal, SEP, platform). */
+    public static function reverseRefund(): Action
+    {
+        return SensitiveAction::protect(Action::make('reverseRefund'), fn (Payment $record) => [
+            Select::make('refund')->label('Refund')->required()
+                ->options(fn () => $record->refunds()->where('status', RefundStatus::Succeeded)->pluck('reference', 'id')->all()),
+            Select::make('status')->required()->default('failed')
+                ->options(['failed' => __('Failed'), 'canceled' => __('Canceled')]),
+        ])
+            ->label('Reverse refund')->icon(Heroicon::OutlinedExclamationTriangle)->color('danger')
+            ->modalDescription(__('Only when the refund did not reach the customer: the money counts as kept again and a credit note naming the refund turns that share into customer balance credit.'))
+            ->visible(fn (Payment $record) => BillingActions::canWrite() && ! $record->gatewayReportsRefunds()
+                && $record->refunds()->where('status', RefundStatus::Succeeded)->exists())
+            ->action(fn (Payment $record, array $data) => BillingActions::run(
+                'payment.refund_reversed',
+                function () use ($record, $data): Refund {
+                    app(PasswordConfirmation::class)->ensureRecent();
+
+                    return app(RefundRecorder::class)->report(
+                        Refund::query()->where('payment_id', $record->id)->where('status', RefundStatus::Succeeded)->findOrFail($data['refund']),
+                        RefundStatus::from($data['status']),
+                    );
+                },
+                'Refund reversed', $record, self::WATCH,
             ));
     }
 }

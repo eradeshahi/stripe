@@ -50,14 +50,14 @@ class RefundsController extends Controller
         return (new RefundResource($refund))->response()->setStatusCode(200);
     }
 
-    /** Report the outcome of a pending refund. */
+    /** Report the outcome of a pending refund, or that a succeeded one bounced (record-only gateways). */
     public function update(Request $request, Payment $payment, string $refund): RefundResource
     {
         $data = $request->validate([
             'status' => ['required', Rule::in([RefundStatus::Succeeded->value, RefundStatus::Failed->value, RefundStatus::Canceled->value])],
         ]);
 
-        return new RefundResource($this->refunds->transition($this->find($payment, $refund), RefundStatus::from($data['status'])));
+        return new RefundResource($this->refunds->report($this->find($payment, $refund), RefundStatus::from($data['status'])));
     }
 
     private function find(Payment $payment, string $id): Refund

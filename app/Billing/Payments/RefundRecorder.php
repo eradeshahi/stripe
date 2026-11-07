@@ -4,8 +4,8 @@ namespace App\Billing\Payments;
 
 use App\Billing\Enums\PaymentStatus;
 use App\Billing\Exceptions\BillingException;
+use App\Billing\Services\CreditNoteService;
 use App\Billing\Services\EventRecorder;
-use App\Models\InvoicePayment;
 use App\Models\Payment;
 use App\Models\Refund;
 use Illuminate\Support\Facades\DB;
@@ -85,12 +85,30 @@ class RefundRecorder
 
     /**
      * The gateway reports that a refund it had completed failed or was canceled after all: the money is back with
-     * the merchant, so the refund stops counting (refunded_amount, refundable amount) and the payment is flagged
-     * again if billing never kept that money. Repeats are no-ops.
+     * the merchant, so the refund stops counting (refunded_amount, refundable amount), the payment is flagged
+     * again if billing never kept that money, and a credit note naming it turns that share into balance credit.
+     * Repeats are no-ops.
      */
     public function reverse(Refund $refund, RefundStatus $to): Refund
     {
         return $this->change($refund, $to, reversal: true);
+    }
+
+    /**
+     * The merchant reports a refund's outcome (API, dashboard): a pending one settles, a succeeded one that bounced is
+     * reversed. Refunds of a gateway that reports them itself (refund_webhooks: Stripe, PayPal) follow its webhooks only.
+     */
+    public function report(Refund $refund, RefundStatus $to): Refund
+    {
+        if ($refund->status !== RefundStatus::Succeeded || $to->holdsAmount()) {
+            return $this->transition($refund, $to);
+        }
+
+        if (Payment::query()->findOrFail($refund->payment_id)->gatewayReportsRefunds()) {
+            throw new BillingException('This refund was made through a payment gateway that reports refund outcomes itself; only its webhooks can mark it failed or canceled.', errorCode: 'refund_managed_by_gateway');
+        }
+
+        return $this->reverse($refund, $to);
     }
 
     private function change(Refund $refund, RefundStatus $to, bool $reversal): Refund
@@ -123,6 +141,7 @@ class RefundRecorder
 
             $this->events->record('refund.updated', $refund, ['status' => $from->value]);
             $to === RefundStatus::Failed && $this->events->record('refund.failed', $refund);
+            $reverses && app(CreditNoteService::class)->refundReversed($refund);
 
             return $refund;
         });
@@ -151,12 +170,7 @@ class RefundRecorder
     /** Money billing never kept: an unkept mismatch, or a succeeded payment that paid no invoice (payment.requires_refund). */
     private function flagIfUnkept(Payment $payment): void
     {
-        // markPaid also counts a payment whose reference was already reported on its invoice (no payment_id on that row).
-        $unkept = $payment->isUnkeptMismatch()
-            || ($payment->status === PaymentStatus::Succeeded && ! InvoicePayment::query()
-                ->where(fn ($q) => $q->where('payment_id', $payment->id)
-                    ->orWhere(fn ($q) => $q->where('invoice_id', $payment->invoice_id)->where('reference', $payment->provider_reference ?? $payment->id)))
-                ->exists());
+        $unkept = $payment->isUnkeptMismatch() || ($payment->status === PaymentStatus::Succeeded && ! $payment->reachedLedger());
 
         if ($payment->requires_refund_at === null && $unkept && $payment->refunded_amount < $payment->collectedAmount()) {
             $payment->update(['requires_refund_at' => now()]);
