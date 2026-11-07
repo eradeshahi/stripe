@@ -2050,5 +2050,9 @@
     "Terminal ID": "شماره ترمینال (Terminal ID)",
     "Username": "نام کاربری",
     "The terminal number issued by Behpardakht Mellat. The bank must also whitelist this server's IP address.": "شماره ترمینالی که به‌پرداخت ملت صادر کرده است. بانک باید IP این سرور را هم در فهرست مجاز قرار دهد.",
-    "Shaparak card gateway of Bank Mellat (Behpardakht). Rial only. The customer is sent to the bank with a POST form and comes back to the return URL.": "درگاه شاپرکی بانک ملت (به‌پرداخت). فقط ریال. مشتری با فرم POST به بانک می‌رود و به نشانی بازگشت برمی‌گردد."
+    "Shaparak card gateway of Bank Mellat (Behpardakht). Rial only. The customer is sent to the bank with a POST form and comes back to the return URL.": "درگاه شاپرکی بانک ملت (به‌پرداخت). فقط ریال. مشتری با فرم POST به بانک می‌رود و به نشانی بازگشت برمی‌گردد.",
+    "Parsian (PEC)": "پارسیان (تجارت الکترونیک پارسیان)",
+    "PIN (LoginAccount)": "پین (LoginAccount)",
+    "The merchant PIN issued by Parsian E-Commerce. The bank must also whitelist this server's IP address.": "پین پذیرنده که تجارت الکترونیک پارسیان صادر کرده است. بانک باید IP این سرور را هم در فهرست مجاز قرار دهد.",
+    "Shaparak card gateway of Parsian Bank (PEC). Rial only. The customer is sent to the bank and comes back to the return URL.": "درگاه شاپرکی بانک پارسیان (PEC). فقط ریال. مشتری به بانک می‌رود و به نشانی بازگشت برمی‌گردد."
 }
