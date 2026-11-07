@@ -68,6 +68,12 @@ class PaymentLinkResource extends Resource
                 ->helperText(__('Uses your tax registrations and rules; asks the buyer for an address.')),
             Toggle::make('allow_promotion_codes')->label('Allow promotion codes')->inline(false),
             Select::make('billing_address_collection')->options(['auto' => __('Only when needed'), 'required' => __('Always collect')])->default('auto')->required(),
+            Toggle::make('phone_number_collection')->label('Collect phone number')->inline(false),
+            TextInput::make('completed_sessions_limit')->label('Stop after this many completed sessions')->numeric()->integer()->minValue(1)->maxValue(100000000)
+                ->helperText(__('Optional. Once reached, the link shows its inactive message.')),
+            Textarea::make('inactive_message')->label('Message when the link is inactive')->maxLength(500)->rows(2)->columnSpanFull(),
+            Textarea::make('custom_text_submit')->label('Text next to the pay button')->maxLength(1200)->rows(2)->columnSpanFull(),
+            Textarea::make('custom_text_after_submit')->label('Text below the pay button')->maxLength(1200)->rows(2)->columnSpanFull(),
             Select::make('after_completion_type')->label('After payment')->live()->required()->default('hosted_confirmation')
                 ->options(['hosted_confirmation' => __('Show a confirmation page'), 'redirect' => __('Redirect to your website')]),
             TextInput::make('redirect_url')->label('Redirect URL')->url()->maxLength(2048)->visible($redirect)->required($redirect),
@@ -98,6 +104,13 @@ class PaymentLinkResource extends Resource
             'customer_creation' => $oneTimeOnly ? ($data['customer_creation'] ?? 'if_required') : null,
             'allow_promotion_codes' => ! empty($data['allow_promotion_codes']),
             'billing_address_collection' => $data['billing_address_collection'] ?? 'auto',
+            'phone_number_collection' => ! empty($data['phone_number_collection']) ? ['enabled' => true] : null,
+            'restrictions' => filled($data['completed_sessions_limit'] ?? null) ? ['completed_sessions' => ['limit' => (int) $data['completed_sessions_limit']]] : null,
+            'inactive_message' => filled($data['inactive_message'] ?? null) ? $data['inactive_message'] : null,
+            'custom_text' => array_filter([
+                'submit' => filled($data['custom_text_submit'] ?? null) ? ['message' => $data['custom_text_submit']] : null,
+                'after_submit' => filled($data['custom_text_after_submit'] ?? null) ? ['message' => $data['custom_text_after_submit']] : null,
+            ]) ?: null,
             'currency' => filled($data['currency'] ?? null) ? $data['currency'] : null,
             'subscription_data' => ! $oneTimeOnly && filled($data['trial_period_days'] ?? null) ? ['trial_period_days' => (int) $data['trial_period_days']] : null,
             'after_completion' => ($data['after_completion_type'] ?? '') === 'redirect'
@@ -124,8 +137,10 @@ class PaymentLinkResource extends Resource
                 TextColumn::make('items')->label('Prices')->state(fn (PaymentLink $l) => $l->items->map(
                     fn ($i) => ($i->price?->product?->name ?? '-').' '.($i->price ? PriceForm::describe($i->price) : '').($i->quantity > 1 ? " x {$i->quantity}" : '')
                 )->implode(', '))->wrap(),
-                TextColumn::make('active')->label('Status')->badge()->formatStateUsing(fn ($state) => __($state))->state(fn (PaymentLink $l) => $l->active ? 'Active' : 'Inactive')
+                TextColumn::make('active')->label('Status')->badge()->formatStateUsing(fn ($state) => __($state))->state(fn (PaymentLink $l) => ! $l->active ? 'Inactive' : ($l->limitReached() ? 'Limit reached' : 'Active'))
                     ->color(fn (string $state) => $state === 'Active' ? 'success' : 'gray'),
+                TextColumn::make('completed')->label('Completed sessions')
+                    ->state(fn (PaymentLink $l) => $l->completed_sessions_count.($l->completed_sessions_limit !== null ? ' / '.$l->completed_sessions_limit : '')),
                 TextColumn::make('trial')->state(fn (PaymentLink $l) => ($d = $l->subscription_data['trial_period_days'] ?? null) ? "{$d}-day trial" : null)->placeholder('-'),
                 TextColumn::make('id')->label('ID')->copyable()->toggleable(isToggledHiddenByDefault: true),
                 TextColumn::make('created_at')->dateTime()->sortable(),

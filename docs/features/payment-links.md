@@ -28,10 +28,33 @@ Code: `app/Billing/Services/PaymentLinkService.php`, `app/Billing/Services/Prici
 | `metadata` | Copied to every checkout session the link creates. |
 | `currency` | Optional on create/update (`currency=eur`): every price needs an amount in it (price currency or `currency_options`), else `400`. Without it the object shows the first price's currency. |
 | `automatic_tax` | `{enabled}` (create/update). Every session the link opens has `automatic_tax[enabled]` and asks the buyer for an address unless an existing customer already has a tax location. See [Tax](#tax). |
+| `restrictions` | `null`, or `{completed_sessions: {count, limit}}`. See [Restrictions](#restrictions-inactive-message-and-hosted-page-options). |
+| `inactive_message` | Up to 500 characters, shown on the "no longer available" page when the link is deactivated or its limit is reached. |
+| `custom_text` | `{submit, after_submit}` (each `{message}` up to 1200 characters or `null`); `shipping_address` and `terms_of_service_acceptance` are always `null`. |
+| `phone_number_collection` | `{enabled}`: the hosted page asks for a phone number. |
 | `livemode` | Fixed. |
 
 `adjustable_quantity` is `{enabled, minimum, maximum}` (Stripe's names; `minimum` defaults to 0, `maximum` to 99, at most
 999). The quantity must lie inside the range. It cannot be used on metered prices, which take no quantity at all.
+
+### Restrictions, inactive message and hosted page options
+
+- `restrictions[completed_sessions][limit]` (1 to 100 000 000): the link stops accepting sessions once `count` sessions have
+  completed. `count` is read-only; it counts every session the link completed, also those before the limit was set (existing
+  links were backfilled by the migration). Completion takes a row lock on the link and checks the limit under it, so a burst of
+  buyers cannot pass the limit: sessions opened earlier answer `410` with the inactive message when they are submitted after the
+  limit was reached. `active` stays `true`; the link simply behaves as inactive until the limit is raised or removed (empty
+  string on update, which makes `restrictions` `null` again). Visits then show the inactive page and open no session.
+- `inactive_message`: replaces the default text on that page (`410`); rendered escaped. Empty string removes it.
+- `custom_text[submit][message]` (next to the pay button) and `custom_text[after_submit][message]` (below it), 1200 characters
+  each, rendered as escaped text. Updates merge per part; an empty message or string removes a part. `shipping_address`
+  (no shipping collection) and `terms_of_service_acceptance` (no consent collection) are refused with `400 parameter_unsupported`
+  because no page of this platform could show them.
+- `phone_number_collection[enabled]`: the hosted page shows a required phone field (digits, spaces and `+ ( ) - .`, 5 to 20
+  characters). The value is stored in `customer_details.phone` and on a customer the checkout creates (guest customers
+  too); an existing `customer` of the session keeps the phone it has.
+- Checkout sessions the link opens copy `custom_text` and `phone_number_collection`, and `POST /v1/checkout/sessions`
+  accepts the same two parameters.
 
 ### Endpoints (`/v1`)
 
@@ -72,7 +95,7 @@ One-time (`mode=payment`) sessions and links are taxed through the same paths as
 
 - `automatic_tax[enabled]` (checkout sessions and payment links): `AutomaticTaxService` decides from the buyer's address, the account's registrations, rules and `tax_behavior`, and tax-exempt customers pay none. The hosted page always collects the address when the buyer has no tax location (also when `billing_address_collection` is `auto`). Example: 2 x 5000 at 10% exclusive VAT is subtotal 10 000, tax 1 000, total 11 000; an inclusive price of 11 000 stays 11 000 with `amount_tax` 1 000.
 - `line_items[][tax_rates]` (checkout sessions, both modes, up to 5 ids per item): manual rates on that item only (1500 x 2 at 20% = tax 600). Cannot be combined with `automatic_tax` (`400`, `param: line_items`). Payment links take `automatic_tax` only, as in Stripe; a customer's `default_tax_rates` still apply to an existing customer.
-- After completion the session and each of its line items carry `amount_tax` (inclusive tax counts) and `amount_total`; `customer_details.tax_exempt` shows the customer's status. Before completion the session's amounts are the untaxed estimate.
+- After completion the session and each of its line items carry `amount_tax` (inclusive tax counts) and `amount_total`; `customer_details.tax_exempt` shows the customer's status. While the session is open, `automatic_tax[enabled]` sessions show an estimate: when the customer already has a tax location (or is exempt) at creation, `amount_total`, `total_details.amount_tax` and the line items' `amount_tax` / `amount_total` include the tax from the same `AutomaticTaxService` rules and invoice math as the first invoice (after discounts, nothing during a trial), and the hosted page shows "Estimated tax". A buyer without a location (a guest on a payment link) sees the untaxed amounts and a note that tax is calculated from the address; the final tax is always recomputed at completion from the address entered, so it can differ from the estimate. Manual `tax_rates` are not part of the estimate.
 
 ### Currency
 
@@ -170,7 +193,6 @@ the platform itself (the dashboard preview) can frame the table.
 
 ## Not done
 
-Payment links: `restrictions.completed_sessions`, `inactive_message`, `custom_text`, `shipping_address_collection`,
-`phone_number_collection`, tax rate IDs on payment link items, tax in the open session's estimated totals, deleting a link (deactivate it instead). Pricing tables: a public
+Payment links: `shipping_address_collection`, `custom_text` parts `shipping_address` and `terms_of_service_acceptance` (and `consent_collection`), tax rate IDs on payment link items, manual tax rates in the open session's estimate, re-estimating tax on the page once a guest types an address (the page has no script), deleting a link (deactivate it instead). Pricing tables: a public
 create/update API, per-price button text, custom colors, trial days per table (set them on the generated payment links
 through the API), usage analytics.

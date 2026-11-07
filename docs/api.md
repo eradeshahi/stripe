@@ -538,13 +538,20 @@ details and starts a subscription or payment through the payment provider. Only 
 Create: `mode` (required), `line_items[{price, quantity, adjustable_quantity{enabled, minimum, maximum}}]` (required),
 `success_url` (required), `cancel_url`, `customer` or `customer_email`, `client_reference_id`, `allow_promotion_codes`,
 `discounts[{coupon|promotion_code}]` (max 1), `subscription_data{trial_period_days, trial_end, trial_settings, metadata, description, billing_cycle_anchor, proration_behavior}`,
-`payment_method_collection`, `billing_address_collection`, `expires_at`, `locale`, `metadata`.
+`payment_method_collection`, `billing_address_collection`, `custom_text{submit{message}, after_submit{message}}`, `phone_number_collection{enabled}`, `expires_at`, `locale`, `metadata`.
+With `automatic_tax[enabled]`, an open session's `amount_total`, `total_details.amount_tax` and line item amounts include the estimated tax when the customer already has a tax location; the final tax is recomputed at completion.
 Lapsed sessions are expired by `billing:checkout:expire`.
 A session with something to pay now needs a payment gateway that collects its currency, else creation answers
 `400 payment_gateway_unavailable` (a trial session with nothing due is allowed). With several gateways the hosted page
 lets the customer choose. Payment links follow the same rule at creation (links with a trial are allowed) and on an
 update that removes the trial, changes the currency or activates the link again.
 
+Payment links (`/v1/payment_links`, scopes `payment_links:read|write`, see [the feature doc](features/payment-links.md)) also take
+`restrictions[completed_sessions][limit]` (read-only `count`; the link stops after that many completed sessions and shows
+its inactive page, `410` for sessions still open), `inactive_message` (500 characters), `custom_text{submit, after_submit}{message}`
+(1200 characters, rendered escaped; `shipping_address` and `terms_of_service_acceptance` answer `400 parameter_unsupported`) and
+`phone_number_collection[enabled]` (stored in `customer_details.phone`). An empty string unsets `inactive_message`, a custom text
+part or the limit on update.
 ## Customer portal
 
 Scopes: `billing_portal`. A hosted self-service area (`/p/{token}`, then `/portal`): invoice history, pay an open

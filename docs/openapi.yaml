@@ -10768,6 +10768,12 @@ components:
     CheckoutSession:
       type: object
       properties:
+        custom_text: {$ref: '#/components/schemas/CustomText'}
+        phone_number_collection:
+          type: object
+          description: 'enabled: the hosted page asks for a phone number; it lands in customer_details.phone and on a customer the checkout creates.'
+          properties:
+            enabled: {type: boolean}
         id: {type: string, example: cs_01hx...}
         object:
           type: string
@@ -10864,6 +10870,12 @@ components:
     CheckoutSessionCreateParams:
       type: object
       properties:
+        custom_text: {$ref: '#/components/schemas/CustomTextParams'}
+        phone_number_collection:
+          type: object
+          description: 'enabled: the hosted page asks for a phone number; it lands in customer_details.phone and on a customer the checkout creates.'
+          properties:
+            enabled: {type: boolean}
         mode:
           type: string
           enum: [subscription, payment]
@@ -11156,9 +11168,64 @@ components:
                   type: array
                   items: {$ref: '#/components/schemas/DiscountParam'}
       required: [customer]
+    CustomText:
+      type: object
+      description: 'Each part is {message} or null. shipping_address and terms_of_service_acceptance are always null (not supported).'
+      properties:
+        after_submit:
+          type: [object, 'null']
+          properties:
+            message: {type: string, maxLength: 1200}
+        shipping_address:
+          type: [object, 'null']
+        submit:
+          type: [object, 'null']
+          properties:
+            message: {type: string, maxLength: 1200}
+        terms_of_service_acceptance:
+          type: [object, 'null']
+    CustomTextParams:
+      type: object
+      description: Shown on the hosted checkout page and rendered as escaped text. An empty message (or empty string) removes a part on update. shipping_address and terms_of_service_acceptance are refused (parameter_unsupported).
+      properties:
+        after_submit:
+          type: object
+          properties:
+            message: {type: string, maxLength: 1200}
+          description: Below the pay button.
+        submit:
+          type: object
+          properties:
+            message: {type: string, maxLength: 1200}
+          description: Next to the pay button.
     PaymentLink:
       type: object
       properties:
+        custom_text: {$ref: '#/components/schemas/CustomText'}
+        phone_number_collection:
+          type: object
+          description: 'enabled: the hosted page asks for a phone number; it lands in customer_details.phone and on a customer the checkout creates.'
+          properties:
+            enabled: {type: boolean}
+        inactive_message:
+          type: [string, 'null']
+          maxLength: 500
+          description: Shown on the page visitors get when the link is deactivated or its completed_sessions limit is reached. An empty string on update removes it.
+        restrictions:
+          type: [object, 'null']
+          description: Null when no limit is set.
+          properties:
+            completed_sessions:
+              type: object
+              properties:
+                count:
+                  type: integer
+                  readOnly: true
+                  description: Sessions completed through the link so far (also counted before a limit was set).
+                limit:
+                  type: integer
+                  minimum: 1
+                  description: Once count reaches the limit the link opens no session and completes none (open ones answer 410), until the limit is raised or removed.
         id: {type: string, example: plink_01hx...}
         object:
           type: string
@@ -11259,6 +11326,24 @@ components:
     PaymentLinkCreateParams:
       type: object
       properties:
+        custom_text: {$ref: '#/components/schemas/CustomTextParams'}
+        phone_number_collection:
+          type: object
+          description: 'enabled: the hosted page asks for a phone number; it lands in customer_details.phone and on a customer the checkout creates.'
+          properties:
+            enabled: {type: boolean}
+        inactive_message: {type: string, maxLength: 500}
+        restrictions:
+          type: object
+          properties:
+            completed_sessions:
+              type: object
+              properties:
+                limit:
+                  type: integer
+                  minimum: 1
+                  maximum: 100000000
+                  description: Empty string on update removes the limit.
         line_items:
           type: array
           items:
@@ -11337,6 +11422,24 @@ components:
     PaymentLinkUpdateParams:
       type: object
       properties:
+        custom_text: {$ref: '#/components/schemas/CustomTextParams'}
+        phone_number_collection:
+          type: object
+          description: 'enabled: the hosted page asks for a phone number; it lands in customer_details.phone and on a customer the checkout creates.'
+          properties:
+            enabled: {type: boolean}
+        inactive_message: {type: string, maxLength: 500}
+        restrictions:
+          type: object
+          properties:
+            completed_sessions:
+              type: object
+              properties:
+                limit:
+                  type: integer
+                  minimum: 1
+                  maximum: 100000000
+                  description: Empty string on update removes the limit.
         line_items:
           type: array
           items:

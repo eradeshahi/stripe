@@ -2,6 +2,7 @@
 
 namespace App\Http\Resources;
 
+use App\Billing\Support\CustomText;
 use App\Billing\Support\Expand;
 use App\Models\PaymentLink;
 use Illuminate\Http\Request;
@@ -29,10 +30,17 @@ class PaymentLinkResource extends JsonResource
             'automatic_tax' => ['enabled' => (bool) $this->automatic_tax_enabled, 'liability' => null],
             'billing_address_collection' => $this->billing_address_collection,
             'currency' => $this->currency ?? $items->first()?->price?->currency,
+            'custom_text' => CustomText::resource($this->custom_text),
             'customer_creation' => $this->customer_creation,
+            'inactive_message' => $this->inactive_message,
             'livemode' => (bool) $this->livemode,
             'metadata' => (object) ($this->metadata ?? []),
             'payment_method_collection' => $this->payment_method_collection,
+            'phone_number_collection' => ['enabled' => (bool) $this->phone_number_collection],
+            'restrictions' => $this->completed_sessions_limit === null ? null : ['completed_sessions' => [
+                'count' => (int) $this->completed_sessions_count,
+                'limit' => $this->completed_sessions_limit,
+            ]],
             'subscription_data' => [
                 'description' => $subscription['description'] ?? null,
                 'metadata' => (object) ($subscription['metadata'] ?? []),

@@ -24,6 +24,10 @@ class PaymentLink extends Model
             'active' => 'boolean',
             'allow_promotion_codes' => 'boolean',
             'automatic_tax_enabled' => 'boolean',
+            'phone_number_collection' => 'boolean',
+            'custom_text' => 'array',
+            'completed_sessions_limit' => 'integer',
+            'completed_sessions_count' => 'integer',
             'after_completion' => 'array',
             'subscription_data' => 'array',
             'metadata' => 'array',
@@ -39,6 +43,17 @@ class PaymentLink extends Model
     public static function findByToken(string $token): ?self
     {
         return preg_match('/^[a-z0-9]{32}$/', $token) ? self::withoutGlobalScopes()->where('public_token', $token)->first() : null;
+    }
+
+    public function limitReached(): bool
+    {
+        return $this->completed_sessions_limit !== null && $this->completed_sessions_count >= $this->completed_sessions_limit;
+    }
+
+    /** Whether new sessions may be opened (and completed). */
+    public function accepting(): bool
+    {
+        return $this->active && ! $this->limitReached();
     }
 
     public function items(): HasMany

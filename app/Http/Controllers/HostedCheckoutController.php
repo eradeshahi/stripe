@@ -71,7 +71,7 @@ class HostedCheckoutController extends Controller
 
             try {
                 if ($session->isOpen()) {
-                    $session = $this->checkout->complete($session, $request->only(['email', 'name', 'address', 'promotion_code', 'quantities']));
+                    $session = $this->checkout->complete($session, $request->only(['email', 'name', 'address', 'promotion_code', 'quantities', 'phone']));
                 }
 
                 if ($session->payment_status === 'unpaid') {

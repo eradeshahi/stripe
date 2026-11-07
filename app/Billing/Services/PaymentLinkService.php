@@ -5,6 +5,7 @@ namespace App\Billing\Services;
 use App\Billing\Exceptions\BillingException;
 use App\Billing\Payments\Gateways\GatewayException;
 use App\Billing\Payments\Gateways\GatewayResolver;
+use App\Billing\Support\CustomText;
 use App\Billing\Support\Patch;
 use App\Billing\Support\RedirectUrlGuard;
 use App\Http\Rules\Metadata;
@@ -12,6 +13,7 @@ use App\Models\CheckoutSession;
 use App\Models\PaymentLink;
 use App\Models\PaymentLinkItem;
 use App\Models\Price;
+use Illuminate\Support\Arr;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Validator;
 use Illuminate\Validation\Rule;
@@ -27,6 +29,7 @@ class PaymentLinkService
     private const FIELDS = [
         'line_items', 'active', 'allow_promotion_codes', 'after_completion', 'customer_creation',
         'billing_address_collection', 'payment_method_collection', 'subscription_data', 'metadata', 'currency', 'automatic_tax',
+        'restrictions', 'inactive_message', 'custom_text', 'phone_number_collection',
     ];
 
     public function __construct(
@@ -67,6 +70,10 @@ class PaymentLinkService
                 'payment_method_collection' => $data['payment_method_collection'] ?? 'always',
                 'subscription_data' => $mode === 'payment' ? null : ($this->subscriptionData($data['subscription_data'] ?? []) ?: null),
                 'metadata' => Metadata::normalize($data['metadata'] ?? null) ?: null,
+                'completed_sessions_limit' => $data['restrictions']['completed_sessions']['limit'] ?? null,
+                'inactive_message' => $data['inactive_message'] ?? null,
+                'custom_text' => CustomText::merge(null, $data['custom_text'] ?? []),
+                'phone_number_collection' => (bool) ($data['phone_number_collection']['enabled'] ?? false),
             ]);
 
             foreach ($items as $position => $item) {
@@ -119,6 +126,22 @@ class PaymentLinkService
                 if (isset($data[$field])) {
                     $link->{$field} = $data[$field];
                 }
+            }
+
+            if (isset($data['phone_number_collection']['enabled'])) {
+                $link->phone_number_collection = (bool) $data['phone_number_collection']['enabled'];
+            }
+
+            if (array_key_exists('inactive_message', $data)) {
+                $link->inactive_message = $data['inactive_message'];
+            }
+
+            if (Arr::has($data, 'restrictions.completed_sessions.limit')) {
+                $link->completed_sessions_limit = $data['restrictions']['completed_sessions']['limit'];
+            }
+
+            if (isset($data['custom_text'])) {
+                $link->custom_text = CustomText::merge($link->custom_text, $data['custom_text']);
             }
 
             if (isset($data['after_completion'])) {
@@ -192,6 +215,8 @@ class PaymentLinkService
                 'payment_method_collection' => $mode === 'payment' ? null : $link->payment_method_collection,
                 'subscription_data' => $mode === 'payment' ? null : ($link->subscription_data ?: null),
                 'metadata' => $link->metadata ?: null,
+                'custom_text' => $link->custom_text ?: null,
+                'phone_number_collection' => $link->phone_number_collection ? ['enabled' => true] : null,
                 'client_reference_id' => $prefill['client_reference_id'] ?? null,
                 'customer_email' => $prefill['prefilled_email'] ?? null,
             ], fn ($v) => $v !== null));
@@ -265,6 +290,13 @@ class PaymentLinkService
             'subscription_data.metadata' => ['nullable', new Metadata],
             'subscription_data.trial_settings.end_behavior.missing_payment_method' => ['nullable', Rule::in(['cancel', 'create_invoice', 'pause'])],
             'metadata' => ['nullable', new Metadata],
+            'inactive_message' => ['nullable', 'string', 'max:500'],
+            'phone_number_collection' => ['nullable', 'array'],
+            'phone_number_collection.enabled' => ['required_with:phone_number_collection', 'boolean'],
+            'restrictions' => ['nullable', 'array'],
+            'restrictions.completed_sessions' => ['nullable', 'array'],
+            'restrictions.completed_sessions.limit' => ['nullable', 'integer', 'min:1', 'max:100000000'],
+            ...CustomText::rules(),
         ];
     }
 
@@ -431,6 +463,27 @@ class PaymentLinkService
     private function normalizeInput(array $input): array
     {
         $input = $this->booleans($input);
+
+        if (array_key_exists('custom_text', $input)) {
+            $input['custom_text'] = CustomText::prepare($input['custom_text']);
+        }
+
+        if (array_key_exists('inactive_message', $input) && $input['inactive_message'] === '') {
+            $input['inactive_message'] = null;
+        }
+
+        // An empty string unsets the limit at any depth, as in Stripe.
+        if (array_key_exists('restrictions', $input) && $input['restrictions'] === '') {
+            $input['restrictions'] = ['completed_sessions' => ['limit' => null]];
+        }
+
+        if (is_array($input['restrictions'] ?? null) && ($input['restrictions']['completed_sessions'] ?? null) === '') {
+            $input['restrictions']['completed_sessions'] = ['limit' => null];
+        }
+
+        if (is_array($input['restrictions']['completed_sessions'] ?? null) && ($input['restrictions']['completed_sessions']['limit'] ?? null) === '') {
+            $input['restrictions']['completed_sessions']['limit'] = null;
+        }
 
         if (is_array($input['subscription_data'] ?? null)) {
             foreach (['trial_period_days', 'description'] as $key) {

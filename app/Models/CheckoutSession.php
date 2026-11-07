@@ -31,6 +31,8 @@ class CheckoutSession extends Model
             'metadata' => 'array',
             'allow_promotion_codes' => 'boolean',
             'automatic_tax_enabled' => 'boolean',
+            'phone_number_collection' => 'boolean',
+            'custom_text' => 'array',
             'amount_subtotal' => 'integer',
             'amount_total' => 'integer',
             'amount_discount' => 'integer',
