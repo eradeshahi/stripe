@@ -4,6 +4,7 @@ namespace App\Billing\Payments;
 
 use App\Billing\Enums\PaymentStatus;
 use App\Billing\Payments\Gateways\PaymentRedirect;
+use App\Billing\Payments\Gateways\RefundNotice;
 
 /**
  * What a driver tells us about a payment: synchronously (create, off-session charge, return verification) or
@@ -32,7 +33,15 @@ final readonly class PaymentResult
         public ?array $paymentMethod = null,
         // Gateway values to keep on the payment (provider_details), e.g. a bank's verified trace number.
         public ?array $details = null,
+        // Refunds the gateway reports for the payment (a webhook about them); such a result never settles the payment.
+        public array $refunds = [],
     ) {}
+
+    /** @param  list<RefundNotice>  $refunds */
+    public static function refunded(string $paymentId, string $callbackId, array $refunds): self
+    {
+        return new self(PaymentStatus::Pending, paymentId: $paymentId, callbackId: $callbackId, refunds: $refunds);
+    }
 
     public static function requiresAction(PaymentRedirect $redirect, ?string $reference = null): self
     {

@@ -11,7 +11,9 @@ use App\Billing\Payments\Gateways\GatewayDefinition;
 use App\Billing\Payments\Gateways\GatewayException;
 use App\Billing\Payments\Gateways\PaymentRedirect;
 use App\Billing\Payments\Gateways\PaymentRequest;
+use App\Billing\Payments\Gateways\RefundNotice;
 use App\Billing\Payments\Gateways\RefundResult;
+use App\Billing\Payments\RefundStatus;
 use App\Billing\Payments\PaymentResult;
 use App\Models\Payment;
 use App\Models\PaymentMethod;
@@ -175,6 +177,10 @@ class StripeDriver extends AbstractGatewayDriver
         $paymentId = $object['metadata']['payment_id'] ?? null;
         $callbackId = (string) ($event['id'] ?? '');
 
+        if (in_array($event['type'] ?? null, ['charge.refunded', 'refund.created', 'refund.updated', 'charge.refund.updated'], true)) {
+            return $callbackId !== '' ? $this->refundsByWebhook($event['type'], $object, $callbackId) : null;
+        }
+
         if (! is_string($paymentId) || $callbackId === '') {
             return null;
         }
@@ -314,6 +320,55 @@ class StripeDriver extends AbstractGatewayDriver
         }
 
         return $this->collected($intent, $payment, null, $callbackId);
+    }
+
+    /**
+     * Refunds made in the Stripe dashboard (or any status change of one). The refund's own metadata names the payment
+     * only when we issued it; otherwise the PaymentIntent does. A charge event lists its refunds, as the embedded list
+     * is not part of newer API versions.
+     *
+     * @param  array<string, mixed>  $object
+     */
+    private function refundsByWebhook(string $type, array $object, string $callbackId): ?PaymentResult
+    {
+        $intentId = $object['payment_intent'] ?? null;
+        $paymentId = $object['metadata']['payment_id'] ?? null;
+
+        if (! is_string($paymentId) && is_string($intentId)) {
+            $response = $this->http()->get("/v1/payment_intents/{$intentId}");
+
+            if ($response->serverError()) {
+                throw new RuntimeException("Stripe request failed with status {$response->status()}.");
+            }
+
+            $paymentId = $response->successful() ? $response->json('metadata.payment_id') : null;
+        }
+
+        if (! is_string($paymentId)) {
+            return null;
+        }
+
+        $refunds = $type === 'charge.refunded'
+            ? (array) ($this->object($this->http()->get('/v1/refunds', ['charge' => (string) ($object['id'] ?? ''), 'limit' => 100]))['data'] ?? [])
+            : [$object];
+
+        $notices = [];
+
+        foreach ($refunds as $refund) {
+            $status = match ($refund['status'] ?? null) {
+                'succeeded' => RefundStatus::Succeeded,
+                'pending', 'requires_action' => RefundStatus::Pending,
+                'failed' => RefundStatus::Failed,
+                'canceled' => RefundStatus::Canceled,
+                default => null,
+            };
+
+            if ($status !== null && is_string($refund['id'] ?? null) && is_int($refund['amount'] ?? null) && ($refund['livemode'] ?? $this->connection->livemode) === $this->connection->livemode) {
+                $notices[] = new RefundNotice($refund['id'], $refund['amount'], strtolower((string) ($refund['currency'] ?? '')), $status, is_string($refund['reason'] ?? null) ? $refund['reason'] : null);
+            }
+        }
+
+        return $notices === [] ? null : PaymentResult::refunded($paymentId, $callbackId, $notices);
     }
 
     /** @return array<string, mixed>|null a reusable card, only when the customer agreed to save it */

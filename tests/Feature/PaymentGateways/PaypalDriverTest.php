@@ -9,6 +9,7 @@ use App\Models\Event;
 use App\Models\Invoice;
 use App\Models\Payment;
 use App\Models\PaymentGateway;
+use App\Models\Refund;
 use Illuminate\Http\Client\Factory;
 use Illuminate\Http\Client\Request as HttpRequest;
 use Illuminate\Support\Facades\Http;
@@ -79,9 +80,9 @@ class PaypalDriverTest extends TestCase
         return [$id, Payment::query()->findOrFail($id)->return_token];
     }
 
-    private function webhook(PaymentGateway $gateway, array $event, bool $valid = true, ?string $raw = null)
+    private function webhook(PaymentGateway $gateway, array $event, bool $valid = true, ?string $raw = null, array $stubs = [])
     {
-        $this->fake([self::API.'/v1/notifications/verify-webhook-signature' => Http::response(['verification_status' => $valid ? 'SUCCESS' : 'FAILURE'])]);
+        $this->fake($stubs + [self::API.'/v1/notifications/verify-webhook-signature' => Http::response(['verification_status' => $valid ? 'SUCCESS' : 'FAILURE'])]);
         $raw ??= json_encode($event);
 
         return $this->call('POST', "/webhooks/gateways/{$gateway->id}", [], [], [], $this->transformHeadersToServerVars([
@@ -332,5 +333,56 @@ class PaypalDriverTest extends TestCase
         $failed = $this->postJson('/v1/payments', ['invoice' => $other->id], $this->apiHeaders())->assertOk()->assertJsonPath('status', 'failed');
         $this->assertStringNotContainsString('Another_secret_5555', $failed->getContent());
         $this->assertStringNotContainsString('Client Authentication', $failed->getContent());
+    }
+
+    public function test_refunds_and_reversals_made_at_paypal_are_mirrored_once_and_status_changes_update_them(): void
+    {
+        $gateway = $this->gateway();
+        [$id, $token] = $this->start($this->openInvoice());
+        $this->fake([self::API.'/v2/checkout/orders/ORD-1/capture' => Http::response($this->order('ORD-1', 'COMPLETED', $this->capture()), 201)]);
+        $this->get("/pay/return/{$token}?token=ORD-1");
+
+        $refund = fn (string $id, string $status, string $value = '3.00', array $extra = []) => $extra + [
+            'id' => $id, 'status' => $status, 'amount' => ['currency_code' => 'USD', 'value' => $value],
+            'links' => [['rel' => 'self', 'href' => self::API."/v2/payments/refunds/{$id}"], ['rel' => 'up', 'href' => self::API.'/v2/payments/captures/CAP-1']],
+        ];
+        $capture = Http::response(['id' => 'CAP-1', 'supplementary_data' => ['related_ids' => ['order_id' => 'ORD-1']]]);
+        $send = function (string $event, string $type, array $resource) use ($gateway, $capture) {
+            return $this->webhook($gateway, ['id' => $event, 'event_type' => $type, 'resource' => $resource], stubs: [self::API.'/v2/payments/captures/CAP-1' => $capture]);
+        };
+
+        $send('WH-R1', 'PAYMENT.CAPTURE.REFUNDED', $refund('RF-D1', 'COMPLETED'))->assertOk();
+        Http::assertSent(fn (HttpRequest $r) => $r->method() === 'GET' && $r->url() === self::API.'/v2/payments/captures/CAP-1' && $r->hasHeader('Authorization', 'Bearer '.self::ACCESS));
+        $send('WH-R1', 'PAYMENT.CAPTURE.REFUNDED', $refund('RF-D1', 'COMPLETED'))->assertOk();
+        $send('WH-R2', 'PAYMENT.CAPTURE.REFUNDED', $refund('RF-D1', 'COMPLETED'))->assertOk();
+
+        $this->assertSame(1, Refund::query()->where('reference', 'RF-D1')->count());
+        $this->assertSame(300, Payment::query()->find($id)->refunded_amount);
+        $this->assertSame(1, Event::query()->where('type', 'payment.refunded')->count());
+
+        // A refund we issued is the same reference; a pending one completes later; the order id may come with the event.
+        $this->fake([
+            self::API.'/v2/checkout/orders/ORD-1' => Http::response($this->order('ORD-1', 'COMPLETED', $this->capture())),
+            self::API.'/v2/payments/captures/CAP-1/refund' => Http::response(['id' => 'RF-OWN', 'status' => 'COMPLETED'], 201),
+        ]);
+        $this->postJson("/v1/payments/{$id}/refunds", ['amount' => 100], $this->apiHeaders())->assertOk()->assertJsonPath('reference', 'RF-OWN');
+        $send('WH-R3', 'PAYMENT.CAPTURE.REFUNDED', $refund('RF-OWN', 'COMPLETED', '1.00'))->assertOk();
+        $send('WH-R4', 'PAYMENT.CAPTURE.REFUNDED', $refund('RF-P', 'PENDING', '2.00', ['supplementary_data' => ['related_ids' => ['order_id' => 'ORD-1']]]))->assertOk();
+        $this->assertSame(2, Refund::query()->where('status', 'succeeded')->count());
+        $this->assertSame(400, Payment::query()->find($id)->refunded_amount);
+
+        $send('WH-R5', 'PAYMENT.CAPTURE.REFUNDED', $refund('RF-P', 'COMPLETED', '2.00'))->assertOk();
+        $this->assertSame(600, Payment::query()->find($id)->refunded_amount);
+
+        $send('WH-R6', 'PAYMENT.CAPTURE.REVERSED', $refund('RV-1', 'REVERSED', '4.00'))->assertOk();
+        $this->assertSame(1000, Payment::query()->find($id)->refunded_amount);
+        $this->assertSame(4, Refund::query()->count());
+
+        // A refund of an order that is not ours, or beyond what is left, changes nothing.
+        $this->webhook($gateway, ['id' => 'WH-R7', 'event_type' => 'PAYMENT.CAPTURE.REFUNDED', 'resource' => $refund('RF-X', 'COMPLETED', '1.00', ['links' => [['rel' => 'up', 'href' => self::API.'/v2/payments/captures/CAP-9']]])],
+            stubs: [self::API.'/v2/payments/captures/CAP-9' => Http::response(['id' => 'CAP-9', 'supplementary_data' => ['related_ids' => ['order_id' => 'ORD-NOT-OURS']]])])
+            ->assertOk()->assertJsonPath('ignored', true);
+        $send('WH-R8', 'PAYMENT.CAPTURE.REFUNDED', $refund('RF-BIG', 'COMPLETED', '5.00'))->assertOk();
+        $this->assertSame(4, Refund::query()->count());
     }
 }

@@ -10,8 +10,10 @@ use App\Billing\Payments\Gateways\GatewayDefinition;
 use App\Billing\Payments\Gateways\GatewayException;
 use App\Billing\Payments\Gateways\PaymentRedirect;
 use App\Billing\Payments\Gateways\PaymentRequest;
+use App\Billing\Payments\Gateways\RefundNotice;
 use App\Billing\Payments\Gateways\RefundResult;
 use App\Billing\Payments\PaymentResult;
+use App\Billing\Payments\RefundStatus;
 use App\Models\Payment;
 use Illuminate\Contracts\Encryption\DecryptException;
 use Illuminate\Http\Client\PendingRequest;
@@ -174,7 +176,11 @@ class PaypalDriver extends AbstractGatewayDriver
         $resource = is_array($event) ? ($event['resource'] ?? null) : null;
         $type = is_array($event) ? ($event['event_type'] ?? null) : null;
 
-        // PAYMENT.CAPTURE.REFUNDED and other events do not settle a payment: refunds are recorded by the refund API.
+        if (is_array($resource) && in_array($type, ['PAYMENT.CAPTURE.REFUNDED', 'PAYMENT.CAPTURE.REVERSED'], true)) {
+            return $this->refundByWebhook($resource, (string) ($event['id'] ?? ''));
+        }
+
+        // Other events do not settle a payment.
         if (! is_array($resource) || ! in_array($type, ['PAYMENT.CAPTURE.COMPLETED', 'PAYMENT.CAPTURE.DENIED', 'PAYMENT.CAPTURE.PENDING'], true)) {
             return null;
         }
@@ -183,6 +189,50 @@ class PaypalDriver extends AbstractGatewayDriver
         $payment = is_string($order) ? Payment::query()->where('payment_gateway_id', $this->connection->id)->where('provider_reference', $order)->first() : null;
 
         return $payment ? $this->fromCapture($resource, $order, $payment, (string) ($event['id'] ?? '')) : null;
+    }
+
+    /**
+     * The resource is the refund (or reversal) itself. It names the order only sometimes; otherwise its "up" link
+     * leads to the capture, which does. Only the capture id is taken from the link, never its host.
+     *
+     * @param  array<string, mixed>  $refund
+     */
+    private function refundByWebhook(array $refund, string $callbackId): ?PaymentResult
+    {
+        $status = match ($refund['status'] ?? null) {
+            'COMPLETED', 'REVERSED' => RefundStatus::Succeeded,
+            'PENDING' => RefundStatus::Pending,
+            'FAILED' => RefundStatus::Failed,
+            'CANCELLED' => RefundStatus::Canceled,
+            default => null,
+        };
+        $currency = strtolower((string) ($refund['amount']['currency_code'] ?? ''));
+        $amount = $currency !== '' ? GatewayAmount::fromDecimal((string) ($refund['amount']['value'] ?? ''), $currency) : null;
+        $order = $refund['supplementary_data']['related_ids']['order_id'] ?? null;
+
+        if ($status === null || $callbackId === '' || ! is_string($refund['id'] ?? null) || $amount === null) {
+            return null;
+        }
+
+        if (! is_string($order)) {
+            $up = collect($refund['links'] ?? [])->first(fn ($link) => ($link['rel'] ?? null) === 'up');
+
+            if (! is_string($up['href'] ?? null) || ! preg_match('#/v2/payments/captures/([A-Za-z0-9_-]+)$#', $up['href'], $match)) {
+                return null;
+            }
+
+            $capture = $this->send('get', "/v2/payments/captures/{$match[1]}");
+
+            if ($capture->serverError()) {
+                throw new RuntimeException('PayPal capture lookup failed.');
+            }
+
+            $order = $capture->successful() ? $capture->json('supplementary_data.related_ids.order_id') : null;
+        }
+
+        $payment = is_string($order) ? Payment::query()->where('payment_gateway_id', $this->connection->id)->where('provider_reference', $order)->first() : null;
+
+        return $payment ? PaymentResult::refunded($payment->id, $callbackId, [new RefundNotice($refund['id'], $amount, $currency, $status)]) : null;
     }
 
     public function refund(Payment $payment, int $amount, ?string $reason = null): RefundResult

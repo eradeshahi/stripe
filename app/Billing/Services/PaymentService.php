@@ -9,6 +9,7 @@ use App\Billing\Payments\Gateways\GatewayCapability;
 use App\Billing\Payments\Gateways\GatewayResolver;
 use App\Billing\Payments\Gateways\GatewayTarget;
 use App\Billing\Payments\Gateways\PaymentRequest;
+use App\Billing\Payments\Gateways\RefundNotice;
 use App\Billing\Payments\PaymentManager;
 use App\Billing\Payments\PaymentResult;
 use App\Billing\Payments\RefundRecorder;
@@ -206,8 +207,54 @@ class PaymentService
 
             $callbackId = $result->callbackId ?? hash('sha256', $request->getContent());
 
-            return DB::transaction(fn (): Payment => $this->ledger($gateway->id, $callbackId, $payment) ? $this->apply($payment, $result) : $payment->refresh());
+            return DB::transaction(function () use ($gateway, $callbackId, $payment, $result): Payment {
+                if (! $this->ledger($gateway->id, $callbackId, $payment)) {
+                    return $payment->refresh();
+                }
+
+                if ($result->refunds === []) {
+                    return $this->apply($payment, $result);
+                }
+
+                $this->mirrorRefunds($payment, $result->refunds);
+
+                return $payment->refresh();
+            });
         });
+    }
+
+    /**
+     * Refunds made at the gateway itself, recorded like any refund made elsewhere. A refund we issued is found by its
+     * reference (only its status can change); one that cannot be recorded (amount beyond what is refundable) is reported.
+     *
+     * @param  list<RefundNotice>  $notices
+     */
+    private function mirrorRefunds(Payment $payment, array $notices): void
+    {
+        foreach ($notices as $notice) {
+            if ($notice->currency !== $payment->currency) {
+                continue;
+            }
+
+            try {
+                $existing = Refund::query()->where('payment_id', $payment->id)->where('reference', $notice->reference)->first();
+
+                if ($existing) {
+                    $existing->status === RefundStatus::Pending && $notice->status !== RefundStatus::Pending && $this->refunds->transition($existing, $notice->status);
+
+                    continue;
+                }
+
+                $this->refunds->record($payment, [
+                    'reference' => $notice->reference,
+                    'amount' => $notice->amount,
+                    'status' => $notice->status->value,
+                    'reason' => $notice->reason,
+                ]);
+            } catch (BillingException $e) {
+                report($e);
+            }
+        }
     }
 
     /**
