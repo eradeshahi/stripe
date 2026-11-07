@@ -123,8 +123,9 @@ Scheduled every 10 minutes (`withoutOverlapping`, `onOneServer`). It only looks 
 - **Failures**: work runs in chunks of 100; a driver exception for one payment is reported (`report()`) and the run
   continues. The command prints `Checked N payment(s): S settled, A abandoned, E error(s).`
 
-Per driver: Zarinpal repeats `verify.json` with the stored authority and amount (only `100`/`101` settles; any other
-code decides nothing, the customer may still be paying); SEP repeats `VerifyTransaction` with the `RefNum` the bank
+Per driver: Zarinpal first asks `inquiry.json` about the stored authority and calls `verify.json` only when it answers
+`PAID` or `VERIFIED` (so an authority the customer is still paying is never verified early; only `100`/`101` settles,
+anything else decides nothing); SEP repeats `VerifyTransaction` with the `RefNum` the bank
 posted back (without one nothing is asked: the bank never confirmed a transaction and reverses it itself); Stripe
 retrieves the Checkout Session (`cs_`) or the PaymentIntent of a processing renewal charge (`pi_`); PayPal reads the
 order and captures an `APPROVED` one with `PayPal-Request-Id` = the `pay_` id, the same key as the return.
@@ -184,8 +185,8 @@ record-only (Zarinpal's refund API needs a separate OAuth access token; not impl
   `?Authority=&Status=OK|NOK`; the driver always calls `verify.json` (code 100 = paid, 101 = already verified = paid).
   A failed verify after `Status=NOK` is a cancellation (no failed attempt counted); after `OK` it is a failure whose
   `failure_code` maps the Zarinpal code (`-50` amount_mismatch, `-51` payment_failed, `-54` authority_invalid, others
-  `zarinpal_<n>`). An Authority that is not the payment's is ignored. Reconciliation repeats the same verify
-  without the customer.
+  `zarinpal_<n>`). An Authority that is not the payment's is ignored. Reconciliation runs the same verify
+  without the customer, but only after `inquiry.json` reports the authority paid.
 - **Metadata**: `order_id` = invoice number, `email`, and `mobile` (only when it normalizes to `09xxxxxxxxx`).
 
 ## Saman Electronic Payment (SEP, `sep`)
@@ -309,9 +310,10 @@ gateway's sandbox (or with a test terminal) with real credentials and confirm:
 - **Zarinpal**: the v4 request accepts `currency` `IRR`/`IRT` and verify uses the same unit; the callback arrives as
   GET `?Authority=&Status=OK|NOK` with that casing; verify returns `100`, then `101` on a repeat; a canceled payment
   verifies to an error code without side effects; the error HTTP status and body shape (`errors.code`); the minimum
-  amount; whether the callback domain must match the one registered in the panel; that a verify sent while the
-  customer is still on the payment page (reconciliation) answers an error without side effects and does not stop the
-  later payment from verifying; how long before Zarinpal reverses an unverified payment (reconciliation must reach it
+  amount; whether the callback domain must match the one registered in the panel; that `inquiry.json`
+  (`merchant_id`, `authority`) answers `data.status` `IN_BANK` while the customer is still paying and `PAID` /
+  `VERIFIED` after (reconciliation verifies only then; if the endpoint differs, reconciliation decides nothing for
+  Zarinpal and only the cut-off cancels); how long before Zarinpal reverses an unverified payment (reconciliation must reach it
   first).
 - **SEP (Saman)**: the test host (`SepDriver::TEST_BASE` is a placeholder); token request field casing and that
   `TerminalId` may be an integer; the `/OnlinePG/OnlinePG` form (is `GetMethod` needed?); the POST-back fields and

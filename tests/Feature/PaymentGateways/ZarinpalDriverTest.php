@@ -242,21 +242,28 @@ class ZarinpalDriverTest extends TestCase
         $this->assertStringContainsString('5555', $outputs[0]);
     }
 
-    public function test_reconciliation_verifies_the_stored_authority_and_only_a_success_settles(): void
+    public function test_reconciliation_verifies_only_an_authority_the_inquiry_reports_paid(): void
     {
         $this->gateway();
         $invoice = $this->invoice();
-        Http::fake([self::REQUEST => $this->accepted(), self::VERIFY => Http::sequence()->pushResponse($this->rejected(-51, 'Payment failed'))->pushResponse($this->verified(100))]);
+        $inquiry = fn (string $status) => Http::response(['data' => ['status' => $status, 'code' => 100], 'errors' => []]);
+        Http::fake([
+            self::REQUEST => $this->accepted(),
+            self::SANDBOX.'/pg/v4/payment/inquiry.json' => Http::sequence()->pushResponse($inquiry('IN_BANK'))->pushResponse($inquiry('PAID')),
+            self::VERIFY => $this->verified(100),
+        ]);
         [$payment] = $this->start($invoice);
 
         $this->travel(6)->minutes();
         $this->artisan('billing:payments:reconcile')->assertSuccessful();
         $this->assertSame(PaymentStatus::RequiresAction, $payment->fresh()->status);
         $this->assertSame(0, $invoice->fresh()->attempt_count);
+        Http::assertNotSent(fn (HttpRequest $r) => $r->url() === self::VERIFY);
 
         $this->travel(10)->minutes();
         $this->artisan('billing:payments:reconcile')->assertSuccessful();
 
+        Http::assertSent(fn (HttpRequest $r) => $r->url() === self::SANDBOX.'/pg/v4/payment/inquiry.json' && $r->data() === ['merchant_id' => self::MERCHANT, 'authority' => self::AUTHORITY]);
         Http::assertSent(fn (HttpRequest $r) => $r->url() === self::VERIFY && $r->data() === ['merchant_id' => self::MERCHANT, 'amount' => 50000, 'authority' => self::AUTHORITY]);
         $this->assertSame(InvoiceStatus::Paid, $invoice->fresh()->status);
         $this->assertSame(1, Event::query()->where('type', 'payment.succeeded')->count());

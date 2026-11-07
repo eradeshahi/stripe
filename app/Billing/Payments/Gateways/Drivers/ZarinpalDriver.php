@@ -92,12 +92,24 @@ class ZarinpalDriver extends AbstractGatewayDriver
         return $cancelled ? PaymentResult::canceled($authority) : $this->error($body, 'zarinpal_unverified', $authority);
     }
 
-    /** Reconciliation: the same verify with the stored authority; anything but a success decides nothing (the customer may still be paying). */
+    /**
+     * Reconciliation: inquiry first, so an authority the customer is still paying is never verified early; only a
+     * paid (or already verified) one is verified. Anything else decides nothing.
+     */
     public function lookupPayment(Payment $payment): ?PaymentResult
     {
         $authority = (string) $payment->provider_reference;
 
         if ($authority === '') {
+            return null;
+        }
+
+        $inquiry = $this->call('/pg/v4/payment/inquiry.json', [
+            'merchant_id' => $this->connection->credential('merchant_id'),
+            'authority' => $authority,
+        ]);
+
+        if (! in_array($inquiry['data']['status'] ?? null, ['PAID', 'VERIFIED'], true)) {
             return null;
         }
 
