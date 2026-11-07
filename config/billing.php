@@ -1,5 +1,8 @@
 <?php
 
+use App\Billing\Payments\Gateways\Drivers\MellatDriver;
+use App\Billing\Payments\Gateways\Drivers\ParsianDriver;
+use App\Billing\Payments\Gateways\Drivers\PasargadDriver;
 use App\Billing\Payments\Gateways\Drivers\PaypalDriver;
 use App\Billing\Payments\Gateways\Drivers\SepDriver;
 use App\Billing\Payments\Gateways\Drivers\StripeDriver;
@@ -63,6 +66,9 @@ return [
         'drivers' => [
             'zarinpal' => ZarinpalDriver::class,
             'sep' => SepDriver::class,
+            'mellat' => MellatDriver::class,
+            'parsian' => ParsianDriver::class,
+            'pasargad' => PasargadDriver::class,
             'stripe' => StripeDriver::class,
             'paypal' => PaypalDriver::class,
         ],

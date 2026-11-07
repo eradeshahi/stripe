@@ -2085,5 +2085,20 @@
     "Collecting consent to your terms of service needs a terms of service URL in the account settings, or a custom_text[terms_of_service_acceptance] message.": "برای گرفتن موافقت با شرایط خدمات، نشانی شرایط خدمات در تنظیمات حساب یا پیام custom_text[terms_of_service_acceptance] لازم است.",
     ":param[:key] is not supported.": ":param[:key] پشتیبانی نمی‌شود.",
     "Received unknown parameter: :param[:key]": "پارامتر ناشناخته دریافت شد: :param[:key]",
-    "Colors must be hex values like #1d4ed8.": "رنگ‌ها باید مقدار هگز مانند #1d4ed8 باشند."
+    "Colors must be hex values like #1d4ed8.": "رنگ‌ها باید مقدار هگز مانند #1d4ed8 باشند.",
+    "Mellat (Behpardakht)": "ملت (به‌پرداخت)",
+    "Terminal ID": "شماره ترمینال (Terminal ID)",
+    "Username": "نام کاربری",
+    "The terminal number issued by Behpardakht Mellat. The bank must also whitelist this server's IP address.": "شماره ترمینالی که به‌پرداخت ملت صادر کرده است. بانک باید IP این سرور را هم در فهرست مجاز قرار دهد.",
+    "Shaparak card gateway of Bank Mellat (Behpardakht). Rial only. The customer is sent to the bank with a POST form and comes back to the return URL.": "درگاه شاپرکی بانک ملت (به‌پرداخت). فقط ریال. مشتری با فرم POST به بانک می‌رود و به نشانی بازگشت برمی‌گردد.",
+    "Parsian (PEC)": "پارسیان (تجارت الکترونیک پارسیان)",
+    "PIN (LoginAccount)": "پین (LoginAccount)",
+    "The merchant PIN issued by Parsian E-Commerce. The bank must also whitelist this server's IP address.": "پین پذیرنده که تجارت الکترونیک پارسیان صادر کرده است. بانک باید IP این سرور را هم در فهرست مجاز قرار دهد.",
+    "Shaparak card gateway of Parsian Bank (PEC). Rial only. The customer is sent to the bank and comes back to the return URL.": "درگاه شاپرکی بانک پارسیان (PEC). فقط ریال. مشتری به بانک می‌رود و به نشانی بازگشت برمی‌گردد.",
+    "Pasargad (PEP)": "پاسارگاد (پرداخت الکترونیک پاسارگاد)",
+    "Terminal number": "شماره ترمینال",
+    "The terminal number issued by Pasargad Electronic Payment.": "شماره ترمینالی که پرداخت الکترونیک پاسارگاد صادر کرده است.",
+    "Shaparak card gateway of Bank Pasargad (PEP). Rial only. The customer is sent to the bank and comes back to the return URL.": "درگاه شاپرکی بانک پاسارگاد (PEP). فقط ریال. مشتری به بانک می‌رود و به نشانی بازگشت برمی‌گردد.",
+    "Access token (refunds)": "توکن دسترسی (بازپرداخت)",
+    "Optional. A Zarinpal panel access token allowed to create refunds. Without it, refunds are only recorded here.": "اختیاری. توکن دسترسی پنل زرین‌پال با مجوز ثبت بازپرداخت. بدون آن، بازپرداخت‌ها فقط اینجا ثبت می‌شوند."
 }

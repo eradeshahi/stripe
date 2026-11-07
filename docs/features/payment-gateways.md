@@ -1,7 +1,7 @@
 # Payment gateways
 
-Billing never depends on a gateway. Merchants may connect their own gateways (Zarinpal, Shaparak banks such as
-Saman/SEP, Stripe, PayPal, ...) so customers can pay online; without one, everything runs on merchant payment reports.
+Billing never depends on a gateway. Merchants may connect their own gateways (Zarinpal, Shaparak banks: Saman/SEP,
+Mellat/Behpardakht, Parsian/PEC, Pasargad/PEP, Stripe, PayPal, ...) so customers can pay online; without one, everything runs on merchant payment reports.
 Design and owner requirements: [specs/payment-gateways.md](../specs/payment-gateways.md).
 
 ## Pieces
@@ -113,7 +113,7 @@ already paid or void, and for the part of a payment the merchant reported under 
 than the gateway collected (`provider_details.over_collected_amount`, see [Known gaps](#known-gaps)). To close it, refund the collected money: `POST /v1/payments/{id}/refunds` with the `reference`
 of a refund made at the gateway, or without one to issue it through the driver when it has `refunds`; the amount is
 at most `reported_amount`, in `reported_currency`. Once the refunds cover it (for an over-collection: reach
-`over_collected_amount`), `requires_refund_at` is cleared. Drivers that refund or reverse a mismatch themselves (the four below)
+`over_collected_amount`), `requires_refund_at` is cleared. Drivers that refund or reverse a mismatch themselves (every driver below)
 return `failed('amount_mismatch')` instead and get no `payment.requires_refund`. Platform callbacks
 (`/webhooks/payments/{provider}`) still answer `400 amount_mismatch` and store nothing: they are reports the sender
 can correct and send again, and their amount is optional. `reference` must be the gateway's globally unique id
@@ -147,7 +147,7 @@ Scheduled every 10 minutes (`withoutOverlapping`, `onOneServer`). It only looks 
 - **Failures**: work runs in chunks of 100; a driver exception for one payment is reported (`report()`) and the run
   continues. The command prints `Checked N payment(s): S settled, A abandoned, E error(s).`
 
-Per driver: Zarinpal first asks `inquiry.json` about the stored authority and calls `verify.json` only when it answers
+Per driver (Mellat, Parsian and Pasargad: see their sections): Zarinpal first asks `inquiry.json` about the stored authority and calls `verify.json` only when it answers
 `PAID` or `VERIFIED` (so an authority the customer is still paying is never verified early; only `100`/`101` settles,
 anything else decides nothing); SEP repeats `VerifyTransaction` with the `RefNum` the bank
 posted back (without one nothing is asked: the bank never confirmed a transaction and reverses it itself); Stripe
@@ -195,11 +195,10 @@ connecting and for credential changes, audit log).
 
 ## Zarinpal (`zarinpal`)
 
-Iranian gateway, API v4. Capabilities: `redirect`, `return_verify`. No webhook, no off-session charges, refunds stay
-record-only (Zarinpal's refund API needs a separate OAuth access token; not implemented).
+Iranian gateway, API v4. Capabilities: `redirect`, `return_verify`, `refunds`. No webhook, no off-session charges.
 
 - **Credentials**: `merchant_id` (the 36-character merchant code of the gateway in the Zarinpal panel; stored encrypted,
-  shown masked). The label, field and description follow the interface language (`Zarinpal` in English,
+  shown masked) and, optional, `access_token` (a Zarinpal panel access token allowed to create refunds). The label, field and description follow the interface language (`Zarinpal` in English,
   `زرین‌پال` in Persian, from `lang/fa.json`). A test-mode connection talks to `sandbox.zarinpal.com`, a live one to `payment.zarinpal.com`.
 - **URLs to register**: none for callbacks (the callback URL is sent with each request: `/pay/return/{token}`).
   In the Zarinpal panel the merchant's domain must match the site that serves `/pay/return/...`, and the server's
@@ -212,6 +211,17 @@ record-only (Zarinpal's refund API needs a separate OAuth access token; not impl
   `zarinpal_<n>`). An Authority that is not the payment's is ignored. Reconciliation runs the same verify
   without the customer, but only after `inquiry.json` reports the authority paid.
 - **Metadata**: `order_id` = invoice number, `email`, and `mobile` (only when it normalizes to `09xxxxxxxxx`).
+- **Refunds**: with `access_token`, `POST /v1/payments/{id}/refunds` without a reference calls the GraphQL mutation
+  `AddRefund` (`https://next.zarinpal.com/api/v4/graphql/`, `Authorization: Bearer <access_token>`; test connections
+  use `sandbox.zarinpal.com/api/v4/graphql/`, a placeholder) with `session_id` = the `ref_id` verify returned (kept in
+  `provider_details.ref_id` since this release; older payments have none and are refused with
+  `zarinpal_session_unknown`), the amount in rials (IRT x 10), `method` `PAYA` and `reason` `CUSTOMER_REQUEST`
+  (`DUPLICATE_TRANSACTION` for reason `duplicate`). Minimum 20,000 IRR. The refund is recorded under Zarinpal's refund
+  `id`, `pending` unless `timeline.refund_status` already says done or failed; Zarinpal sends no refund webhook, so
+  the merchant settles a pending one by hand (`POST /v1/payments/{id}/refunds/{re}`). A GraphQL error or a 401 fails
+  the request (`gateway_refund_failed`) without a ledger row. Zarinpal takes no idempotency key: when a refund call
+  times out, look in the Zarinpal panel before trying again. Without `access_token` the API answers as before (400,
+  pass the `reference` of a refund you made) and refunds are only recorded.
 
 ## Saman Electronic Payment (SEP, `sep`)
 
@@ -245,15 +255,85 @@ Shaparak card gateway of Saman Bank (`app/Billing/Payments/Gateways/Drivers/SepD
   page to match the bank statement. A verify answered with code 2 (already verified) still decides nothing: SEP does
   not say which order it belongs to, so a `RefNum` replayed from another payment must not settle this one.
 
-### Adding another Shaparak bank (Mellat/Behpardakht, Parsian, Pasargad)
+## Mellat / Behpardakht (`mellat`)
 
-They share SEP's shape: a server-side token/payment request, a POST-form or GET redirect, the bank's POST-back to
-`returnUrl`, then a server-side verify (and settle/reverse) call. Copy `SepDriver`, change `definition()` (key,
-credential fields such as terminal, username, password or merchant code, sandbox/live hosts), `createPayment()`
-(the bank's request signing and field names, often SOAP: build the envelope with Http), and the field names read in
-`verifyReturn()` (Mellat `RefId/ResCode/SaleReferenceId`, Parsian `Token/status/RRN`). Keep the rules: the reference
-is the bank's unique token, the verified amount must equal `$payment->amount` (reverse otherwise), `canceled()` for
-a customer who gave up, and register one line in `config/billing.php`. No other code changes.
+Shaparak card gateway of Bank Mellat (`app/Billing/Payments/Gateways/Drivers/MellatDriver.php`), SOAP
+(`/pgwchannel/services/pgw`, namespace `http://interfaces.core.sw.bps.com/`, the envelope built with Http).
+Capabilities: `redirect` (POST form), `return_verify`. Rial only, minimum 10,000 IRR, amounts sent as integer rials.
+
+- **Credentials**: `terminal_id`, `username`, `password` (all secret). Register the server's outbound IP at the bank.
+- **Order id**: Mellat wants a numeric `orderId` unique per terminal. It is derived from the `pay_` id (the first 60
+  bits of its SHA-256), so a retried start is refused by the bank as a duplicate; it is kept as
+  `provider_details.order_id` to find the payment in the bank panel.
+- **Flow**: `bpPayRequest {terminalId, userName, userPassword, orderId, amount, localDate (Ymd, Tehran), localTime
+  (His), additionalData = "Invoice <number>", callBackUrl = /pay/return/{token}, payerId 0}` -> `"0,<RefId>"` (the
+  RefId is the `provider_reference`) -> POST form `RefId` to `/pgwchannel/startpay.mellat` -> the bank POSTs
+  `RefId, ResCode, SaleOrderId, SaleReferenceId, CardHolderPan, FinalAmount` -> `bpVerifyRequest` then
+  `bpSettleRequest` with `orderId = saleOrderId` and `saleReferenceId`. `0` or `43` (already verified) and `0` or `45`
+  (already settled) settle: the order and the sale reference tie a repeat to this payment, so accepting it is safe.
+- **Browser values**: a `RefId` or `SaleOrderId` that is not the payment's is ignored. `ResCode 17` is a cancel (no
+  attempt counted), any other non-zero code a decline; nothing is settled without the bank's verify.
+- **Reversal**: verify returns no amount. When the posted `FinalAmount` differs from the payment, or settle is refused,
+  `bpReversalRequest` runs and the payment fails with `amount_mismatch` or `settle_failed` (`..._not_reversed` when
+  the reversal was refused too: reverse it in the bank panel). An outage leaves the payment unchanged.
+- **Reconciliation**: `SaleReferenceId` and the posted amount are kept at the post-back
+  (`provider_details.sale_reference_id`, `posted_amount`), so a verify or settle whose answer was lost is repeated by
+  `billing:payments:reconcile`; without a sale reference nothing is asked (the bank reverses unverified sales itself).
+- **Refunds**: record-only. **Hosts**: live `https://bpm.shaparak.ir`; `MellatDriver::TEST_BASE`
+  (`https://sandbox.bpm.shaparak.ir`) is a placeholder, as for SEP.
+
+## Parsian / PEC (`parsian`)
+
+Shaparak card gateway of Parsian Bank (`ParsianDriver`), SOAP NewIPGServices (document/literal, parameters in
+`requestData`, `SOAPAction` = namespace/operation). Capabilities: `redirect` (GET), `return_verify`. Rial only, minimum
+10,000 IRR.
+
+- **Credentials**: `pin` (the merchant PIN, sent as `LoginAccount`). Register the server's outbound IP at the bank.
+- **Order id**: numeric, derived from the `pay_` id as for Mellat, kept as `provider_details.order_id`.
+- **Flow**: `SalePaymentRequest` (`/NewIPGServices/Sale/SaleService.asmx`) `{LoginAccount, Amount, OrderId,
+  CallBackUrl, AdditionalData, Originator = mobile 09xxxxxxxxx or empty}` -> `Status 0` and `Token > 0` (the token is
+  the `provider_reference`) -> GET `/NewIPG/?Token=<token>` -> the bank POSTs `Token, OrderId, status, RRN, Amount,
+  STraceNo, ...` -> `ConfirmPayment` (`/NewIPGServices/Confirm/ConfirmService.asmx`) `{LoginAccount, Token}`: `Status 0`
+  or `-1533` (already confirmed, for this token) settles; its `RRN` is kept.
+- **Browser values**: another `Token` or `OrderId` is ignored; `status -138` is a cancel; any other non-zero status or
+  a missing `RRN` is a decline and is not confirmed.
+- **Reversal**: confirm returns no amount. A posted `Amount` (commas allowed) that differs from the payment is
+  reversed with `ReversalRequest` (`/NewIPGServices/Reverse/ReversalService.asmx`, `{LoginAccount, Token}`; `0`,
+  `-102` and `-1551` count as reversed): `amount_mismatch`, or `amount_mismatch_not_reversed`.
+- **Reconciliation**: `RRN`, `STraceNo` and the posted amount are kept at a successful post-back (`rrn`, `trace_no`,
+  `posted_amount`); reconciliation repeats `ConfirmPayment` only for those.
+- **Refunds**: record-only. **Hosts**: live `https://pec.shaparak.ir`; `ParsianDriver::TEST_BASE`
+  (`https://sandbox.pec.shaparak.ir`) is a placeholder.
+
+## Pasargad / PEP (`pasargad`)
+
+Shaparak card gateway of Bank Pasargad (`PasargadDriver`), the JSON REST API "dorsa1". Capabilities: `redirect` (GET
+to the bank's url), `return_verify`. Rial only, minimum 10,000 IRR.
+
+- **Credentials**: `terminal_number`, `username`, `password`. Each request first asks `POST /token/getToken
+  {username, password}` for a bearer token, used only for the calls of that request (never stored or logged).
+- **Flow**: `POST /api/payment/purchase {invoice, invoiceDate (Y/m/d H:i:s, Tehran), amount, callbackApi =
+  /pay/return/{token}, description, mobileNumber?, payerMail?, serviceCode 8, serviceType PURCHASE, terminalNumber}`
+  -> `resultCode 0, data {urlId, url}`; the `urlId` is the `provider_reference` and `url` must be https on the bank's
+  host, else the start fails (`gateway_error`). `invoice` is numeric, derived from the `pay_` id
+  (`provider_details.order_id`). The customer comes back with `invoiceId` (and `status`); another invoice is ignored.
+  `POST /api/payment/confirm-transactions {invoice, urlId}` always decides: `resultCode 0` with `data.amount` equal to
+  the payment settles (`reference_number`, `track_id` kept); `13029` (already confirmed) settles with the amount
+  `payment-inquiry` reports. A confirm that fails after a non-success `status` is a cancel, after `success` a failure.
+- **Reversal**: a confirmed amount that differs from the payment is reversed with
+  `POST /api/payment/reverse-transactions {invoice, urlId}` (`amount_mismatch`, `amount_mismatch_not_reversed`).
+- **Reconciliation**: `POST /api/payment/payment-inquiry {invoiceId}`; only `data.status 0` (paid) leads to a confirm,
+  anything else decides nothing.
+- **Refunds**: record-only. **Hosts**: live `https://pep.shaparak.ir/dorsa1`; `PasargadDriver::TEST_BASE`
+  (`https://sandbox.pep.shaparak.ir/dorsa1`) is a placeholder.
+
+### Adding another Shaparak bank
+
+Copy the closest driver (`SepDriver`: JSON and a POST form; `MellatDriver`, `ParsianDriver`: SOAP built with Http;
+`PasargadDriver`: REST with a bearer token), then change `definition()`, the requests and the field names read back.
+Keep the rules: the reference is the bank's unique token, the verified amount must equal `$payment->amount` (reverse
+otherwise), `canceled()` for a customer who gave up, a numeric order id derived from the `pay_` id when the bank wants
+one, and one line in `config/billing.php`. No other code changes.
 
 ## Stripe (`stripe`)
 
@@ -365,7 +445,7 @@ open and the customer is asked to pay, as with any redirect-only gateway.
 
 ## Before going live: sandbox checks per gateway
 
-The four drivers were written from the gateways' public documentation without network access and are tested only
+The drivers were written from the gateways' public documentation and open-source clients and are tested only
 against faked responses (`Http::fake`). Before a merchant takes real money through one, run its flow once in the
 gateway's sandbox (or with a test terminal) with real credentials and confirm:
 
@@ -377,6 +457,13 @@ gateway's sandbox (or with a test terminal) with real credentials and confirm:
   `VERIFIED` after (reconciliation verifies only then; if the endpoint differs, reconciliation decides nothing for
   Zarinpal and only the cut-off cancels); how long before Zarinpal reverses an unverified payment (reconciliation must reach it
   first).
+- **Zarinpal refunds**: the GraphQL endpoint (`next.zarinpal.com/api/v4/graphql/`) and whether a sandbox exists
+  (`ZarinpalDriver::SANDBOX_GRAPHQL` is a placeholder); the bearer access token and the panel scope it needs; what
+  `session_id` is (the driver sends the verify `ref_id`; if it is another id, for example from the `Session` query,
+  change that one line); the enum types `InstantPayoutActionTypeEnum` / `RefundReasonEnum` and their values; the
+  `timeline.refund_status` values (the driver maps DONE/SUCCESS/SUCCEEDED/COMPLETED/PAID to succeeded,
+  FAILED/REJECTED/CANCELED to failed, anything else to pending); the 20,000 IRR minimum and that amounts are rials;
+  what a repeated identical request does (no idempotency key).
 - **SEP (Saman)**: the test host (`SepDriver::TEST_BASE` is a placeholder); token request field casing and that
   `TerminalId` may be an integer; the `/OnlinePG/OnlinePG` form (is `GetMethod` needed?); the POST-back fields and
   values (`State`, `Status` 1 = canceled, 2 = ok, `RefNum`, `ResNum`); `VerifyTransaction` result codes (0 = ok, 2 =
@@ -385,6 +472,24 @@ gateway's sandbox (or with a test terminal) with real credentials and confirm:
   unverified transaction; the post-back field names `TraceNo` and `Rrn` and the verify fields `VerifyInfo.StraceNo`
   and `VerifyInfo.RRN`; whether code 2 carries `VerifyInfo` with the order (`ResNum`), or SEP offers an inquiry call,
   so that a verify whose answer was lost can be confirmed automatically.
+- **Mellat (Behpardakht)**: the test host (`MellatDriver::TEST_BASE` is a placeholder); that the hand-built SOAP
+  envelope (namespace `http://interfaces.core.sw.bps.com/`, empty `SOAPAction`) is accepted; `orderId` up to 19 digits
+  and `localTime` as `His`; the `additionalData` length; the POST-back fields (`RefId`, `ResCode`, `SaleOrderId`,
+  `SaleReferenceId`, `FinalAmount`), and whether `FinalAmount` is always present and equals the requested amount
+  (a bank-side discount would make the driver reverse a good payment); codes 17, 43, 45, 48; that `bpReversalRequest`
+  works after verify and before settle; how long before an unverified sale is reversed; whether `bpInquiryRequest`
+  should replace repeating verify after a lost answer.
+- **Parsian (PEC)**: the test host (`ParsianDriver::TEST_BASE`); the SOAP namespaces and `SOAPAction` per service
+  (`https://pec.Shaparak.ir/NewIPGServices/` + `Sale/SaleService`, `Confirm/ConfirmService`,
+  `Reversal/ReversalService`) and the reversal path (`/NewIPGServices/Reverse/ReversalService.asmx`); the redirect
+  `?Token=` casing; the POST-back field names and casing (`status` lowercase, `Token`, `OrderId`, `RRN`, `Amount` with
+  or without commas, `STraceNo`) and that `Amount` is the charged amount; codes `-138` (cancel), `-1533` (already
+  confirmed), `-102` / `-1551` (reversal); whether `ConfirmPaymentWithAmount` should replace the posted-amount check.
+- **Pasargad (PEP)**: the test host (`PasargadDriver::TEST_BASE`); the getToken response field (`token`) and its
+  lifetime; the purchase fields and the `invoiceDate` format; that `data.url` is on `pep.shaparak.ir`; the callback
+  method and fields (`invoiceId`, the `status` values, `referenceNumber`, `trackId`); the confirm response
+  (`data.amount`) and the "already confirmed" code (driver: `13029`); the inquiry `data.status` values (driver: `0` =
+  paid) and `amount`; the reverse path `/api/payment/reverse-transactions` and its time window.
 - **Stripe**: Checkout Session create with API version `2024-06-20` and these fields, two-level `expand`, the
   `success_url` round trip; webhook signature with the endpoint secret; `setup_future_usage` saving a `pm_` that a
   later `off_session` PaymentIntent can charge; a decline and `authentication_required` answered with HTTP 402;
@@ -420,7 +525,7 @@ gateway's sandbox (or with a test terminal) with real credentials and confirm:
   the same vault id when a payer who is already vaulted saves again.
 
 Everywhere: `APP_URL` equals the public host (the signed `/pay/redirect` link and the return URL depend on it), and
-the server's outbound IP is allowed by the gateway when it filters by IP (SEP, often Zarinpal).
+the server's outbound IP is allowed by the gateway when it filters by IP (SEP, Mellat, Parsian, Pasargad, often Zarinpal).
 
 ## Management rules
 
@@ -458,7 +563,11 @@ the server's outbound IP is allowed by the gateway when it filters by IP (SEP, o
   cleared once refunds reach it; equal amounts stay unflagged. The difference is not applied to the invoice (an invoice
   left open by a partial report stays open). Revenue leaves out refunds of that payment up to that amount (the first
   ones by time), since that money never reached the ledger.
-- Refunds made in the dashboard of Zarinpal or SEP are not mirrored (no webhook); record them with a reference.
+- Refunds made in the dashboard of Zarinpal or a Shaparak bank are not mirrored (no webhook); record them with a
+  reference. Zarinpal refunds issued through the API stay `pending` until the merchant settles them by hand, and
+  carry no idempotency key (check the Zarinpal panel after a timeout before retrying).
+- Mellat and Parsian verify without returning an amount: the amount check uses the amount the bank posted back with
+  the customer, so a missing posted amount is accepted as the requested one (the RefId or token is bound to it).
 - PayPal vault: only a vault PayPal reports `VAULTED` in the capture (or in the order read by reconciliation) is saved;
   one still `APPROVED` (created asynchronously, `VAULT.PAYMENT-TOKEN.CREATED`) is not, and a payment settled first by
   the `PAYMENT.CAPTURE.COMPLETED` webhook (its resource is the capture, without the vault) saves nothing, so the next
