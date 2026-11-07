@@ -43,7 +43,9 @@ Code: `app/Billing/Services/PaymentLinkService.php`, `app/Billing/Services/Prici
   completed. `count` is read-only; it counts every session the link completed, also those before the limit was set (existing
   links were backfilled by the migration). Completion takes a row lock on the link and checks the limit under it, so a burst of
   buyers cannot pass the limit: sessions opened earlier answer `410` with the inactive message when they are submitted after the
-  limit was reached. `active` stays `true`; the link simply behaves as inactive until the limit is raised or removed (empty
+  limit was reached. Raising or removing the limit of a link that had reached it reopens it, so it runs the check that reactivating a link
+runs: a link that pays at once needs a gateway that can collect its currency (`400 payment_gateway_unavailable`, API and the dashboard
+**Change limit** action alike; lowering a limit or editing an exhausted link without reopening it is never checked). `active` stays `true`; the link simply behaves as inactive until the limit is raised or removed (empty
   string on update, which makes `restrictions` `null` again). Visits then show the inactive page and open no session.
 - `inactive_message`: replaces the default text on that page (`410`); rendered escaped. Empty string removes it.
 - `custom_text[submit][message]` (next to the pay button) and `custom_text[after_submit][message]` (below it), 1200 characters

@@ -5,17 +5,20 @@ namespace Tests\Feature\Concurrency;
 use App\Billing\Enums\UserRole;
 use App\Billing\Services\CreditGrantService;
 use App\Billing\Services\InvoiceItemService;
+use App\Billing\Services\PaymentLinkService;
 use App\Billing\Services\InvoiceService;
 use App\Billing\Services\PaymentService;
 use App\Billing\Services\PlatformAccounts;
 use App\Billing\Services\SubscriptionService;
 use App\Models\Account;
 use App\Models\AuditLog;
+use App\Models\CheckoutSession;
 use App\Models\CreditBalanceTransaction;
 use App\Models\Customer;
 use App\Models\Event;
 use App\Models\Invoice;
 use App\Models\InvoicePayment;
+use App\Models\PaymentLink;
 use App\Models\Subscription;
 use App\Models\User;
 use Illuminate\Contracts\Console\Kernel;
@@ -561,6 +564,38 @@ class ConcurrencyTest extends TestCase
                 $this->assertSame($advanced ? 1 : 0, $renewals, "round {$round}: one renewal exactly when the period advanced once");
                 $this->assertSame('paused', $subscription->status->value);
             }
+        }
+    }
+
+    public function test_a_payment_link_never_completes_more_sessions_than_its_limit(): void
+    {
+        $account = $this->billingAccount();
+        config(['billing.payments.default' => 'fake']);
+        $links = [];
+
+        $results = $this->race(5, 4, function (int $round) use ($account, &$links): array {
+            $price = $this->inMode(false, fn () => $this->makePrice(), $account);
+            $link = $this->inMode(false, fn () => app(PaymentLinkService::class)->create([
+                'line_items' => [['price' => $price->id]], 'restrictions' => ['completed_sessions' => ['limit' => 2]],
+            ]), $account);
+            $links[$round] = $link->id;
+
+            return array_map(fn (int $n) => [
+                'op' => 'complete', 'account' => $account->id, 'email' => "buyer{$n}.{$round}.{$this->run}@example.com",
+                'session' => $this->inMode(false, fn () => app(PaymentLinkService::class)->checkoutSession($link), $account)->id,
+            ], range(1, 5));
+        });
+
+        foreach ($results as $round => $outcomes) {
+            $link = PaymentLink::query()->findOrFail($links[$round]);
+            $done = collect($outcomes)->where('completed', true);
+            $refused = collect($outcomes)->where('completed', false);
+
+            $this->assertSame([], collect($outcomes)->where('ok', false)->all(), "round {$round}: nothing crashed");
+            $this->assertCount(2, $done, "round {$round}: exactly the limit completes");
+            $this->assertSame([410], $refused->pluck('status')->unique()->values()->all());
+            $this->assertSame([2, 2], [$link->completed_sessions_count, CheckoutSession::query()->where('payment_link_id', $link->id)->where('status', 'complete')->count()]);
+            $this->assertSame(2, Subscription::query()->whereIn('customer_id', Customer::query()->where('email', 'like', "buyer%.{$round}.{$this->run}@example.com")->pluck('id'))->count());
         }
     }
 }

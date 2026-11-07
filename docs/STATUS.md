@@ -107,7 +107,7 @@ Verified scenarios (round 7, real deliveries to a local receiver):
 - **Automated suite** (round 14, after merging the refund fixes, payment link options and account/credit note/i18n
   branches): 857 tests, 7960 assertions on SQLite (841 passed, 16 skipped); the same suite on MySQL 8.4
   (`phpunit.mysql.xml`): 857 tests, 853 passed, 4 skipped, 8411 assertions. Skips are the
-  SQLite-only query-plan checks on MySQL, and on SQLite the MySQL-only collation throttle test and the thirteen concurrency
+  SQLite-only query-plan checks on MySQL, and on SQLite the MySQL-only collation throttle test and the fourteen concurrency
   tests (real parallel processes, MySQL only). The SDK has its own unit suite
   (`vendor/bin/phpunit -c sdk/php/phpunit.xml`, 251 tests), and a route parity test keeps it in step with `/v1`.
   The OpenAPI spec is checked against the code (`docs:openapi --check`). CI runs all of it, plus PostgreSQL 16, on
@@ -158,7 +158,8 @@ The dashboard (`/dashboard`) follows OWASP ASVS L2 / NIST 800-63B; full list and
   changes, platform decisions, duplicate payment reports and provider callbacks, a payment report against
   `billing:advance`, concurrent Idempotency-Key POSTs, invoice numbering and credit grant consumption, void against
   finalize of one draft, a dunning step against a payment report, a grant void or expiry against the invoice that
-  consumes it, and pause or resume against a renewal at period end (operations are staggered by a few milliseconds per
+  consumes it, pause or resume against a renewal at period end, and parallel completions of a payment link against its
+  `completed_sessions` limit (operations are staggered by a few milliseconds per
   round so both orders occur; the engine steps run as `renew`/`dun` worker operations on one row), then checks the
   committed rows. It found one real bug, credits spent twice between a renewal and a manual invoice (stale
   repeatable-read snapshot), now fixed; the other paths, including the four added later, held. A void racing a

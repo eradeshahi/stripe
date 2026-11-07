@@ -4,9 +4,11 @@ namespace Tests\Feature\Dashboard;
 
 use App\Billing\Enums\UserRole;
 use App\Billing\Services\PortalConfigurationService;
+use App\Filament\Pages\AccountSettingsPage;
 use App\Filament\Pages\BillingSettingsPage;
 use App\Filament\Resources\CheckoutSessions\Pages\ManageCheckoutSessions;
 use App\Filament\Resources\PortalConfigurations\Pages\ManagePortalConfigurations;
+use App\Filament\Support\Currencies;
 use App\Models\BillingPortalConfiguration;
 use App\Models\BillingSettings;
 use App\Models\CheckoutSession;
@@ -116,5 +118,28 @@ class SettingsPagesTest extends TestCase
         ]);
         $this->signIn(UserRole::Viewer);
         Livewire::test(ManageCheckoutSessions::class)->assertTableActionHidden('expire', $viewerSession);
+    }
+
+    public function test_account_page_stores_the_default_currency_only_when_chosen_and_checks_the_country_list(): void
+    {
+        $this->signIn(UserRole::Owner);
+        $account = $this->billingAccount();
+        config(['billing.default_currency' => 'eur']);
+
+        Livewire::test(AccountSettingsPage::class)->assertFormSet(['default_currency' => 'eur'])
+            ->fillForm(['name' => 'Acme 2', 'country' => 'ir'])->call('save')->assertHasNoFormErrors();
+        $account->refresh();
+        $this->assertSame(['IR', false], [$account->country, isset($account->settings['default_currency'])]);
+
+        config(['billing.default_currency' => 'gbp']);
+        $this->assertSame('gbp', Currencies::default());
+
+        Livewire::test(AccountSettingsPage::class)->fillForm(['default_currency' => 'cad'])->call('save');
+        $this->assertSame('cad', $account->refresh()->settings['default_currency']);
+
+        foreach (['XX', 'AA', 'ZZ'] as $code) {
+            Livewire::test(AccountSettingsPage::class)->fillForm(['country' => $code])->call('save')->assertHasErrors(['country']);
+        }
+        $this->assertSame('IR', $account->refresh()->country);
     }
 }
