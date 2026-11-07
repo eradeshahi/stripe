@@ -94,7 +94,7 @@ class CountryValidationTest extends TestCase
 
         $customer = $this->makeCustomer();
         $payment = Payment::create(['invoice_id' => $this->makeSubscription($customer)->latest_invoice_id, 'customer_id' => $customer->id, 'provider' => 'fake', 'amount' => 100, 'currency' => 'usd', 'status' => PaymentStatus::Succeeded]);
-        $method = app(PaymentMethodService::class)->attachFromCallback($payment, ['token' => 'tok_xk', 'billing_details' => ['name' => 'A', 'address' => ['country' => 'XK', 'city' => 'Pristina']]], 'fake');
+        $method = app(PaymentMethodService::class)->attachFromCallback($payment, ['token' => 'tok_zz', 'billing_details' => ['name' => 'A', 'address' => ['country' => 'ZZ', 'city' => 'Pristina']]], 'fake');
 
         $this->assertSame(['name' => 'A', 'address' => ['city' => 'Pristina']], $method?->billing_details);
     }

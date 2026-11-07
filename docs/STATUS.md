@@ -262,8 +262,8 @@ The dashboard (`/dashboard`) follows OWASP ASVS L2 / NIST 800-63B; full list and
   order) because the report says that money was received; one never confirmed is abandoned after 48 hours. Customer
   balance credit from credit notes lowers revenue once, when a later invoice consumes it; credit never consumed never
   does.
-- **Country codes**: every country input is checked against the ISO 3166-1 list (officially assigned codes only, so
-  not `XK`) and stored uppercase. Values saved before the check are not migrated and still read; automatic tax still
+- **Country codes**: every country input is checked against the ISO 3166-1 list (officially assigned codes plus `XK`,
+  Kosovo, as Stripe accepts) and stored uppercase. Values saved before the check are not migrated and still read; automatic tax still
   uses a stored two-letter code that is not in the list. In the dashboard a lowercase code shows uppercase, while a
   code outside the list leaves the country select empty and the customer form asks for a valid country on save. A
   country a gateway sends that is not in the list is left out of the saved payment method's billing details.
