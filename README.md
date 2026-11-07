@@ -89,6 +89,7 @@ The scheduler runs:
 | `billing:advance` | every minute | roll periods, renewal invoices, trial end, cancellations, schedules, grace/past_due, dunning, incomplete expiry |
 | `billing:webhooks:dispatch-due` | every minute | queue webhook deliveries whose retry time has come |
 | `billing:checkout:expire` | every minute | expire lapsed Checkout Sessions, prune old portal sessions |
+| `billing:payments:reconcile` | every 10 minutes | ask payment gateways about connection payments still open (a verify that timed out, a customer who never came back) and cancel those unresolved after 48 h |
 | `billing:prune` | hourly | delete idempotency keys older than 24h and old request logs |
 | `billing:webhooks:prune` | daily | prune old events and delivery attempts (30 days) |
 | `queue:prune-failed --hours=168` | daily | drop failed queue jobs older than 7 days |

@@ -36,12 +36,12 @@ class ZarinpalDriver extends AbstractGatewayDriver
     {
         return new GatewayDefinition(
             key: 'zarinpal',
-            label: 'زرین‌پال',
-            credentials: [new CredentialField('merchant_id', 'مرچنت کد (Merchant ID)', help: 'کد ۳۶ کاراکتری درگاه در پنل زرین‌پال')],
+            label: __('Zarinpal'),
+            credentials: [new CredentialField('merchant_id', __('Merchant ID'), help: __('The 36-character merchant code of the gateway in the Zarinpal panel.'))],
             currencies: ['irr', 'irt'],
             minimumAmounts: ['irr' => 10000, 'irt' => 1000],
             capabilities: [GatewayCapability::Redirect, GatewayCapability::ReturnVerify],
-            description: 'پرداخت آنلاین با کارت‌های شتاب از طریق درگاه زرین‌پال',
+            description: __('Online payment with Shetab cards through the Zarinpal gateway.'),
         );
     }
 
@@ -83,20 +83,43 @@ class ZarinpalDriver extends AbstractGatewayDriver
 
         $cancelled = strtoupper((string) $request->query('Status', $request->input('Status'))) !== 'OK';
 
-        $body = $this->call('/pg/v4/payment/verify.json', [
-            'merchant_id' => $this->connection->credential('merchant_id'),
-            'amount' => $payment->amount,
-            'authority' => $authority,
-        ]);
+        $body = $this->verify($payment, $authority);
 
-        $code = $body['data']['code'] ?? null;
-
-        // 100 = verified now, 101 = already verified earlier: both mean the money was captured.
-        if ($code === 100 || $code === 101) {
+        if ($this->verified($body)) {
             return PaymentResult::succeeded($authority, $payment->amount, $payment->currency);
         }
 
         return $cancelled ? PaymentResult::canceled($authority) : $this->error($body, 'zarinpal_unverified', $authority);
+    }
+
+    /** Reconciliation: the same verify with the stored authority; anything but a success decides nothing (the customer may still be paying). */
+    public function lookupPayment(Payment $payment): ?PaymentResult
+    {
+        $authority = (string) $payment->provider_reference;
+
+        if ($authority === '') {
+            return null;
+        }
+
+        return $this->verified($this->verify($payment, $authority))
+            ? PaymentResult::succeeded($authority, $payment->amount, $payment->currency)
+            : null;
+    }
+
+    /** @return array<string, mixed> */
+    private function verify(Payment $payment, string $authority): array
+    {
+        return $this->call('/pg/v4/payment/verify.json', [
+            'merchant_id' => $this->connection->credential('merchant_id'),
+            'amount' => $payment->amount,
+            'authority' => $authority,
+        ]);
+    }
+
+    /** 100 = verified now, 101 = already verified earlier: both mean the money was captured. */
+    private function verified(array $body): bool
+    {
+        return in_array($body['data']['code'] ?? null, [100, 101], true);
     }
 
     /** Gateway answers (even 4xx carrying an errors object) are data; outages throw so the core reports them. */

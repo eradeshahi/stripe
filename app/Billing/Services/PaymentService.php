@@ -236,6 +236,7 @@ class PaymentService
             }
 
             try {
+                $this->remember($payment, $target->driver->returnDetails($payment, $request));
                 $result = $target->driver->verifyReturn($payment, $request);
             } catch (BillingException $e) {
                 throw $e;
@@ -251,6 +252,70 @@ class PaymentService
             }
 
             return $this->apply($payment, $result);
+        });
+    }
+
+    /**
+     * Reconciliation (billing:payments:reconcile): asks the connection's driver for the outcome of a payment still
+     * open on our side and settles it like a return. Only payments of an invoice that can still be paid are looked
+     * up, so nothing is captured for an invoice that no longer needs the money. Driver exceptions propagate.
+     */
+    public function reconcile(Payment $found): Payment
+    {
+        $account = Account::query()->find($found->account_id);
+
+        if (! $account || $found->payment_gateway_id === null) {
+            return $found;
+        }
+
+        return $this->context->runAs($account, (bool) $found->livemode, function () use ($found): Payment {
+            $payment = Payment::query()->find($found->id);
+            $invoice = $payment ? Invoice::query()->find($payment->invoice_id) : null;
+
+            if (! $payment || ! in_array($payment->status, [PaymentStatus::RequiresAction, PaymentStatus::Pending], true)
+                || ! in_array($invoice?->status, [InvoiceStatus::Open, InvoiceStatus::Uncollectible], true)) {
+                return $payment ?? $found;
+            }
+
+            $target = $this->gateways->forStoredPayment($payment);
+
+            if ($target?->gateway === null) {
+                return $payment;
+            }
+
+            Payment::query()->whereKey($payment->id)->toBase()->update(['reconciled_at' => now()]);
+            $result = $target->driver->lookupPayment($payment);
+
+            if ($result === null
+                || ($result->paymentId && $result->paymentId !== $payment->id)
+                || ($result->reference && $payment->provider_reference && $result->reference !== $payment->provider_reference)) {
+                return $payment;
+            }
+
+            return $this->apply($payment, $result);
+        });
+    }
+
+    /**
+     * A connection payment still unresolved after the reconciliation cut-off: canceled (failure_code abandoned),
+     * the invoice untouched. Money that still arrives for it revives it like any canceled payment.
+     */
+    public function abandon(Payment $found): Payment
+    {
+        $account = Account::query()->find($found->account_id);
+
+        if (! $account) {
+            return $found;
+        }
+
+        return $this->context->runAs($account, (bool) $found->livemode, function () use ($found): Payment {
+            $payment = Payment::query()->find($found->id);
+
+            if (! $payment || ! in_array($payment->status, [PaymentStatus::RequiresAction, PaymentStatus::Pending], true)) {
+                return $payment ?? $found;
+            }
+
+            return $this->apply($payment, new PaymentResult(PaymentStatus::Canceled, failureCode: 'abandoned', failureMessage: 'The payment was not completed in time.'));
         });
     }
 
@@ -305,6 +370,14 @@ class PaymentService
         });
     }
 
+    /** @param  array<string, scalar>  $details */
+    private function remember(Payment $payment, array $details): void
+    {
+        if ($details !== []) {
+            $payment->update(['provider_details' => array_merge($payment->provider_details ?? [], $details)]);
+        }
+    }
+
     /** Replay ledger row; false when this callback was processed before. Runs inside the caller's transaction. */
     private function ledger(string $provider, string $callbackId, Payment $payment): bool
     {
@@ -354,7 +427,12 @@ class PaymentService
             }
 
             if ($result->status === PaymentStatus::Succeeded && $this->amountMismatch($payment, $result)) {
-                throw new BillingException('The reported amount does not match the payment.', errorCode: 'amount_mismatch');
+                // Platform callbacks are reports their sender can correct and resend: refused, nothing stored.
+                if ($payment->payment_gateway_id === null) {
+                    throw new BillingException('The reported amount does not match the payment.', errorCode: 'amount_mismatch');
+                }
+
+                return $this->refuseMismatch($payment, $result);
             }
 
             $changed = $payment->status !== $result->status;
@@ -371,6 +449,7 @@ class PaymentService
                 },
                 'failure_code' => $result->failureCode,
                 'failure_message' => $result->failureMessage,
+                'provider_details' => $result->details ? array_merge($payment->provider_details ?? [], $result->details) : $payment->provider_details,
             ]);
 
             if ($changed && $result->status !== PaymentStatus::Canceled) {
@@ -398,6 +477,26 @@ class PaymentService
 
             return $payment;
         });
+    }
+
+    /**
+     * A connection reported collecting another amount (or none) and its driver did not refund it: the attempt fails,
+     * the invoice is left as it is (no dunning attempt) and payment.requires_refund asks a human to refund it.
+     */
+    private function refuseMismatch(Payment $payment, PaymentResult $result): Payment
+    {
+        $payment->update([
+            'status' => PaymentStatus::Failed,
+            'provider_reference' => $result->reference ?? $payment->provider_reference,
+            'failure_code' => 'amount_mismatch',
+            'failure_message' => 'The gateway reported another amount than the payment and nothing was refunded: refund it at the gateway.',
+            'provider_details' => array_merge($payment->provider_details ?? [], ['reported_amount' => $result->amount, 'reported_currency' => $result->currency]),
+        ]);
+
+        $this->events->record('payment.failed', $payment);
+        $this->events->record('payment.requires_refund', $payment);
+
+        return $payment;
     }
 
     /** Connection drivers must report what they collected; the legacy platform callbacks may leave it out. */

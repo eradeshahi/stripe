@@ -30,6 +30,8 @@ final readonly class PaymentResult
         public ?int $amount = null,
         public ?string $currency = null,
         public ?array $paymentMethod = null,
+        // Gateway values to keep on the payment (provider_details), e.g. a bank's verified trace number.
+        public ?array $details = null,
     ) {}
 
     public static function requiresAction(PaymentRedirect $redirect, ?string $reference = null): self
@@ -37,10 +39,13 @@ final readonly class PaymentResult
         return new self(PaymentStatus::RequiresAction, $reference, $redirect);
     }
 
-    /** @param  array<string, mixed>|null  $paymentMethod */
-    public static function succeeded(?string $reference, int $amount, string $currency, ?string $paymentId = null, ?string $callbackId = null, ?array $paymentMethod = null): self
+    /**
+     * @param  array<string, mixed>|null  $paymentMethod
+     * @param  array<string, scalar>|null  $details
+     */
+    public static function succeeded(?string $reference, int $amount, string $currency, ?string $paymentId = null, ?string $callbackId = null, ?array $paymentMethod = null, ?array $details = null): self
     {
-        return new self(PaymentStatus::Succeeded, $reference, amount: $amount, currency: strtolower($currency), paymentId: $paymentId, callbackId: $callbackId, paymentMethod: $paymentMethod);
+        return new self(PaymentStatus::Succeeded, $reference, amount: $amount, currency: strtolower($currency), paymentId: $paymentId, callbackId: $callbackId, paymentMethod: $paymentMethod, details: $details);
     }
 
     /** The gateway accepted the payment but has not settled it; a later webhook or return settles it. */

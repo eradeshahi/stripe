@@ -105,6 +105,46 @@ class StripeDriver extends AbstractGatewayDriver
     /** The browser only says which payment came back; the Checkout Session and its PaymentIntent decide the outcome. */
     public function verifyReturn(Payment $payment, Request $request): PaymentResult
     {
+        return $this->session($payment);
+    }
+
+    /** Reconciliation: retrieve the Checkout Session, or the PaymentIntent of an off-session charge still processing. */
+    public function lookupPayment(Payment $payment): ?PaymentResult
+    {
+        $reference = (string) $payment->provider_reference;
+
+        if ($this->keyProblem() !== null) {
+            return null;
+        }
+
+        if (str_starts_with($reference, 'cs_')) {
+            return $this->session($payment);
+        }
+
+        if (! str_starts_with($reference, 'pi_')) {
+            return null;
+        }
+
+        $intent = $this->object($this->http()->get("/v1/payment_intents/{$reference}", ['expand' => ['payment_method']]));
+
+        if (($intent['metadata']['payment_id'] ?? null) !== $payment->id) {
+            return null;
+        }
+
+        return match ($intent['status'] ?? null) {
+            'succeeded' => $this->collected($intent, $payment, $reference),
+            'canceled' => PaymentResult::canceled($reference),
+            'requires_payment_method' => PaymentResult::failed(
+                (string) ($intent['last_payment_error']['code'] ?? 'payment_failed'),
+                $this->clean((string) ($intent['last_payment_error']['message'] ?? 'The payment failed.')),
+                $reference,
+            ),
+            default => null,
+        };
+    }
+
+    private function session(Payment $payment): PaymentResult
+    {
         $reference = (string) $payment->provider_reference;
         $session = $this->object($this->http()->get("/v1/checkout/sessions/{$reference}", ['expand' => ['payment_intent.payment_method']]));
 

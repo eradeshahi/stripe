@@ -420,6 +420,14 @@ gateway (hosted invoice, Checkout, portal, `POST /v1/payments`, off-session rene
 gateway confirms them server-to-server (return verification or signed webhook). `payment_gateway` is the connection
 (`pgw_`), null for the platform provider; `provider` is the driver key.
 Status: `pending`, `requires_action`, `succeeded`, `failed`, `canceled`.
+`failure_code` carries the gateway's decline code, `amount_mismatch` (the gateway reported another amount: the
+invoice is not paid; `payment.requires_refund` follows when the driver did not refund it) or `abandoned` (a
+connection payment still open 48 hours after it started, canceled by `billing:payments:reconcile`; money that arrives
+later still pays the invoice). `provider_details` (object, read-only) holds gateway values kept for reconciliation:
+SEP `ref_num`, `trace_no`, `rrn`, and `reported_amount` / `reported_currency` of a refused mismatch.
+Connection payments left `requires_action` or `pending` (a verify that timed out, a customer who never came back) are
+re-checked with the gateway every 10 minutes by `billing:payments:reconcile`; see
+[features/payment-gateways.md](features/payment-gateways.md#reconciliation-billingpaymentsreconcile).
 
 | Method and path | Description |
 |---|---|

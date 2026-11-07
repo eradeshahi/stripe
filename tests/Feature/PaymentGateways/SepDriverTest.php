@@ -180,6 +180,38 @@ class SepDriverTest extends TestCase
         $this->assertSame(InvoiceStatus::Open, $invoice->fresh()->status);
     }
 
+    public function test_the_ref_num_is_kept_at_the_post_back_and_reconciliation_repeats_the_verify_that_timed_out(): void
+    {
+        $this->gateway();
+        $invoice = $this->invoice();
+        [$payment, $return] = $this->start($invoice);
+        [$never] = $this->start($this->invoice());
+
+        $this->bankStatus = 503;
+        $this->post($return, $this->postBack($payment, ['Rrn' => '9988776655']))->assertRedirect();
+        $this->assertSame(PaymentStatus::RequiresAction, $payment->fresh()->status);
+        $this->assertEquals(['ref_num' => 'ref1', 'trace_no' => '123456', 'rrn' => '9988776655'], $payment->fresh()->provider_details);
+
+        $this->bankStatus = 200;
+        $this->fakeVerify(['ResultCode' => 2, 'Success' => false]);
+        $this->travel(6)->minutes();
+        $this->artisan('billing:payments:reconcile')->assertSuccessful();
+        $this->assertSame(PaymentStatus::RequiresAction, $payment->fresh()->status);
+
+        $verified = $this->verified();
+        $verified['VerifyInfo'] += ['StraceNo' => '654321', 'RRN' => '9988776655'];
+        $this->fakeVerify($verified);
+        $this->travel(10)->minutes();
+        $this->artisan('billing:payments:reconcile')->assertSuccessful();
+
+        $this->assertSame(InvoiceStatus::Paid, $invoice->fresh()->status);
+        $this->assertEquals(['ref_num' => 'ref1', 'trace_no' => '654321', 'rrn' => '9988776655'], $payment->fresh()->provider_details);
+        $this->getJson("/v1/payments/{$payment->id}", $this->apiHeaders())->assertJsonPath('provider_details.trace_no', '654321');
+        // Three verify calls (return, code 2, success) and none for the payment the bank never posted back.
+        Http::assertSentCount(5);
+        $this->assertSame(PaymentStatus::RequiresAction, $never->fresh()->status);
+    }
+
     public function test_a_refused_token_fails_the_payment_and_only_rials_are_collected(): void
     {
         $this->gateway();

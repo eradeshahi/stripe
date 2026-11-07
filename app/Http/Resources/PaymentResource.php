@@ -23,6 +23,7 @@ class PaymentResource extends JsonResource
             'provider' => $this->provider,
             'payment_gateway' => $this->payment_gateway_id,
             'provider_reference' => $this->provider_reference,
+            'provider_details' => (object) ($this->provider_details ?? []),
             'amount' => $this->amount,
             'amount_received' => $this->status === PaymentStatus::Succeeded ? $this->amount : 0,
             'refunded_amount' => $this->refunded_amount,

@@ -30,6 +30,22 @@ interface GatewayDriver
     public function verifyReturn(Payment $payment, Request $request): PaymentResult;
 
     /**
+     * return_verify: values of the return that a later lookupPayment() needs (SEP RefNum, trace number). Stored on the
+     * payment (provider_details) before verifyReturn() runs, so a verify that times out can be retried. Not trusted:
+     * they only name what to ask the gateway.
+     *
+     * @return array<string, scalar>
+     */
+    public function returnDetails(Payment $payment, Request $request): array;
+
+    /**
+     * Reconciliation (billing:payments:reconcile): ask the gateway server-to-server, without the customer, for the
+     * outcome of a payment still open on our side. Completes it at the gateway (verify, capture) exactly as
+     * verifyReturn() would, never opens anything new. null (or pending) = nothing decided yet.
+     */
+    public function lookupPayment(Payment $payment): ?PaymentResult;
+
+    /**
      * webhook: authenticate with the connection's credentials (throw GatewayException::invalidSignature()) and map
      * the event to a PaymentResult with reference or paymentId and a callbackId; null = not a payment event (ignored, 200).
      */

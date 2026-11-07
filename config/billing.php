@@ -70,6 +70,13 @@ return [
         // Inbound callbacks older or newer than this many seconds (X-Timestamp) are rejected.
         'callback_tolerance_seconds' => 300,
 
+        // billing:payments:reconcile asks the gateway about connection payments still open after min_age_minutes;
+        // unresolved after cutoff_hours they are canceled (abandoned).
+        'reconcile' => [
+            'min_age_minutes' => (int) env('BILLING_PAYMENT_RECONCILE_MIN_AGE_MINUTES', 5),
+            'cutoff_hours' => (int) env('BILLING_PAYMENT_RECONCILE_CUTOFF_HOURS', 48),
+        ],
+
         // Platform providers (env-configured, shared by all accounts): the fallback when an account has no
         // connection of its own that can collect. 'default' above picks one.
         'providers' => [

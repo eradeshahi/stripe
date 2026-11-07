@@ -23,6 +23,16 @@ abstract class AbstractGatewayDriver implements GatewayDriver
         throw GatewayException::unsupported(GatewayCapability::ReturnVerify);
     }
 
+    public function returnDetails(Payment $payment, Request $request): array
+    {
+        return [];
+    }
+
+    public function lookupPayment(Payment $payment): ?PaymentResult
+    {
+        return null;
+    }
+
     public function verifyWebhook(Request $request): ?PaymentResult
     {
         throw GatewayException::unsupported(GatewayCapability::Webhook);

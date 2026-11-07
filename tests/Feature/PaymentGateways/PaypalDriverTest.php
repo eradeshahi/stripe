@@ -231,6 +231,27 @@ class PaypalDriverTest extends TestCase
         $this->assertSame('amount_mismatch', Payment::query()->find($wrongId)->failure_code);
     }
 
+    public function test_reconciliation_captures_an_order_the_customer_approved_but_never_returned_from(): void
+    {
+        $this->gateway();
+        $invoice = $this->openInvoice();
+        [$paymentId] = $this->start($invoice);
+        [$waitingId] = $this->start($this->openInvoice(), 'ORD-2');
+        $this->fake([
+            self::API.'/v2/checkout/orders/ORD-1/capture' => Http::response($this->order('ORD-1', 'COMPLETED', $this->capture()), 201),
+            self::API.'/v2/checkout/orders/ORD-1' => Http::response($this->order('ORD-1', 'APPROVED')),
+            self::API.'/v2/checkout/orders/ORD-2' => Http::response($this->order('ORD-2', 'PAYER_ACTION_REQUIRED')),
+        ]);
+
+        $this->travel(6)->minutes();
+        $this->artisan('billing:payments:reconcile')->assertSuccessful();
+
+        Http::assertSent(fn (HttpRequest $r) => $r->method() === 'POST' && $r->url() === self::API.'/v2/checkout/orders/ORD-1/capture' && $r->hasHeader('PayPal-Request-Id', $paymentId));
+        Http::assertNotSent(fn (HttpRequest $r) => $r->url() === self::API.'/v2/checkout/orders/ORD-2/capture');
+        $this->assertSame(InvoiceStatus::Paid, $invoice->fresh()->status);
+        $this->assertSame(PaymentStatus::RequiresAction, Payment::query()->findOrFail($waitingId)->status);
+    }
+
     public function test_refunds_find_the_capture_of_the_order_and_send_an_exact_amount(): void
     {
         $this->gateway();

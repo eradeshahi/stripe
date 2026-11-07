@@ -3712,6 +3712,11 @@ return [
             'provider_reference' => [
                 'type' => ['string', 'null'],
             ],
+            'provider_details' => [
+                'type' => 'object',
+                'additionalProperties' => ['type' => ['string', 'integer', 'null']],
+                'description' => 'Gateway values kept for reconciliation: SEP ref_num, trace_no and rrn; reported_amount and reported_currency when a gateway reported another amount (failure_code amount_mismatch, payment.requires_refund).',
+            ],
             'amount' => ['type' => 'integer'],
             'amount_received' => ['type' => 'integer'],
             'refunded_amount' => ['type' => 'integer'],
@@ -3732,6 +3737,7 @@ return [
             ],
             'failure_code' => [
                 'type' => ['string', 'null'],
+                'description' => 'Why it failed or was canceled: the gateway decline code, amount_mismatch (the money was refused; payment.requires_refund when it was not refunded automatically), abandoned (canceled by billing:payments:reconcile after the cut-off).',
             ],
             'failure_message' => [
                 'type' => ['string', 'null'],
