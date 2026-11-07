@@ -50,9 +50,10 @@ class CustomerBalanceService
 
             if ($locked->currency !== null && $locked->currency !== $currency) {
                 throw new BillingException(
-                    "The customer's balance is in {$locked->currency}; {$currency} cannot be applied to it.",
+                    "The customer's balance is in :balanceCurrency; :currency cannot be applied to it.",
                     param: 'currency',
                     errorCode: 'currency_mismatch',
+                    replace: ['balanceCurrency' => $locked->currency, 'currency' => $currency],
                 );
             }
 

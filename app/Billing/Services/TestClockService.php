@@ -60,7 +60,7 @@ class TestClockService
         $clock = TestClock::query()->find($id) ?? throw BillingException::noSuch("No such test clock: ':id'", 'test_clock', replace: ['id' => $id]);
 
         if ($clock->customers()->count() >= self::MAX_CUSTOMERS) {
-            throw new BillingException('A test clock can have at most '.self::MAX_CUSTOMERS.' customers.', param: 'test_clock', errorCode: 'test_clock_limit_exceeded');
+            throw new BillingException('A test clock can have at most :max customers.', param: 'test_clock', errorCode: 'test_clock_limit_exceeded', replace: ['max' => self::MAX_CUSTOMERS]);
         }
 
         return $clock;
@@ -116,12 +116,12 @@ class TestClockService
             $interrupted = $clock->advanceInterrupted();
 
             if ($clock->status !== 'ready' && ! $interrupted) {
-                throw new BillingException("The test clock is {$clock->status} and cannot be advanced.", param: 'frozen_time', errorCode: 'test_clock_not_ready');
+                throw new BillingException('The test clock is :status and cannot be advanced.', param: 'frozen_time', errorCode: 'test_clock_not_ready', replace: ['status' => $clock->status]);
             }
 
             // The killed replay may have processed objects up to its own target; never go back behind it.
             if ($interrupted && $clock->advancing_to && $target->lessThan($clock->advancing_to)) {
-                throw BillingException::invalid('frozen_time must be at least '.$clock->advancing_to->getTimestamp().', the target of the interrupted advance.', 'frozen_time');
+                throw BillingException::invalid('frozen_time must be at least :time, the target of the interrupted advance.', 'frozen_time', replace: ['time' => $clock->advancing_to->getTimestamp()]);
             }
 
             if ($target->lessThanOrEqualTo($clock->frozen_time)) {
@@ -131,7 +131,7 @@ class TestClockService
             $limit = $this->furthestTarget($clock);
 
             if ($target->greaterThan($limit)) {
-                throw BillingException::invalid('frozen_time is too far ahead: a clock advances at most two billing intervals of its shortest subscription (two years without subscriptions) at a time; the limit is '.$limit->getTimestamp().'.', 'frozen_time');
+                throw BillingException::invalid('frozen_time is too far ahead: a clock advances at most two billing intervals of its shortest subscription (two years without subscriptions) at a time; the limit is :limit.', 'frozen_time', replace: ['limit' => $limit->getTimestamp()]);
             }
 
             $clock->update(['status' => 'advancing', 'advancing_to' => $target]);

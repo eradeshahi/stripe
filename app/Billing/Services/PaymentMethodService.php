@@ -165,7 +165,7 @@ class PaymentMethodService
             Customer::query()->lockForUpdate()->find($customer->id);
 
             if (PaymentMethod::query()->where('customer_id', $customer->id)->count() >= self::MAX_PER_CUSTOMER) {
-                throw BillingException::invalid('A customer can have at most '.self::MAX_PER_CUSTOMER.' payment methods.', 'customer');
+                throw BillingException::invalid('A customer can have at most :max payment methods.', 'customer', replace: ['max' => self::MAX_PER_CUSTOMER]);
             }
 
             $method->update(['customer_id' => $customer->id]);
@@ -220,7 +220,7 @@ class PaymentMethodService
             return;
         }
 
-        throw new BillingException("The customer does not have a payment method with the ID {$id}. The payment method must be attached to the customer.", param: $param, errorCode: 'resource_missing');
+        throw new BillingException('The customer does not have a payment method with the ID :id. The payment method must be attached to the customer.', param: $param, errorCode: 'resource_missing', replace: ['id' => $id]);
     }
 
     /**

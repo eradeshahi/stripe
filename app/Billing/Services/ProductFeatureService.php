@@ -38,7 +38,7 @@ class ProductFeatureService
                 }
 
                 if ($attached->count() >= self::MAX_PER_PRODUCT) {
-                    throw BillingException::invalid('A product can have at most '.self::MAX_PER_PRODUCT.' features.', 'entitlement_feature');
+                    throw BillingException::invalid('A product can have at most :max features.', 'entitlement_feature', replace: ['max' => self::MAX_PER_PRODUCT]);
                 }
 
                 $link = ProductFeature::create(['product_id' => $product->id, 'feature_id' => $feature->id]);

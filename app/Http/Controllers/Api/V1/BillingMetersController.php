@@ -50,7 +50,7 @@ class BillingMetersController extends Controller
     public function update(Request $request, BillingMeter $meter): BillingMeterResource
     {
         foreach (array_keys($request->except('display_name')) as $param) {
-            throw new BillingException("Received unknown parameter: {$param}", param: $param, errorCode: 'parameter_unknown');
+            throw new BillingException('Received unknown parameter: :param', param: $param, errorCode: 'parameter_unknown', replace: ['param' => $param]);
         }
 
         $data = $request->validate(['display_name' => ['required', 'string', 'max:250']]);

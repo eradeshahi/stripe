@@ -312,7 +312,7 @@ final class SubscriptionOperator
     private function assertNotManagedBySchedule(Subscription $subscription): void
     {
         if ($subscription->schedule_id) {
-            throw new BillingException("This subscription is managed by schedule {$subscription->schedule_id}; change the schedule instead.", errorCode: 'subscription_managed_by_schedule');
+            throw new BillingException('This subscription is managed by schedule :id; change the schedule instead.', errorCode: 'subscription_managed_by_schedule', replace: ['id' => $subscription->schedule_id]);
         }
     }
 

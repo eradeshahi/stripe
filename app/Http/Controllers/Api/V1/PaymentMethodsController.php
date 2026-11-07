@@ -115,7 +115,7 @@ class PaymentMethodsController extends Controller
 
         foreach (is_array($card) ? array_keys($card) : [] as $key) {
             if (! in_array($key, $allowed, true)) {
-                throw new BillingException("Received unknown parameter: card[{$key}]", param: "card[{$key}]", errorCode: 'parameter_unknown');
+                throw new BillingException('Received unknown parameter: card[:key]', param: "card[{$key}]", errorCode: 'parameter_unknown', replace: ['key' => $key]);
             }
         }
     }

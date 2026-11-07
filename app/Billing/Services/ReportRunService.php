@@ -57,7 +57,7 @@ class ReportRunService
         $columns = $parameters['columns'] ?? null;
 
         if ($columns !== null && (! is_array($columns) || $columns === [] || array_diff($columns, ReportTypes::columns($type)) !== [])) {
-            throw BillingException::invalid('columns must be a non-empty list of columns of this report type: '.implode(', ', ReportTypes::columns($type)).'.', 'parameters[columns]');
+            throw BillingException::invalid('columns must be a non-empty list of columns of this report type: :columns.', 'parameters[columns]', replace: ['columns' => implode(', ', ReportTypes::columns($type))]);
         }
 
         $run = ReportRun::create([

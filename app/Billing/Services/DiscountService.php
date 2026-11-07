@@ -248,17 +248,17 @@ class DiscountService
         }
 
         if ($coupon->isExpired() && ! $locked) {
-            throw $this->fail('coupon_expired', "Coupon '{$coupon->public_id}' has expired.", 'coupon');
+            throw $this->fail('coupon_expired', "Coupon ':id' has expired.", 'coupon', ['id' => $coupon->public_id]);
         }
 
         if ($coupon->isExhausted()) {
-            throw $this->fail('coupon_redemption_limit', "Coupon '{$coupon->public_id}' has reached its maximum number of redemptions.", 'coupon');
+            throw $this->fail('coupon_redemption_limit', "Coupon ':id' has reached its maximum number of redemptions.", 'coupon', ['id' => $coupon->public_id]);
         }
 
         $currency = $context['currency'] ?? $subscription?->currency ?? $customer->currency;
 
         if ($coupon->amount_off !== null && $currency && strcasecmp($coupon->currency, $currency) !== 0) {
-            throw $this->fail('coupon_currency_mismatch', "Coupon '{$coupon->public_id}' is in {$coupon->currency}, not {$currency}.", 'coupon');
+            throw $this->fail('coupon_currency_mismatch', "Coupon ':id' is in :couponCurrency, not :currency.", 'coupon', ['id' => $coupon->public_id, 'couponCurrency' => $coupon->currency, 'currency' => $currency]);
         }
 
         if (! $code) {
@@ -266,11 +266,11 @@ class DiscountService
         }
 
         if ((! $locked && (! $code->active_flag || $code->isExpired())) || $code->isExhausted()) {
-            throw $this->fail('promotion_code_inactive', "Promotion code '{$code->code}' is not active.", 'promotion_code');
+            throw $this->fail('promotion_code_inactive', "Promotion code ':code' is not active.", 'promotion_code', ['code' => $code->code]);
         }
 
         if ($code->customer_id !== null && $code->customer_id !== $customer->id) {
-            throw $this->fail('promotion_code_customer_mismatch', "Promotion code '{$code->code}' is not available for this customer.", 'promotion_code');
+            throw $this->fail('promotion_code_customer_mismatch', "Promotion code ':code' is not available for this customer.", 'promotion_code', ['code' => $code->code]);
         }
 
         $onItem = ! empty($context['subscription_item_id']) || ! empty($context['invoice_item_id']);
@@ -286,7 +286,7 @@ class DiscountService
                 || Subscription::query()->where('customer_id', $customer->id)->when($excluding, fn ($q) => $q->whereKeyNot($excluding))->exists();
 
             if ($hasHistory) {
-                throw $this->fail('promotion_code_first_time_only', "Promotion code '{$code->code}' is only valid for a customer's first purchase.", 'promotion_code');
+                throw $this->fail('promotion_code_first_time_only', "Promotion code ':code' is only valid for a customer's first purchase.", 'promotion_code', ['code' => $code->code]);
             }
         }
 
@@ -294,7 +294,7 @@ class DiscountService
             $subtotal = $context['first_invoice_subtotal'] ?? null;
 
             if ($subtotal === null || $subtotal < $code->minimum_amount || strcasecmp((string) $currency, (string) $code->minimum_amount_currency) !== 0) {
-                throw $this->fail('promotion_code_minimum_amount', "Promotion code '{$code->code}' requires a minimum of {$code->minimum_amount} {$code->minimum_amount_currency}.", 'promotion_code');
+                throw $this->fail('promotion_code_minimum_amount', "Promotion code ':code' requires a minimum of :amount :currency.", 'promotion_code', ['code' => $code->code, 'amount' => $code->minimum_amount, 'currency' => $code->minimum_amount_currency]);
             }
         }
     }
@@ -305,7 +305,7 @@ class DiscountService
         $hasRoom = fn ($q) => $q->whereNull('max_redemptions')->orWhereColumn('times_redeemed', '<', 'max_redemptions');
 
         if (! Coupon::query()->withTrashed()->whereKey($coupon->id)->where($hasRoom)->increment('times_redeemed')) {
-            throw $this->fail('coupon_redemption_limit', "Coupon '{$coupon->public_id}' has reached its maximum number of redemptions.", 'coupon');
+            throw $this->fail('coupon_redemption_limit', "Coupon ':id' has reached its maximum number of redemptions.", 'coupon', ['id' => $coupon->public_id]);
         }
 
         $coupon->setAttribute('times_redeemed', $coupon->times_redeemed + 1)->syncOriginalAttribute('times_redeemed');
@@ -315,14 +315,15 @@ class DiscountService
         }
 
         if (! PromotionCode::query()->whereKey($code->id)->when(! QuoteTerms::active(), fn ($q) => $q->where('active_flag', true))->where($hasRoom)->increment('times_redeemed')) {
-            throw $this->fail('promotion_code_inactive', "Promotion code '{$code->code}' is not active.", 'promotion_code');
+            throw $this->fail('promotion_code_inactive', "Promotion code ':code' is not active.", 'promotion_code', ['code' => $code->code]);
         }
 
         $code->setAttribute('times_redeemed', $code->times_redeemed + 1)->syncOriginalAttribute('times_redeemed');
     }
 
-    private function fail(string $code, string $message, string $param): BillingException
+    /** @param  array<string, scalar|null>  $replace */
+    private function fail(string $code, string $message, string $param, array $replace = []): BillingException
     {
-        return new BillingException($message, param: $param, errorCode: $code);
+        return new BillingException($message, param: $param, errorCode: $code, replace: $replace);
     }
 }

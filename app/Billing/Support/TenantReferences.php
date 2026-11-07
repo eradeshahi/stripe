@@ -52,9 +52,10 @@ final class TenantReferences
 
             if (! $exists) {
                 throw new BillingException(
-                    'No such '.Str::snake(class_basename($class), ' ').": '{$value}'",
+                    "No such :type: ':value'",
                     param: Str::beforeLast($column, '_id'),
                     errorCode: 'resource_missing',
+                    replace: ['type' => Str::snake(class_basename($class), ' '), 'value' => $value],
                 );
             }
         }

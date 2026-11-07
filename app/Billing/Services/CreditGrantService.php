@@ -74,7 +74,7 @@ class CreditGrantService
         return $this->mutate($grant, function (CreditGrant $grant) use ($data): void {
             if (array_key_exists('expires_at', $data)) {
                 if ($grant->isVoided() || $grant->isExpired()) {
-                    throw new BillingException("Credit grant {$grant->id} is already ".($grant->isVoided() ? 'voided' : 'expired').' and its expiry cannot change.', param: 'expires_at', errorCode: 'credit_grant_not_active');
+                    throw new BillingException('Credit grant :id is already :state and its expiry cannot change.', param: 'expires_at', errorCode: 'credit_grant_not_active', replace: ['id' => $grant->id, 'state' => $grant->isVoided() ? 'voided' : 'expired']);
                 }
 
                 $this->assertExpiry($data['expires_at'], $grant->effective_at);
@@ -92,7 +92,7 @@ class CreditGrantService
     {
         return $this->mutate($grant, function (CreditGrant $grant): void {
             if ($grant->isVoided()) {
-                throw new BillingException("Credit grant {$grant->id} is voided and cannot be expired.", errorCode: 'credit_grant_not_active');
+                throw new BillingException('Credit grant :id is voided and cannot be expired.', errorCode: 'credit_grant_not_active', replace: ['id' => $grant->id]);
             }
 
             if (! $grant->isExpired()) {

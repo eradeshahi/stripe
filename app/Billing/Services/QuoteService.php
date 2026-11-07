@@ -186,7 +186,7 @@ class QuoteService
             $quote = $this->lock($quote);
 
             if (! in_array($quote->status, ['draft', 'open'], true)) {
-                throw new BillingException("Quote {$quote->id} is {$quote->status}; only draft and open quotes can be canceled.", errorCode: 'quote_not_cancelable');
+                throw new BillingException('Quote :id is :status; only draft and open quotes can be canceled.', errorCode: 'quote_not_cancelable', replace: ['id' => $quote->id, 'status' => $quote->status]);
             }
 
             return $this->markCanceled($quote);
@@ -216,7 +216,7 @@ class QuoteService
         $quote = $this->live($quote);
 
         if (! $quote->isOpen()) {
-            throw new BillingException("Quote {$quote->id} is {$quote->status}; only open quotes can be accepted.", errorCode: 'quote_not_open');
+            throw new BillingException('Quote :id is :status; only open quotes can be accepted.', errorCode: 'quote_not_open', replace: ['id' => $quote->id, 'status' => $quote->status]);
         }
 
         return DB::transaction(function () use ($quote): Quote {
@@ -224,18 +224,18 @@ class QuoteService
             $quote = $this->lock($quote);
 
             if (! $quote->isOpen()) {
-                throw new BillingException("Quote {$quote->id} is {$quote->status}; only open quotes can be accepted.", errorCode: 'quote_not_open');
+                throw new BillingException('Quote :id is :status; only open quotes can be accepted.', errorCode: 'quote_not_open', replace: ['id' => $quote->id, 'status' => $quote->status]);
             }
 
             $customer = Customer::query()->find($quote->customer_id)
-                ?? throw new BillingException("The customer of quote {$quote->id} no longer exists, so it cannot be accepted.", param: 'customer', errorCode: 'quote_customer_unavailable');
+                ?? throw new BillingException('The customer of quote :id no longer exists, so it cannot be accepted.', param: 'customer', errorCode: 'quote_customer_unavailable', replace: ['id' => $quote->id]);
             $lines = $quote->lineItems()->get();
 
             // Archived prices and products still bill their locked terms; only a price that is gone cannot.
             $gone = $lines->pluck('price_id')->unique()->diff(Price::query()->whereIn('id', $lines->pluck('price_id'))->pluck('id'));
 
             if ($gone->isNotEmpty()) {
-                throw new BillingException("Quote {$quote->id} cannot be accepted: price {$gone->first()} no longer exists.", param: 'line_items', errorCode: 'quote_price_unavailable');
+                throw new BillingException('Quote :id cannot be accepted: price :price no longer exists.', param: 'line_items', errorCode: 'quote_price_unavailable', replace: ['id' => $quote->id, 'price' => $gone->first()]);
             }
 
             $inline = $lines->where('inline_price', true)->pluck('price_id')->all();
@@ -408,7 +408,7 @@ class QuoteService
     private function assertDraft(Quote $quote, string $verb): void
     {
         if (! $quote->isDraft()) {
-            throw new BillingException("Quote {$quote->id} is {$quote->status}; only draft quotes can be {$verb}.", errorCode: 'quote_not_draft');
+            throw new BillingException('Quote :id is :status; only draft quotes can be :verb.', errorCode: 'quote_not_draft', replace: ['id' => $quote->id, 'status' => $quote->status, 'verb' => $verb]);
         }
     }
 
@@ -486,7 +486,7 @@ class QuoteService
     {
         foreach (array_keys($given) as $key) {
             if (! in_array($key, $allowed, true)) {
-                throw new BillingException("Received unknown parameter: {$parent}[{$key}]", param: "{$parent}[{$key}]", errorCode: 'parameter_unknown');
+                throw new BillingException('Received unknown parameter: :parent[:key]', param: "{$parent}[{$key}]", errorCode: 'parameter_unknown', replace: ['parent' => $parent, 'key' => $key]);
             }
         }
     }
@@ -512,11 +512,11 @@ class QuoteService
             ?? throw BillingException::noSuch("No such quote: ':id'", 'from_quote', replace: ['id' => $data['from_quote']['quote']]));
 
         if ($revision && ! $source->isOpen()) {
-            throw new BillingException("Quote {$source->id} is {$source->status}; only open quotes can be revised.", param: 'from_quote', errorCode: 'quote_not_open');
+            throw new BillingException('Quote :id is :status; only open quotes can be revised.', param: 'from_quote', errorCode: 'quote_not_open', replace: ['id' => $source->id, 'status' => $source->status]);
         }
 
         if ($source->status === 'canceled') {
-            throw new BillingException("Quote {$source->id} is canceled and cannot be copied.", param: 'from_quote', errorCode: 'quote_not_open');
+            throw new BillingException('Quote :id is canceled and cannot be copied.', param: 'from_quote', errorCode: 'quote_not_open', replace: ['id' => $source->id]);
         }
 
         return $source;
@@ -800,13 +800,13 @@ class QuoteService
             }
 
             if ($source instanceof PromotionCode && $source->customer_id !== null && $source->customer_id !== $customer->id) {
-                throw new BillingException("Promotion code '{$source->code}' is not available for this customer.", param: 'discounts', errorCode: 'promotion_code_customer_mismatch');
+                throw new BillingException("Promotion code ':code' is not available for this customer.", param: 'discounts', errorCode: 'promotion_code_customer_mismatch', replace: ['code' => $source->code]);
             }
 
             $coupon = $source instanceof PromotionCode ? $source->coupon : $source;
 
             if ($coupon->amount_off !== null && strcasecmp((string) $coupon->currency, $currency) !== 0) {
-                throw new BillingException("Coupon '{$coupon->public_id}' is in {$coupon->currency}, not {$currency}.", param: 'discounts', errorCode: 'coupon_currency_mismatch');
+                throw new BillingException("Coupon ':id' is in :couponCurrency, not :currency.", param: 'discounts', errorCode: 'coupon_currency_mismatch', replace: ['id' => $coupon->public_id, 'couponCurrency' => $coupon->currency, 'currency' => $currency]);
             }
 
             $list[] = (new Discount(['id' => 'di_quote_'.($i + 1), 'start' => now()]))->setRelation('coupon', $coupon);

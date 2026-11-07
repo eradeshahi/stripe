@@ -35,7 +35,7 @@ class MeterEventIngestor
         $meter = BillingMeter::query()->where('event_name', $name)->first();
 
         if (! $meter) {
-            $this->reject(null, $input, 'resource_missing', "No billing meter exists for event_name '{$name}'.", 'event_name');
+            $this->reject(null, $input, 'resource_missing', "No billing meter exists for event_name ':name'.", 'event_name', ['name' => $name]);
         }
 
         // Retried identifiers are absorbed before anything else, even if the meter was deactivated since.
@@ -79,11 +79,11 @@ class MeterEventIngestor
         $customerId = $input['payload'][$meter->customer_key] ?? null;
 
         if ($customerId === null || $customerId === '') {
-            $this->reject($meter, $input, 'meter_event_no_customer_defined', "The payload is missing '{$meter->customer_key}'.", 'payload');
+            $this->reject($meter, $input, 'meter_event_no_customer_defined', "The payload is missing ':key'.", 'payload', ['key' => $meter->customer_key]);
         }
 
         if (! Customer::query()->whereKey($customerId)->exists()) {
-            $this->reject($meter, $input, 'meter_event_customer_not_found', "No such customer: '{$customerId}'.", 'payload');
+            $this->reject($meter, $input, 'meter_event_customer_not_found', "No such customer: ':id'.", 'payload', ['id' => $customerId]);
         }
 
         $value = $this->value($meter, $input);
@@ -152,11 +152,11 @@ class MeterEventIngestor
         }
 
         if ($raw === null || $raw === '') {
-            $this->reject($meter, $input, 'meter_event_value_not_found', "The payload is missing '{$meter->value_key}'.", 'payload');
+            $this->reject($meter, $input, 'meter_event_value_not_found', "The payload is missing ':key'.", 'payload', ['key' => $meter->value_key]);
         }
 
         if (! preg_match('/^-?\d+(\.\d+)?$/', $raw)) {
-            $this->reject($meter, $input, 'meter_event_invalid_value', "The '{$meter->value_key}' value must be a number.", 'payload');
+            $this->reject($meter, $input, 'meter_event_invalid_value', "The ':key' value must be a number.", 'payload', ['key' => $meter->value_key]);
         }
 
         return $this->clamp($raw);
@@ -183,16 +183,18 @@ class MeterEventIngestor
     }
 
     /** @param  array<string, mixed>  $input */
-    private function reject(?BillingMeter $meter, array $input, string $code, string $message, ?string $param): never
+    private function reject(?BillingMeter $meter, array $input, string $code, string $message, ?string $param, array $replace = []): never
     {
+        $exception = new BillingException($message, param: $param, errorCode: $code, replace: $replace);
+
         MeterEventError::create([
             'billing_meter_id' => $meter?->id,
             'event_name' => $input['event_name'],
             'identifier' => $input['identifier'] ?? null,
             'code' => $code,
-            'message' => $message,
+            'message' => $exception->getMessage(),
         ]);
 
-        throw new BillingException($message, param: $param, errorCode: $code);
+        throw $exception;
     }
 }

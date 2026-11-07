@@ -606,7 +606,7 @@ class SubscriptionService
             $subscription = Subscription::query()->lockForUpdate()->findOrFail($subscription->id);
 
             if (! in_array($subscription->status, [SubscriptionStatus::Active, SubscriptionStatus::Trialing], true)) {
-                throw new BillingException("Only active or trialing subscriptions can be paused; this one is {$subscription->status->value}.", status: 409, errorCode: 'subscription_not_pausable');
+                throw new BillingException('Only active or trialing subscriptions can be paused; this one is :status.', status: 409, errorCode: 'subscription_not_pausable', replace: ['status' => $subscription->status->value]);
             }
 
             $now = CarbonImmutable::now();
@@ -943,7 +943,7 @@ class SubscriptionService
         $current = $subscription->discounts()->subscriptionLevel()->get();
 
         if ($unknown = array_diff($keep, $current->pluck('id')->all())) {
-            throw BillingException::invalid('No such discount on this subscription: '.reset($unknown), 'discounts');
+            throw BillingException::invalid('No such discount on this subscription: :id', 'discounts', replace: ['id' => reset($unknown)]);
         }
 
         // Resolve first so an unknown coupon fails before anything is ended.
@@ -1512,7 +1512,7 @@ class SubscriptionService
     private function assertUpdatable(Subscription $subscription, array $params): void
     {
         if ($subscription->status->isTerminal()) {
-            throw new BillingException("Subscription {$subscription->id} has ended and cannot be updated.", errorCode: 'subscription_ended');
+            throw new BillingException('Subscription :id has ended and cannot be updated.', errorCode: 'subscription_ended', replace: ['id' => $subscription->id]);
         }
 
         if ($subscription->status === SubscriptionStatus::Incomplete) {
@@ -1527,7 +1527,7 @@ class SubscriptionService
     private function assertPaymentBehavior(string $given, array $allowed): void
     {
         if (! in_array($given, $allowed, true)) {
-            throw new BillingException("payment_behavior={$given} is not supported; payment results are reported asynchronously.", param: 'payment_behavior', errorCode: 'parameter_unsupported');
+            throw new BillingException('payment_behavior=:given is not supported; payment results are reported asynchronously.', param: 'payment_behavior', errorCode: 'parameter_unsupported', replace: ['given' => $given]);
         }
     }
 
@@ -1625,7 +1625,7 @@ class SubscriptionService
     private function assertNotEnded(Subscription $subscription): void
     {
         if ($subscription->status->isTerminal()) {
-            throw new BillingException("Subscription {$subscription->id} has ended.", errorCode: 'subscription_ended');
+            throw new BillingException('Subscription :id has ended.', errorCode: 'subscription_ended', replace: ['id' => $subscription->id]);
         }
     }
 

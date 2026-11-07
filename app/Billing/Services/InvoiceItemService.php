@@ -61,7 +61,7 @@ class InvoiceItemService
         [$quantity, $unit, $amount] = $this->amounts($data, $price, $currency);
 
         if ($invoice && $invoice->currency !== $currency) {
-            throw new BillingException("The invoice is in {$invoice->currency}; an item in {$currency} cannot be added.", param: 'currency', errorCode: 'currency_mismatch');
+            throw new BillingException('The invoice is in :invoiceCurrency; an item in :currency cannot be added.', param: 'currency', errorCode: 'currency_mismatch', replace: ['invoiceCurrency' => $invoice->currency, 'currency' => $currency]);
         }
 
         $this->invoices->assertCurrency($customer, $currency);
@@ -410,7 +410,7 @@ class InvoiceItemService
     private function assertEditableInvoice(Invoice $invoice): void
     {
         if ($invoice->status !== InvoiceStatus::Draft) {
-            throw new BillingException("Invoice {$invoice->id} is {$invoice->status->value}; its items can no longer be changed.", param: 'invoice', errorCode: 'invoice_not_editable');
+            throw new BillingException('Invoice :id is :status; its items can no longer be changed.', param: 'invoice', errorCode: 'invoice_not_editable', replace: ['id' => $invoice->id, 'status' => $invoice->status->value]);
         }
     }
 

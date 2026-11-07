@@ -251,9 +251,10 @@ class PendingUpdateService
         foreach (array_keys($params) as $key) {
             if (! in_array($key, self::ALLOWED, true)) {
                 throw new BillingException(
-                    "{$key} cannot be updated with payment_behavior=pending_if_incomplete; only items, proration_behavior, proration_date and trial_end can.",
+                    ':key cannot be updated with payment_behavior=pending_if_incomplete; only items, proration_behavior, proration_date and trial_end can.',
                     param: $key,
                     errorCode: 'parameter_unsupported',
+                    replace: ['key' => $key],
                 );
             }
         }

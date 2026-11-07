@@ -161,7 +161,7 @@ class CreditNoteService
     private function build(Invoice $invoice, array $data): array
     {
         if (! in_array($invoice->status, [InvoiceStatus::Open, InvoiceStatus::Paid, InvoiceStatus::Uncollectible], true)) {
-            throw new BillingException("Invoice {$invoice->id} is {$invoice->status->value}; credit notes need an open, paid or uncollectible invoice.", param: 'invoice', errorCode: 'invoice_not_creditable');
+            throw new BillingException('Invoice :id is :status; credit notes need an open, paid or uncollectible invoice.', param: 'invoice', errorCode: 'invoice_not_creditable', replace: ['id' => $invoice->id, 'status' => $invoice->status->value]);
         }
 
         if (isset($data['reason']) && ! in_array($data['reason'], self::REASONS, true)) {
@@ -191,7 +191,7 @@ class CreditNoteService
         $issued = (int) CreditNote::query()->where('invoice_id', $invoice->id)->where('status', 'issued')->sum('total');
 
         if ($total > $invoice->total - $issued) {
-            throw new BillingException('The credit note exceeds what is left to credit on the invoice ('.($invoice->total - $issued).').', param: 'amount', errorCode: 'credit_note_amount_exceeds_invoice');
+            throw new BillingException('The credit note exceeds what is left to credit on the invoice (:left).', param: 'amount', errorCode: 'credit_note_amount_exceeds_invoice', replace: ['left' => $invoice->total - $issued]);
         }
 
         $pre = min($total, $invoice->amount_remaining);
@@ -201,7 +201,7 @@ class CreditNoteService
         $refunds = $this->refunds($data);
 
         if ($credit + $outOfBand + array_sum(array_column($refunds, 'amount')) !== $post) {
-            throw new BillingException("The credit_amount, refund_amount and out_of_band_amount must add up to the post-payment amount ({$post}).", param: 'credit_amount', errorCode: 'credit_note_allocation_mismatch');
+            throw new BillingException('The credit_amount, refund_amount and out_of_band_amount must add up to the post-payment amount (:post).', param: 'credit_amount', errorCode: 'credit_note_allocation_mismatch', replace: ['post' => $post]);
         }
 
         $refunded = CreditNote::query()->where('invoice_id', $invoice->id)->where('status', 'issued')->pluck('refunds')->filter()
@@ -209,7 +209,7 @@ class CreditNoteService
         $refundable = $invoice->amount_paid - $refunded;
 
         if ($refunds && array_sum(array_column($refunds, 'amount')) > $refundable) {
-            throw new BillingException("Refunds cannot exceed what the customer paid on this invoice ({$refundable} left to refund); use credit_amount or out_of_band_amount for the rest.", param: 'refund_amount', errorCode: 'credit_note_refund_exceeds_paid');
+            throw new BillingException('Refunds cannot exceed what the customer paid on this invoice (:refundable left to refund); use credit_amount or out_of_band_amount for the rest.', param: 'refund_amount', errorCode: 'credit_note_refund_exceeds_paid', replace: ['refundable' => $refundable]);
         }
 
         $note = new CreditNote([

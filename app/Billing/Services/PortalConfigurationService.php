@@ -154,7 +154,7 @@ class PortalConfigurationService
         $unknown = is_array($input['features'] ?? null) ? array_key_first(array_diff_key($input['features'], self::defaultFeatures())) : null;
 
         if ($unknown !== null) {
-            throw new BillingException("Received unknown parameter: features[{$unknown}]", param: "features[{$unknown}]", errorCode: 'parameter_unknown');
+            throw new BillingException('Received unknown parameter: features[:unknown]', param: "features[{$unknown}]", errorCode: 'parameter_unknown', replace: ['unknown' => $unknown]);
         }
 
         $data = Validator::validate($input, [
