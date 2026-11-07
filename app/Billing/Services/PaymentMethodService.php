@@ -275,6 +275,13 @@ class PaymentMethodService
 
         if (is_array($data['billing_details']['address'] ?? null)) {
             $data['billing_details']['address'] = Arr::only($data['billing_details']['address'], self::ADDRESS_FIELDS);
+
+            // A country the gateway sends that the list does not know (Stripe's XK) is dropped, not the whole method.
+            $country = $data['billing_details']['address']['country'] ?? null;
+
+            if ($country !== null && ! (is_string($country) && Countries::valid($country))) {
+                unset($data['billing_details']['address']['country']);
+            }
         }
 
         $customer = Customer::query()->find($payment->customer_id);

@@ -31,7 +31,8 @@ class AutomaticTaxService
         foreach ([$customer?->shipping['address'] ?? null, $customer?->address] as $address) {
             $country = strtoupper(trim((string) ($address['country'] ?? '')));
 
-            if (Countries::valid($country)) {
+            // A listed code, or a two-letter one stored before codes were checked: those kept their tax location.
+            if (Countries::valid($country) || (strlen($country) === 2 && ctype_alpha($country))) {
                 $state = trim((string) ($address['state'] ?? ''));
 
                 return ['country' => $country, 'state' => $state === '' ? null : strtoupper($state)];

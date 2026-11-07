@@ -50,7 +50,8 @@ final class CustomerForm
             'external_id' => $customer->external_id,
             'description' => $customer->description,
             'tax_exempt' => $customer->tax_exempt,
-            'address' => $customer->address ?? [],
+            // Codes saved in lowercase before the country check still match the select's options.
+            'address' => Countries::normalizeAddress($customer->address ?? []),
             'invoice_settings' => ['footer' => $customer->invoiceSettings()['footer']],
             'metadata' => $customer->metadata ?? [],
         ];

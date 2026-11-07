@@ -2,7 +2,11 @@
 
 namespace Tests\Feature\Support;
 
+use App\Billing\Enums\PaymentStatus;
+use App\Billing\Services\AutomaticTaxService;
+use App\Billing\Services\PaymentMethodService;
 use App\Billing\Support\Countries;
+use App\Models\Payment;
 use Tests\TestCase;
 
 class CountryValidationTest extends TestCase
@@ -63,13 +67,14 @@ class CountryValidationTest extends TestCase
 
     public function test_every_literal_country_in_seeders_and_factories_is_valid(): void
     {
-        foreach (['database/seeders', 'database/factories'] as $dir) {
-            foreach (glob(base_path($dir).'/*.php') as $file) {
-                preg_match_all("/['\"]country['\"]\s*=>\s*['\"]([^'\"]*)['\"]/", file_get_contents($file), $m);
+        $files = [...glob(base_path('database/seeders').'/*.php'), ...glob(base_path('database/factories').'/*.php')];
+        $this->assertNotEmpty($files);
 
-                foreach ($m[1] as $code) {
-                    $this->assertTrue(Countries::valid($code), "{$file} uses invalid country {$code}");
-                }
+        foreach ($files as $file) {
+            preg_match_all("/['\"]country['\"]\s*=>\s*['\"]([^'\"]*)['\"]/", file_get_contents($file), $m);
+
+            foreach ($m[1] as $code) {
+                $this->assertTrue(Countries::valid($code), "{$file} uses invalid country {$code}");
             }
         }
     }
@@ -80,5 +85,17 @@ class CountryValidationTest extends TestCase
         $this->assertSame('Iran', Countries::names('en')['IR']);
         $this->assertSame('ایران', Countries::names('fa')['IR']);
         $this->assertEqualsCanonicalizing(Countries::codes(), array_keys(Countries::names('fa')));
+    }
+
+    public function test_codes_stored_before_the_check_keep_their_tax_location_and_a_gateway_country_outside_the_list_is_dropped(): void
+    {
+        $legacy = $this->makeCustomer(['address' => ['country' => 'uk']]);
+        $this->assertSame(['country' => 'UK', 'state' => null], app(AutomaticTaxService::class)->locationOf($legacy));
+
+        $customer = $this->makeCustomer();
+        $payment = Payment::create(['invoice_id' => $this->makeSubscription($customer)->latest_invoice_id, 'customer_id' => $customer->id, 'provider' => 'fake', 'amount' => 100, 'currency' => 'usd', 'status' => PaymentStatus::Succeeded]);
+        $method = app(PaymentMethodService::class)->attachFromCallback($payment, ['token' => 'tok_xk', 'billing_details' => ['name' => 'A', 'address' => ['country' => 'XK', 'city' => 'Pristina']]], 'fake');
+
+        $this->assertSame(['name' => 'A', 'address' => ['city' => 'Pristina']], $method?->billing_details);
     }
 }

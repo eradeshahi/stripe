@@ -49,13 +49,15 @@ class CustomersDashboardTest extends TestCase
         $this->assertSame('a', Customer::query()->where('email', 'alice@example.com')->firstOrFail()->metadata['tier']);
         $this->assertDatabaseHas('events', ['type' => 'customer.created']);
 
+        $jenny->update(['address' => ['country' => 'us']]);
         $page = Livewire::test(ViewCustomer::class, ['record' => $jenny->id])->assertOk();
 
         $page->mountAction('edit')
             ->fillForm(['name' => 'Jenny R.', 'metadata' => []])
-            ->callMountedAction();
+            ->callMountedAction()
+            ->assertHasNoFormErrors();
         $jenny->refresh();
-        $this->assertSame('Jenny R.', $jenny->name);
+        $this->assertSame(['Jenny R.', 'US'], [$jenny->name, $jenny->address['country']]);
         $this->assertSame([], $jenny->metadata);
 
         $page->mountAction('adjustBalance')
