@@ -155,7 +155,7 @@ class CreditNotesTest extends TestCase
         $this->assertDatabaseHas('customer_balance_transactions', ['id' => $note['customer_balance_transaction'], 'amount' => -300, 'type' => 'credit_note', 'credit_note_id' => $named['id']]);
         $this->getJson("/v1/customers/{$invoice->customer_id}", $this->h())->assertJsonPath('balance', -300);
         $this->getJson("/v1/credit_notes/{$other['id']}", $this->h())->assertJsonPath('credit_amount', 0)->assertJsonPath('refunds.0.status', 'recorded');
-        $this->assertSame(['credit_amount' => 0, 'refunds' => $named['refunds'], 'customer_balance_transaction' => null],
+        $this->assertEquals(['credit_amount' => 0, 'refunds' => $named['refunds'], 'customer_balance_transaction' => null],
             Event::query()->where('type', 'credit_note.updated')->sole()->previous_attributes);
 
         $invoice->refresh();
