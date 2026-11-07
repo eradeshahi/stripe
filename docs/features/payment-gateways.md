@@ -200,7 +200,8 @@ Capabilities: redirect, return verification, webhook, off-session, refunds.
 - **Register at Stripe**: Developers > Webhooks > add endpoint with the webhook URL shown for the connection
   (`/webhooks/gateways/{pgw_id}`), events `checkout.session.completed`, `checkout.session.async_payment_succeeded`,
   `checkout.session.async_payment_failed`, `checkout.session.expired`, `payment_intent.succeeded`,
-  `payment_intent.payment_failed`. Create the connection first (the URL needs its id), then paste the signing secret
+  `payment_intent.payment_failed`, and for refunds made in the Stripe dashboard `charge.refunded`, `refund.created`,
+  `refund.updated`, `charge.refund.updated`. Create the connection first (the URL needs its id), then paste the signing secret
   into it. Without a secret every webhook is refused (401); returns still settle by retrieving the session.
 - **Flow**: `POST /v1/checkout/sessions` (`mode=payment`, `price_data` for the invoice amount, `success_url` = our
   `/pay/return/{token}`, `cancel_url` = the page that started the payment, metadata `payment_id`). The return retrieves
@@ -215,6 +216,11 @@ Capabilities: redirect, return verification, webhook, off-session, refunds.
 - **Refunds**: `POST /v1/refunds` on the PaymentIntent. The idempotency key is the payment, the amount still
   refundable (pending refunds included) and the refund amount, so a retried request never refunds twice and a second
   refund of the same amount is a new refund. PayPal uses the same key as `PayPal-Request-Id`.
+- **Refunds made in the Stripe dashboard** are mirrored: the refund events find the payment through the refund's
+  `payment_id` metadata (refunds we issued) or the PaymentIntent's (`GET /v1/payment_intents/{id}`); `charge.refunded`
+  lists the charge's refunds (`GET /v1/refunds?charge=&limit=100`). Each goes through `RefundRecorder` keyed by the
+  Stripe refund id (`re_...`): a refund we issued is matched by that reference, a status change of a pending refund
+  updates its row, and a refund beyond the refundable amount is reported, not recorded.
 
 ## PayPal (`paypal`)
 
@@ -240,8 +246,11 @@ Capabilities: `redirect`, `return_verify`, `webhook`, `refunds`. No `off_session
   the same idempotent refund.
 - **Currencies**: AUD BRL CAD CHF CNY CZK DKK EUR GBP HKD HUF ILS JPY MXN MYR NOK NZD PHP PLN SEK SGD THB TWD USD.
 - **Refunds**: `POST /v1/payments/{id}/refunds` without a reference refunds the order's capture (partial amounts
-  allowed, PayPal's 180-day window applies). A refund made in the PayPal dashboard is not mirrored: record it with the
-  refund endpoint and its reference.
+  allowed, PayPal's 180-day window applies). Refunds made in the PayPal dashboard are mirrored from
+  `PAYMENT.CAPTURE.REFUNDED` (register that event, and `PAYMENT.CAPTURE.REVERSED` for chargebacks): the order comes
+  from the event or from the capture behind its `up` link (`GET /v2/payments/captures/{id}`), and the PayPal refund id
+  is the reference, so a refund we issued or a later status change is never recorded twice. A reversal is recorded as a
+  succeeded refund.
 - **Webhook verification** posts the exact received body to `/v1/notifications/verify-webhook-signature`; the OAuth
   token is cached encrypted per credentials and mode and refreshed on a 401.
 
@@ -264,12 +273,15 @@ gateway's sandbox (or with a test terminal) with real credentials and confirm:
 - **Stripe**: Checkout Session create with API version `2024-06-20` and these fields, two-level `expand`, the
   `success_url` round trip; webhook signature with the endpoint secret; `setup_future_usage` saving a `pm_` that a
   later `off_session` PaymentIntent can charge; a decline and `authentication_required` answered with HTTP 402;
-  refunds and their idempotency; that Adaptive Pricing (local-currency presentment) is off on the account, otherwise
+  refunds and their idempotency; that `charge.refunded` / `refund.created` / `refund.updated` fire for dashboard
+  refunds with the fields the driver reads (`id`, `amount`, `currency`, `status`, `payment_intent`); that Adaptive Pricing (local-currency presentment) is off on the account, otherwise
   the collected currency differs from the invoice and the driver refunds it as a mismatch.
 - **PayPal**: OAuth token and `expires_in`; order create with `payment_source.paypal.experience_context` returning a
   `payer-action` link; the return `?token=<order id>`; capture idempotency with `PayPal-Request-Id` and the 422 issue
   names (`ORDER_ALREADY_CAPTURED`, `INSTRUMENT_DECLINED`, ...); `verify-webhook-signature` with the raw body and the
-  webhook id; `custom_id` echoed on captures; whole-unit HUF/TWD; partial and full refunds.
+  webhook id; `custom_id` echoed on captures; whole-unit HUF/TWD; partial and full refunds; that
+  `PAYMENT.CAPTURE.REFUNDED` / `REVERSED` carry the refund id, `status` and `amount` in `resource` plus an `up` link to
+  the capture (and whether `supplementary_data.related_ids.order_id` is present on the capture lookup).
 
 Everywhere: `APP_URL` equals the public host (the signed `/pay/redirect` link and the return URL depend on it), and
 the server's outbound IP is allowed by the gateway when it filters by IP (SEP, often Zarinpal).
@@ -282,7 +294,7 @@ the server's outbound IP is allowed by the gateway when it filters by IP (SEP, o
   but never returned from stays uncaptured.
 - An amount mismatch the core detects (a driver that reports another amount without refunding it itself) answers
   `400 amount_mismatch` and stores nothing on the payment; only the four drivers above refund or reverse it themselves.
-- Refunds made in a gateway's own dashboard are not mirrored; record them with a reference.
+- Refunds made in the dashboard of Zarinpal or SEP are not mirrored (no webhook); record them with a reference.
 - Setting `is_default` on one connection clears it on the others without a `payment_gateway.updated` event for them.
 - The dashboard cannot remove an optional credential (the API can, with an empty value).
 - Updating a payment link (for example removing its trial) does not re-check that a gateway can collect it; creating

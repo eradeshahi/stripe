@@ -11,6 +11,7 @@ use App\Models\Event;
 use App\Models\Invoice;
 use App\Models\Payment;
 use App\Models\PaymentGateway;
+use App\Models\Refund;
 use Carbon\CarbonImmutable;
 use Illuminate\Http\Client\Request as HttpRequest;
 use Illuminate\Log\Events\MessageLogged;
@@ -379,5 +380,59 @@ class StripeDriverTest extends TestCase
         foreach ($secrets as $secret) {
             $this->assertStringNotContainsString($secret, $dump);
         }
+    }
+
+    public function test_refunds_made_in_the_stripe_dashboard_are_mirrored_once_and_status_changes_update_them(): void
+    {
+        $gateway = $this->gateway();
+        $invoice = $this->openInvoice();
+        $payment = Payment::create([
+            'invoice_id' => $invoice->id, 'customer_id' => $invoice->customer_id, 'provider' => 'stripe', 'payment_gateway_id' => $gateway->id,
+            'provider_reference' => 'cs_paid', 'amount' => 1000, 'currency' => 'usd', 'status' => PaymentStatus::Succeeded,
+        ]);
+        $refund = fn (string $id, int $amount, string $status, array $extra = []) => $extra + [
+            'id' => $id, 'object' => 'refund', 'amount' => $amount, 'currency' => 'usd', 'status' => $status, 'payment_intent' => 'pi_paid',
+            'charge' => 'ch_1', 'reason' => null, 'livemode' => false, 'metadata' => [],
+        ];
+        $dashboard = $refund('re_d1', 300, 'succeeded', ['reason' => 'requested_by_customer']);
+        $pending = $refund('re_d2', 200, 'pending');
+        Http::fake([
+            self::API.'/v1/payment_intents/pi_paid*' => Http::response(['id' => 'pi_paid', 'metadata' => ['payment_id' => $payment->id]]),
+            self::API.'/v1/payment_intents/pi_foreign*' => Http::response(['id' => 'pi_foreign', 'metadata' => []]),
+            self::API.'/v1/checkout/sessions/cs_paid' => Http::response(['id' => 'cs_paid', 'payment_intent' => 'pi_paid']),
+            self::API.'/v1/refunds?*' => fn () => Http::response(['object' => 'list', 'data' => [$pending, $dashboard, $refund('re_own', 100, 'succeeded', ['metadata' => ['payment_id' => $payment->id]])]]),
+            self::API.'/v1/refunds' => Http::response(['id' => 're_own', 'status' => 'succeeded']),
+        ]);
+
+        $this->webhook($gateway, $this->event('evt_r1', 'refund.created', $dashboard))->assertOk();
+        $this->webhook($gateway, $this->event('evt_r1', 'refund.created', $dashboard))->assertOk();
+        $this->webhook($gateway, $this->event('evt_r2', 'refund.updated', $dashboard))->assertOk();
+
+        $recorded = Refund::query()->where('reference', 're_d1')->sole();
+        $this->assertSame([300, 'succeeded', 'requested_by_customer', $payment->id], [$recorded->amount, $recorded->status->value, $recorded->reason, $recorded->payment_id]);
+        $this->assertSame(300, $payment->fresh()->refunded_amount);
+        $this->assertSame(1, Event::query()->where('type', 'payment.refunded')->count());
+        Http::assertSent(fn (HttpRequest $r) => str_starts_with($r->url(), self::API.'/v1/payment_intents/pi_paid') && $r->method() === 'GET');
+
+        // A refund we issued ourselves is matched by its reference and not recorded twice by the charge event.
+        $this->postJson("/v1/payments/{$payment->id}/refunds", ['amount' => 100], $this->apiHeaders())->assertOk()->assertJsonPath('reference', 're_own');
+        $this->webhook($gateway, $this->event('evt_c1', 'charge.refunded', ['id' => 'ch_1', 'payment_intent' => 'pi_paid', 'metadata' => ['payment_id' => $payment->id]]))->assertOk();
+
+        Http::assertSent(fn (HttpRequest $r) => $r->method() === 'GET' && str_starts_with($r->url(), self::API.'/v1/refunds?') && $r['charge'] === 'ch_1');
+        $this->assertSame(3, Refund::query()->count());
+        $this->assertSame('pending', Refund::query()->where('reference', 're_d2')->value('status')->value);
+        $this->assertSame(400, $payment->fresh()->refunded_amount);
+
+        $this->webhook($gateway, $this->event('evt_r3', 'charge.refund.updated', $refund('re_d2', 200, 'succeeded')))->assertOk();
+        $this->assertSame(600, $payment->fresh()->refunded_amount);
+        $this->webhook($gateway, $this->event('evt_r4', 'refund.updated', $refund('re_d2', 200, 'failed')))->assertOk();
+        $this->assertSame(600, $payment->fresh()->refunded_amount);
+
+        // Another payment's refund, one beyond what is left and one of another mode change nothing.
+        $this->webhook($gateway, $this->event('evt_r5', 'refund.created', $refund('re_x', 100, 'succeeded', ['payment_intent' => 'pi_foreign'])))->assertOk()->assertJsonPath('ignored', true);
+        $this->webhook($gateway, $this->event('evt_r6', 'refund.created', $refund('re_big', 900, 'succeeded')))->assertOk();
+        $this->webhook($gateway, $this->event('evt_r7', 'refund.created', $refund('re_live', 100, 'succeeded')) + ['livemode' => true])->assertOk()->assertJsonPath('ignored', true);
+        $this->assertSame(3, Refund::query()->count());
+        $this->assertSame(600, $payment->fresh()->refunded_amount);
     }
 }
