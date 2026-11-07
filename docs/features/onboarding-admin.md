@@ -123,7 +123,9 @@ name, support email, country, default currency, language, time zone, Persian dig
 Settings > Account (`AccountEvents`). A save that changes nothing exposed (for example only the two-factor requirement)
 emits nothing. The payload is the API resource: no keys, no MFA setting, no suspension reason. Country
 (`accounts.country`, migration `2026_12_04_000100_add_account_country_misc`) is new; the default currency is
-`settings.default_currency`, now editable on the account page.
+`settings.default_currency`, editable on the account page. The page stores it only when the merchant changed it or one was
+already stored, so an account that never chose a currency keeps following `config('billing.default_currency')`. The country must be
+an ISO 3166-1 alpha-2 code from `App\Billing\Support\Countries` (case-insensitive, stored upper case), not any two letters.
 
 ## Errors
 

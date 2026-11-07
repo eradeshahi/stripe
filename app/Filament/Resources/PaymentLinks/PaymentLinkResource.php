@@ -162,6 +162,16 @@ class PaymentLinkResource extends Resource
                     ->action(fn (PaymentLink $record, Action $action) => ServiceCall::run(
                         $action, fn () => app(PaymentLinkService::class)->update($record, ['active' => false]), 'Payment link deactivated',
                     )),
+                Action::make('change_limit')->label('Change limit')->icon(Heroicon::OutlinedAdjustmentsHorizontal)->color('gray')
+                    ->visible(fn (PaymentLink $record) => Gate::allows('billing.write'))
+                    ->fillForm(fn (PaymentLink $record) => ['limit' => $record->completed_sessions_limit])
+                    ->schema([TextInput::make('limit')->label('Stop after this many completed sessions')->numeric()->integer()->minValue(1)->maxValue(100000000)
+                        ->helperText(__('Leave empty to remove the limit. Raising it reopens a link that reached it.'))])
+                    ->action(fn (array $data, PaymentLink $record, Action $action) => ServiceCall::run(
+                        $action,
+                        fn () => app(PaymentLinkService::class)->update($record, ['restrictions' => ['completed_sessions' => ['limit' => filled($data['limit'] ?? null) ? (int) $data['limit'] : null]]]),
+                        'Payment link updated',
+                    )),
                 Action::make('activate')->icon(Heroicon::OutlinedPlayCircle)->color('gray')
                     ->visible(fn (PaymentLink $record) => Gate::allows('billing.write') && ! $record->active)
                     ->action(fn (PaymentLink $record, Action $action) => ServiceCall::run(

@@ -5,6 +5,7 @@ namespace App\Filament\Pages;
 use App\Billing\Services\AccountEvents;
 use App\Billing\Services\AuditLogger;
 use App\Billing\Support\BillingContext;
+use App\Billing\Support\Countries;
 use App\Billing\Support\Locale;
 use App\Filament\Support\Currencies;
 use App\Filament\Support\NavGroups;
@@ -123,7 +124,10 @@ class AccountSettingsPage extends Page
 
         $state = $this->form->getState();
 
+        $state['country'] = strtoupper(trim((string) ($state['country'] ?? '')));
+
         validator($state, [
+            'country' => ['nullable', Rule::in(Countries::codes())],
             'locale' => [Rule::in(Locale::SUPPORTED)],
             'timezone' => [Rule::in(timezone_identifiers_list())],
             'irr_display' => [Rule::in(['irr', 'irt'])],
@@ -141,15 +145,22 @@ class AccountSettingsPage extends Page
             app(PasswordConfirmation::class)->ensureRecent();
         }
 
+        // Only a stored or changed choice is kept; an account that never chose follows config('billing.default_currency').
+        $settings = ['require_mfa' => $requireMfa] + ($account->settings ?? []);
+
+        if (isset($settings['default_currency']) || $state['default_currency'] !== Currencies::default()) {
+            $settings['default_currency'] = $state['default_currency'];
+        }
+
         $account->forceFill([
             'name' => trim($state['name']),
             'email' => trim($state['email']),
-            'country' => ($state['country'] ?? '') === '' ? null : strtoupper($state['country']),
+            'country' => $state['country'] === '' ? null : $state['country'],
             'locale' => $state['locale'],
             'timezone' => $state['timezone'],
             'persian_digits' => (bool) $state['persian_digits'],
             'irr_display' => $state['irr_display'],
-            'settings' => ['require_mfa' => $requireMfa, 'default_currency' => $state['default_currency']] + ($account->settings ?? []),
+            'settings' => $settings,
         ])->save();
 
         $events->updated($account, $snapshot);

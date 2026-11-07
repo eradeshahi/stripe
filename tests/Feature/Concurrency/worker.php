@@ -9,13 +9,16 @@
 
 use App\Billing\Enums\UserRole;
 use App\Billing\Payments\CallbackGuard;
+use App\Billing\Exceptions\BillingException;
 use App\Billing\Services\BillingEngine;
+use App\Billing\Services\CheckoutService;
 use App\Billing\Services\DunningService;
 use App\Billing\Services\PlatformAccounts;
 use App\Billing\Support\BillingContext;
 use App\Billing\Support\Clock;
 use App\Filament\Support\TeamManager;
 use App\Models\Account;
+use App\Models\CheckoutSession;
 use App\Models\User;
 use App\Security\PasswordConfirmation;
 use Illuminate\Contracts\Console\Kernel as ConsoleKernel;
@@ -82,6 +85,16 @@ $operations = [
 
         return ['status' => $response->getStatusCode(), 'body' => json_decode($response->getContent(), true)];
     },
+    // The hosted page's submit step: a refused completion is reported with its status, not as a crash.
+    'complete' => fn (array $a): array => $app->make(BillingContext::class)->runAs(Account::query()->findOrFail($a['account']), false, function () use ($app, $a): array {
+        try {
+            $app->make(CheckoutService::class)->complete(CheckoutSession::query()->findOrFail($a['session']), ['email' => $a['email']]);
+
+            return ['completed' => true];
+        } catch (BillingException $e) {
+            return ['completed' => false, 'status' => $e->status, 'code' => $e->errorCode];
+        }
+    }),
     'noop' => fn (): array => [],
     'advance' => fn (): array => ['exit' => Artisan::call('billing:advance')],
     // One engine step on one row, in the account's context: the exact calls billing:advance makes, minus walking every account.

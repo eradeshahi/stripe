@@ -111,6 +111,7 @@ class PaymentLinkService
             $paidNowBefore = $this->paysNow($link);
             $currencyBefore = $link->currency;
             $wasActive = (bool) $link->active;
+            $wasExhausted = $link->limitReached();
 
             foreach (['active', 'allow_promotion_codes'] as $field) {
                 if (isset($data[$field])) {
@@ -172,8 +173,8 @@ class PaymentLinkService
             if ($link->isDirty() || $itemsChanged) {
                 $paysNow = $this->paysNow($link, $mode);
 
-                // Re-checked whenever the update makes the link take a payment that was not checked before.
-                if ($paysNow && (! $paidNowBefore || $link->currency !== $currencyBefore || ($link->active && ! $wasActive))) {
+                // Re-checked whenever the update makes the link take a payment that was not checked before (reactivation, raising an exhausted limit).
+                if ($paysNow && (! $paidNowBefore || $link->currency !== $currencyBefore || ($link->active && (! $wasActive || ($wasExhausted && ! $link->limitReached()))))) {
                     $this->assertCollectable($link->items()->get()->map(fn (PaymentLinkItem $item) => ['price_id' => $item->price_id])->all(), $link->currency, true);
                 }
 
