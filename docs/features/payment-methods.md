@@ -96,6 +96,8 @@ for the merchant's `/pay` / `/payment_failed` reports, exactly as before.
 |---|---|
 | `external` | Charges when the resolved method has `provider = external` and an endpoint is configured: `POST {endpoint}/charges` (see below). Without such a method the engine does not call the gateway. |
 | `fake` | Always can charge, with or without a method. A token starting with `tok_decline` is declined (`card_declined`) whatever `FakeProvider::$nextOutcome` says. |
+| `stripe` connection | Charges a saved `pm_` card with an `off_session` PaymentIntent ([details](payment-gateways.md#stripe-stripe)). |
+| `paypal` connection | Charges a saved PayPal vault id (`provider = paypal`), only while the connection has its `vault` option on; a token PayPal deletes (`VAULT.PAYMENT-TOKEN.DELETED`) detaches the method ([details](payment-gateways.md#paypal-paypal)). |
 
 ### `POST {endpoint}/charges` (external gateway)
 
