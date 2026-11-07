@@ -2045,5 +2045,10 @@
     "No such refund: ':id'": "بازپرداخت ':id' وجود ندارد",
     "Credit notes cannot claim more of refund :id than its amount (:left left to claim).": "اسناد اعتباری نمی‌توانند بیش از مبلغ بازپرداخت :id را به آن نسبت دهند (:left باقی مانده است).",
     "Refund :id does not return money paid on this invoice.": "بازپرداخت :id مبلغی را که برای این فاکتور پرداخت شده برنمی‌گرداند.",
-    "Refund :id is :status; a credit note can only name a pending or succeeded refund.": "بازپرداخت :id در وضعیت :status است؛ سند اعتباری فقط می‌تواند به بازپرداخت در انتظار یا موفق اشاره کند."
+    "Refund :id is :status; a credit note can only name a pending or succeeded refund.": "بازپرداخت :id در وضعیت :status است؛ سند اعتباری فقط می‌تواند به بازپرداخت در انتظار یا موفق اشاره کند.",
+    "Mellat (Behpardakht)": "ملت (به‌پرداخت)",
+    "Terminal ID": "شماره ترمینال (Terminal ID)",
+    "Username": "نام کاربری",
+    "The terminal number issued by Behpardakht Mellat. The bank must also whitelist this server's IP address.": "شماره ترمینالی که به‌پرداخت ملت صادر کرده است. بانک باید IP این سرور را هم در فهرست مجاز قرار دهد.",
+    "Shaparak card gateway of Bank Mellat (Behpardakht). Rial only. The customer is sent to the bank with a POST form and comes back to the return URL.": "درگاه شاپرکی بانک ملت (به‌پرداخت). فقط ریال. مشتری با فرم POST به بانک می‌رود و به نشانی بازگشت برمی‌گردد."
 }
