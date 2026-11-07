@@ -5,6 +5,7 @@ namespace App\Billing\Services;
 use App\Billing\Support\BillingContext;
 use App\Billing\Support\Patch;
 use App\Http\Resources\TaxSettingsResource;
+use App\Http\Rules\CountryCode;
 use App\Models\TaxSettings;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Validator;
@@ -24,7 +25,7 @@ class TaxSettingsService
             'defaults.tax_code' => ['nullable', 'string', 'max:50'],
             'head_office' => ['nullable', 'array'],
             'head_office.address' => ['required_with:head_office', 'array'],
-            'head_office.address.country' => ['required_with:head_office.address', 'string', 'alpha', 'size:2'],
+            'head_office.address.country' => ['required_with:head_office.address', 'string', new CountryCode],
             'head_office.address.line1' => ['nullable', 'string', 'max:200'],
             'head_office.address.line2' => ['nullable', 'string', 'max:200'],
             'head_office.address.city' => ['nullable', 'string', 'max:100'],

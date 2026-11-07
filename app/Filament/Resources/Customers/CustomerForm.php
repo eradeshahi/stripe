@@ -2,6 +2,7 @@
 
 namespace App\Filament\Resources\Customers;
 
+use App\Billing\Support\Countries;
 use App\Filament\Support\Currencies;
 use App\Http\Rules\Metadata;
 use App\Models\Customer;
@@ -32,7 +33,7 @@ final class CustomerForm
                 TextInput::make('address.city')->label('City')->maxLength(100),
                 TextInput::make('address.state')->label('State')->maxLength(100),
                 TextInput::make('address.postal_code')->label('Postal code')->maxLength(30),
-                TextInput::make('address.country')->label('Country (ISO code)')->alpha()->length(2),
+                Select::make('address.country')->label('Country (ISO code)')->options(fn () => Countries::names())->searchable(),
             ]),
             Textarea::make('invoice_settings.footer')->label('Invoice footer')->maxLength(5000)->columnSpanFull(),
             KeyValue::make('metadata')->rule(new Metadata)->columnSpanFull(),

@@ -116,7 +116,7 @@ return [
             ],
             'country' => [
                 'type' => ['string', 'null'],
-                'description' => 'ISO 3166-1 alpha-2.',
+                'description' => 'ISO 3166-1 alpha-2. Requests accept any case and unknown codes are rejected with parameter_invalid; the stored value is uppercase.',
                 'minLength' => 2,
                 'maxLength' => 2,
             ],

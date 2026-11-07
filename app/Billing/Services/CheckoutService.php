@@ -10,9 +10,11 @@ use App\Billing\Payments\Gateways\GatewayResolver;
 use App\Billing\Payments\Gateways\GatewayTarget;
 use App\Billing\Support\Amount;
 use App\Billing\Support\BillingContext;
+use App\Billing\Support\Countries;
 use App\Billing\Support\CustomText;
 use App\Billing\Support\Period;
 use App\Billing\Support\RedirectUrlGuard;
+use App\Http\Rules\CountryCode;
 use App\Http\Rules\Metadata;
 use App\Models\Account;
 use App\Models\CheckoutSession;
@@ -746,14 +748,14 @@ class CheckoutService
      */
     private function address(array $address): array
     {
-        return Validator::make($address, [
+        return Countries::normalizeAddress(Validator::make($address, [
             'line1' => ['required', 'string', 'max:200'],
             'line2' => ['nullable', 'string', 'max:200'],
             'city' => ['required', 'string', 'max:100'],
             'state' => ['nullable', 'string', 'max:100'],
             'postal_code' => ['nullable', 'string', 'max:20'],
-            'country' => ['required', 'string', 'size:2'],
-        ])->validate();
+            'country' => ['required', 'string', new CountryCode],
+        ])->validate());
     }
 
     /**

@@ -196,6 +196,10 @@ The dashboard (`/dashboard`) follows OWASP ASVS L2 / NIST 800-63B; full list and
 
 ## Known limitations and open decisions for the owner
 
+- **Country codes**: every country input is checked against the ISO 3166-1 list and stored uppercase. Values saved
+  before this check are not migrated and still read; a customer with such a value shows an empty country select in
+  the dashboard, and saving the form clears it. Automatic tax treats an unknown stored code as no tax location.
+
 - **Pause credit after a void**: if the merchant voids the paused period's unpaid invoice after the pause, the pause
   credit stays (upgrade/downgrade prorations behave the same, as in Stripe). The dashboard's pause preview shows the
   full pause credit even when it replaces an existing `cancel_at` credit.

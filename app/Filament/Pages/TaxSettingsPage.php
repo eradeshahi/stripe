@@ -3,6 +3,7 @@
 namespace App\Filament\Pages;
 
 use App\Billing\Services\TaxSettingsService;
+use App\Billing\Support\Countries;
 use App\Filament\Concerns\TranslatesPageLabels;
 use App\Filament\Support\NavGroups;
 use App\Models\TaxSettings;
@@ -72,7 +73,7 @@ class TaxSettingsPage extends Page
                 TextInput::make('address.city')->label('City')->maxLength(100),
                 TextInput::make('address.state')->label('State')->maxLength(100),
                 TextInput::make('address.postal_code')->label('Postal code')->maxLength(20),
-                TextInput::make('address.country')->label('Country (ISO code)')->alpha()->length(2),
+                Select::make('address.country')->label('Country (ISO code)')->options(fn () => Countries::names())->searchable(),
             ]),
         ]);
     }

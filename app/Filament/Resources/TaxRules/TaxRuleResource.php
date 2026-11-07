@@ -4,6 +4,7 @@ namespace App\Filament\Resources\TaxRules;
 
 use App\Billing\Services\TaxRateService;
 use App\Billing\Services\TaxRuleService;
+use App\Billing\Support\Countries;
 use App\Filament\Concerns\AuthorizesByRole;
 use App\Filament\Concerns\TranslatesResourceLabels;
 use App\Filament\Resources\TaxRules\Pages\ManageTaxRules;
@@ -49,7 +50,7 @@ class TaxRuleResource extends Resource
     public static function fields(): array
     {
         return [
-            TextInput::make('country')->label('Country (ISO code)')->required()->alpha()->length(2),
+            Select::make('country')->label('Country (ISO code)')->required()->options(fn () => Countries::names())->searchable(),
             TextInput::make('state')->maxLength(10)->helperText(__('Leave empty for a country-wide rule.')),
             TextInput::make('display_name')->label('Name on invoices')->required()->maxLength(50)->placeholder('VAT'),
             TextInput::make('percentage')->required()->numeric()->minValue(0)->maxValue(100)->rules(['regex:/^\d{1,3}(\.\d{1,4})?$/'])->suffix('%'),

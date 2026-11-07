@@ -52,6 +52,7 @@ scheduler (`billing:advance` every minute). Dashboard: Filament (fallback: Livew
 - `Idempotency-Key` on all POSTs (24h retention, same key + different params → 400 `idempotency_error`).
 - Request id header `Request-Id: req_…`; request log stored for the dashboard (method, path, status, key, duration).
 - Metadata limits: 50 keys, key ≤ 40 chars, value ≤ 500 chars.
+- Country codes: one list (`App\Billing\Support\Countries`, ISO 3166-1 alpha-2) and one rule (`App\Http\Rules\CountryCode`) validate every country input (addresses, shipping, tax rates/rules/registrations, head office, billing details, checkout, portal, account). Any case is accepted and stored uppercase; a bad code is `parameter_invalid` with `param` at the field. Stored values are never re-validated on read. Dashboard selects use `Countries::names()` (intl names, Persian under `fa`).
 
 ### 2.3 Collection model (no money movement)
 Two ways an invoice gets paid:

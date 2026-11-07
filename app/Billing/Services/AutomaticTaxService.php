@@ -3,6 +3,7 @@
 namespace App\Billing\Services;
 
 use App\Billing\Exceptions\BillingException;
+use App\Billing\Support\Countries;
 use App\Billing\Support\QuoteTerms;
 use App\Models\Customer;
 use App\Models\Price;
@@ -30,7 +31,7 @@ class AutomaticTaxService
         foreach ([$customer?->shipping['address'] ?? null, $customer?->address] as $address) {
             $country = strtoupper(trim((string) ($address['country'] ?? '')));
 
-            if (strlen($country) === 2) {
+            if (Countries::valid($country)) {
                 $state = trim((string) ($address['state'] ?? ''));
 
                 return ['country' => $country, 'state' => $state === '' ? null : strtoupper($state)];

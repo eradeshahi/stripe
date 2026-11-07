@@ -4,6 +4,7 @@ namespace App\Billing\Services;
 
 use App\Billing\Exceptions\BillingException;
 use App\Billing\Support\Timestamp;
+use App\Http\Rules\CountryCode;
 use App\Models\TaxRegistration;
 use Carbon\CarbonImmutable;
 use Closure;
@@ -17,7 +18,7 @@ class TaxRegistrationService
     public function create(array $input): TaxRegistration
     {
         $data = Validator::make($input, [
-            'country' => ['required', 'string', 'alpha', 'size:2'],
+            'country' => ['required', 'string', new CountryCode],
             'state' => ['nullable', 'string', 'max:10'],
             'country_options' => ['nullable', 'array'],
             'active_from' => ['required', $this->timestampRule()],

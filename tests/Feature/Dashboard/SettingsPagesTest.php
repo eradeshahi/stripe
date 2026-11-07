@@ -127,7 +127,7 @@ class SettingsPagesTest extends TestCase
         config(['billing.default_currency' => 'eur']);
 
         Livewire::test(AccountSettingsPage::class)->assertFormSet(['default_currency' => 'eur'])
-            ->fillForm(['name' => 'Acme 2', 'country' => 'ir'])->call('save')->assertHasNoFormErrors();
+            ->fillForm(['name' => 'Acme 2', 'country' => 'IR'])->call('save')->assertHasNoFormErrors();
         $account->refresh();
         $this->assertSame(['IR', false], [$account->country, isset($account->settings['default_currency'])]);
 
@@ -138,7 +138,7 @@ class SettingsPagesTest extends TestCase
         $this->assertSame('cad', $account->refresh()->settings['default_currency']);
 
         foreach (['XX', 'AA', 'ZZ'] as $code) {
-            Livewire::test(AccountSettingsPage::class)->fillForm(['country' => $code])->call('save')->assertHasErrors(['country']);
+            Livewire::test(AccountSettingsPage::class)->fillForm(['country' => $code])->call('save')->assertHasFormErrors(['country']);
         }
         $this->assertSame('IR', $account->refresh()->country);
     }
