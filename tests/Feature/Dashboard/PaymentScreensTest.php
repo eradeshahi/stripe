@@ -74,7 +74,7 @@ class PaymentScreensTest extends TestCase
         $this->get("/dashboard/payments/{$payment->id}")->assertOk();
     }
 
-    public function test_admin_reverses_a_bounced_refund_with_a_fresh_password_unless_the_gateway_reports_refunds(): void
+    public function test_admin_reverses_a_bounced_refund_with_a_fresh_password_unless_the_gateway_issued_it_and_reports_refunds(): void
     {
         $payment = $this->succeededPayment();
         $refund = app(RefundRecorder::class)->record($payment, ['reference' => 're_bounced', 'amount' => 400]);
@@ -96,7 +96,16 @@ class PaymentScreensTest extends TestCase
             'invoice_id' => $payment->invoice_id, 'customer_id' => $payment->customer_id, 'provider' => 'stripe', 'payment_gateway_id' => $gateway->id,
             'provider_reference' => 'cs_1', 'amount' => 1000, 'currency' => 'usd', 'status' => PaymentStatus::Succeeded,
         ]);
-        app(RefundRecorder::class)->record($stripe, ['reference' => 're_stripe', 'amount' => 100]);
-        Livewire::test(ViewPayment::class, ['record' => $stripe->id])->assertActionHidden('reverseRefund')->assertActionVisible('recordRefund');
+        $issued = app(RefundRecorder::class)->record($stripe, ['reference' => 're_stripe', 'amount' => 100, 'status' => 'pending', 'issued_via' => 'gateway']);
+        app(RefundRecorder::class)->record($stripe, ['reference' => 're_stripe_2', 'amount' => 100, 'issued_via' => 'mirrored']);
+        Livewire::test(ViewPayment::class, ['record' => $stripe->id])->assertActionHidden('reverseRefund')->assertActionHidden('settleRefund')->assertActionVisible('recordRefund');
+        $this->get("/dashboard/payments/{$stripe->id}")->assertOk()->assertSee('Issued at the gateway')->assertSee('Made at the gateway');
+
+        // One the merchant recorded on that connection is the merchant's to change; the gateway's stay off the list.
+        $own = app(RefundRecorder::class)->record($stripe, ['reference' => 'bank_re_own', 'amount' => 200]);
+        Livewire::test(ViewPayment::class, ['record' => $stripe->id])->assertActionHidden('settleRefund')->mountAction('reverseRefund')
+            ->assertFormFieldExists('refund', fn ($field) => array_keys($field->getOptions()) === [$own->id])
+            ->fillForm(['refund' => $own->id, 'status' => 'canceled', 'confirm_password' => 'secret-pass'])->callMountedAction()->assertHasNoFormErrors();
+        $this->assertSame([RefundStatus::Canceled, RefundStatus::Pending, 100], [$own->fresh()->status, $issued->fresh()->status, $stripe->fresh()->refunded_amount]);
     }
 }

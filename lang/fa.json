@@ -2033,7 +2033,17 @@
     "Reverse refund": "برگشت بازپرداخت",
     "Refund reversed": "بازپرداخت برگشت خورد",
     "Only when the refund did not reach the customer: the money counts as kept again and a credit note naming the refund turns that share into customer balance credit.": "فقط وقتی بازپرداخت به مشتری نرسیده است: مبلغ دوباره نزد شما حساب می‌شود و سهم یادداشت اعتباری‌ای که این بازپرداخت را نام برده به اعتبار موجودی مشتری تبدیل می‌شود.",
-    "This refund was made through a payment gateway that reports refund outcomes itself; only its webhooks can mark it failed or canceled.": "این بازپرداخت از طریق درگاهی انجام شده که نتیجهٔ بازپرداخت‌ها را خودش گزارش می‌کند؛ فقط وب‌هوک‌های همان درگاه می‌توانند آن را ناموفق یا لغوشده ثبت کنند.",
+    "This refund was made through a payment gateway that reports refund outcomes itself; only its webhooks can change its status.": "این بازپرداخت از طریق درگاهی انجام شده که نتیجهٔ بازپرداخت‌ها را خودش گزارش می‌کند؛ فقط وب‌هوک‌های همان درگاه می‌توانند وضعیت آن را تغییر دهند.",
     "Recorded": "ثبت‌شده",
-    "Reversed": "برگشت‌خورده"
+    "Reversed": "برگشت‌خورده",
+    "Issued via": "ثبت از طریق",
+    "Issued at the gateway": "صادرشده از طریق درگاه",
+    "Made at the gateway": "انجام‌شده در پنل درگاه",
+    "Recorded by you": "ثبت‌شده توسط شما",
+    "The gateway collected :over more than the payment reported under its reference. Refund that difference at the gateway and record the refund here.": "درگاه :over بیش از پرداختی که با شناسهٔ آن گزارش شده دریافت کرده است. این تفاوت را در درگاه بازپرداخت کنید و بازپرداخت را اینجا ثبت کنید.",
+    "Collected beyond the reported payment": "دریافتی بیش از پرداخت گزارش‌شده",
+    "No such refund: ':id'": "بازپرداخت ':id' وجود ندارد",
+    "Credit notes cannot claim more of refund :id than its amount (:left left to claim).": "اسناد اعتباری نمی‌توانند بیش از مبلغ بازپرداخت :id را به آن نسبت دهند (:left باقی مانده است).",
+    "Refund :id does not return money paid on this invoice.": "بازپرداخت :id مبلغی را که برای این فاکتور پرداخت شده برنمی‌گرداند.",
+    "Refund :id is :status; a credit note can only name a pending or succeeded refund.": "بازپرداخت :id در وضعیت :status است؛ سند اعتباری فقط می‌تواند به بازپرداخت در انتظار یا موفق اشاره کند."
 }

@@ -60,6 +60,18 @@ class Payment extends Model
         return is_string($reported) && $reported !== '' ? strtolower($reported) : $this->currency;
     }
 
+    /** What the gateway collected beyond the merchant's report of this payment under its reference (PaymentService::flagOverCollection). */
+    public function overCollectedAmount(): int
+    {
+        return $this->status === PaymentStatus::Succeeded ? (int) ($this->provider_details['over_collected_amount'] ?? 0) : 0;
+    }
+
+    /** What refunds must reach before requires_refund_at clears: the over-collected part of kept money, else all the gateway holds. */
+    public function refundDue(): int
+    {
+        return $this->overCollectedAmount() ?: $this->collectedAmount();
+    }
+
     /** Refunds can be recorded or issued only for money the gateway holds. */
     public function isRefundable(): bool
     {

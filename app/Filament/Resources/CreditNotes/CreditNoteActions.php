@@ -93,7 +93,8 @@ final class CreditNoteActions
             'memo' => $data['memo'] ?? null,
         ], fn ($value) => $value !== null && $value !== '');
 
-        $post = $notes->preview($invoice, $payload)->post_payment_amount;
+        // A flat amount credits what is still due first (as build() splits it); a preview would refuse the missing allocation.
+        $post = max(0, $payload['amount'] - $invoice->fresh()->amount_remaining);
 
         if ($post > 0) {
             $payload += match ($data['destination'] ?? 'balance') {

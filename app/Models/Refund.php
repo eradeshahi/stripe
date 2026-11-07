@@ -16,6 +16,13 @@ class Refund extends Model
 
     public const ID_PREFIX = 're';
 
+    /** issued_via: through the payment's connection, made at the gateway and mirrored from its webhook, or recorded by the merchant. */
+    public const VIA_GATEWAY = 'gateway';
+
+    public const VIA_MIRRORED = 'mirrored';
+
+    public const VIA_RECORDED = 'recorded';
+
     protected function casts(): array
     {
         return [
@@ -23,6 +30,13 @@ class Refund extends Model
             'status' => RefundStatus::class,
             'metadata' => 'array',
         ];
+    }
+
+    /** The gateway issued or reported this refund and reports its outcome itself (refund_webhooks): only its webhooks change it. */
+    public function managedByGateway(): bool
+    {
+        return in_array($this->issued_via, [self::VIA_GATEWAY, self::VIA_MIRRORED], true)
+            && Payment::query()->findOrFail($this->payment_id)->gatewayReportsRefunds();
     }
 
     public function payment(): BelongsTo

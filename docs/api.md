@@ -269,7 +269,11 @@ a smaller amount is a partial payment), `paid_at` (unix), `paid_out_of_band` (bo
 merchant's usual flow). Marks the invoice `paid` and, for a subscription invoice, returns it to `active` when nothing
 else is overdue. When the money came through a connected gateway, use the gateway payment's `provider_reference` as
 `payment_reference`: a later webhook or reconciliation of that payment is then recognised as the same money and not
-flagged `requires_refund`.
+flagged `requires_refund`, and the payment stays open when the report pays the invoice (other open payments are
+canceled) so its return or `billing:payments:reconcile` settles it. Report the whole amount the gateway collected: if
+the gateway collected more than the reports under that reference (plus what a settling report credited to the
+customer balance), the payment is flagged `requires_refund` for the difference
+(`provider_details.over_collected_amount`).
 
 **Payment failed** body: `failure_code`, `failure_message`. Counts as a failed attempt for dunning; it does not close
 the invoice.
@@ -311,8 +315,18 @@ A credit note has two customer-facing links built from its unguessable token, wi
 (`{APP_URL}/cn/{token}/pdf`). The page uses the same layout, security headers, language and Jalali dates as the hosted
 invoice page, is not indexed, and does not expire. The credit note email and the hosted invoice page link to it.
 
+On create, `refunds[]` takes Stripe's `{refund, amount_refunded}`: `refund` is the `re_` id (or the `reference`) of a
+recorded refund of a succeeded payment of this invoice whose money reached the invoice, in its currency, `pending` or
+`succeeded` (unknown, other account or mode: `400 resource_missing`; another invoice, a payment that never paid it or
+another currency: `400 credit_note_refund_not_on_invoice`; failed or canceled: `400 credit_note_refund_not_creditable`).
+The issued credit notes of the invoice together never claim more of one refund than its `amount`
+(`400 credit_note_refund_exceeds_refund`); the refund rows are locked while the note is created, so concurrent notes
+cannot both pass. `refund_reference` stays free text for a refund made outside billing, and is checked the same way
+when it names a recorded refund. Preview applies the same checks.
+
 `refunds[]` lists `{id, amount, status, reference}`; `reference` is the refund's `re_` id or reference you gave. When
-that refund is reversed later (`failed` or `canceled` after it succeeded), the entry's `status` becomes `reversed` and
+that refund is reversed later (`failed` or `canceled` after it succeeded, or a named `pending` one ends `failed` or
+`canceled`), the entry's `status` becomes `reversed` and
 its amount moves to `credit_amount` as customer balance credit (`credit_note.updated`); `total`, `post_payment_amount`
 and the invoice do not change. See [features/payment-gateways.md](features/payment-gateways.md#reversed-refunds-and-credit-notes).
 
@@ -436,11 +450,17 @@ Status: `pending`, `requires_action`, `succeeded`, `failed`, `canceled`.
 invoice is not paid; `payment.requires_refund` follows when the driver did not refund it) or `abandoned` (a
 connection payment still open 48 hours after it started, canceled by `billing:payments:reconcile`; money that arrives
 later still pays the invoice). `provider_details` (object, read-only) holds gateway values kept for reconciliation:
-SEP `ref_num`, `trace_no`, `rrn`, and `reported_amount` / `reported_currency` of a refused mismatch.
-`requires_refund_at` (unix time or null) is set with `payment.requires_refund` (a refused mismatch, or money collected
+SEP `ref_num`, `trace_no`, `rrn`, `reported_amount` / `reported_currency` of a refused mismatch, and
+`over_collected_amount` (what the gateway collected beyond the merchant's report of this payment under its
+`provider_reference`).
+`requires_refund_at` (unix time or null) is set with `payment.requires_refund` (a refused mismatch, money collected
 for an invoice that was already paid or void, unless the merchant already reported it there under the payment's
-`provider_reference`) and cleared once that money is fully refunded (`refunded_amount` reaches
-what the gateway collected); a refund of it that the gateway later fails or cancels sets it again.
+`provider_reference`, or the part of it beyond such a report) and cleared once that money is refunded
+(`refunded_amount` reaches what the gateway collected, or `over_collected_amount`); a refund of it that the gateway
+later fails or cancels sets it again.
+A refund's `issued_via` (not a Stripe field) says who made it: `gateway` (issued through the payment's connection by
+`POST /v1/payments/{id}/refunds` without `reference`), `mirrored` (made at the gateway and recorded from its webhook,
+also one you recorded under the gateway's refund id once the webhook reports it) or `recorded` (recorded by you).
 Connection payments left `requires_action` or `pending` (a verify that timed out, a customer who never came back) are
 re-checked with the gateway every 10 minutes by `billing:payments:reconcile`; see
 [features/payment-gateways.md](features/payment-gateways.md#reconciliation-billingpaymentsreconcile).
@@ -453,7 +473,7 @@ re-checked with the gateway every 10 minutes by `billing:payments:reconcile`; se
 | `GET /v1/payments/{id}/refunds` | List refunds. |
 | `POST /v1/payments/{id}/refunds` | **Record** a refund you issued: `reference`, `amount` (defaults to the remainder), `status` (`pending|succeeded`), `reason` (`duplicate|fraudulent|requested_by_customer|other`), `metadata`. Without `reference` the refund is **issued** through the payment's gateway when it has the `refunds` capability (else 400); a gateway refusal is `400 gateway_refund_failed`. Refunds made in the Stripe or PayPal dashboard are recorded from their webhooks under the gateway refund id; record such a refund by hand only with that id as `reference`. Refundable payments: `succeeded` ones, and `failed` ones with `failure_code` `amount_mismatch` whose money was kept (`provider_details.reported_amount`): those refund up to the reported amount, in `reported_currency` (the refund's `currency`). |
 | `GET /v1/payments/{id}/refunds/{re}` | Retrieve. |
-| `POST /v1/payments/{id}/refunds/{re}` | Update the `status` of a `pending` refund (`succeeded|failed|canceled`), or report that a `succeeded` one bounced (`failed|canceled`): it is reversed, `refunded_amount` and the refundable amount get the money back, `requires_refund_at` is set again when billing never kept that payment, and an issued credit note naming the refund turns that share into customer balance credit. Refunds of a connection with the `refund_webhooks` capability (Stripe, PayPal) are reversed only from the gateway's webhooks: `400 refund_managed_by_gateway`. A `failed` or `canceled` refund answers 409; repeating the same status changes nothing. Sends `refund.updated` (and `refund.failed`). |
+| `POST /v1/payments/{id}/refunds/{re}` | Update the `status` of a `pending` refund (`succeeded|failed|canceled`), or report that a `succeeded` one bounced (`failed|canceled`): it is reversed, `refunded_amount` and the refundable amount get the money back, `requires_refund_at` is set again when billing never kept that payment, and an issued credit note naming the refund turns that share into customer balance credit. Refunds with `issued_via` `gateway` or `mirrored` of a connection with the `refund_webhooks` capability (Stripe, PayPal) change only from the gateway's webhooks, pending ones too: `400 refund_managed_by_gateway`; refunds you recorded on such a connection (`recorded`) are yours to settle or reverse. A `failed` or `canceled` refund answers 409; repeating the same status changes nothing. Sends `refund.updated` (and `refund.failed`). |
 
 ## Payment gateways
 

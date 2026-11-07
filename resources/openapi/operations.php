@@ -1217,7 +1217,7 @@ Test mode only (live keys get `400`).',
         ],
         'POST /v1/payments/{payment}/refunds/{refund}' => [
             'summary' => 'Update a refund status',
-            'description' => 'Reports the outcome of a `pending` refund, or that a `succeeded` one bounced (`failed` or `canceled`): the amount counts as refundable again, `requires_refund_at` is set again when billing never kept the payment, and an issued credit note naming the refund turns that share into customer balance credit. Refunds of a gateway with the `refund_webhooks` capability (Stripe, PayPal) only change from its webhooks: 400 `refund_managed_by_gateway`. A `failed` or `canceled` refund answers 409.',
+            'description' => 'Reports the outcome of a `pending` refund, or that a `succeeded` one bounced (`failed` or `canceled`): the amount counts as refundable again, `requires_refund_at` is set again when billing never kept the payment, and an issued credit note naming the refund turns that share into customer balance credit. Refunds that the gateway issued or reported (`issued_via` `gateway` or `mirrored`) of a connection with the `refund_webhooks` capability (Stripe, PayPal) only change from its webhooks, also while pending: 400 `refund_managed_by_gateway`; ones you recorded there (`issued_via` `recorded`) are yours to change. A `failed` or `canceled` refund answers 409.',
             'body' => 'RefundUpdateParams',
         ],
         'POST /v1/prices' => ['summary' => 'Create a price', 'body' => 'PriceCreateParams'],

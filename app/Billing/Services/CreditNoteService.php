@@ -54,7 +54,7 @@ class CreditNoteService
     {
         return DB::transaction(function () use ($invoice, $data): CreditNote {
             $invoice = Invoice::query()->lockForUpdate()->findOrFail($invoice->id);
-            ['note' => $note, 'lines' => $lines] = $this->build($invoice, $data);
+            ['note' => $note, 'lines' => $lines] = $this->build($invoice, $data, lock: true);
 
             $note->number = sprintf('%s-CN-%02d', $invoice->number, CreditNote::query()->where('invoice_id', $invoice->id)->count() + 1);
             $note->hosted_token = rtrim(strtr(base64_encode(random_bytes(48)), '+/', '-_'), '=');
@@ -131,10 +131,10 @@ class CreditNoteService
     }
 
     /**
-     * A refund that issued credit notes name (refunds[], by re_ id or reference) was reversed: the money is back with
-     * the merchant and the customer is still owed it, so each such share stays on the note as `reversed` and becomes
-     * customer balance credit (credit_amount). The note's total, the invoice and revenue are unchanged. Runs inside the
-     * reversal's transaction.
+     * A refund that issued credit notes name (refunds[], by re_ id or reference) was reversed, or a pending one failed
+     * or was canceled: the money is with the merchant and the customer is still owed it, so each such share stays on
+     * the note as `reversed` and becomes customer balance credit (credit_amount). The note's total and the invoice are
+     * unchanged; revenue counts it as balance credit. Runs inside the status change's transaction.
      */
     public function refundReversed(Refund $refund): void
     {
@@ -207,7 +207,7 @@ class CreditNoteService
      * @param  array<string, mixed>  $data
      * @return array{note: CreditNote, lines: list<CreditNoteLine>}
      */
-    private function build(Invoice $invoice, array $data): array
+    private function build(Invoice $invoice, array $data, bool $lock = false): array
     {
         if (! in_array($invoice->status, [InvoiceStatus::Open, InvoiceStatus::Paid, InvoiceStatus::Uncollectible], true)) {
             throw new BillingException('Invoice :id is :status; credit notes need an open, paid or uncollectible invoice.', param: 'invoice', errorCode: 'invoice_not_creditable', replace: ['id' => $invoice->id, 'status' => $invoice->status->value]);
@@ -247,7 +247,7 @@ class CreditNoteService
         $post = $total - $pre;
         $credit = (int) ($data['credit_amount'] ?? 0);
         $outOfBand = (int) ($data['out_of_band_amount'] ?? 0);
-        $refunds = $this->refunds($data);
+        $refunds = $this->refunds($invoice, $data, $lock);
 
         if ($credit + $outOfBand + array_sum(array_column($refunds, 'amount')) !== $post) {
             throw new BillingException('The credit_amount, refund_amount and out_of_band_amount must add up to the post-payment amount (:post).', param: 'credit_amount', errorCode: 'credit_note_allocation_mismatch', replace: ['post' => $post]);
@@ -532,26 +532,84 @@ class CreditNoteService
         return app(CreditGrantService::class)->restoredByCreditNotes($invoice);
     }
 
-    /** @return list<array{id: string, amount: int, status: string, reference: ?string}> */
-    private function refunds(array $data): array
+    /**
+     * refunds[] (Stripe's {refund, amount_refunded}) must name a pending or succeeded refund of money paid on this
+     * invoice, and the issued notes of the invoice never claim more of one refund than its amount; refund_reference
+     * may also be a refund made outside billing, and is checked the same way when it names a recorded one. The refund
+     * rows are locked on creation (under the invoice lock), so a concurrent note or status change cannot slip past.
+     *
+     * @return list<array{id: string, amount: int, status: string, reference: ?string}>
+     */
+    private function refunds(Invoice $invoice, array $data, bool $lock): array
     {
         $refunds = [];
 
-        foreach ($data['refunds'] ?? [] as $refund) {
-            $refunds[] = ['amount' => (int) ($refund['amount_refunded'] ?? 0), 'reference' => $refund['refund'] ?? null];
+        foreach ($data['refunds'] ?? [] as $i => $refund) {
+            $refunds[] = ['amount' => (int) ($refund['amount_refunded'] ?? 0), 'reference' => $refund['refund'] ?? null, 'param' => "refunds.{$i}.refund", 'named' => true];
         }
 
         if (($data['refund_amount'] ?? 0) > 0) {
-            $refunds[] = ['amount' => (int) $data['refund_amount'], 'reference' => $data['refund_reference'] ?? null];
+            $refunds[] = ['amount' => (int) $data['refund_amount'], 'reference' => $data['refund_reference'] ?? null, 'param' => 'refund_reference', 'named' => false];
         }
+
+        $claims = [];
 
         foreach ($refunds as $refund) {
             if ($refund['amount'] < 1) {
                 throw BillingException::invalid('Refund amounts must be at least 1.', 'refund_amount');
             }
+
+            $named = $this->namedRefund($invoice, $refund['reference'], $refund['param'], $lock);
+
+            if ($named === null && $refund['named']) {
+                throw BillingException::noSuch("No such refund: ':id'", $refund['param'], replace: ['id' => (string) $refund['reference']]);
+            }
+
+            if ($named !== null) {
+                $claims[$named->id] ??= ['refund' => $named, 'amount' => 0, 'param' => $refund['param']];
+                $claims[$named->id]['amount'] += $refund['amount'];
+            }
+        }
+
+        foreach ($claims as $claim) {
+            $named = $claim['refund'];
+            $claimed = CreditNote::query()->where('invoice_id', $invoice->id)->where('status', 'issued')->whereNotNull('refunds')->pluck('refunds')
+                ->flatten(1)->filter(fn ($entry) => in_array($entry['reference'] ?? null, [$named->id, $named->reference], true))
+                ->sum(fn ($entry) => (int) ($entry['amount'] ?? 0));
+
+            if ($claimed + $claim['amount'] > $named->amount) {
+                throw new BillingException('Credit notes cannot claim more of refund :id than its amount (:left left to claim).', param: $claim['param'], errorCode: 'credit_note_refund_exceeds_refund', replace: ['id' => $named->id, 'left' => max(0, $named->amount - $claimed)]);
+            }
         }
 
         return array_map(fn (array $r) => ['id' => 'cnrf_'.strtolower((string) Str::ulid()), 'amount' => $r['amount'], 'status' => 'recorded', 'reference' => $r['reference']], $refunds);
+    }
+
+    /** The refund a refunds[] entry or refund_reference names (its re_ id, else its reference), checked against the invoice. */
+    private function namedRefund(Invoice $invoice, ?string $name, string $param, bool $lock): ?Refund
+    {
+        if (blank($name)) {
+            return null;
+        }
+
+        $find = fn (string $column) => Refund::query()->where($column, $name)->when($lock, fn ($q) => $q->lockForUpdate())->first();
+        $refund = $find('id') ?? $find('reference');
+
+        if ($refund === null) {
+            return null;
+        }
+
+        $payment = Payment::query()->find($refund->payment_id);
+
+        if ($payment?->invoice_id !== $invoice->id || $refund->currency !== $invoice->currency || $payment->status !== PaymentStatus::Succeeded || ! $payment->reachedLedger()) {
+            throw new BillingException('Refund :id does not return money paid on this invoice.', param: $param, errorCode: 'credit_note_refund_not_on_invoice', replace: ['id' => $refund->id]);
+        }
+
+        if (! $refund->status->holdsAmount()) {
+            throw new BillingException('Refund :id is :status; a credit note can only name a pending or succeeded refund.', param: $param, errorCode: 'credit_note_refund_not_creditable', replace: ['id' => $refund->id, 'status' => $refund->status->value]);
+        }
+
+        return $refund;
     }
 
     /**

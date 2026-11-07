@@ -13,6 +13,7 @@ use App\Filament\Resources\Payments\Pages\ListPayments;
 use App\Filament\Resources\Payments\Pages\ViewPayment;
 use App\Filament\Support\NavGroups;
 use App\Models\Payment;
+use App\Models\Refund;
 use BackedEnum;
 use Filament\Actions\ViewAction;
 use Filament\Infolists\Components\KeyValueEntry;
@@ -92,6 +93,12 @@ class PaymentResource extends Resource
 
     private static function refundRequiredMessage(Payment $r): string
     {
+        if ($r->overCollectedAmount() > 0) {
+            return __('The gateway collected :over more than the payment reported under its reference. Refund that difference at the gateway and record the refund here.', [
+                'over' => self::money($r->overCollectedAmount(), $r),
+            ]);
+        }
+
         if (! $r->isUnkeptMismatch()) {
             return __('This payment was collected for an invoice that no longer needs it. Refund it at the gateway and record the refund here.');
         }
@@ -108,12 +115,14 @@ class PaymentResource extends Resource
         $labels = [
             'ref_num' => __('Reference number (RefNum)'), 'trace_no' => __('Trace number'), 'rrn' => 'RRN',
             'reported_amount' => __('Amount reported by the gateway'), 'reported_currency' => __('Currency reported by the gateway'),
+            'over_collected_amount' => __('Collected beyond the reported payment'),
         ];
 
         return collect($payment->provider_details ?? [])
             ->mapWithKeys(fn ($value, $key) => [$labels[$key] ?? $key => match (true) {
                 $value === null => '-',
                 $key === 'reported_amount' => Money::format((int) $value, (string) ($payment->provider_details['reported_currency'] ?? $payment->currency)),
+                $key === 'over_collected_amount' => Money::format((int) $value, $payment->currency),
                 default => (string) $value,
             }])
             ->all();
@@ -186,13 +195,18 @@ class PaymentResource extends Resource
                     ->state(fn (Payment $r) => $r->refunds()->orderBy('created_at')->get()->map(fn ($refund) => [
                         'reference' => $refund->reference,
                         'status' => $refund->status->value,
+                        'via' => match ($refund->issued_via) {
+                            Refund::VIA_GATEWAY => __('Issued at the gateway'),
+                            Refund::VIA_MIRRORED => __('Made at the gateway'),
+                            default => __('Recorded by you'),
+                        },
                         'reason' => $refund->reason ? Locale::value($refund->reason, true) : '-',
                         'amount' => Money::format($refund->amount, $refund->currency),
                         'date' => LocalDate::dateTime($refund->created_at),
                     ])->all())
                     ->placeholder(__('No refunds recorded'))
-                    ->table([TableColumn::make(__('Reference')), TableColumn::make(__('Status')), TableColumn::make(__('Reason')), TableColumn::make(__('Amount')), TableColumn::make(__('Date'))])
-                    ->schema([TextEntry::make('reference'), TextEntry::make('status'), TextEntry::make('reason'), TextEntry::make('amount'), TextEntry::make('date')]),
+                    ->table([TableColumn::make(__('Reference')), TableColumn::make(__('Status')), TableColumn::make(__('Issued via')), TableColumn::make(__('Reason')), TableColumn::make(__('Amount')), TableColumn::make(__('Date'))])
+                    ->schema([TextEntry::make('reference'), TextEntry::make('status'), TextEntry::make('via'), TextEntry::make('reason'), TextEntry::make('amount'), TextEntry::make('date')]),
             ]),
         ]);
     }

@@ -2324,7 +2324,7 @@ return [
                         'id' => ['type' => 'string', 'example' => 'cnrf_01hx...'],
                         'amount' => ['type' => 'integer'],
                         'status' => ['type' => 'string', 'enum' => ['recorded', 'reversed'], 'description' => 'reversed: the refund failed or was canceled after it succeeded; its amount moved to credit_amount (customer balance).'],
-                        'reference' => ['type' => ['string', 'null'], 'description' => 'The re_ id or the reference of the refund (refunds[].refund or refund_reference).'],
+                        'reference' => ['type' => ['string', 'null'], 'description' => 'The re_ id or the reference of the refund (refunds[].refund or refund_reference); refund_reference may also name a refund made outside billing.'],
                     ],
                 ],
                 'description' => 'Refund references you recorded (no money moves).',
@@ -2408,7 +2408,7 @@ return [
                 'minimum' => 0,
                 'description' => 'A refund you issued yourself; pair with refund_reference.',
             ],
-            'refund_reference' => ['type' => 'string', 'maxLength' => 255],
+            'refund_reference' => ['type' => 'string', 'maxLength' => 255, 'description' => 'Free text for a refund made outside billing; when it is the re_ id or reference of a recorded refund it is checked like refunds[].'],
             'refunds' => [
                 'type' => 'array',
                 'items' => [
@@ -2420,6 +2420,7 @@ return [
                     'required' => ['amount_refunded', 'refund'],
                 ],
                 'maxItems' => 10,
+                'description' => 'Recorded refunds (re_ id or reference) of a succeeded payment of this invoice whose money reached it, pending or succeeded, in the invoice currency. The issued credit notes of the invoice never claim more of one refund than its amount: 400 resource_missing, credit_note_refund_not_on_invoice, credit_note_refund_not_creditable or credit_note_refund_exceeds_refund.',
             ],
             'out_of_band_amount' => ['type' => 'integer', 'minimum' => 0],
             'email_type' => [
@@ -3716,7 +3717,7 @@ return [
             'provider_details' => [
                 'type' => 'object',
                 'additionalProperties' => ['type' => ['string', 'integer', 'null']],
-                'description' => 'Gateway values kept for reconciliation: SEP ref_num, trace_no and rrn; reported_amount and reported_currency when a gateway reported another amount (failure_code amount_mismatch, payment.requires_refund).',
+                'description' => 'Gateway values kept for reconciliation: SEP ref_num, trace_no and rrn; reported_amount and reported_currency when a gateway reported another amount (failure_code amount_mismatch, payment.requires_refund); over_collected_amount when the merchant reported this payment under its provider_reference for less than the gateway collected (payment.requires_refund until refunds reach it).',
             ],
             'amount' => ['type' => 'integer'],
             'amount_received' => ['type' => 'integer'],
@@ -3746,7 +3747,7 @@ return [
             'requires_refund_at' => [
                 'type' => ['integer', 'null'],
                 'format' => 'unix-time',
-                'description' => 'Set when payment.requires_refund was sent (money collected that billing does not keep), null again once that money is fully refunded; set again if such a refund fails at the gateway.',
+                'description' => 'Set when payment.requires_refund was sent (money collected that billing does not keep), null again once that money (or provider_details.over_collected_amount) is refunded; set again if such a refund fails at the gateway.',
             ],
             'metadata' => ['$ref' => '#/components/schemas/Metadata'],
             'created' => ['type' => 'integer', 'format' => 'unix-time'],
@@ -3873,6 +3874,11 @@ return [
                 'enum' => ['pending', 'succeeded', 'failed', 'canceled'],
             ],
             'reference' => ['type' => 'string', 'description' => 'Your refund id at the processor.'],
+            'issued_via' => [
+                'type' => 'string',
+                'enum' => ['gateway', 'mirrored', 'recorded'],
+                'description' => "gateway: issued through the payment's connection; mirrored: made at the gateway and recorded from its webhook; recorded: recorded by you. Not a Stripe field. Gateway and mirrored refunds of a connection with refund_webhooks (Stripe, PayPal) change status only from its webhooks.",
+            ],
             'reason' => [
                 'type' => ['string', 'null'],
                 'enum' => ['duplicate', 'fraudulent', 'requested_by_customer', 'other', null],

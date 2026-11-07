@@ -22,6 +22,7 @@ class RefundResource extends JsonResource
             'currency' => $this->currency,
             'status' => $this->status->value,
             'reference' => $this->reference,
+            'issued_via' => $this->issued_via ?? Refund::VIA_RECORDED,
             'reason' => $this->reason,
             'metadata' => (object) ($this->metadata ?? []),
             'created' => $this->created_at?->getTimestamp(),
