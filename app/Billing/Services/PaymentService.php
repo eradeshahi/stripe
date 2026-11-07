@@ -418,6 +418,11 @@ class PaymentService
                 $result = null;
             }
 
+            // A refund the gateway created but failed is kept, so the next attempt gets a new idempotency key.
+            if ($result?->status === RefundStatus::Failed && filled($result->reference)) {
+                $this->refunds->record($payment, ['reference' => $result->reference, 'amount' => $amount, 'status' => RefundStatus::Failed->value, 'reason' => $data['reason'] ?? null]);
+            }
+
             if ($result === null || $result->status === RefundStatus::Failed || blank($result->reference)) {
                 throw new BillingException($result?->failureMessage ?? 'The payment gateway could not issue the refund.', errorCode: 'gateway_refund_failed');
             }

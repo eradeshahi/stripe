@@ -150,8 +150,12 @@ class RefundRecorder
     /** Money billing never kept: an unkept mismatch, or a succeeded payment that paid no invoice (payment.requires_refund). */
     private function flagIfUnkept(Payment $payment): void
     {
+        // markPaid also counts a payment whose reference was already reported on its invoice (no payment_id on that row).
         $unkept = $payment->isUnkeptMismatch()
-            || ($payment->status === PaymentStatus::Succeeded && ! InvoicePayment::query()->where('payment_id', $payment->id)->exists());
+            || ($payment->status === PaymentStatus::Succeeded && ! InvoicePayment::query()
+                ->where(fn ($q) => $q->where('payment_id', $payment->id)
+                    ->orWhere(fn ($q) => $q->where('invoice_id', $payment->invoice_id)->where('reference', $payment->provider_reference ?? $payment->id)))
+                ->exists());
 
         if ($payment->requires_refund_at === null && $unkept && $payment->refunded_amount < $payment->collectedAmount()) {
             $payment->update(['requires_refund_at' => now()]);

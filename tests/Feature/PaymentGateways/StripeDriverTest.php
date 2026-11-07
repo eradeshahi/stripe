@@ -345,7 +345,9 @@ class StripeDriverTest extends TestCase
                 ->push(['id' => 're_1', 'status' => 'succeeded'])
                 ->push(['id' => 're_2', 'status' => 'pending'])
                 ->push(['error' => ['type' => 'invalid_request_error', 'code' => 'charge_already_refunded', 'message' => 'Charge already refunded.']], 400)
-                ->push(['id' => 're_3', 'status' => 'succeeded']),
+                ->push(['id' => 're_3', 'status' => 'succeeded'])
+                ->push(['id' => 're_4', 'status' => 'failed', 'failure_reason' => 'expired_or_canceled_card'])
+                ->push(['id' => 're_5', 'status' => 'succeeded']),
         ]);
         $url = "/v1/payments/{$payment->id}/refunds";
 
@@ -363,6 +365,13 @@ class StripeDriverTest extends TestCase
         $this->postJson("{$url}/".Refund::query()->where('reference', 're_2')->value('id'), ['status' => 'failed'], $this->apiHeaders())->assertOk();
         $this->postJson($url, ['amount' => 100], $this->apiHeaders())->assertOk()->assertJsonPath('reference', 're_3');
         Http::assertSent(fn (HttpRequest $r) => $r->url() === self::API.'/v1/refunds' && $r->hasHeader('Idempotency-Key', "refund_{$payment->id}_600_100_1"));
+
+        // A refund Stripe created as failed is kept, so the retry does not get the failed one back.
+        $this->postJson($url, ['amount' => 200], $this->apiHeaders())->assertStatus(400)->assertJsonPath('error.code', 'gateway_refund_failed');
+        $this->assertDatabaseHas('refunds', ['reference' => 're_4', 'status' => 'failed', 'amount' => 200]);
+        $this->postJson($url, ['amount' => 200], $this->apiHeaders())->assertOk()->assertJsonPath('reference', 're_5');
+        Http::assertSent(fn (HttpRequest $r) => $r->url() === self::API.'/v1/refunds' && $r->hasHeader('Idempotency-Key', "refund_{$payment->id}_500_200_2"));
+        $this->assertSame(700, $payment->fresh()->refunded_amount);
     }
 
     public function test_test_and_live_connections_are_isolated(): void
