@@ -16,6 +16,7 @@ use App\Models\PaymentGateway;
 use BackedEnum;
 use Filament\Actions\Action;
 use Filament\Actions\ActionGroup;
+use Filament\Forms\Components\CheckboxList;
 use Filament\Forms\Components\TagsInput;
 use Filament\Forms\Components\TextInput;
 use Filament\Forms\Components\Toggle;
@@ -81,6 +82,20 @@ class PaymentGatewayResource extends Resource
         }, $definition->credentials);
     }
 
+    /** Stored optional credentials that can be deleted; null when there are none. */
+    private static function removeInput(PaymentGateway $record): ?CheckboxList
+    {
+        $options = [];
+
+        foreach ($record->definition()->credentials as $field) {
+            if (! $field->required && filled($record->credentials[$field->name] ?? null)) {
+                $options[$field->name] = $field->label;
+            }
+        }
+
+        return $options === [] ? null : CheckboxList::make('remove_credentials')->label(__('Remove these optional credentials'))->options($options);
+    }
+
     /** @return list<mixed> */
     public static function settingsFields(): array
     {
@@ -112,7 +127,7 @@ class PaymentGatewayResource extends Resource
                 TextColumn::make('created_at')->dateTime()->toggleable(),
             ])
             ->recordActions([
-                Action::make('edit')->icon(Heroicon::OutlinedPencilSquare)->visible($writable)
+                Action::make('edit')->icon(Heroicon::OutlinedPencilSquare)->visible(fn (PaymentGateway $r) => $writable() && $r->definition() !== null)
                     ->schema(static::settingsFields())
                     ->fillForm(fn (PaymentGateway $r) => ['name' => $r->name, 'active' => $r->active, 'is_default' => $r->is_default, 'currencies' => $r->currencies ?? []])
                     ->action(fn (PaymentGateway $record, array $data, Action $action) => ServiceCall::run(
@@ -120,12 +135,12 @@ class PaymentGatewayResource extends Resource
                     )),
                 ActionGroup::make([
                     SensitiveAction::protect(Action::make('credentials'), fn (PaymentGateway $record) => $record->definition()
-                        ? static::credentialInputs($record->definition(), 'credentials', true) : [])
+                        ? [...static::credentialInputs($record->definition(), 'credentials', true), static::removeInput($record)] : [])
                         ->label('Update credentials')->icon(Heroicon::OutlinedKey)
                         ->visible(fn (PaymentGateway $r) => $writable() && $r->definition() !== null)
                         ->modalDescription(fn (PaymentGateway $r) => __('Current values: :hints', ['hints' => collect($r->credentialHints())->map(fn ($v, $k) => "{$k}: {$v}")->implode(', ') ?: '-']))
                         ->action(fn (PaymentGateway $record, array $data, Action $action) => ServiceCall::run(
-                            $action, fn () => app(PaymentGatewayManager::class)->updateCredentials($record, (array) ($data['credentials'] ?? [])), 'Credentials updated',
+                            $action, fn () => app(PaymentGatewayManager::class)->updateCredentials($record, (array) ($data['credentials'] ?? []), (array) ($data['remove_credentials'] ?? [])), 'Credentials updated',
                         )),
                     Action::make('delete')->icon(Heroicon::OutlinedTrash)->color('danger')->visible($writable)
                         ->requiresConfirmation()->modalDescription(__('Customers can no longer pay through this gateway. Saved payment methods of this gateway stop being charged.'))

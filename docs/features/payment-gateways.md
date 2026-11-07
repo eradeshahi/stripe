@@ -274,6 +274,16 @@ gateway's sandbox (or with a test terminal) with real credentials and confirm:
 Everywhere: `APP_URL` equals the public host (the signed `/pay/redirect` link and the return URL depend on it), and
 the server's outbound IP is allowed by the gateway when it filters by IP (SEP, often Zarinpal).
 
+## Management rules
+
+- One default per mode: the connections that lose `is_default` get their own `payment_gateway.updated` event and audit entry.
+- The dashboard removes an optional credential with the "Remove these optional credentials" list of the credentials
+  action (password confirmation, audit `removed`); the API does it with an empty value.
+- Updating a payment link so that sessions take a payment right away (removing the trial) or changing its currency
+  answers `400 payment_gateway_unavailable` when no gateway can collect, as creation does.
+- Dashboard edits are audited like API ones; a connection whose driver is no longer installed is listed as "Driver not
+  installed" and can only be deleted.
+
 ## Known gaps
 
 - No reconciliation job: a return whose verify call fails (gateway timeout) leaves the payment `requires_action` until
@@ -283,7 +293,3 @@ the server's outbound IP is allowed by the gateway when it filters by IP (SEP, o
 - An amount mismatch the core detects (a driver that reports another amount without refunding it itself) answers
   `400 amount_mismatch` and stores nothing on the payment; only the four drivers above refund or reverse it themselves.
 - Refunds made in a gateway's own dashboard are not mirrored; record them with a reference.
-- Setting `is_default` on one connection clears it on the others without a `payment_gateway.updated` event for them.
-- The dashboard cannot remove an optional credential (the API can, with an empty value).
-- Updating a payment link (for example removing its trial) does not re-check that a gateway can collect it; creating
-  a checkout session from it still does.

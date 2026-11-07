@@ -3,6 +3,7 @@
 namespace Tests\Feature\PaymentGateways;
 
 use App\Billing\Enums\PaymentStatus;
+use App\Models\AuditLog;
 use App\Models\Event;
 use App\Models\Invoice;
 use App\Models\Payment;
@@ -75,7 +76,7 @@ class PaymentGatewaysApiTest extends TestCase
         $this->postJson("/v1/payment_gateways/{$second}", ['driver' => 'other'], $this->apiHeaders())->assertStatus(400)->assertJsonPath('error.param', 'driver');
         $this->postJson("/v1/payment_gateways/{$second}", ['active' => 'false'], $this->apiHeaders())->assertOk()->assertJsonPath('active', false);
 
-        $updated = Event::query()->where('type', 'payment_gateway.updated')->orderBy('id')->first();
+        $updated = Event::query()->where('type', 'payment_gateway.updated')->where('object_id', $second)->orderBy('id')->first();
         $this->assertTrue($updated->previous_attributes['credentials_updated']);
         $this->assertStringNotContainsString('whsec_new_value_1', json_encode([$updated->data, $updated->previous_attributes]));
     }
@@ -103,5 +104,33 @@ class PaymentGatewaysApiTest extends TestCase
         $this->assertSame(PaymentStatus::Canceled, $payment->fresh()->status);
         $this->assertTrue(Event::query()->where('type', 'payment_gateway.deleted')->exists());
         $this->getJson("/v1/payment_gateways/{$id}", $this->apiHeaders())->assertNotFound();
+    }
+
+    public function test_a_new_default_tells_the_old_one_it_lost_the_flag(): void
+    {
+        $first = $this->create(['is_default' => true])->json('id');
+        $second = $this->create(['name' => 'Second'])->json('id');
+        $this->postJson("/v1/payment_gateways/{$second}", ['is_default' => 'true'], $this->apiHeaders())->assertOk()->assertJsonPath('is_default', true);
+
+        $event = Event::query()->where('type', 'payment_gateway.updated')->where('object_id', $first)->sole();
+        $this->assertFalse($event->data['is_default']);
+        $this->assertSame(['is_default' => true], $event->previous_attributes);
+        $this->assertSame($first, AuditLog::query()->where('action', 'payment_gateway.updated')->where('object_id', $first)->sole()->object_id);
+
+        $third = $this->create(['name' => 'Third', 'is_default' => true])->json('id');
+        $this->assertSame(1, PaymentGateway::query()->where('is_default', true)->count());
+        $this->assertTrue(Event::query()->where('type', 'payment_gateway.updated')->where('object_id', $second)->exists());
+        $this->assertNotNull($third);
+    }
+
+    public function test_a_connection_whose_driver_was_uninstalled_shows_as_unavailable_and_can_be_deleted(): void
+    {
+        $id = $this->create()->json('id');
+        config(['billing.payments.drivers' => []]);
+
+        $this->getJson('/v1/payment_gateways', $this->apiHeaders())->assertOk()->assertJsonPath('data.0.capabilities', [])->assertJsonPath('data.0.webhook_url', null);
+        $this->postJson("/v1/payment_gateways/{$id}", ['name' => 'Renamed'], $this->apiHeaders())->assertStatus(409);
+        $this->postJson("/webhooks/gateways/{$id}", [])->assertNotFound();
+        $this->deleteJson("/v1/payment_gateways/{$id}", [], $this->apiHeaders())->assertOk();
     }
 }
