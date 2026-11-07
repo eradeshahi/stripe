@@ -2,12 +2,14 @@
 
 namespace App\Billing\Payments\Gateways\Drivers;
 
+use App\Billing\Exceptions\BillingException;
 use App\Billing\Payments\Gateways\AbstractGatewayDriver;
 use App\Billing\Payments\Gateways\CredentialField;
 use App\Billing\Payments\Gateways\GatewayCapability;
 use App\Billing\Payments\Gateways\GatewayDefinition;
 use App\Billing\Payments\Gateways\PaymentRedirect;
 use App\Billing\Payments\Gateways\PaymentRequest;
+use App\Billing\Payments\Gateways\RefundResult;
 use App\Billing\Payments\PaymentResult;
 use App\Models\Payment;
 use Illuminate\Http\Client\PendingRequest;
@@ -16,14 +18,22 @@ use Illuminate\Support\Facades\Http;
 
 /**
  * Zarinpal (Iran), API v4: payment request, StartPay redirect, GET return (?Authority=&Status=), server-side verify.
- * No webhook, no tokens for off-session charges, and refunds stay record-only (Zarinpal's refund API needs a
- * separate OAuth access token, not the merchant id).
+ * No webhook, no tokens for off-session charges. Refunds go through the GraphQL AddRefund mutation, which needs the
+ * optional access_token credential; without it refunds stay record-only.
  */
 class ZarinpalDriver extends AbstractGatewayDriver
 {
     private const LIVE = 'https://payment.zarinpal.com';
 
     private const SANDBOX = 'https://sandbox.zarinpal.com';
+
+    // Refunds (GraphQL). Zarinpal documents no refund sandbox: confirm SANDBOX_GRAPHQL before testing refunds.
+    private const LIVE_GRAPHQL = 'https://next.zarinpal.com/api/v4/graphql/';
+
+    private const SANDBOX_GRAPHQL = 'https://sandbox.zarinpal.com/api/v4/graphql/';
+
+    /** Zarinpal refunds at least 20,000 IRR. */
+    private const MINIMUM_REFUND_IRR = 20000;
 
     /** Zarinpal error code => our failure_code. Anything else becomes zarinpal_<code>. */
     private const CODES = [
@@ -37,10 +47,13 @@ class ZarinpalDriver extends AbstractGatewayDriver
         return new GatewayDefinition(
             key: 'zarinpal',
             label: __('Zarinpal'),
-            credentials: [new CredentialField('merchant_id', __('Merchant ID'), help: __('The 36-character merchant code of the gateway in the Zarinpal panel.'))],
+            credentials: [
+                new CredentialField('merchant_id', __('Merchant ID'), help: __('The 36-character merchant code of the gateway in the Zarinpal panel.')),
+                new CredentialField('access_token', __('Access token (refunds)'), required: false, help: __('Optional. A Zarinpal panel access token allowed to create refunds. Without it, refunds are only recorded here.')),
+            ],
             currencies: ['irr', 'irt'],
             minimumAmounts: ['irr' => 10000, 'irt' => 1000],
-            capabilities: [GatewayCapability::Redirect, GatewayCapability::ReturnVerify],
+            capabilities: [GatewayCapability::Redirect, GatewayCapability::ReturnVerify, GatewayCapability::Refunds],
             description: __('Online payment with Shetab cards through the Zarinpal gateway.'),
         );
     }
@@ -86,7 +99,7 @@ class ZarinpalDriver extends AbstractGatewayDriver
         $body = $this->verify($payment, $authority);
 
         if ($this->verified($body)) {
-            return PaymentResult::succeeded($authority, $payment->amount, $payment->currency);
+            return $this->succeeded($payment, $authority, $body);
         }
 
         return $cancelled ? PaymentResult::canceled($authority) : $this->error($body, 'zarinpal_unverified', $authority);
@@ -113,9 +126,73 @@ class ZarinpalDriver extends AbstractGatewayDriver
             return null;
         }
 
-        return $this->verified($this->verify($payment, $authority))
-            ? PaymentResult::succeeded($authority, $payment->amount, $payment->currency)
-            : null;
+        $body = $this->verify($payment, $authority);
+
+        return $this->verified($body) ? $this->succeeded($payment, $authority, $body) : null;
+    }
+
+    /**
+     * GraphQL AddRefund on the transaction's session (the ref_id kept at verify). Zarinpal takes no idempotency key:
+     * a refund whose answer was lost must be checked in the Zarinpal panel before it is tried again.
+     */
+    public function refund(Payment $payment, int $amount, ?string $reason = null): RefundResult
+    {
+        $token = $this->connection->credential('access_token');
+
+        if ($token === null) {
+            throw BillingException::invalid("This payment's gateway cannot issue refunds: pass the reference of the refund you issued.", 'reference');
+        }
+
+        $session = $payment->provider_details['ref_id'] ?? null;
+        $rials = $payment->collectedCurrency() === 'irt' ? $amount * 10 : $amount;
+
+        if (! is_scalar($session) || ! ctype_digit((string) $session)) {
+            return RefundResult::failed('zarinpal_session_unknown', 'Zarinpal did not report a transaction id for this payment: refund it in the Zarinpal panel and record the refund.');
+        }
+
+        if ($rials < self::MINIMUM_REFUND_IRR) {
+            return RefundResult::failed('amount_too_small', 'Zarinpal refunds at least 20,000 IRR.');
+        }
+
+        $response = Http::acceptJson()->asJson()->timeout(30)->withToken($token)->post($this->connection->livemode ? self::LIVE_GRAPHQL : self::SANDBOX_GRAPHQL, [
+            'query' => 'mutation AddRefund($session_id: ID!, $amount: BigInteger!, $description: String, $method: InstantPayoutActionTypeEnum, $reason: RefundReasonEnum) '
+                .'{ resource: AddRefund(session_id: $session_id, amount: $amount, description: $description, method: $method, reason: $reason) '
+                .'{ terminal_id id amount timeline { refund_amount refund_time refund_status } } }',
+            'variables' => [
+                'session_id' => (string) $session,
+                'amount' => $rials,
+                'description' => 'Refund of '.$payment->id,
+                'method' => 'PAYA',
+                'reason' => $reason === 'duplicate' ? 'DUPLICATE_TRANSACTION' : 'CUSTOMER_REQUEST',
+            ],
+        ]);
+
+        if ($response->serverError()) {
+            $response->throw();
+        }
+
+        $refund = $response->json('data.resource');
+        $id = is_array($refund) && is_scalar($refund['id'] ?? null) ? (string) $refund['id'] : null;
+
+        if ($response->status() === 401 || $id === null) {
+            $message = $response->json('errors.0.message');
+
+            return RefundResult::failed($response->status() === 401 ? 'zarinpal_access_token_invalid' : 'zarinpal_refund_refused', is_string($message) ? $message : 'Zarinpal refused the refund.');
+        }
+
+        return match (strtoupper((string) ($refund['timeline']['refund_status'] ?? ''))) {
+            'DONE', 'SUCCESS', 'SUCCEEDED', 'COMPLETED', 'PAID' => RefundResult::succeeded($id),
+            'FAILED', 'REJECTED', 'CANCELED', 'CANCELLED' => RefundResult::failed('zarinpal_refund_failed', 'Zarinpal could not complete the refund.', $id),
+            default => RefundResult::pending($id),
+        };
+    }
+
+    /** The ref_id Zarinpal shows the customer and needs for a refund is kept on the payment. */
+    private function succeeded(Payment $payment, string $authority, array $body): PaymentResult
+    {
+        $refId = $body['data']['ref_id'] ?? null;
+
+        return PaymentResult::succeeded($authority, $payment->amount, $payment->currency, details: is_scalar($refId) && $refId !== '' ? ['ref_id' => (string) $refId] : null);
     }
 
     /** @return array<string, mixed> */

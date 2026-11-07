@@ -35,9 +35,23 @@ class ZarinpalDriverTest extends TestCase
         config(['billing.payments.drivers.zarinpal' => ZarinpalDriver::class]);
     }
 
-    private function gateway(): PaymentGateway
+    private const ACCESS_TOKEN = 'zp-access-token-secret-123';
+
+    private const GRAPHQL = 'https://sandbox.zarinpal.com/api/v4/graphql/';
+
+    private function gateway(array $credentials = []): PaymentGateway
     {
-        return PaymentGateway::create(['driver' => 'zarinpal', 'name' => 'Zarinpal', 'credentials' => ['merchant_id' => self::MERCHANT], 'active' => true]);
+        return PaymentGateway::create(['driver' => 'zarinpal', 'name' => 'Zarinpal', 'credentials' => $credentials + ['merchant_id' => self::MERCHANT], 'active' => true]);
+    }
+
+    /** A paid irt invoice whose verify reported ref_id 201. */
+    private function paid(): Payment
+    {
+        Http::fake([self::REQUEST => $this->accepted(), self::VERIFY => $this->verified()]);
+        [$payment, $return] = $this->start($this->invoice());
+        $this->back($return);
+
+        return $payment->fresh();
     }
 
     private function invoice(string $currency = 'irt', int $amount = 50000): Invoice
@@ -283,8 +297,46 @@ class ZarinpalDriverTest extends TestCase
     {
         $definition = ZarinpalDriver::definition();
 
-        $this->assertSame(['redirect', 'return_verify'], array_map(fn ($c) => $c->value, $definition->capabilities));
+        $this->assertSame(['redirect', 'return_verify', 'refunds'], array_map(fn ($c) => $c->value, $definition->capabilities));
+        $this->assertFalse($definition->field('access_token')->required);
         $this->assertSame(1000, $definition->minimum('irt'));
         $this->assertTrue($definition->field('merchant_id')->secret);
+    }
+
+    public function test_without_an_access_token_refunds_stay_record_only(): void
+    {
+        $this->gateway();
+        $payment = $this->paid();
+        $this->assertSame('201', $payment->provider_details['ref_id']);
+
+        $this->postJson("/v1/payments/{$payment->id}/refunds", ['amount' => 10000], $this->apiHeaders())->assertStatus(400)->assertJsonPath('error.param', 'reference');
+        $this->postJson("/v1/payments/{$payment->id}/refunds", ['amount' => 10000, 'reference' => 'zp-panel-1'], $this->apiHeaders())->assertOk()->assertJsonPath('issued_via', 'recorded');
+        Http::assertNotSent(fn (HttpRequest $r) => str_contains($r->url(), 'graphql'));
+    }
+
+    public function test_with_an_access_token_a_refund_is_issued_through_the_graphql_api_in_rials(): void
+    {
+        $gateway = $this->gateway(['access_token' => self::ACCESS_TOKEN]);
+        $payment = $this->paid();
+        Http::fake([self::GRAPHQL => Http::sequence()
+            ->push(['data' => ['resource' => ['terminal_id' => '1', 'id' => '9001', 'amount' => 200000, 'timeline' => ['refund_amount' => 200000, 'refund_time' => '2026-11-07', 'refund_status' => 'PENDING']]]])
+            ->push(['data' => ['resource' => null], 'errors' => [['message' => 'Session is not refundable']]])
+            ->push(['message' => 'Unauthenticated.'], 401)]);
+
+        $this->postJson("/v1/payments/{$payment->id}/refunds", ['amount' => 20000, 'reason' => 'duplicate'], $this->apiHeaders())
+            ->assertOk()->assertJsonPath('status', 'pending')->assertJsonPath('reference', '9001')->assertJsonPath('issued_via', 'gateway');
+
+        Http::assertSent(fn (HttpRequest $r) => $r->url() === self::GRAPHQL && $r->header('Authorization')[0] === 'Bearer '.self::ACCESS_TOKEN
+            && str_contains($r['query'], 'AddRefund(session_id: $session_id')
+            && $r['variables'] === ['session_id' => '201', 'amount' => 200000, 'description' => "Refund of {$payment->id}", 'method' => 'PAYA', 'reason' => 'DUPLICATE_TRANSACTION']);
+
+        $this->postJson("/v1/payments/{$payment->id}/refunds", ['amount' => 5000], $this->apiHeaders())->assertStatus(400)->assertJsonPath('error.code', 'gateway_refund_failed')->assertJsonPath('error.message', 'Session is not refundable');
+        $this->postJson("/v1/payments/{$payment->id}/refunds", ['amount' => 5000], $this->apiHeaders())->assertStatus(400)->assertJsonPath('error.code', 'gateway_refund_failed');
+        $this->postJson("/v1/payments/{$payment->id}/refunds", ['amount' => 1000], $this->apiHeaders())->assertStatus(400)->assertJsonPath('error.code', 'gateway_refund_failed');
+        $this->assertCount(3, Http::recorded(fn (HttpRequest $r) => $r->url() === self::GRAPHQL));
+
+        $output = $this->getJson("/v1/payment_gateways/{$gateway->id}", $this->apiHeaders())->getContent().Event::query()->get()->toJson()
+            .$this->getJson("/v1/payments/{$payment->id}/refunds", $this->apiHeaders())->getContent();
+        $this->assertStringNotContainsString(self::ACCESS_TOKEN, $output);
     }
 }

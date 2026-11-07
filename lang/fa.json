@@ -2058,5 +2058,7 @@
     "Pasargad (PEP)": "پاسارگاد (پرداخت الکترونیک پاسارگاد)",
     "Terminal number": "شماره ترمینال",
     "The terminal number issued by Pasargad Electronic Payment.": "شماره ترمینالی که پرداخت الکترونیک پاسارگاد صادر کرده است.",
-    "Shaparak card gateway of Bank Pasargad (PEP). Rial only. The customer is sent to the bank and comes back to the return URL.": "درگاه شاپرکی بانک پاسارگاد (PEP). فقط ریال. مشتری به بانک می‌رود و به نشانی بازگشت برمی‌گردد."
+    "Shaparak card gateway of Bank Pasargad (PEP). Rial only. The customer is sent to the bank and comes back to the return URL.": "درگاه شاپرکی بانک پاسارگاد (PEP). فقط ریال. مشتری به بانک می‌رود و به نشانی بازگشت برمی‌گردد.",
+    "Access token (refunds)": "توکن دسترسی (بازپرداخت)",
+    "Optional. A Zarinpal panel access token allowed to create refunds. Without it, refunds are only recorded here.": "اختیاری. توکن دسترسی پنل زرین‌پال با مجوز ثبت بازپرداخت. بدون آن، بازپرداخت‌ها فقط اینجا ثبت می‌شوند."
 }
