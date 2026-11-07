@@ -57,7 +57,7 @@ class TestClockService
     {
         $this->assertTestMode();
 
-        $clock = TestClock::query()->find($id) ?? throw BillingException::noSuch("No such test clock: '{$id}'", 'test_clock');
+        $clock = TestClock::query()->find($id) ?? throw BillingException::noSuch("No such test clock: ':id'", 'test_clock', replace: ['id' => $id]);
 
         if ($clock->customers()->count() >= self::MAX_CUSTOMERS) {
             throw new BillingException('A test clock can have at most '.self::MAX_CUSTOMERS.' customers.', param: 'test_clock', errorCode: 'test_clock_limit_exceeded');

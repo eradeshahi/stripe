@@ -38,7 +38,7 @@ class ScheduleManager
         $built = $this->phases->build($specs, $start, customerCurrency: $customer->currency);
 
         if ($customer->currency && $customer->currency !== $built['currency']) {
-            throw BillingException::invalid("Customer is billed in {$customer->currency}, not {$built['currency']}.", 'phases');
+            throw BillingException::invalid('Customer is billed in :currency, not :requested.', 'phases', replace: ['currency' => $customer->currency, 'requested' => $built['currency']]);
         }
 
         $this->assertCapacity($customer);
@@ -277,7 +277,7 @@ class ScheduleManager
         $built = $this->phases->build($specs, $start, $first, $currency, $anchor, $customerCurrency);
 
         if ($customerCurrency && $customerCurrency !== $built['currency']) {
-            throw BillingException::invalid("Customer is billed in {$customerCurrency}, not {$built['currency']}.", 'phases');
+            throw BillingException::invalid('Customer is billed in :currency, not :requested.', 'phases', replace: ['currency' => $customerCurrency, 'requested' => $built['currency']]);
         }
 
         $attributes['currency'] = $built['currency'];

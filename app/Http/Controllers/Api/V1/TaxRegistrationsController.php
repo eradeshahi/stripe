@@ -56,6 +56,6 @@ class TaxRegistrationsController extends Controller
 
     private function find(string $id): TaxRegistration
     {
-        return TaxRegistration::query()->find($id) ?? throw BillingException::missing("No such tax registration: '{$id}'");
+        return TaxRegistration::query()->find($id) ?? throw BillingException::missing("No such tax registration: ':id'", replace: ['id' => $id]);
     }
 }

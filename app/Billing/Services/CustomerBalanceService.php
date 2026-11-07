@@ -39,7 +39,7 @@ class CustomerBalanceService
             $locked = Customer::withTrashed()->lockForUpdate()->findOrFail($customer->getKey());
 
             if ($locked->trashed() && $type === self::ADJUSTMENT) {
-                throw BillingException::missing("No such customer: '{$locked->id}'", 'customer');
+                throw BillingException::missing("No such customer: ':id'", 'customer', replace: ['id' => $locked->id]);
             }
 
             $currency = strtolower($currency ?? $locked->currency ?? '');

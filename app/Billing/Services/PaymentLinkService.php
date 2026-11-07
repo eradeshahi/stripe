@@ -231,7 +231,7 @@ class PaymentLinkService
 
         foreach (['subscription_data', 'payment_method_collection'] as $param) {
             if (isset($data[$param])) {
-                throw BillingException::invalid("{$param} cannot be set on a link that only sells one-time prices.", $param);
+                throw BillingException::invalid(':param cannot be set on a link that only sells one-time prices.', $param, replace: ['param' => $param]);
             }
         }
     }
@@ -313,7 +313,7 @@ class PaymentLinkService
         $items = $link->items()->get()->keyBy('id');
 
         foreach ($lines as $line) {
-            $item = $items[$line['id']] ?? throw BillingException::noSuch("No such line item: '{$line['id']}'", 'line_items');
+            $item = $items[$line['id']] ?? throw BillingException::noSuch("No such line item: ':id'", 'line_items', replace: ['id' => $line['id']]);
 
             if (isset($line['price']) && $line['price'] !== $item->price_id) {
                 throw BillingException::invalid('The price of a line item cannot be changed; create a new payment link.', 'line_items');

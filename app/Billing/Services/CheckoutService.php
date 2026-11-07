@@ -108,7 +108,7 @@ class CheckoutService
         ]);
 
         if (! in_array($data['mode'], ['subscription', 'payment'], true)) {
-            throw new BillingException("mode '{$data['mode']}' is not supported; only subscription and payment sessions can be created.", param: 'mode', errorCode: 'parameter_unsupported');
+            throw new BillingException("mode ':mode' is not supported; only subscription and payment sessions can be created.", param: 'mode', errorCode: 'parameter_unsupported', replace: ['mode' => $data['mode']]);
         }
 
         $this->assertModeParameters($data);
@@ -427,14 +427,14 @@ class CheckoutService
 
         foreach ($payment ? ['subscription_data', 'payment_method_collection'] : ['customer_creation'] as $param) {
             if (isset($data[$param])) {
-                throw BillingException::invalid("{$param} cannot be used in {$data['mode']} mode.", $param);
+                throw BillingException::invalid(':param cannot be used in :mode mode.', $param, replace: ['param' => $param, 'mode' => $data['mode']]);
             }
         }
     }
 
     private function findCustomer(?string $id): ?Customer
     {
-        return $id === null ? null : (Customer::query()->find($id) ?? throw BillingException::noSuch("No such customer: '{$id}'", 'customer'));
+        return $id === null ? null : (Customer::query()->find($id) ?? throw BillingException::noSuch("No such customer: ':id'", 'customer', replace: ['id' => $id]));
     }
 
     /**
@@ -492,7 +492,7 @@ class CheckoutService
         $recurring = [];
 
         foreach ($lineItems as $line) {
-            $price = Price::query()->with('product')->find($line['price']) ?? throw BillingException::noSuch("No such price: '{$line['price']}'", 'line_items');
+            $price = Price::query()->with('product')->find($line['price']) ?? throw BillingException::noSuch("No such price: ':id'", 'line_items', replace: ['id' => $line['price']]);
             $price->assertUsable();
 
             if ($price->isMetered() && isset($line['quantity'])) {
@@ -556,7 +556,7 @@ class CheckoutService
         $currency = $customer?->currency ?? $requestedCurrency ?? $items[0]['price']->currency;
 
         if ($customer?->currency && $requestedCurrency && $requestedCurrency !== $customer->currency) {
-            throw BillingException::invalid("Customer is billed in {$customer->currency}, not {$requestedCurrency}.", 'currency');
+            throw BillingException::invalid('Customer is billed in :currency, not :requested.', 'currency', replace: ['currency' => $customer->currency, 'requested' => $requestedCurrency]);
         }
 
         foreach ($items as $index => $item) {

@@ -91,7 +91,7 @@ class PaymentMethodService
         $gateway = null;
 
         if (filled($data['payment_gateway'] ?? null)) {
-            $gateway = PaymentGateway::query()->find($data['payment_gateway']) ?? throw BillingException::noSuch("No such payment gateway: '{$data['payment_gateway']}'", 'payment_gateway');
+            $gateway = PaymentGateway::query()->find($data['payment_gateway']) ?? throw BillingException::noSuch("No such payment gateway: ':id'", 'payment_gateway', replace: ['id' => $data['payment_gateway']]);
         }
 
         try {

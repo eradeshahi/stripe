@@ -40,7 +40,7 @@ class RejectMalformedInput
 
         foreach (['Authorization', 'Idempotency-Key'] as $header) {
             if (! mb_check_encoding((string) $request->headers->get($header), 'UTF-8')) {
-                throw BillingException::invalid("The {$header} header is not valid UTF-8.");
+                throw BillingException::invalid('The :header header is not valid UTF-8.', replace: ['header' => $header]);
             }
         }
 

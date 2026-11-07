@@ -70,7 +70,7 @@ class TaxRuleService
             ->when($except, fn ($q) => $q->whereKeyNot($except->id))->exists();
 
         if ($taken) {
-            throw BillingException::invalid("There is already an active tax rule for {$country}".($state ? " ({$state})" : '').'.', 'country');
+            throw BillingException::invalid('There is already an active tax rule for :place.', 'country', replace: ['place' => $country.($state ? " ({$state})" : '')]);
         }
     }
 }

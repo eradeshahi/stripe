@@ -38,7 +38,7 @@ class TaxRegistrationService
             ->get()->contains(fn (TaxRegistration $registration) => $registration->status() !== 'expired');
 
         if ($duplicate) {
-            throw BillingException::invalid("A registration for {$country}".($state ? " ({$state})" : '').' already exists; expire it first.', 'country');
+            throw BillingException::invalid('A registration for :place already exists; expire it first.', 'country', replace: ['place' => $country.($state ? " ({$state})" : '')]);
         }
 
         return TaxRegistration::create(['country' => $country, 'state' => $state, 'active_from' => $from, 'expires_at' => $until]);

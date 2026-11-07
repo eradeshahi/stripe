@@ -148,7 +148,7 @@ class CreditNotesController extends Controller
 
     private function find(string $id): CreditNote
     {
-        return CreditNote::query()->find($id) ?? throw BillingException::missing("No such credit note: '{$id}'");
+        return CreditNote::query()->find($id) ?? throw BillingException::missing("No such credit note: ':id'", replace: ['id' => $id]);
     }
 
     private function respond(CreditNote $note): JsonResponse

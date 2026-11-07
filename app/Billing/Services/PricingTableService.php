@@ -233,24 +233,24 @@ class PricingTableService
      */
     private function column(array $column): array
     {
-        $product = Product::query()->find($column['product']) ?? throw BillingException::noSuch("No such product: '{$column['product']}'", 'columns');
+        $product = Product::query()->find($column['product']) ?? throw BillingException::noSuch("No such product: ':id'", 'columns', replace: ['id' => $column['product']]);
 
         if (! $product->active) {
-            throw BillingException::invalid("Product '{$product->id}' is archived.", 'columns');
+            throw BillingException::invalid("Product ':id' is archived.", 'columns', replace: ['id' => $product->id]);
         }
 
         $prices = Price::query()->whereIn('id', array_unique($column['prices']))->get()->keyBy('id');
         $keys = [];
 
         foreach ($column['prices'] as $id) {
-            $price = $prices[$id] ?? throw BillingException::noSuch("No such price: '{$id}'", 'columns');
+            $price = $prices[$id] ?? throw BillingException::noSuch("No such price: ':id'", 'columns', replace: ['id' => $id]);
 
             if ($price->product_id !== $product->id) {
-                throw BillingException::invalid("Price '{$id}' does not belong to product '{$product->id}'.", 'columns');
+                throw BillingException::invalid("Price ':id' does not belong to product ':id2'.", 'columns', replace: ['id' => $id, 'id2' => $product->id]);
             }
 
             if (! $price->isRecurring()) {
-                throw BillingException::invalid("Price '{$id}' is not recurring; pricing tables sell subscriptions.", 'columns');
+                throw BillingException::invalid("Price ':id' is not recurring; pricing tables sell subscriptions.", 'columns', replace: ['id' => $id]);
             }
 
             $price->assertUsable();

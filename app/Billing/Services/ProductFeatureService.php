@@ -18,7 +18,7 @@ class ProductFeatureService
     public function attach(Product $product, string $featureId): ProductFeature
     {
         $feature = Feature::query()->find($featureId)
-            ?? throw new BillingException("No such feature: '{$featureId}'", param: 'entitlement_feature', errorCode: 'resource_missing');
+            ?? throw new BillingException("No such feature: ':id'", param: 'entitlement_feature', errorCode: 'resource_missing', replace: ['id' => $featureId]);
 
         if (! $feature->active) {
             throw BillingException::invalid('The feature is archived and cannot be attached to a product.', 'entitlement_feature');
@@ -56,7 +56,7 @@ class ProductFeatureService
         DB::transaction(function () use ($link): void {
             // A concurrent detach of the same link must see it gone (404), not delete it a second time.
             $locked = ProductFeature::query()->whereKey($link->id)->lockForUpdate()->first()
-                ?? throw new BillingException("No such product feature: '{$link->id}'", status: 404, errorCode: 'resource_missing');
+                ?? throw new BillingException("No such product feature: ':id'", status: 404, errorCode: 'resource_missing', replace: ['id' => $link->id]);
 
             $feature = Feature::query()->findOrFail($locked->feature_id);
             $locked->delete();

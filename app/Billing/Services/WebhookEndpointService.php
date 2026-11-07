@@ -124,7 +124,7 @@ class WebhookEndpointService
     public function resend(Event $event, WebhookEndpoint $endpoint): WebhookDelivery
     {
         if ($event->account_id !== $endpoint->account_id || $event->livemode !== $endpoint->livemode) {
-            throw BillingException::noSuch("No such webhook_endpoint: '{$endpoint->id}'", 'webhook_endpoint');
+            throw BillingException::noSuch("No such webhook_endpoint: ':id'", 'webhook_endpoint', replace: ['id' => $endpoint->id]);
         }
 
         if ($event->created_at->lt(now()->subDays((int) config('billing.webhooks.event_retention_days')))) {

@@ -31,7 +31,7 @@ class InvoicePaymentsController extends Controller
 
     public function show(string $payment): JsonResponse
     {
-        $row = InvoicePayment::query()->find($payment) ?? throw BillingException::missing("No such invoice payment: '{$payment}'");
+        $row = InvoicePayment::query()->find($payment) ?? throw BillingException::missing("No such invoice payment: ':id'", replace: ['id' => $payment]);
 
         return InvoicePaymentResource::make($row)->response()->setStatusCode(200);
     }

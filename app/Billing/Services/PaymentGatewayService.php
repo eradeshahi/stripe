@@ -73,7 +73,7 @@ class PaymentGatewayService
         }
 
         $data = Validator::validate($this->booleans($input), $this->rules() + ['name' => ['sometimes', 'required', 'string', 'max:100']]);
-        $definition = $gateway->definition() ?? throw BillingException::state("The driver '{$gateway->driver}' is no longer installed; this payment gateway can only be deleted.");
+        $definition = $gateway->definition() ?? throw BillingException::state("The driver ':driver' is no longer installed; this payment gateway can only be deleted.", replace: ['driver' => $gateway->driver]);
 
         return DB::transaction(function () use ($gateway, $data, $definition, $input): PaymentGateway {
             $gateway = PaymentGateway::query()->lockForUpdate()->findOrFail($gateway->id);
@@ -182,7 +182,7 @@ class PaymentGatewayService
     {
         foreach ($changes as $name => $value) {
             if ($definition->field((string) $name) === null) {
-                throw BillingException::invalid("Unknown credential '{$name}' for the {$definition->key} driver.", "credentials[{$name}]");
+                throw BillingException::invalid("Unknown credential ':name' for the :key driver.", "credentials[{$name}]", replace: ['name' => $name, 'key' => $definition->key]);
             }
 
             if ($value === null || $value === '') {
@@ -194,7 +194,7 @@ class PaymentGatewayService
 
         foreach ($definition->credentials as $field) {
             if ($field->required && blank($current[$field->name] ?? null)) {
-                throw BillingException::invalid("The credential '{$field->name}' ({$field->label}) is required.", "credentials[{$field->name}]");
+                throw BillingException::invalid("The credential ':name' (:label) is required.", "credentials[{$field->name}]", replace: ['name' => $field->name, 'label' => $field->label]);
             }
         }
 
@@ -217,7 +217,7 @@ class PaymentGatewayService
 
         foreach ($currencies as $currency) {
             if (! $definition->supportsCurrency($currency)) {
-                throw BillingException::invalid("The {$definition->key} driver cannot collect ".strtoupper($currency).'.', 'currencies');
+                throw BillingException::invalid('The :key driver cannot collect :currency.', 'currencies', replace: ['key' => $definition->key, 'currency' => strtoupper($currency)]);
             }
         }
 

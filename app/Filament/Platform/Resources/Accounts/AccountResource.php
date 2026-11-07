@@ -99,7 +99,7 @@ class AccountResource extends Resource
                     }),
                 TextColumn::make('customers')->state(fn (Account $r) => "{$r->live_customers} live / {$r->test_customers} test"),
                 TextColumn::make('subscriptions')->state(fn (Account $r) => "{$r->live_subscriptions} live / {$r->test_subscriptions} test"),
-                TextColumn::make('mrr')->label('Live MRR')->placeholder('-')
+                TextColumn::make('mrr')->label('Live MRR')->placeholder('-')->tooltip('From the metrics snapshot, refreshed every 10 minutes.')
                     ->state(function (Account $r, TextColumn $column) {
                         $mrr = $column->getLivewire()->liveMrrOf($r);
 

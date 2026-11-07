@@ -29,7 +29,7 @@ class CheckoutSessionsController extends Controller
 
         foreach (['status' => ['open', 'complete', 'expired'], 'payment_status' => ['paid', 'unpaid', 'no_payment_required']] as $filter => $values) {
             if ($request->query($filter) !== null && ! in_array($request->query($filter), $values, true)) {
-                throw BillingException::invalid("Invalid {$filter} filter.", $filter);
+                throw BillingException::invalid('Invalid :filter filter.', $filter, replace: ['filter' => $filter]);
             }
         }
 

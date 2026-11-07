@@ -165,7 +165,7 @@ final class InvoiceDraftActions
 
                 BillingActions::run('invoice.line_updated', function () use ($record, $line, $data): InvoiceLineItem {
                     if (! $line) {
-                        throw BillingException::missing("No such line item: '{$data['line']}'", 'line');
+                        throw BillingException::missing("No such line item: ':id'", 'line', replace: ['id' => $data['line']]);
                     }
 
                     $payload = ['description' => (string) ($data['description'] ?? ''), 'tax_rates' => array_values($data['tax_rates'] ?? [])];

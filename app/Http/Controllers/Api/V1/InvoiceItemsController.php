@@ -126,7 +126,7 @@ class InvoiceItemsController extends Controller
 
     private function find(string $id): InvoiceItem
     {
-        return InvoiceItem::query()->find($id) ?? throw BillingException::missing("No such invoice item: '{$id}'");
+        return InvoiceItem::query()->find($id) ?? throw BillingException::missing("No such invoice item: ':id'", replace: ['id' => $id]);
     }
 
     private function respond(InvoiceItem $item): JsonResponse

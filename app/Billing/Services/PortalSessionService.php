@@ -70,7 +70,7 @@ class PortalSessionService
             'flow_data.subscription_update_confirm.discounts.*.promotion_code' => ['nullable', 'string'],
         ]);
 
-        $customer = Customer::query()->find($data['customer']) ?? throw BillingException::noSuch("No such customer: '{$data['customer']}'", 'customer');
+        $customer = Customer::query()->find($data['customer']) ?? throw BillingException::noSuch("No such customer: ':id'", 'customer', replace: ['id' => $data['customer']]);
         $config = isset($data['configuration']) ? $this->findConfiguration($data['configuration']) : $this->configurations->default();
         $returnUrl = $this->redirects->assert($data['return_url'] ?? null, 'return_url') ?? $config->default_return_url;
         $flow = isset($data['flow_data']) ? $this->flow($data['flow_data'], $customer, $config) : null;
@@ -149,7 +149,7 @@ class PortalSessionService
 
     private function findConfiguration(string $id): BillingPortalConfiguration
     {
-        $config = BillingPortalConfiguration::query()->find($id) ?? throw BillingException::noSuch("No such configuration: '{$id}'", 'configuration');
+        $config = BillingPortalConfiguration::query()->find($id) ?? throw BillingException::noSuch("No such configuration: ':id'", 'configuration', replace: ['id' => $id]);
 
         if (! $config->active) {
             throw BillingException::invalid('This configuration is not active.', 'configuration');
@@ -187,7 +187,7 @@ class PortalSessionService
 
         $subscriptionId = $flow[$type]['subscription'] ?? throw new BillingException("Missing required param: flow_data[{$type}][subscription].", param: "flow_data[{$type}][subscription]", errorCode: 'parameter_missing');
         $subscription = Subscription::query()->where('customer_id', $customer->id)->with('items.price.product')->find($subscriptionId)
-            ?? throw BillingException::noSuch("No such subscription: '{$subscriptionId}'", "flow_data[{$type}][subscription]");
+            ?? throw BillingException::noSuch("No such subscription: ':id'", "flow_data[{$type}][subscription]", replace: ['id' => $subscriptionId]);
 
         $allowed = match ($type) {
             'subscription_cancel' => $this->portal->canCancel($config, $subscription),
@@ -196,7 +196,7 @@ class PortalSessionService
         };
 
         if (! $allowed) {
-            throw BillingException::invalid("This subscription cannot be used with a {$type} flow.", "flow_data[{$type}][subscription]");
+            throw BillingException::invalid('This subscription cannot be used with a :type flow.', "flow_data[{$type}][subscription]", replace: ['type' => $type]);
         }
 
         $payload = $type === 'subscription_update_confirm'
@@ -216,7 +216,7 @@ class PortalSessionService
     {
         $param = 'flow_data[subscription_update_confirm]';
         $entry = $data['items'][0] ?? throw new BillingException("Missing required param: {$param}[items].", param: "{$param}[items]", errorCode: 'parameter_missing');
-        $item = $subscription->items->firstWhere('id', $entry['id']) ?? throw BillingException::noSuch("No such subscription item: '{$entry['id']}'", "{$param}[items][0][id]");
+        $item = $subscription->items->firstWhere('id', $entry['id']) ?? throw BillingException::noSuch("No such subscription item: ':id'", "{$param}[items][0][id]", replace: ['id' => $entry['id']]);
 
         $discounts = [];
 

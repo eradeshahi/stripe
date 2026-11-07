@@ -21,7 +21,7 @@ use Illuminate\Support\Facades\Notification;
  */
 class PlatformAccounts
 {
-    public function __construct(private readonly BillingContext $context, private readonly MetricsService $metrics) {}
+    public function __construct(private readonly BillingContext $context, private readonly MetricsService $metrics, private readonly MetricsSnapshots $snapshots) {}
 
     public function approveLive(User $admin, Account $account): bool
     {
@@ -49,7 +49,8 @@ class PlatformAccounts
 
     /**
      * Live-mode MRR per currency (minor units) for a page of accounts in a constant number of queries; nothing
-     * else about the accounts leaks.
+     * else about the accounts leaks. Read from the metrics snapshots (`billing:metrics:refresh`, at most one refresh
+     * old); only accounts without a snapshot are computed live, in one batch.
      *
      * @param  iterable<Account>  $accounts
      * @return array<string, array<string, int>> account id => currency => MRR
@@ -57,7 +58,12 @@ class PlatformAccounts
     public function liveMrrFor(iterable $accounts): array
     {
         $ids = collect($accounts)->map(fn (Account $a) => (string) $a->getKey())->all();
-        $byAccount = $this->metrics->liveMrrForAccounts($ids);
+        $byAccount = $this->snapshots->platformMrr($ids);
+        $pending = array_values(array_diff($ids, array_keys($byAccount)));
+
+        if ($pending !== []) {
+            $byAccount += $this->metrics->liveMrrForAccounts($pending);
+        }
 
         return collect($ids)->mapWithKeys(fn (string $id) => [$id => $byAccount[$id] ?? []])->all();
     }

@@ -40,7 +40,7 @@ class RefundRecorder
                     return $existing;
                 }
 
-                throw BillingException::state("The refund reference '{$data['reference']}' is already in use.");
+                throw BillingException::state("The refund reference ':reference' is already in use.", replace: ['reference' => $data['reference']]);
             }
 
             if ($amount < 1 || $amount > $refundable) {
@@ -84,7 +84,7 @@ class RefundRecorder
             }
 
             if ($refund->status !== RefundStatus::Pending) {
-                throw BillingException::state("A {$refund->status->value} refund cannot change status.");
+                throw BillingException::state('A :value refund cannot change status.', replace: ['value' => $refund->status->value]);
             }
 
             $payment = Payment::query()->lockForUpdate()->findOrFail($refund->payment_id);

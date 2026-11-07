@@ -50,7 +50,7 @@ final class Expand
             $path = $list ? Str::after($path, 'data.') : $path;
 
             if (! in_array($path, $allowed, true)) {
-                throw BillingException::invalid("This property cannot be expanded ({$path}).", 'expand');
+                throw BillingException::invalid('This property cannot be expanded (:path).', 'expand', replace: ['path' => $path]);
             }
 
             $paths[] = $path;

@@ -5,6 +5,8 @@ namespace Tests\Feature\Onboarding;
 use App\Billing\Enums\UserRole;
 use App\Billing\Services\CouponService;
 use App\Billing\Services\DiscountService;
+use App\Billing\Services\MetricsService;
+use App\Billing\Services\MetricsSnapshots;
 use App\Billing\Services\PlatformAccounts;
 use App\Billing\Services\SignupService;
 use App\Filament\Platform\Pages\SystemHealth;
@@ -147,6 +149,23 @@ class PlatformPanelTest extends TestCase
 
         $this->assertSame($few, $many);
         Livewire::test(ListAccounts::class)->assertSee('10.00 USD')->assertSee('20.00 USD')->assertSee('50.00 USD')->assertSee('60.00 USD')->assertDontSee('80.00 USD');
+    }
+
+    public function test_accounts_list_reads_mrr_from_snapshots_and_computes_live_only_for_accounts_without_one(): void
+    {
+        $snapshotted = $this->billingAccount();
+        $this->inMode(true, fn () => $this->makeSubscription(null, $this->makePrice(['unit_amount' => 1000])), $snapshotted);
+        app(MetricsSnapshots::class)->refreshAll();
+        $fresh = $this->createAccount('Fresh Co');
+        $this->inMode(true, fn () => $this->makeSubscription(null, $this->makePrice(['unit_amount' => 2000])), $fresh);
+        $this->actingAs($this->platformAdmin());
+        Filament::setCurrentPanel('platform');
+
+        $this->partialMock(MetricsService::class, function ($mock) use ($fresh) {
+            $mock->shouldReceive('liveMrrForAccounts')->once()->withArgs(fn (array $ids) => $ids === [(string) $fresh->getKey()])->andReturn([(string) $fresh->getKey() => ['usd' => 2000]]);
+        });
+
+        Livewire::test(ListAccounts::class)->assertSee('10.00 USD')->assertSee('20.00 USD');
     }
 
     public function test_replayed_platform_actions_are_no_ops_and_membership_owners_are_told(): void

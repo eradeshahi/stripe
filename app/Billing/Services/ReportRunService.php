@@ -36,11 +36,11 @@ class ReportRunService
     public function create(string $type, array $parameters): ReportRun
     {
         if (! ReportTypes::exists($type)) {
-            throw BillingException::invalid("Invalid report_type '{$type}'.", 'report_type');
+            throw BillingException::invalid("Invalid report_type ':type'.", 'report_type', replace: ['type' => $type]);
         }
 
         foreach (array_diff(array_keys($parameters), self::PARAMETERS) as $unknown) {
-            throw BillingException::invalid("Received unknown parameter: parameters[{$unknown}].", "parameters[{$unknown}]");
+            throw BillingException::invalid('Received unknown parameter: parameters[:unknown].', "parameters[{$unknown}]", replace: ['unknown' => $unknown]);
         }
 
         $end = isset($parameters['interval_end']) ? CarbonImmutable::createFromTimestampUTC((int) $parameters['interval_end']) : CarbonImmutable::now()->utc();

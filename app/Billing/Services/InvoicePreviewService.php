@@ -40,11 +40,11 @@ class InvoicePreviewService
     public function preview(array $params): Invoice
     {
         $subscription = isset($params['subscription'])
-            ? Subscription::query()->with('customer')->find($params['subscription']) ?? throw BillingException::noSuch("No such subscription: '{$params['subscription']}'", 'subscription')
+            ? Subscription::query()->with('customer')->find($params['subscription']) ?? throw BillingException::noSuch("No such subscription: ':id'", 'subscription', replace: ['id' => $params['subscription']])
             : null;
 
         $customer = isset($params['customer'])
-            ? Customer::query()->find($params['customer']) ?? throw BillingException::noSuch("No such customer: '{$params['customer']}'", 'customer')
+            ? Customer::query()->find($params['customer']) ?? throw BillingException::noSuch("No such customer: ':id'", 'customer', replace: ['id' => $params['customer']])
             : $subscription?->customer;
 
         if (! $customer) {
@@ -192,7 +192,7 @@ class InvoicePreviewService
             $end = $now;
 
             foreach ($newItems as $item) {
-                $price = Price::query()->with('product')->find($item['price'] ?? '') ?? throw BillingException::noSuch("No such price: '".($item['price'] ?? '')."'", 'subscription_details.items');
+                $price = Price::query()->with('product')->find($item['price'] ?? '') ?? throw BillingException::noSuch("No such price: ':id'", 'subscription_details.items', replace: ['id' => $item['price'] ?? '']);
                 $price->assertUsable();
 
                 $price->assertCurrency($currency, 'subscription_details.items');
@@ -278,7 +278,7 @@ class InvoicePreviewService
      */
     private function adHocLine(array $item, string $currency): array
     {
-        $price = isset($item['price']) ? Price::query()->with('product')->find($item['price']) ?? throw BillingException::noSuch("No such price: '{$item['price']}'", 'invoice_items') : null;
+        $price = isset($item['price']) ? Price::query()->with('product')->find($item['price']) ?? throw BillingException::noSuch("No such price: ':id'", 'invoice_items', replace: ['id' => $item['price']]) : null;
         $quantity = (int) ($item['quantity'] ?? 1);
 
         $price?->assertCurrency($currency, 'invoice_items');
@@ -317,7 +317,7 @@ class InvoicePreviewService
 
         foreach ($params['discounts'] ?? [] as $i => $spec) {
             if (! empty($spec['discount'])) {
-                $list[] = Discount::query()->with('coupon')->find($spec['discount']) ?? throw BillingException::noSuch("No such discount: '{$spec['discount']}'", 'discounts');
+                $list[] = Discount::query()->with('coupon')->find($spec['discount']) ?? throw BillingException::noSuch("No such discount: ':id'", 'discounts', replace: ['id' => $spec['discount']]);
 
                 continue;
             }

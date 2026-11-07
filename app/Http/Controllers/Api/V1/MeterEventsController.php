@@ -27,7 +27,7 @@ class MeterEventsController extends Controller
 
         foreach ($data['payload'] as $key => $value) {
             if (! is_scalar($value) && $value !== null) {
-                throw BillingException::invalid("The payload value for '{$key}' must be a string.", "payload[{$key}]");
+                throw BillingException::invalid("The payload value for ':key' must be a string.", "payload[{$key}]", replace: ['key' => $key]);
             }
 
             $payload[(string) $key] = is_bool($value) ? ($value ? 'true' : 'false') : ($value === null ? null : (string) $value);

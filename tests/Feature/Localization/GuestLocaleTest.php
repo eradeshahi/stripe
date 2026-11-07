@@ -90,6 +90,21 @@ class GuestLocaleTest extends TestCase
         $this->assertSame('Your customer export has completed and 1,234 rows exported. 1 row failed to export.', CustomerExporter::getCompletedNotificationBody($export));
     }
 
+    public function test_interpolated_dashboard_error_messages_are_translated_with_their_values_and_the_api_text_is_unchanged(): void
+    {
+        $missing = BillingException::noSuch("No such customer: ':id'", 'customer', replace: ['id' => 'cus_x']);
+        $mismatch = BillingException::invalid('Customer is billed in :currency, not :requested.', 'currency', replace: ['currency' => 'usd', 'requested' => 'eur']);
+
+        app()->setLocale('fa');
+        $this->assertSame("چنین مشتری‌ای وجود ندارد: 'cus_x'", $missing->dashboardMessage());
+        $this->assertSame('صورتحساب مشتری به usd صادر می‌شود، نه eur.', $mismatch->dashboardMessage());
+        $this->assertSame("No such customer: 'cus_x'", $missing->getMessage());
+        $this->assertSame('Customer is billed in usd, not eur.', json_decode($mismatch->render()->getContent(), true)['error']['message']);
+
+        app()->setLocale('en');
+        $this->assertSame("No such customer: 'cus_x'", $missing->dashboardMessage());
+    }
+
     public function test_dashboard_error_messages_are_translated_but_the_api_stays_english(): void
     {
         $exception = BillingException::state('Only paused subscriptions can be resumed.');

@@ -32,14 +32,14 @@ class AuthenticateApiKey
         }
 
         if (! $key->isUsable() || ! $key->account) {
-            throw BillingException::unauthenticated("The API key '{$key->redacted()}' is expired or revoked.", 'api_key_expired');
+            throw BillingException::unauthenticated("The API key ':value' is expired or revoked.", 'api_key_expired', replace: ['value' => $key->redacted()]);
         }
 
         AccountAccess::assertApiAllowed($key->account, $key->livemode);
 
         // Restricted keys fail closed: a route that does not declare billing.scope is off limits to them.
         if ($key->isRestricted() && ! $this->routeDeclaresScope($request)) {
-            throw BillingException::forbidden("The provided key '{$key->redacted()}' does not have access to this endpoint.");
+            throw BillingException::forbidden("The provided key ':value' does not have access to this endpoint.", replace: ['value' => $key->redacted()]);
         }
 
         $this->touch($key);
