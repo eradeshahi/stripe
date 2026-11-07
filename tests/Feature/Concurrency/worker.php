@@ -8,8 +8,8 @@
  */
 
 use App\Billing\Enums\UserRole;
-use App\Billing\Payments\CallbackGuard;
 use App\Billing\Exceptions\BillingException;
+use App\Billing\Payments\CallbackGuard;
 use App\Billing\Services\BillingEngine;
 use App\Billing\Services\CheckoutService;
 use App\Billing\Services\DunningService;

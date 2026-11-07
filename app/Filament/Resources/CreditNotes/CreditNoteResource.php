@@ -150,7 +150,9 @@ class CreditNoteResource extends Resource
             Section::make(__('Refund references'))->schema([
                 RepeatableEntry::make('refund_rows')->hiddenLabel()
                     ->state(fn (CreditNote $r) => collect($r->refunds ?? [])->map(fn (array $refund) => [
-                        'reference' => $refund['reference'] ?? '-', 'status' => $refund['status'] ?? '-', 'amount' => self::money((int) ($refund['amount'] ?? 0), $r),
+                        'reference' => $refund['reference'] ?? '-', 'status' => match ($refund['status'] ?? null) {
+                            'recorded' => __('Recorded'), 'reversed' => __('Reversed'), default => $refund['status'] ?? '-',
+                        }, 'amount' => self::money((int) ($refund['amount'] ?? 0), $r),
                     ])->all())
                     ->placeholder(__('No refunds recorded'))
                     ->table([TableColumn::make(__('Reference')), TableColumn::make(__('Status')), TableColumn::make(__('Amount'))])

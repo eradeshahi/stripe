@@ -2033,5 +2033,7 @@
     "Reverse refund": "برگشت بازپرداخت",
     "Refund reversed": "بازپرداخت برگشت خورد",
     "Only when the refund did not reach the customer: the money counts as kept again and a credit note naming the refund turns that share into customer balance credit.": "فقط وقتی بازپرداخت به مشتری نرسیده است: مبلغ دوباره نزد شما حساب می‌شود و سهم یادداشت اعتباری‌ای که این بازپرداخت را نام برده به اعتبار موجودی مشتری تبدیل می‌شود.",
-    "This refund was made through a payment gateway that reports refund outcomes itself; only its webhooks can mark it failed or canceled.": "این بازپرداخت از طریق درگاهی انجام شده که نتیجهٔ بازپرداخت‌ها را خودش گزارش می‌کند؛ فقط وب‌هوک‌های همان درگاه می‌توانند آن را ناموفق یا لغوشده ثبت کنند."
+    "This refund was made through a payment gateway that reports refund outcomes itself; only its webhooks can mark it failed or canceled.": "این بازپرداخت از طریق درگاهی انجام شده که نتیجهٔ بازپرداخت‌ها را خودش گزارش می‌کند؛ فقط وب‌هوک‌های همان درگاه می‌توانند آن را ناموفق یا لغوشده ثبت کنند.",
+    "Recorded": "ثبت‌شده",
+    "Reversed": "برگشت‌خورده"
 }
