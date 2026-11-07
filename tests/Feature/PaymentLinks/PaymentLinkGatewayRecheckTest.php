@@ -29,5 +29,12 @@ class PaymentLinkGatewayRecheckTest extends TestCase
         PaymentGateway::query()->update(['currencies' => null]);
         $this->postJson("/v1/payment_links/{$link['id']}", ['subscription_data' => ['trial_period_days' => '']], $headers)->assertOk()
             ->assertJsonPath('subscription_data.trial_period_days', null);
+
+        // Reactivating a link that pays at once is checked too; deactivating never is.
+        PaymentGateway::query()->delete();
+        $this->postJson("/v1/payment_links/{$link['id']}", ['active' => false], $headers)->assertOk();
+        $this->postJson("/v1/payment_links/{$link['id']}", ['active' => true], $headers)
+            ->assertStatus(400)->assertJsonPath('error.code', 'payment_gateway_unavailable');
+        $this->assertFalse(PaymentLink::query()->find($link['id'])->active);
     }
 }
