@@ -101,6 +101,43 @@ class PaypalDriver extends AbstractGatewayDriver
             return PaymentResult::pending($order);
         }
 
+        return $this->capture($payment, $order);
+    }
+
+    /**
+     * Reconciliation: read the order; an order the customer approved but never came back from is captured now, with
+     * the same PayPal-Request-Id as the return, so a capture racing the customer's return is not repeated.
+     */
+    public function lookupPayment(Payment $payment): ?PaymentResult
+    {
+        $order = (string) $payment->provider_reference;
+
+        if ($order === '') {
+            return null;
+        }
+
+        $get = $this->send('get', "/v2/checkout/orders/{$order}");
+
+        if ($get->status() === 404) {
+            return null;
+        }
+
+        if (! $get->successful()) {
+            throw new RuntimeException('PayPal order lookup failed.');
+        }
+
+        $captured = $get->json('purchase_units.0.payments.captures.0');
+
+        return match (true) {
+            is_array($captured) => $this->fromCapture($captured, $order, $payment),
+            $get->json('status') === 'APPROVED' => $this->capture($payment, $order),
+            $get->json('status') === 'VOIDED' => PaymentResult::canceled($order),
+            default => null,
+        };
+    }
+
+    private function capture(Payment $payment, string $order): PaymentResult
+    {
         $capture = $this->send('post', "/v2/checkout/orders/{$order}/capture", null, ['PayPal-Request-Id' => $payment->id]);
 
         if (! $capture->successful() && in_array($capture->json('details.0.issue'), self::DECLINES, true)) {

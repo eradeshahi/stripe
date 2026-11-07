@@ -15,6 +15,7 @@ use App\Filament\Support\NavGroups;
 use App\Models\Payment;
 use BackedEnum;
 use Filament\Actions\ViewAction;
+use Filament\Infolists\Components\KeyValueEntry;
 use Filament\Infolists\Components\RepeatableEntry;
 use Filament\Infolists\Components\RepeatableEntry\TableColumn;
 use Filament\Infolists\Components\TextEntry;
@@ -82,6 +83,29 @@ class PaymentResource extends Resource
         };
     }
 
+    /** A gateway reported another amount and nothing refunded it (PaymentService::refuseMismatch). */
+    private static function needsRefund(Payment $payment): bool
+    {
+        return $payment->failure_code === 'amount_mismatch' && array_key_exists('reported_amount', $payment->provider_details ?? []);
+    }
+
+    /** @return array<string, string> */
+    private static function providerDetails(Payment $payment): array
+    {
+        $labels = [
+            'ref_num' => __('Reference number (RefNum)'), 'trace_no' => __('Trace number'), 'rrn' => 'RRN',
+            'reported_amount' => __('Amount reported by the gateway'), 'reported_currency' => __('Currency reported by the gateway'),
+        ];
+
+        return collect($payment->provider_details ?? [])
+            ->mapWithKeys(fn ($value, $key) => [$labels[$key] ?? $key => match (true) {
+                $value === null => '-',
+                $key === 'reported_amount' => Money::format((int) $value, (string) ($payment->provider_details['reported_currency'] ?? $payment->currency)),
+                default => (string) $value,
+            }])
+            ->all();
+    }
+
     private static function customerName(Payment $payment): string
     {
         return $payment->customer?->name ?? $payment->customer?->email ?? $payment->customer_id;
@@ -101,7 +125,8 @@ class PaymentResource extends Resource
                 TextColumn::make('provider')->badge()->formatStateUsing(fn ($state) => Locale::value($state))->color('gray'),
                 TextColumn::make('status')->badge()
                     ->formatStateUsing(fn ($state) => Locale::value($state->value ?? $state, true))
-                    ->color(fn ($state) => self::statusColor($state->value ?? $state)),
+                    ->color(fn ($state) => self::statusColor($state->value ?? $state))
+                    ->description(fn (Payment $r) => self::needsRefund($r) ? __('Refund required') : null),
                 TextColumn::make('amount')->alignEnd()->sortable()->formatStateUsing(fn ($state, Payment $r) => self::money($state, $r)),
                 TextColumn::make('refunded_amount')->label('Refunded')->alignEnd()->sortable()
                     ->formatStateUsing(fn ($state, Payment $r) => $state ? self::money($state, $r) : '-'),
@@ -133,6 +158,16 @@ class PaymentResource extends Resource
                 TextEntry::make('updated_at')->label('Updated')->localDateTime(),
                 TextEntry::make('failure')->color('danger')->placeholder('-')->columnSpan(2)
                     ->state(fn (Payment $r) => $r->failure_code ? trim("{$r->failure_code} {$r->failure_message}") : null),
+                TextEntry::make('refund_required')->hiddenLabel()->color('danger')->weight('bold')->columnSpanFull()
+                    ->visible(fn (Payment $r) => self::needsRefund($r))
+                    ->state(fn (Payment $r) => __('The gateway reported :amount instead of :expected and it was not refunded. Refund it in the gateway panel.', [
+                        'amount' => ($r->provider_details['reported_amount'] ?? null) === null ? '-' : Money::format((int) $r->provider_details['reported_amount'], (string) ($r->provider_details['reported_currency'] ?? $r->currency)),
+                        'expected' => self::money($r->amount, $r),
+                    ])),
+            ]),
+            Section::make(__('Gateway details'))->visible(fn (Payment $r) => filled($r->provider_details))->schema([
+                KeyValueEntry::make('provider_details')->hiddenLabel()->keyLabel(__('Key'))->valueLabel(__('Value'))
+                    ->state(fn (Payment $r) => self::providerDetails($r)),
             ]),
             Section::make(__('Refunds'))->schema([
                 RepeatableEntry::make('refund_rows')->hiddenLabel()

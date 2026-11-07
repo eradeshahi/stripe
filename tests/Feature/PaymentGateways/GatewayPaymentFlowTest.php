@@ -129,11 +129,19 @@ class GatewayPaymentFlowTest extends TestCase
         $this->assertSame(InvoiceStatus::Paid, $first->fresh()->status);
         $this->assertSame(1, Event::query()->where('type', 'payment.succeeded')->count());
 
+        // A mismatch nobody refunded is kept: failed, flagged for a refund, the invoice untouched, the replay ignored.
         $second = $this->openInvoice();
-        $this->postJson('/v1/payments', ['invoice' => $second->id], $this->apiHeaders())->assertOk();
-        $this->webhook($gateway, ['id' => 'evt_4', 'type' => 'payment.updated', 'payment' => ['id' => 'acme_b', 'status' => 'paid', 'amount' => '9.99', 'currency' => 'USD']])
-            ->assertStatus(400)->assertJsonPath('error.code', 'amount_mismatch');
+        $id = $this->postJson('/v1/payments', ['invoice' => $second->id], $this->apiHeaders())->assertOk()->json('id');
+        $mismatch = ['id' => 'evt_4', 'type' => 'payment.updated', 'payment' => ['id' => 'acme_b', 'status' => 'paid', 'amount' => '9.99', 'currency' => 'USD']];
+        $this->webhook($gateway, $mismatch)->assertOk();
+        $this->webhook($gateway, $mismatch)->assertOk();
+
+        $this->getJson("/v1/payments/{$id}", $this->apiHeaders())->assertJsonPath('status', 'failed')->assertJsonPath('failure_code', 'amount_mismatch')
+            ->assertJsonPath('provider_details.reported_amount', 999)->assertJsonPath('provider_details.reported_currency', 'usd');
         $this->assertSame(InvoiceStatus::Open, $second->fresh()->status);
+        $this->assertSame(0, $second->fresh()->attempt_count);
+        $this->assertSame(1, Event::query()->where('type', 'payment.failed')->where('object_id', $id)->count());
+        $this->assertSame(1, Event::query()->where('type', 'payment.requires_refund')->where('object_id', $id)->count());
 
         // A test-mode connection never sees live payments, and another account's id is unknown.
         $this->inMode(true, fn () => $this->assertSame(0, Payment::query()->count()));

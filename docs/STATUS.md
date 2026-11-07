@@ -229,11 +229,13 @@ The dashboard (`/dashboard`) follows OWASP ASVS L2 / NIST 800-63B; full list and
   accounts list computes live MRR per page instead of reading the snapshot cache.
 - **Payment gateways** ([details](features/payment-gateways.md#known-gaps)): the Zarinpal, SEP, Stripe and PayPal
   drivers were written from documentation without network access and are tested only against faked responses; each
-  needs one sandbox run with real credentials before live use (list in the feature guide). No reconciliation job
-  retries a verify that timed out (Iranian gateways reverse unverified payments after a while); SEP's test host is a
-  placeholder and its `RefNum` is not stored; PayPal has no off-session renewals and does not capture orders whose
-  customer never came back; Zarinpal and SEP refunds stay record-only; refunds made in a gateway's dashboard are not
-  mirrored.
+  needs one sandbox run with real credentials before live use (list in the feature guide). `billing:payments:reconcile`
+  (every 10 minutes) re-checks connection payments still open with the gateway (a verify that timed out, a PayPal
+  order approved without a return) and cancels them as `abandoned` after 48 hours; a SEP verify whose answer was lost
+  ("already verified" afterwards) still needs a manual check in the SEP panel. A gateway reporting another amount
+  without refunding it fails the payment (`amount_mismatch`) with `payment.requires_refund`. SEP's test host is a
+  placeholder; PayPal has no off-session renewals; Zarinpal and SEP refunds stay record-only; refunds made in a
+  gateway's dashboard are not mirrored.
 - Out of scope for v1: Stripe Tax as a service (automatic tax uses the account's own registrations and rules),
   multi-currency customer balances.
 

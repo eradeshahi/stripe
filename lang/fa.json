@@ -1681,5 +1681,16 @@
     "Payment gateway deleted": "درگاه پرداخت حذف شد",
     "Payment gateway connected": "درگاه پرداخت متصل شد",
     "This payment gateway still has payments in progress. Deactivate it instead, and delete it once they are settled.": "این درگاه هنوز پرداخت در جریان دارد. به‌جای حذف، آن را غیرفعال کنید و پس از تسویه حذف کنید.",
-    "No payment gateway can collect this payment. Report it with POST /v1/invoices/{id}/pay instead.": "هیچ درگاهی نمی‌تواند این پرداخت را دریافت کند. به‌جای آن پرداخت را با POST /v1/invoices/{id}/pay گزارش کنید."
+    "No payment gateway can collect this payment. Report it with POST /v1/invoices/{id}/pay instead.": "هیچ درگاهی نمی‌تواند این پرداخت را دریافت کند. به‌جای آن پرداخت را با POST /v1/invoices/{id}/pay گزارش کنید.",
+    "Zarinpal": "زرین‌پال",
+    "Merchant ID": "مرچنت کد (Merchant ID)",
+    "The 36-character merchant code of the gateway in the Zarinpal panel.": "کد ۳۶ کاراکتری درگاه در پنل زرین‌پال.",
+    "Online payment with Shetab cards through the Zarinpal gateway.": "پرداخت آنلاین با کارت‌های شتاب از طریق درگاه زرین‌پال.",
+    "Reference number (RefNum)": "شماره مرجع (RefNum)",
+    "Trace number": "شماره پیگیری",
+    "Amount reported by the gateway": "مبلغ گزارش‌شده توسط درگاه",
+    "Currency reported by the gateway": "ارز گزارش‌شده توسط درگاه",
+    "Refund required": "نیاز به بازپرداخت",
+    "The gateway reported :amount instead of :expected and it was not refunded. Refund it in the gateway panel.": "درگاه به‌جای :expected مبلغ :amount را گزارش کرد و این مبلغ بازپرداخت نشد. آن را در پنل درگاه بازپرداخت کنید.",
+    "Gateway details": "جزئیات درگاه"
 }

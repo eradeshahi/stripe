@@ -242,6 +242,36 @@ class ZarinpalDriverTest extends TestCase
         $this->assertStringContainsString('5555', $outputs[0]);
     }
 
+    public function test_reconciliation_verifies_the_stored_authority_and_only_a_success_settles(): void
+    {
+        $this->gateway();
+        $invoice = $this->invoice();
+        Http::fake([self::REQUEST => $this->accepted(), self::VERIFY => Http::sequence()->pushResponse($this->rejected(-51, 'Payment failed'))->pushResponse($this->verified(100))]);
+        [$payment] = $this->start($invoice);
+
+        $this->travel(6)->minutes();
+        $this->artisan('billing:payments:reconcile')->assertSuccessful();
+        $this->assertSame(PaymentStatus::RequiresAction, $payment->fresh()->status);
+        $this->assertSame(0, $invoice->fresh()->attempt_count);
+
+        $this->travel(10)->minutes();
+        $this->artisan('billing:payments:reconcile')->assertSuccessful();
+
+        Http::assertSent(fn (HttpRequest $r) => $r->url() === self::VERIFY && $r->data() === ['merchant_id' => self::MERCHANT, 'amount' => 50000, 'authority' => self::AUTHORITY]);
+        $this->assertSame(InvoiceStatus::Paid, $invoice->fresh()->status);
+        $this->assertSame(1, Event::query()->where('type', 'payment.succeeded')->count());
+    }
+
+    public function test_the_label_follows_the_interface_language(): void
+    {
+        $this->getJson('/v1/payment_gateways/drivers', $this->apiHeaders())->assertOk()->assertJsonFragment(['id' => 'zarinpal', 'label' => 'Zarinpal']);
+        $this->assertSame('Merchant ID', ZarinpalDriver::definition()->field('merchant_id')->label);
+
+        app()->setLocale('fa');
+        $this->assertSame('زرین‌پال', ZarinpalDriver::definition()->label);
+        $this->assertSame('مرچنت کد (Merchant ID)', ZarinpalDriver::definition()->field('merchant_id')->label);
+    }
+
     public function test_the_definition_declares_what_zarinpal_can_do(): void
     {
         $definition = ZarinpalDriver::definition();

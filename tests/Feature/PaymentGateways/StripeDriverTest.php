@@ -294,6 +294,39 @@ class StripeDriverTest extends TestCase
         $this->assertSame(PaymentStatus::Failed, Payment::query()->where('invoice_id', $declined->id)->value('status'));
     }
 
+    public function test_reconciliation_retrieves_the_session_and_the_intent_of_a_processing_renewal_charge(): void
+    {
+        $gateway = $this->gateway();
+        $invoice = $this->openInvoice();
+        $payment = $this->start($invoice);
+        $renewal = $this->openInvoice(auto: true);
+        $charge = Payment::create([
+            'invoice_id' => $renewal->id, 'customer_id' => $renewal->customer_id, 'provider' => 'stripe', 'payment_gateway_id' => $gateway->id,
+            'provider_reference' => 'pi_proc', 'amount' => 1000, 'currency' => 'usd', 'status' => PaymentStatus::Pending,
+        ]);
+        Http::fake([
+            self::API.'/v1/checkout/sessions/cs_test_1*' => Http::sequence()
+                ->push($this->checkout($payment, ['status' => 'open', 'payment_status' => 'unpaid'], $this->intent($payment, ['status' => 'requires_payment_method'])))
+                ->push($this->checkout($payment)),
+            self::API.'/v1/payment_intents/pi_proc*' => Http::sequence()
+                ->push($this->intent($charge, ['id' => 'pi_proc', 'status' => 'processing', 'metadata' => ['payment_id' => $charge->id, 'flow' => 'off_session']]))
+                ->push($this->intent($charge, ['id' => 'pi_proc', 'setup_future_usage' => null, 'metadata' => ['payment_id' => $charge->id, 'flow' => 'off_session']])),
+        ]);
+
+        $this->travel(6)->minutes();
+        $this->artisan('billing:payments:reconcile')->assertSuccessful();
+        $this->assertSame(PaymentStatus::RequiresAction, $payment->fresh()->status);
+        $this->assertSame(PaymentStatus::Pending, $charge->fresh()->status);
+
+        $this->travel(10)->minutes();
+        $this->artisan('billing:payments:reconcile')->assertSuccessful();
+
+        Http::assertSent(fn (HttpRequest $r) => $r->method() === 'GET' && str_starts_with($r->url(), self::API.'/v1/payment_intents/pi_proc?') && $r->hasHeader('Authorization', 'Bearer '.self::KEY));
+        $this->assertSame(InvoiceStatus::Paid, $invoice->fresh()->status);
+        $this->assertSame(InvoiceStatus::Paid, $renewal->fresh()->status);
+        $this->assertSame(PaymentStatus::Succeeded, $charge->fresh()->status);
+    }
+
     public function test_refunds_go_through_stripe_for_session_and_payment_intent_references(): void
     {
         $this->gateway();

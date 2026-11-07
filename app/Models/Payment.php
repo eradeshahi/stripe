@@ -27,6 +27,8 @@ class Payment extends Model
             'status' => PaymentStatus::class,
             'metadata' => 'array',
             'redirect' => 'array',
+            'provider_details' => 'array',
+            'reconciled_at' => 'datetime',
         ];
     }
 

@@ -87,6 +87,48 @@ class SepDriver extends AbstractGatewayDriver
             return PaymentResult::failed('declined', 'The bank did not complete the payment.', $reference);
         }
 
+        return $this->verify($payment, $reference, $refNum)
+            ?? PaymentResult::failed('verification_failed', 'The bank could not verify the payment.', $reference);
+    }
+
+    /** The bank's reference numbers, kept so a verify that timed out can be repeated and the bank statement matched. */
+    public function returnDetails(Payment $payment, Request $request): array
+    {
+        if ((string) $request->input('ResNum', $payment->id) !== $payment->id) {
+            return [];
+        }
+
+        $details = [];
+
+        foreach (['ref_num' => 'RefNum', 'trace_no' => 'TraceNo', 'rrn' => 'Rrn'] as $key => $field) {
+            $value = $request->input($field);
+
+            if (is_scalar($value) && preg_match('/^[A-Za-z0-9_\-]{1,100}$/', (string) $value)) {
+                $details[$key] = (string) $value;
+            }
+        }
+
+        return $details;
+    }
+
+    /** Reconciliation: VerifyTransaction with the RefNum the bank posted back; without one the bank reverses the payment itself. */
+    public function lookupPayment(Payment $payment): ?PaymentResult
+    {
+        $refNum = $payment->provider_details['ref_num'] ?? null;
+
+        if ($payment->provider_reference === null || ! is_string($refNum) || $refNum === '') {
+            return null;
+        }
+
+        return $this->verify($payment, $payment->provider_reference, $refNum);
+    }
+
+    /**
+     * Code 2 (already verified) decides nothing: SEP does not say for which order, so a RefNum replayed from another
+     * payment must not settle this one. null = not verified (any other code).
+     */
+    private function verify(Payment $payment, string $reference, string $refNum): ?PaymentResult
+    {
         $verify = $this->call('VerifyTransaction', $refNum);
         $info = (array) ($verify['VerifyInfo'] ?? []);
 
@@ -95,7 +137,7 @@ class SepDriver extends AbstractGatewayDriver
         }
 
         if (($verify['ResultCode'] ?? null) !== 0 || ($verify['Success'] ?? false) !== true) {
-            return PaymentResult::failed('verification_failed', 'The bank could not verify the payment.', $reference);
+            return null;
         }
 
         $paid = $this->integer($info['OrginalAmount'] ?? null);
@@ -106,7 +148,12 @@ class SepDriver extends AbstractGatewayDriver
             return PaymentResult::failed($reversed ? 'amount_mismatch' : 'amount_mismatch_not_reversed', 'The bank reported a different amount than the invoice.', $reference);
         }
 
-        return PaymentResult::succeeded($reference, $paid, 'irr');
+        $details = array_filter([
+            'trace_no' => is_scalar($info['StraceNo'] ?? null) ? (string) $info['StraceNo'] : null,
+            'rrn' => is_scalar($info['RRN'] ?? null) ? (string) $info['RRN'] : null,
+        ], fn ($value) => $value !== null && $value !== '');
+
+        return PaymentResult::succeeded($reference, $paid, 'irr', details: $details ?: null);
     }
 
     /** @return array<string, mixed> */

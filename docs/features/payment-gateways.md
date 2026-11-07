@@ -17,7 +17,8 @@ Design and owner requirements: [specs/payment-gateways.md](../specs/payment-gate
 | `GatewayRegistry` | same folder | `config('billing.payments.drivers')`: key => class |
 | `GatewayResolver` | same folder | picks the connection for a payment (explicit, default, only one, customer choice, none) |
 | `PaymentGateway` model (`pgw_`) | `app/Models/PaymentGateway.php` | a merchant's connection: driver, name, encrypted credentials, active, currencies, is_default |
-| `PaymentService` | `app/Billing/Services/PaymentService.php` | start, return, webhook, off-session, refunds; all settle through one `apply()` |
+| `PaymentService` | `app/Billing/Services/PaymentService.php` | start, return, webhook, off-session, refunds, reconciliation; all settle through one `apply()` |
+| `PaymentReconciler` | `app/Billing/Services/PaymentReconciler.php` | `billing:payments:reconcile`: asks the gateway about payments still open, cancels abandoned ones |
 
 The env-configured platform providers `external` and `fake` (`app/Billing/Payments/Providers`) implement the same
 contract. They are used only when the account has no active connection that can collect, and keep their callback URL
@@ -56,6 +57,8 @@ contract. They are used only when the account has no active connection that can 
    |---|---|---|
    | `createPayment(PaymentRequest $r): PaymentResult` | `redirect` | `PaymentResult::requiresAction(PaymentRedirect::get($url), $reference)` or `PaymentRedirect::post($url, ['Token' => ...])`; `PaymentResult::failed($code, $message)` on refusal |
    | `verifyReturn(Payment $p, Request $req): PaymentResult` | `return_verify` | verify server-to-server, then `succeeded($ref, $amount, $currency)`, `failed(...)` (a decline: counts as a failed attempt), `canceled(...)` (the customer gave up: no attempt counted), `pending($ref)` |
+   | `returnDetails(Payment $p, Request $req): array` | `return_verify` (optional) | values of the return a later lookup needs (SEP `RefNum`, trace number), stored as `provider_details` before `verifyReturn()` runs; default `[]` |
+   | `lookupPayment(Payment $p): ?PaymentResult` | any (optional) | reconciliation: ask the gateway server-to-server for the outcome, completing it (verify, capture) as the return would; `null` = nothing decided; default `null` (the payment is then only canceled at the cut-off) |
    | `verifyWebhook(Request $req): ?PaymentResult` | `webhook` | throw `GatewayException::invalidSignature()` on a bad signature; `null` for events that are not about a payment |
    | `canChargeOffSession(?PaymentMethod $m): bool` and `chargeOffSession(PaymentRequest $r, ?PaymentMethod $m): PaymentResult` | `off_session` | charge `$m->provider_reference`; never `requires_action` (the core turns it into `authentication_required`) |
    | `refund(Payment $p, int $amount, ?string $reason): RefundResult` | `refunds` | `RefundResult::succeeded($refundId)`, `pending($refundId)` or `failed($code, $message)` |
@@ -86,12 +89,45 @@ contract. They are used only when the account has no active connection that can 
   hosted page that auto-submits the form (nonce'd script plus a visible submit button).
 
 Settlement rules the core enforces for every path: a success must report `amount` (our minor units) and `currency`
-equal to the payment's, otherwise `amount_mismatch` blocks it; `reference` must be the gateway's globally unique id
+equal to the payment's. Otherwise the payment fails with `failure_code` `amount_mismatch`, the reported values are
+kept in `provider_details` (`reported_amount`, `reported_currency`), `payment.failed` and `payment.requires_refund`
+are emitted (nobody refunded that money) and the invoice is left as it is: not paid, no dunning attempt counted. The
+dashboard marks the payment "Refund required". Drivers that refund or reverse a mismatch themselves (the four below)
+return `failed('amount_mismatch')` instead and get no `payment.requires_refund`. Platform callbacks
+(`/webhooks/payments/{provider}`) still answer `400 amount_mismatch` and store nothing: they are reports the sender
+can correct and send again, and their amount is optional. `reference` must be the gateway's globally unique id
 for the payment (it is unique per driver across all accounts); events fire once, rows are locked, the driver is
 called with no transaction open; an exception thrown by `createPayment` or `chargeOffSession` becomes a failed
 payment (`provider_error`) and is reported, one thrown by `verifyReturn` leaves the payment unchanged.
 A success may carry `paymentMethod: ['type' => 'card|external', 'token' => ..., 'card' => [...]]`; the token is saved
 on the customer with `payment_gateway_id`, and renewals then charge it through the same connection (`off_session`).
+
+## Reconciliation (`billing:payments:reconcile`)
+
+Scheduled every 10 minutes (`withoutOverlapping`, `onOneServer`). It only looks at payments of merchant connections
+(`payment_gateway_id` set), never at the platform providers, so an account without connections causes no gateway call.
+
+- **Lookups**: payments still `requires_action` or `pending` with a `provider_reference`, older than
+  `billing.payments.reconcile.min_age_minutes` (5, `BILLING_PAYMENT_RECONCILE_MIN_AGE_MINUTES`) and younger than
+  `cutoff_hours` (48, `BILLING_PAYMENT_RECONCILE_CUTOFF_HOURS`), whose invoice can still be paid (open or
+  uncollectible: nothing is verified or captured for an invoice that no longer needs the money). The driver's
+  `lookupPayment()` answers and the result goes through the same `apply()` as a return: row locks, the amount check,
+  the invoice paid once, events once; a decline the gateway reports counts as a failed attempt, as on a return.
+  Each payment is asked at most every 9 minutes, older ones less often (a quarter of their age: about every 6 hours
+  at 24 hours); `reconciled_at` records the last question.
+- **Abandoned**: after the cut-off a payment still `requires_action`, or `pending` without a reference, is canceled
+  with `failure_code` `abandoned`; the invoice is untouched and no event is sent. Money that still arrives later
+  (a webhook, the customer's return) revives it as for any canceled payment: it pays the invoice if it is still open,
+  else `payment.requires_refund`. A `pending` charge the gateway accepted (an off-session payment still processing)
+  is not canceled here: the 72-hour in-flight rule of `collectOffSession` applies to it.
+- **Failures**: work runs in chunks of 100; a driver exception for one payment is reported (`report()`) and the run
+  continues. The command prints `Checked N payment(s): S settled, A abandoned, E error(s).`
+
+Per driver: Zarinpal repeats `verify.json` with the stored authority and amount (only `100`/`101` settles; any other
+code decides nothing, the customer may still be paying); SEP repeats `VerifyTransaction` with the `RefNum` the bank
+posted back (without one nothing is asked: the bank never confirmed a transaction and reverses it itself); Stripe
+retrieves the Checkout Session (`cs_`) or the PaymentIntent of a processing renewal charge (`pi_`); PayPal reads the
+order and captures an `APPROVED` one with `PayPal-Request-Id` = the `pay_` id, the same key as the return.
 
 ## Test a driver
 
@@ -138,7 +174,8 @@ Iranian gateway, API v4. Capabilities: `redirect`, `return_verify`. No webhook, 
 record-only (Zarinpal's refund API needs a separate OAuth access token; not implemented).
 
 - **Credentials**: `merchant_id` (the 36-character merchant code of the gateway in the Zarinpal panel; stored encrypted,
-  shown masked). A test-mode connection talks to `sandbox.zarinpal.com`, a live one to `payment.zarinpal.com`.
+  shown masked). The label, field and description follow the interface language (`Zarinpal` in English,
+  `زرین‌پال` in Persian, from `lang/fa.json`). A test-mode connection talks to `sandbox.zarinpal.com`, a live one to `payment.zarinpal.com`.
 - **URLs to register**: none for callbacks (the callback URL is sent with each request: `/pay/return/{token}`).
   In the Zarinpal panel the merchant's domain must match the site that serves `/pay/return/...`, and the server's
   IP must not be blocked by the gateway's IP allowlist, if one is enabled.
@@ -147,7 +184,8 @@ record-only (Zarinpal's refund API needs a separate OAuth access token; not impl
   `?Authority=&Status=OK|NOK`; the driver always calls `verify.json` (code 100 = paid, 101 = already verified = paid).
   A failed verify after `Status=NOK` is a cancellation (no failed attempt counted); after `OK` it is a failure whose
   `failure_code` maps the Zarinpal code (`-50` amount_mismatch, `-51` payment_failed, `-54` authority_invalid, others
-  `zarinpal_<n>`). An Authority that is not the payment's is ignored.
+  `zarinpal_<n>`). An Authority that is not the payment's is ignored. Reconciliation repeats the same verify
+  without the customer.
 - **Metadata**: `order_id` = invoice number, `email`, and `mobile` (only when it normalizes to `09xxxxxxxxx`).
 
 ## Saman Electronic Payment (SEP, `sep`)
@@ -175,8 +213,12 @@ Shaparak card gateway of Saman Bank (`app/Billing/Payments/Gateways/Drivers/SepD
 - **Hosts**: live `https://sep.shaparak.ir`; test connections use `SepDriver::TEST_BASE`
   (`https://sandbox.sep.shaparak.ir`), a placeholder: SEP publishes no open sandbox, so confirm the host of the
   bank-issued test terminal and change that one constant. Hosts are never taken from credentials.
-- **Reconciliation**: the payment's `provider_reference` is the SEP token; the bank's `RefNum` and trace number are
-  not stored, look them up in the SEP panel by `ResNum` (the `pay_` id).
+- **Reconciliation**: the payment's `provider_reference` is the SEP token. The bank's `RefNum`, `TraceNo` and `Rrn` are
+  stored in `provider_details` (`ref_num`, `trace_no`, `rrn`) when the bank posts back, before the verify call, so a
+  verify that timed out is repeated by `billing:payments:reconcile`; a successful verify replaces the trace number and
+  RRN with the bank's verified `StraceNo`/`RRN`. They are in the API (`provider_details`) and on the dashboard payment
+  page to match the bank statement. A verify answered with code 2 (already verified) still decides nothing: SEP does
+  not say which order it belongs to, so a `RefNum` replayed from another payment must not settle this one.
 
 ### Adding another Shaparak bank (Mellat/Behpardakht, Parsian, Pasargad)
 
@@ -254,34 +296,44 @@ gateway's sandbox (or with a test terminal) with real credentials and confirm:
 - **Zarinpal**: the v4 request accepts `currency` `IRR`/`IRT` and verify uses the same unit; the callback arrives as
   GET `?Authority=&Status=OK|NOK` with that casing; verify returns `100`, then `101` on a repeat; a canceled payment
   verifies to an error code without side effects; the error HTTP status and body shape (`errors.code`); the minimum
-  amount; whether the callback domain must match the one registered in the panel.
+  amount; whether the callback domain must match the one registered in the panel; that a verify sent while the
+  customer is still on the payment page (reconciliation) answers an error without side effects and does not stop the
+  later payment from verifying; how long before Zarinpal reverses an unverified payment (reconciliation must reach it
+  first).
 - **SEP (Saman)**: the test host (`SepDriver::TEST_BASE` is a placeholder); token request field casing and that
   `TerminalId` may be an integer; the `/OnlinePG/OnlinePG` form (is `GetMethod` needed?); the POST-back fields and
   values (`State`, `Status` 1 = canceled, 2 = ok, `RefNum`, `ResNum`); `VerifyTransaction` result codes (0 = ok, 2 =
   already verified) and `VerifyInfo.OrginalAmount`; that `ReverseTransaction` works within the reversal window; that
   `ResNum` accepts a `pay_` id; whether a terminal password or signing is needed; how long before SEP reverses an
-  unverified transaction.
+  unverified transaction; the post-back field names `TraceNo` and `Rrn` and the verify fields `VerifyInfo.StraceNo`
+  and `VerifyInfo.RRN`; whether code 2 carries `VerifyInfo` with the order (`ResNum`), or SEP offers an inquiry call,
+  so that a verify whose answer was lost can be confirmed automatically.
 - **Stripe**: Checkout Session create with API version `2024-06-20` and these fields, two-level `expand`, the
   `success_url` round trip; webhook signature with the endpoint secret; `setup_future_usage` saving a `pm_` that a
   later `off_session` PaymentIntent can charge; a decline and `authentication_required` answered with HTTP 402;
-  refunds and their idempotency; that Adaptive Pricing (local-currency presentment) is off on the account, otherwise
+  refunds and their idempotency; `GET /v1/payment_intents/{id}` with `expand[]=payment_method` for a processing
+  renewal charge (`requires_payment_method` after a late failure); that Adaptive Pricing (local-currency presentment) is off on the account, otherwise
   the collected currency differs from the invoice and the driver refunds it as a mismatch.
 - **PayPal**: OAuth token and `expires_in`; order create with `payment_source.paypal.experience_context` returning a
   `payer-action` link; the return `?token=<order id>`; capture idempotency with `PayPal-Request-Id` and the 422 issue
   names (`ORDER_ALREADY_CAPTURED`, `INSTRUMENT_DECLINED`, ...); `verify-webhook-signature` with the raw body and the
-  webhook id; `custom_id` echoed on captures; whole-unit HUF/TWD; partial and full refunds.
+  webhook id; `custom_id` echoed on captures; whole-unit HUF/TWD; partial and full refunds; `GET` of an order that
+  was approved but not captured answers `APPROVED` (and how long it stays capturable), what an expired, never
+  approved order answers (a `404` is treated as nothing decided), and how long PayPal keeps a `PayPal-Request-Id`
+  (a capture by reconciliation racing the customer's return must not run twice).
 
 Everywhere: `APP_URL` equals the public host (the signed `/pay/redirect` link and the return URL depend on it), and
 the server's outbound IP is allowed by the gateway when it filters by IP (SEP, often Zarinpal).
 
 ## Known gaps
 
-- No reconciliation job: a return whose verify call fails (gateway timeout) leaves the payment `requires_action` until
-  the customer reloads. Iranian gateways reverse unverified payments after a while (SEP about 30 minutes), so the
-  money goes back to the customer, but nothing retries the verify on its own. A PayPal order the customer approved
-  but never returned from stays uncaptured.
-- An amount mismatch the core detects (a driver that reports another amount without refunding it itself) answers
-  `400 amount_mismatch` and stores nothing on the payment; only the four drivers above refund or reverse it themselves.
+- Reconciliation only helps within the gateway's own window: Iranian gateways reverse unverified payments after a
+  while (SEP about 30 minutes), and the first lookup comes 5 to 15 minutes after the payment started. A SEP verify
+  that reached the bank but whose answer was lost is "already verified" (code 2) afterwards and is not settled
+  automatically: after 48 hours the payment is `abandoned`; find it in the SEP panel by `ResNum` (the `pay_` id) or
+  `ref_num` and report the money with `POST /v1/invoices/{id}/pay`.
+- Payments of an invoice that was paid or voided meanwhile are not looked up (nothing is captured for them); one the
+  gateway settled by itself (Stripe) is only noticed through its webhook (`payment.requires_refund`).
 - Refunds made in a gateway's own dashboard are not mirrored; record them with a reference.
 - Setting `is_default` on one connection clears it on the others without a `payment_gateway.updated` event for them.
 - The dashboard cannot remove an optional credential (the API can, with an empty value).

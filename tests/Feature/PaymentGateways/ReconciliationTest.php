@@ -1,0 +1,202 @@
+<?php
+
+namespace Tests\Feature\PaymentGateways;
+
+use App\Billing\Enums\InvoiceStatus;
+use App\Billing\Enums\PaymentStatus;
+use App\Billing\Enums\UserRole;
+use App\Billing\Services\InvoiceService;
+use App\Models\Event;
+use App\Models\Invoice;
+use App\Models\Payment;
+use App\Models\PaymentGateway;
+use App\Models\User;
+use Illuminate\Http\Client\Request as HttpRequest;
+use Illuminate\Http\Client\RequestException;
+use Illuminate\Support\Facades\Exceptions;
+use Illuminate\Support\Facades\Http;
+use Tests\Support\Gateways\AcmeDriver;
+use Tests\TestCase;
+
+class ReconciliationTest extends TestCase
+{
+    private const SANDBOX = 'https://sandbox.acme-pay.test';
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+
+        config(['billing.payments.drivers' => ['acme' => AcmeDriver::class]]);
+    }
+
+    private function gateway(): PaymentGateway
+    {
+        return PaymentGateway::create([
+            'driver' => 'acme', 'name' => 'Acme', 'active' => true,
+            'credentials' => ['merchant_id' => 'm_1', 'api_key' => 'acme_secret_key_9876', 'webhook_secret' => 'whsec_acme'],
+        ]);
+    }
+
+    private function openInvoice(): Invoice
+    {
+        return Invoice::query()->where('subscription_id', $this->makeSubscription()->id)->firstOrFail();
+    }
+
+    private function start(Invoice $invoice): string
+    {
+        return $this->postJson('/v1/payments', ['invoice' => $invoice->id], $this->apiHeaders())->assertOk()->assertJsonPath('status', 'requires_action')->json('id');
+    }
+
+    private function paid(string $id, string $amount = '10.00'): array
+    {
+        return ['id' => $id, 'status' => 'paid', 'amount' => $amount, 'currency' => 'USD'];
+    }
+
+    private function platformPayment(Invoice $invoice): Payment
+    {
+        return Payment::create([
+            'invoice_id' => $invoice->id, 'customer_id' => $invoice->customer_id, 'provider' => 'fake', 'provider_reference' => 'prov_1',
+            'amount' => 1000, 'currency' => 'usd', 'status' => PaymentStatus::RequiresAction,
+        ]);
+    }
+
+    private function reconcile(): void
+    {
+        $this->artisan('billing:payments:reconcile')->assertSuccessful();
+    }
+
+    public function test_a_payment_whose_return_never_settled_is_looked_up_with_backoff_and_settled_once(): void
+    {
+        $this->gateway();
+        $invoice = $this->openInvoice();
+        Http::fake([
+            self::SANDBOX.'/v1/payments' => Http::response(['id' => 'acme_1', 'url' => self::SANDBOX.'/pay/acme_1']),
+            self::SANDBOX.'/v1/payments/acme_1' => Http::sequence()->push(['id' => 'acme_1', 'status' => 'open'])->push($this->paid('acme_1')),
+        ]);
+        $id = $this->start($invoice);
+
+        // Too young: the customer may still be at the gateway.
+        $this->reconcile();
+        Http::assertSentCount(1);
+
+        $this->travel(6)->minutes();
+        $this->reconcile();
+        $this->reconcile();
+        $this->assertSame(PaymentStatus::RequiresAction, Payment::query()->findOrFail($id)->status);
+        Http::assertSentCount(2);
+
+        $this->travel(10)->minutes();
+        $this->artisan('billing:payments:reconcile')->expectsOutput('Checked 1 payment(s): 1 settled, 0 abandoned, 0 error(s).');
+        $this->travel(10)->minutes();
+        $this->reconcile();
+
+        Http::assertSentCount(3);
+        Http::assertSent(fn (HttpRequest $r) => $r->method() === 'GET' && $r->url() === self::SANDBOX.'/v1/payments/acme_1' && $r->hasHeader('Authorization', 'Bearer acme_secret_key_9876'));
+        $this->assertSame(InvoiceStatus::Paid, $invoice->fresh()->status);
+        $this->assertSame(1, Event::query()->where('type', 'payment.succeeded')->count());
+    }
+
+    public function test_a_failing_lookup_is_reported_without_stopping_the_run_and_closed_invoices_or_platform_payments_are_not_asked(): void
+    {
+        Exceptions::fake();
+        $this->gateway();
+        Http::fake([
+            self::SANDBOX.'/v1/payments' => Http::sequence()
+                ->push(['id' => 'acme_down', 'url' => self::SANDBOX.'/a'])->push(['id' => 'acme_ok', 'url' => self::SANDBOX.'/b'])->push(['id' => 'acme_closed', 'url' => self::SANDBOX.'/c']),
+            self::SANDBOX.'/v1/payments/acme_down' => Http::response('down', 503),
+            self::SANDBOX.'/v1/payments/acme_ok' => Http::response($this->paid('acme_ok')),
+            self::SANDBOX.'/v1/payments/acme_closed' => Http::response($this->paid('acme_closed')),
+        ]);
+        $down = $this->start($this->openInvoice());
+        $okInvoice = $this->openInvoice();
+        $this->start($okInvoice);
+        $closed = $this->openInvoice();
+        $this->start($closed);
+        app(InvoiceService::class)->markPaid($closed, outOfBand: true);
+        $platform = $this->platformPayment($this->openInvoice());
+
+        $this->travel(6)->minutes();
+        $this->reconcile();
+
+        Exceptions::assertReported(RequestException::class);
+        $this->assertSame(PaymentStatus::RequiresAction, Payment::query()->findOrFail($down)->status);
+        $this->assertSame(InvoiceStatus::Paid, $okInvoice->fresh()->status);
+        Http::assertNotSent(fn (HttpRequest $r) => $r->url() === self::SANDBOX.'/v1/payments/acme_closed');
+        $this->assertSame(PaymentStatus::RequiresAction, $platform->fresh()->status);
+    }
+
+    public function test_without_a_connection_nothing_is_called_and_platform_payments_are_never_abandoned(): void
+    {
+        Http::fake();
+        $payment = $this->platformPayment($this->openInvoice());
+
+        $this->travel(49)->hours();
+        $this->reconcile();
+
+        Http::assertNothingSent();
+        $this->assertSame(PaymentStatus::RequiresAction, $payment->fresh()->status);
+    }
+
+    public function test_payments_unresolved_after_the_cutoff_are_abandoned_and_money_arriving_later_still_pays_the_invoice(): void
+    {
+        $gateway = $this->gateway();
+        $invoice = $this->openInvoice();
+        Http::fake([
+            self::SANDBOX.'/v1/payments' => Http::response(['id' => 'acme_late', 'url' => self::SANDBOX.'/pay']),
+            self::SANDBOX.'/v1/payments/acme_late' => Http::response(['id' => 'acme_late', 'status' => 'open']),
+        ]);
+        $id = $this->start($invoice);
+        $other = $this->openInvoice();
+        $charge = Payment::create([
+            'invoice_id' => $other->id, 'customer_id' => $other->customer_id, 'provider' => 'acme', 'payment_gateway_id' => $gateway->id,
+            'provider_reference' => 'acme_charge', 'amount' => 1000, 'currency' => 'usd', 'status' => PaymentStatus::Pending,
+        ]);
+
+        $this->travel(49)->hours();
+        $this->artisan('billing:payments:reconcile')->expectsOutput('Checked 0 payment(s): 0 settled, 1 abandoned, 0 error(s).');
+
+        $payment = Payment::query()->findOrFail($id);
+        $this->assertSame(PaymentStatus::Canceled, $payment->status);
+        $this->assertSame('abandoned', $payment->failure_code);
+        $this->assertSame(InvoiceStatus::Open, $invoice->fresh()->status);
+        $this->assertSame(0, $invoice->fresh()->attempt_count);
+        $this->assertSame(0, Event::query()->where('type', 'payment.failed')->count());
+        // An accepted off-session charge keeps the in-flight rule of PaymentService.
+        $this->assertSame(PaymentStatus::Pending, $charge->fresh()->status);
+
+        $raw = json_encode(['id' => 'evt_late', 'type' => 'payment.updated', 'payment' => $this->paid('acme_late')]);
+        $this->call('POST', "/webhooks/gateways/{$gateway->id}", [], [], [], $this->transformHeadersToServerVars([
+            'Acme-Signature' => hash_hmac('sha256', $raw, 'whsec_acme'), 'Content-Type' => 'application/json', 'Accept' => 'application/json',
+        ]), $raw)->assertOk();
+
+        $this->assertSame(PaymentStatus::Succeeded, $payment->fresh()->status);
+        $this->assertSame(InvoiceStatus::Paid, $invoice->fresh()->status);
+    }
+
+    public function test_an_amount_mismatch_found_by_a_lookup_is_kept_flagged_for_a_refund_and_shown_in_the_dashboard(): void
+    {
+        $this->gateway();
+        $invoice = $this->openInvoice();
+        Http::fake([
+            self::SANDBOX.'/v1/payments' => Http::response(['id' => 'acme_m', 'url' => self::SANDBOX.'/pay']),
+            self::SANDBOX.'/v1/payments/acme_m' => Http::response($this->paid('acme_m', '9.99')),
+        ]);
+        $id = $this->start($invoice);
+
+        $this->travel(6)->minutes();
+        $this->reconcile();
+
+        $payment = Payment::query()->findOrFail($id);
+        $this->assertSame(PaymentStatus::Failed, $payment->status);
+        $this->assertSame('amount_mismatch', $payment->failure_code);
+        $this->assertEquals(['reported_amount' => 999, 'reported_currency' => 'usd'], $payment->provider_details);
+        $this->assertSame(InvoiceStatus::Open, $invoice->fresh()->status);
+        $this->assertSame(1, Event::query()->where('object_id', $id)->where('type', 'payment.failed')->count());
+        $this->assertSame(1, Event::query()->where('object_id', $id)->where('type', 'payment.requires_refund')->count());
+        $this->assertSame(0, $invoice->fresh()->attempt_count);
+
+        $this->actingAs(User::create(['name' => 'Tester', 'email' => 'admin@example.com', 'password' => 'secret-pass', 'account_id' => $this->billingAccount()->id, 'role' => UserRole::Admin]));
+        $this->get('/dashboard/payments')->assertOk()->assertSee('Refund required');
+        $this->get("/dashboard/payments/{$id}")->assertOk()->assertSee('9.99 USD')->assertSee('it was not refunded')->assertSee('Amount reported by the gateway');
+    }
+}

@@ -43,5 +43,6 @@ Schedule::command('billing:prune')->hourly()->withoutOverlapping(60)->onOneServe
 Schedule::command('billing:webhooks:dispatch-due')->everyMinute()->withoutOverlapping(10)->onOneServer();
 Schedule::command('billing:webhooks:prune')->daily()->withoutOverlapping(60)->onOneServer();
 Schedule::command('billing:checkout:expire')->everyMinute()->withoutOverlapping(10)->onOneServer();
+Schedule::command('billing:payments:reconcile')->everyTenMinutes()->withoutOverlapping(30)->onOneServer();
 Schedule::command('queue:prune-failed', ['--hours' => 168])->daily()->withoutOverlapping(60)->onOneServer();
 Schedule::command('billing:sync-entitlements')->daily()->withoutOverlapping(120)->onOneServer();

@@ -73,6 +73,14 @@ class AcmeDriver extends AbstractGatewayDriver
         return $this->map($this->http()->post("/v1/payments/{$payment->provider_reference}/verify")->json() ?? [], $payment->currency);
     }
 
+    /** Reconciliation: Acme's status endpoint; anything but paid or failed decides nothing. */
+    public function lookupPayment(Payment $payment): ?PaymentResult
+    {
+        $body = $this->http()->get("/v1/payments/{$payment->provider_reference}")->throw()->json() ?? [];
+
+        return in_array($body['status'] ?? null, ['paid', 'failed'], true) ? $this->map($body, $payment->currency) : null;
+    }
+
     public function verifyWebhook(Request $request): ?PaymentResult
     {
         $secret = $this->connection->credential('webhook_secret');

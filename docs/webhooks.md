@@ -191,9 +191,9 @@ Sent when a payment provider reports back (hosted invoice, Checkout); not sent f
 
 | Type | Fires when | `data.object` |
 |---|---|---|
-| `payment.succeeded` / `failed` | The provider reported success or failure (a `canceled` outcome sends no event). | payment |
+| `payment.succeeded` / `failed` | The provider reported success or failure (a `canceled` outcome, including `abandoned` by reconciliation, sends no event). | payment |
 | `payment.requires_action` | The provider needs the customer to act. | payment |
-| `payment.requires_refund` | A payment succeeded for an invoice that no longer needs it (voided, already paid). Refund it at your provider. | payment |
+| `payment.requires_refund` | Money was collected that billing does not keep: a payment succeeded for an invoice that no longer needs it (voided, already paid), or a gateway reported another amount than the payment and its driver did not refund it (sent after `payment.failed`, `failure_code` `amount_mismatch`, the reported values in `provider_details`). Refund it at your provider. | payment |
 | `payment.refunded` | A refund was recorded. | payment |
 
 ### Usage and checkout
