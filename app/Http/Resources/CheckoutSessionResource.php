@@ -2,6 +2,7 @@
 
 namespace App\Http\Resources;
 
+use App\Billing\Support\CheckoutCollection;
 use App\Billing\Support\CustomText;
 use App\Billing\Support\Expand;
 use App\Models\CheckoutSession;
@@ -29,9 +30,14 @@ class CheckoutSessionResource extends JsonResource
             'client_reference_id' => $this->client_reference,
             'custom_text' => CustomText::resource($this->custom_text),
             'phone_number_collection' => ['enabled' => (bool) $this->phone_number_collection],
+            'shipping_address_collection' => CheckoutCollection::shippingResource($this->shipping_allowed_countries),
+            'consent_collection' => CheckoutCollection::consentResource($this->consent_terms_of_service),
             'customer' => Expand::value($request, 'customer', $this->customer_id, Expand::has($request, 'customer') ? $this->customer : null, CustomerResource::class),
             'customer_email' => $this->customer_email,
             'customer_details' => $this->customer_details,
+            'shipping_details' => $this->shipping_details,
+            'collected_information' => $this->shipping_details ? ['shipping_details' => $this->shipping_details] : null,
+            'consent' => $this->consent,
             'subscription' => Expand::value($request, 'subscription', $this->subscription_id, Expand::has($request, 'subscription') ? $this->subscription : null, SubscriptionResource::class),
             'invoice' => Expand::value($request, 'invoice', $this->invoice_id, Expand::has($request, 'invoice') ? $this->invoice : null, InvoiceResource::class),
             'currency' => $this->currency,

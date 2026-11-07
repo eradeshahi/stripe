@@ -79,7 +79,7 @@ class PaymentLinkOptionsTest extends TestCase
         $this->postJson("/v1/payment_links/{$id}", ['inactive_message' => ''], $this->apiHeaders())->assertJsonPath('inactive_message', null);
     }
 
-    public function test_custom_text_renders_escaped_and_unsupported_parts_are_refused(): void
+    public function test_custom_text_renders_escaped_and_parts_need_their_feature(): void
     {
         $id = $this->createLink(['custom_text' => ['submit' => ['message' => 'Pay <script>alert(1)</script> now'], 'after_submit' => ['message' => 'Receipt by email']]])
             ->assertOk()
@@ -100,8 +100,8 @@ class PaymentLinkOptionsTest extends TestCase
         $this->postJson("/v1/payment_links/{$id}", ['custom_text' => ['after_submit' => '']], $this->apiHeaders())->assertJsonPath('custom_text.after_submit', null);
 
         $this->createLink(['custom_text' => ['submit' => ['message' => str_repeat('x', 1201)]]])->assertStatus(400);
-        $this->createLink(['custom_text' => ['shipping_address' => ['message' => 'x']]])->assertStatus(400)->assertJsonPath('error.code', 'parameter_unsupported');
-        $this->createLink(['custom_text' => ['terms_of_service_acceptance' => ['message' => 'x']]])->assertStatus(400)->assertJsonPath('error.code', 'parameter_unsupported');
+        $this->createLink(['custom_text' => ['shipping_address' => ['message' => 'x']]])->assertStatus(400)->assertJsonPath('error.param', 'custom_text[shipping_address]');
+        $this->createLink(['custom_text' => ['terms_of_service_acceptance' => ['message' => 'x']]])->assertStatus(400)->assertJsonPath('error.param', 'custom_text[terms_of_service_acceptance]');
         $this->createLink(['custom_text' => ['nope' => ['message' => 'x']]])->assertStatus(400)->assertJsonPath('error.code', 'parameter_unknown');
     }
 

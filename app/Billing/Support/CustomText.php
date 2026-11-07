@@ -5,14 +5,13 @@ namespace App\Billing\Support;
 use App\Billing\Exceptions\BillingException;
 
 /**
- * Stripe's custom_text: `{submit, after_submit: {message}}` shown on the hosted checkout, rendered escaped.
- * shipping_address and terms_of_service_acceptance belong to features this platform has no page for, so they are refused.
+ * Stripe's custom_text: `{submit, after_submit, shipping_address, terms_of_service_acceptance: {message}}` shown on the
+ * hosted checkout, rendered escaped. shipping_address needs shipping_address_collection and terms_of_service_acceptance
+ * needs consent_collection[terms_of_service]=required (CheckoutCollection::assertConsistent).
  */
 final class CustomText
 {
-    public const PARTS = ['submit', 'after_submit'];
-
-    private const UNSUPPORTED = ['shipping_address', 'terms_of_service_acceptance'];
+    public const PARTS = ['submit', 'after_submit', 'shipping_address', 'terms_of_service_acceptance'];
 
     public const MAX = 1200;
 
@@ -27,7 +26,7 @@ final class CustomText
     }
 
     /**
-     * Form bodies unset a part with an empty string (`custom_text[submit]=`); an unsupported part is refused.
+     * Form bodies unset a part with an empty string (`custom_text[submit]=`).
      *
      * @return array<string, mixed>|null
      */
@@ -38,10 +37,6 @@ final class CustomText
         }
 
         foreach ($input as $part => $value) {
-            if (in_array($part, self::UNSUPPORTED, true)) {
-                throw new BillingException('custom_text[:part] is not supported: this platform has no such page.', param: "custom_text[{$part}]", errorCode: 'parameter_unsupported', replace: ['part' => $part]);
-            }
-
             if (! in_array($part, self::PARTS, true)) {
                 throw new BillingException('Received unknown parameter: custom_text[:part]', param: "custom_text[{$part}]", errorCode: 'parameter_unknown', replace: ['part' => $part]);
             }
@@ -82,9 +77,9 @@ final class CustomText
     {
         return [
             'after_submit' => $stored['after_submit'] ?? null,
-            'shipping_address' => null,
+            'shipping_address' => $stored['shipping_address'] ?? null,
             'submit' => $stored['submit'] ?? null,
-            'terms_of_service_acceptance' => null,
+            'terms_of_service_acceptance' => $stored['terms_of_service_acceptance'] ?? null,
         ];
     }
 }

@@ -12,6 +12,7 @@
         @media (prefers-color-scheme: dark) {
             :root { --bg: #111827; --card: #1f2937; --text: #f3f4f6; --muted: #9ca3af; --line: #374151; --accent: #60a5fa; --accent-text: #0b1220; --soft: #1e3a5f; }
         }
+        {{ $css }}
         * { box-sizing: border-box; }
         body { margin: 0; padding: 16px; font-family: system-ui, sans-serif; background: var(--bg); color: var(--text); }
         .banner { background: #fff3cd; color: #1f2933; padding: 8px 12px; border-radius: 4px; margin-bottom: 16px; font-size: 14px; text-align: center; }
@@ -28,6 +29,7 @@
         .desc { color: var(--muted); font-size: 14px; margin: 0 0 12px; }
         .amount { font-size: 28px; font-weight: 700; }
         .suffix { color: var(--muted); font-size: 14px; }
+        .trial { color: var(--accent); font-size: 13px; font-weight: 600; margin-top: 4px; }
         ul { list-style: none; padding: 0; margin: 16px 0; flex: 1; }
         li { padding: 4px 0; padding-inline-start: 22px; position: relative; font-size: 14px; }
         li::before { content: "\2713"; position: absolute; inset-inline-start: 0; color: var(--accent); }
@@ -74,6 +76,7 @@
                     <div class="price" data-iv="{{ $loop->index }}">
                         @if (isset($column['prices'][$key]))
                             <div><span class="amount">{{ $column['prices'][$key]['amount'] }}</span> <span class="suffix">{{ $column['prices'][$key]['suffix'] }}</span></div>
+                            @if ($column['prices'][$key]['trial_period_days'])<div class="trial">{{ __(':days-day free trial', ['days' => \App\Billing\Support\Locale::digits($column['prices'][$key]['trial_period_days'])]) }}</div>@endif
                         @else
                             <div class="na">{{ __('Not offered with :interval billing', ['interval' => strtolower($label)]) }}</div>
                         @endif
@@ -87,7 +90,7 @@
                 @foreach ($intervals as $key => $label)
                     <div class="price" data-iv="{{ $loop->index }}">
                         @isset($column['prices'][$key])
-                            <a class="btn" href="{{ $column['prices'][$key]['url'] }}" target="_top" rel="noopener">{{ $column['button_text'] }}</a>
+                            <a class="btn" href="{{ $column['prices'][$key]['url'] }}" target="_top" rel="noopener">{{ $column['prices'][$key]['button_text'] }}</a>
                         @endisset
                     </div>
                 @endforeach

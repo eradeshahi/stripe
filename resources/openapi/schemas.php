@@ -4495,6 +4495,8 @@ return [
         'type' => 'object',
         'properties' => [
             'custom_text' => ['$ref' => '#/components/schemas/CustomText'],
+            'shipping_address_collection' => ['$ref' => '#/components/schemas/ShippingAddressCollection'],
+            'consent_collection' => ['$ref' => '#/components/schemas/ConsentCollection'],
             'phone_number_collection' => [
                 'type' => 'object',
                 'description' => 'enabled: the hosted page asks for a phone number; it lands in customer_details.phone and on a customer the checkout creates.',
@@ -4547,6 +4549,16 @@ return [
             ],
             'customer_details' => [
                 'type' => ['object', 'null'],
+            ],
+            'shipping_details' => ['$ref' => '#/components/schemas/ShippingDetails'],
+            'collected_information' => [
+                'type' => ['object', 'null'],
+                'properties' => ['shipping_details' => ['$ref' => '#/components/schemas/ShippingDetails']],
+            ],
+            'consent' => [
+                'type' => ['object', 'null'],
+                'description' => 'After completion: terms_of_service is accepted when consent_collection asked for it.',
+                'properties' => ['promotions' => ['type' => 'null'], 'terms_of_service' => ['type' => 'string', 'enum' => ['accepted']]],
             ],
             'subscription' => [
                 'oneOf' => [
@@ -4629,6 +4641,8 @@ return [
         'type' => 'object',
         'properties' => [
             'custom_text' => ['$ref' => '#/components/schemas/CustomTextParams'],
+            'shipping_address_collection' => ['$ref' => '#/components/schemas/ShippingAddressCollection'],
+            'consent_collection' => ['$ref' => '#/components/schemas/ConsentCollectionParams'],
             'phone_number_collection' => [
                 'type' => 'object',
                 'description' => 'enabled: the hosted page asks for a phone number; it lands in customer_details.phone and on a customer the checkout creates.',
@@ -5050,26 +5064,59 @@ return [
     ],
     'CustomText' => [
         'type' => 'object',
-        'description' => 'Each part is {message} or null. shipping_address and terms_of_service_acceptance are always null (not supported).',
+        'description' => 'Each part is {message} or null.',
         'properties' => [
             'after_submit' => ['type' => ['object', 'null'], 'properties' => ['message' => ['type' => 'string', 'maxLength' => 1200]]],
-            'shipping_address' => ['type' => ['object', 'null']],
+            'shipping_address' => ['type' => ['object', 'null'], 'properties' => ['message' => ['type' => 'string', 'maxLength' => 1200]]],
             'submit' => ['type' => ['object', 'null'], 'properties' => ['message' => ['type' => 'string', 'maxLength' => 1200]]],
-            'terms_of_service_acceptance' => ['type' => ['object', 'null']],
+            'terms_of_service_acceptance' => ['type' => ['object', 'null'], 'properties' => ['message' => ['type' => 'string', 'maxLength' => 1200]]],
         ],
     ],
     'CustomTextParams' => [
         'type' => 'object',
-        'description' => 'Shown on the hosted checkout page and rendered as escaped text. An empty message (or empty string) removes a part on update. shipping_address and terms_of_service_acceptance are refused (parameter_unsupported).',
+        'description' => 'Shown on the hosted checkout page and rendered as escaped text. An empty message (or empty string) removes a part on update.',
         'properties' => [
             'after_submit' => ['type' => 'object', 'properties' => ['message' => ['type' => 'string', 'maxLength' => 1200]], 'description' => 'Below the pay button.'],
+            'shipping_address' => ['type' => 'object', 'properties' => ['message' => ['type' => 'string', 'maxLength' => 1200]], 'description' => 'Above the shipping address fields; needs shipping_address_collection.'],
             'submit' => ['type' => 'object', 'properties' => ['message' => ['type' => 'string', 'maxLength' => 1200]], 'description' => 'Next to the pay button.'],
+            'terms_of_service_acceptance' => ['type' => 'object', 'properties' => ['message' => ['type' => 'string', 'maxLength' => 1200]], 'description' => 'Replaces the default agreement text of the terms checkbox; needs consent_collection[terms_of_service]=required.'],
+        ],
+    ],
+    'ShippingAddressCollection' => [
+        'type' => ['object', 'null'],
+        'description' => 'The hosted page asks for a shipping address in one of these countries; it lands in shipping_details and on a customer the checkout creates (an existing customer keeps its shipping). An empty string on update removes it.',
+        'properties' => [
+            'allowed_countries' => ['type' => 'array', 'minItems' => 1, 'items' => ['type' => 'string', 'description' => 'ISO 3166-1 alpha-2 code, any case, stored uppercase.']],
+        ],
+    ],
+    'ConsentCollection' => [
+        'type' => ['object', 'null'],
+        'properties' => [
+            'payment_method_reuse_agreement' => ['type' => 'null'],
+            'promotions' => ['type' => 'string', 'enum' => ['none']],
+            'terms_of_service' => ['type' => 'string', 'enum' => ['none', 'required']],
+        ],
+    ],
+    'ConsentCollectionParams' => [
+        'type' => 'object',
+        'description' => 'terms_of_service=required shows a required checkbox. It needs the terms of service URL of the account (Settings > Account) or custom_text[terms_of_service_acceptance]. promotions and payment_method_reuse_agreement are refused (parameter_unsupported). An empty string on update removes it.',
+        'properties' => [
+            'terms_of_service' => ['type' => 'string', 'enum' => ['none', 'required']],
+        ],
+    ],
+    'ShippingDetails' => [
+        'type' => ['object', 'null'],
+        'properties' => [
+            'address' => ['$ref' => '#/components/schemas/Address'],
+            'name' => ['type' => 'string'],
         ],
     ],
     'PaymentLink' => [
         'type' => 'object',
         'properties' => [
             'custom_text' => ['$ref' => '#/components/schemas/CustomText'],
+            'shipping_address_collection' => ['$ref' => '#/components/schemas/ShippingAddressCollection'],
+            'consent_collection' => ['$ref' => '#/components/schemas/ConsentCollection'],
             'phone_number_collection' => [
                 'type' => 'object',
                 'description' => 'enabled: the hosted page asks for a phone number; it lands in customer_details.phone and on a customer the checkout creates.',
@@ -5191,12 +5238,15 @@ return [
                 'description' => 'Id, or the full Price object when expanded.',
             ],
             'quantity' => ['type' => ['integer', 'null']],
+            'tax_rates' => ['type' => 'array', 'items' => ['type' => 'string'], 'description' => 'Tax rate ids of the item (not part of the Stripe item object).'],
         ],
     ],
     'PaymentLinkCreateParams' => [
         'type' => 'object',
         'properties' => [
             'custom_text' => ['$ref' => '#/components/schemas/CustomTextParams'],
+            'shipping_address_collection' => ['$ref' => '#/components/schemas/ShippingAddressCollection'],
+            'consent_collection' => ['$ref' => '#/components/schemas/ConsentCollectionParams'],
             'phone_number_collection' => [
                 'type' => 'object',
                 'description' => 'enabled: the hosted page asks for a phone number; it lands in customer_details.phone and on a customer the checkout creates.',
@@ -5229,6 +5279,12 @@ return [
                                 'maximum' => ['type' => 'integer', 'minimum' => 1, 'maximum' => 999, 'default' => 99],
                             ],
                             'required' => ['enabled'],
+                        ],
+                        'tax_rates' => [
+                            'type' => 'array',
+                            'maxItems' => 5,
+                            'items' => ['type' => 'string'],
+                            'description' => 'Tax rate ids applied to this item, as on invoices; not with automatic_tax. An empty string on update clears them.',
                         ],
                     ],
                     'required' => ['price'],
@@ -5310,6 +5366,8 @@ return [
         'type' => 'object',
         'properties' => [
             'custom_text' => ['$ref' => '#/components/schemas/CustomTextParams'],
+            'shipping_address_collection' => ['$ref' => '#/components/schemas/ShippingAddressCollection'],
+            'consent_collection' => ['$ref' => '#/components/schemas/ConsentCollectionParams'],
             'phone_number_collection' => [
                 'type' => 'object',
                 'description' => 'enabled: the hosted page asks for a phone number; it lands in customer_details.phone and on a customer the checkout creates.',
@@ -5337,6 +5395,12 @@ return [
                                 'maximum' => ['type' => 'integer', 'minimum' => 1, 'maximum' => 999],
                             ],
                             'required' => ['enabled'],
+                        ],
+                        'tax_rates' => [
+                            'type' => 'array',
+                            'maxItems' => 5,
+                            'items' => ['type' => 'string'],
+                            'description' => 'Tax rate ids applied to this item, as on invoices; not with automatic_tax. An empty string on update clears them.',
                         ],
                     ],
                     'required' => ['id'],
@@ -5413,6 +5477,14 @@ return [
                 'items' => ['type' => 'string'],
                 'description' => 'Websites allowed to frame the page (CSP frame-ancestors).',
             ],
+            'appearance' => [
+                'type' => 'object',
+                'description' => 'Custom colors (#rrggbb, lowercase) or null for the default theme. A background color also sets matching text colors and replaces dark mode.',
+                'properties' => [
+                    'background_color' => ['type' => ['string', 'null'], 'pattern' => '^#[0-9a-f]{6}$'],
+                    'primary_color' => ['type' => ['string', 'null'], 'pattern' => '^#[0-9a-f]{6}$', 'description' => 'Buttons, the highlighted column and the interval toggle.'],
+                ],
+            ],
             'columns' => [
                 'type' => 'array',
                 'maxItems' => 4,
@@ -5433,6 +5505,8 @@ return [
                                 'properties' => [
                                     'price' => ['type' => 'string'],
                                     'payment_link' => ['type' => 'string'],
+                                    'button_text' => ['type' => ['string', 'null'], 'description' => 'Overrides the column button_text for this price.'],
+                                    'trial_period_days' => ['type' => ['integer', 'null'], 'description' => 'Set on the generated payment link as subscription_data.trial_period_days.'],
                                 ],
                             ],
                         ],

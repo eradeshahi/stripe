@@ -40,6 +40,7 @@ class PricingTableController extends Controller
                 'columns' => $view['columns'] ?? [],
                 'currency' => $view['currency'] ?? null,
                 'currencies' => $view['currencies'] ?? [],
+                'css' => $view['css'] ?? '',
                 'available' => $view !== null && $view['columns'] !== [],
                 'livemode' => (bool) $table->livemode,
             ]), $table->active ? 200 : 410);

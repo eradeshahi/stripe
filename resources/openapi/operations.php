@@ -770,7 +770,7 @@ Test mode only (live keys get `400`).',
         ],
         'GET /v1/pricing_tables/{pricingTable}' => [
             'summary' => 'Retrieve a pricing table',
-            'description' => 'Pricing tables are built in the dashboard. The response carries the public `url` and the `embed_code` snippet.',
+            'description' => 'Pricing tables are built in the dashboard; as in Stripe there is no create or update endpoint. The response carries the public `url`, the `embed_code` snippet, the custom colors and the per-price button text and trial days.',
         ],
         'GET /v1/products/{product}' => ['summary' => 'Retrieve a product'],
         'GET /v1/products/{product}/features' => ['summary' => 'List the features of a product'],

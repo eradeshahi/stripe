@@ -2,6 +2,7 @@
 
 namespace App\Http\Resources;
 
+use App\Billing\Support\CheckoutCollection;
 use App\Billing\Support\CustomText;
 use App\Billing\Support\Expand;
 use App\Models\PaymentLink;
@@ -29,6 +30,7 @@ class PaymentLinkResource extends JsonResource
             'allow_promotion_codes' => $this->allow_promotion_codes,
             'automatic_tax' => ['enabled' => (bool) $this->automatic_tax_enabled, 'liability' => null],
             'billing_address_collection' => $this->billing_address_collection,
+            'consent_collection' => CheckoutCollection::consentResource($this->consent_terms_of_service),
             'currency' => $this->currency ?? $items->first()?->price?->currency,
             'custom_text' => CustomText::resource($this->custom_text),
             'customer_creation' => $this->customer_creation,
@@ -41,6 +43,7 @@ class PaymentLinkResource extends JsonResource
                 'count' => (int) $this->completed_sessions_count,
                 'limit' => $this->completed_sessions_limit,
             ]],
+            'shipping_address_collection' => CheckoutCollection::shippingResource($this->shipping_allowed_countries),
             'subscription_data' => [
                 'description' => $subscription['description'] ?? null,
                 'metadata' => (object) ($subscription['metadata'] ?? []),
