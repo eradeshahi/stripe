@@ -186,6 +186,7 @@ class CustomerNotifier
             'invoiceNumber' => $note->invoice?->number,
             'amount' => Money::format($note->total, $note->currency),
             'memo' => $note->memo,
+            'hostedUrl' => $note->hostedUrl(),
             'pdfUrl' => $note->pdfUrl(),
         ])];
     }

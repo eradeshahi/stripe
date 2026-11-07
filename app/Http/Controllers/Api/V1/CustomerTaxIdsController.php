@@ -38,7 +38,7 @@ class CustomerTaxIdsController extends Controller
             Customer::query()->lockForUpdate()->findOrFail($customer->getKey());
 
             if ($customer->taxIds()->count() >= CustomerTaxId::MAX_PER_CUSTOMER) {
-                throw BillingException::invalid('A customer can have at most '.CustomerTaxId::MAX_PER_CUSTOMER.' tax IDs.', 'value');
+                throw BillingException::invalid('A customer can have at most :max tax IDs.', 'value', replace: ['max' => CustomerTaxId::MAX_PER_CUSTOMER]);
             }
 
             $taxId = $customer->taxIds()->create($data + ['country' => CustomerTaxId::countryFor($data['type'])]);

@@ -10,6 +10,7 @@ return [
         'not_started' => 'شروع نشده', 'completed' => 'تکمیل‌شده', 'released' => 'آزادشده', 'pending' => 'در انتظار', 'succeeded' => 'موفق',
         'failed' => 'ناموفق', 'requires_action' => 'نیازمند اقدام', 'refunded' => 'بازپرداخت‌شده', 'partially_refunded' => 'بازپرداخت جزئی',
         'complete' => 'کامل', 'expired' => 'منقضی‌شده', 'issued' => 'صادرشده', 'ready' => 'آماده', 'advancing' => 'در حال جلو رفتن',
+        'voided' => 'باطل‌شده', 'updated' => 'به‌روزرسانی', 'finalized' => 'نهایی‌سازی',
         'enabled' => 'فعال', 'disabled' => 'غیرفعال', 'delivered' => 'تحویل‌شده',
         // collection and billing reasons
         'send_invoice' => 'ارسال فاکتور', 'charge_automatically' => 'برداشت خودکار', 'manual' => 'دستی', 'subscription_create' => 'ایجاد اشتراک',

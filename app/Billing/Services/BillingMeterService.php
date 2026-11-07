@@ -15,9 +15,10 @@ class BillingMeterService
     public function create(array $data): BillingMeter
     {
         $taken = fn () => new BillingException(
-            "A meter with event_name '{$data['event_name']}' already exists.",
+            "A meter with event_name ':eventName' already exists.",
             param: 'event_name',
             errorCode: 'resource_already_exists',
+            replace: ['eventName' => $data['event_name']],
         );
 
         if (BillingMeter::query()->where('event_name', $data['event_name'])->exists()) {

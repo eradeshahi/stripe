@@ -24,9 +24,10 @@ class FeatureService
         ])->validate();
 
         $taken = fn () => new BillingException(
-            "A feature with lookup_key '{$data['lookup_key']}' already exists.",
+            "A feature with lookup_key ':lookupKey' already exists.",
             param: 'lookup_key',
             errorCode: 'resource_already_exists',
+            replace: ['lookupKey' => $data['lookup_key']],
         );
 
         if (Feature::query()->where('lookup_key', $data['lookup_key'])->exists()) {

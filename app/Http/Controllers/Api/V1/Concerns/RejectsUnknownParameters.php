@@ -15,7 +15,7 @@ trait RejectsUnknownParameters
     {
         foreach (array_keys($request->except(['expand'])) as $param) {
             if (! in_array($param, [...$allowed, ...$ignored], true)) {
-                throw new BillingException("Received unknown parameter: {$param}", param: $param, errorCode: 'parameter_unknown');
+                throw new BillingException('Received unknown parameter: :param', param: $param, errorCode: 'parameter_unknown', replace: ['param' => $param]);
             }
         }
     }

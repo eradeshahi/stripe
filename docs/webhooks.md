@@ -229,6 +229,7 @@ Details in the matching guide under `docs/features/`.
 | `billing.credit_balance_transaction.created` | Credit was granted, applied to an invoice, given back or expired. | billing.credit_balance_transaction |
 | `customer.subscription.pending_update_applied` / `pending_update_expired` | A `pending_if_incomplete` update was paid and applied, or lapsed unpaid. | subscription |
 | `tax.settings.updated` | The account's tax settings changed. | tax.settings |
+| `account.updated` | The platform approved or revoked live access, suspended or unsuspended the account, or the owner changed the name, support email, country, default currency, language, time zone or digit/rial display in the dashboard. `previous_attributes` holds the old values of the changed top-level fields. Sent to test endpoints always, and to live endpoints when the account has (or just lost) live access. | account |
 | `reporting.report_run.succeeded` / `failed` | A report run finished. The event carries the plain file URL, which needs a key with `report_runs` access. | reporting.report_run |
 
 ### Test clocks (test mode only)

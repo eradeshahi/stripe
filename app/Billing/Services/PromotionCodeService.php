@@ -51,7 +51,7 @@ class PromotionCodeService
         $coupon = Coupon::findPublic($couponId) ?? throw BillingException::noSuch("No such coupon: ':id'", 'promotion[coupon]', replace: ['id' => $couponId]);
 
         if ($coupon->isExpired() || $coupon->isExhausted()) {
-            throw new BillingException("Coupon '{$couponId}' is no longer valid.", param: 'promotion[coupon]', errorCode: $coupon->isExpired() ? 'coupon_expired' : 'coupon_redemption_limit');
+            throw new BillingException("Coupon ':id' is no longer valid.", param: 'promotion[coupon]', errorCode: $coupon->isExpired() ? 'coupon_expired' : 'coupon_redemption_limit', replace: ['id' => $couponId]);
         }
 
         $requested = isset($data['expires_at']) ? CarbonImmutable::createFromTimestampUTC((int) $data['expires_at']) : null;

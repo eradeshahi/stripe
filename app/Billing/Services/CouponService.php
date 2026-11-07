@@ -142,13 +142,13 @@ class CouponService
     {
         foreach (array_keys(array_diff_key($input, ['expand' => 1])) as $param) {
             if (! in_array($param, $allowed, true)) {
-                throw new BillingException("Received unknown parameter: {$param}", param: $param, errorCode: 'parameter_unknown');
+                throw new BillingException('Received unknown parameter: :param', param: $param, errorCode: 'parameter_unknown', replace: ['param' => $param]);
             }
         }
     }
 
     private function exists(string $id): BillingException
     {
-        return new BillingException("Coupon already exists: '{$id}'", param: 'id', status: 409, errorCode: 'resource_already_exists');
+        return new BillingException("Coupon already exists: ':id'", param: 'id', status: 409, errorCode: 'resource_already_exists', replace: ['id' => $id]);
     }
 }

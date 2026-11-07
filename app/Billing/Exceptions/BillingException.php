@@ -2,6 +2,7 @@
 
 namespace App\Billing\Exceptions;
 
+use App\Billing\Support\Locale;
 use Illuminate\Http\JsonResponse;
 use RuntimeException;
 
@@ -31,6 +32,9 @@ class BillingException extends RuntimeException
     }
 
     public readonly string $template;
+
+    /** Replacement names holding a state word (open, void, ...) that the Persian dashboard shows translated. */
+    private const STATE_WORDS = ['status', 'state', 'verb'];
 
     /** @param  array<string, scalar|null>  $replace */
     private static function fill(string $template, array $replace): string
@@ -85,7 +89,13 @@ class BillingException extends RuntimeException
     /** The message for dashboard notifications: translated when the dashboard runs in Persian (lang/fa.json), else as thrown. The API keeps getMessage(). */
     public function dashboardMessage(): string
     {
-        $translated = __($this->template, array_map(fn ($value) => (string) $value, $this->replace));
+        $values = [];
+
+        foreach ($this->replace as $name => $value) {
+            $values[$name] = in_array($name, self::STATE_WORDS, true) ? Locale::value($value) : (string) $value;
+        }
+
+        $translated = __($this->template, $values);
 
         return is_string($translated) ? $translated : $this->getMessage();
     }

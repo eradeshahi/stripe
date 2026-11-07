@@ -406,7 +406,7 @@ class PaymentService
             $amount = $data['amount'] ?? $refundable;
 
             if ($amount < 1 || $amount > $refundable) {
-                throw new BillingException("Refund amount must be between 1 and the refundable amount ({$refundable}).", param: 'amount', errorCode: 'amount_too_large');
+                throw new BillingException('Refund amount must be between 1 and the refundable amount (:refundable).', param: 'amount', errorCode: 'amount_too_large', replace: ['refundable' => $refundable]);
             }
 
             try {

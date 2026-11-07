@@ -65,7 +65,7 @@
         <tr><td class="s">{{ __('Customer balance applied') }}</td><td class="e">{{ $m($invoice->ending_balance - $invoice->starting_balance) }}</td></tr>
     @endif
     @foreach ($notes as $note)
-        <tr><td class="s">{{ __('Credit note :number', ['number' => $note->number]) }}</td><td class="e">-{{ $m($note->total) }}</td></tr>
+        <tr><td class="s">@if ($note->hosted_token)<a href="{{ $note->hostedUrl() }}">{{ __('Credit note :number', ['number' => $note->number]) }}</a>@else{{ __('Credit note :number', ['number' => $note->number]) }}@endif</td><td class="e">-{{ $m($note->total) }}</td></tr>
     @endforeach
     @if ($invoice->amount_paid > 0)
         <tr><td class="s">{{ __('Paid') }}</td><td class="e">-{{ $m($invoice->amount_paid) }}</td></tr>

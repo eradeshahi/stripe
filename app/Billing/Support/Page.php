@@ -94,7 +94,7 @@ final class Page
         $type = Str::snake(class_basename($model), ' ');
 
         return $model->newQuery()->withoutGlobalScope(SoftDeletingScope::class)->whereKey($value)->first()
-            ?? throw new BillingException("No such {$type}: '{$value}'", param: $name, errorCode: 'resource_missing');
+            ?? throw new BillingException("No such :type: ':value'", param: $name, errorCode: 'resource_missing', replace: ['type' => $type, 'value' => $value]);
     }
 
     /** A scalar list filter: null when absent, a 400 when sent as an array. */

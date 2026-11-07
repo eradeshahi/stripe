@@ -77,7 +77,7 @@ class ScheduleManager
             $subscription = Subscription::query()->lockForUpdate()->findOrFail($subscription->id);
 
             if ($subscription->schedule_id) {
-                throw new BillingException("Subscription {$subscription->id} already has a schedule.", param: 'from_subscription', errorCode: 'subscription_has_schedule');
+                throw new BillingException('Subscription :id already has a schedule.', param: 'from_subscription', errorCode: 'subscription_has_schedule', replace: ['id' => $subscription->id]);
             }
 
             if (! in_array($subscription->status, [SubscriptionStatus::Active, SubscriptionStatus::Trialing], true)) {
@@ -135,7 +135,7 @@ class ScheduleManager
             $schedule = SubscriptionSchedule::query()->lockForUpdate()->findOrFail($schedule->id);
 
             if (! $schedule->isUpdatable()) {
-                throw new BillingException("Schedule {$schedule->id} is {$schedule->status} and cannot be updated.", errorCode: 'schedule_not_updatable');
+                throw new BillingException('Schedule :id is :status and cannot be updated.', errorCode: 'schedule_not_updatable', replace: ['id' => $schedule->id, 'status' => $schedule->status]);
             }
 
             $schedule->load('phases');
@@ -221,7 +221,7 @@ class ScheduleManager
             $schedule = SubscriptionSchedule::query()->lockForUpdate()->findOrFail($schedule->id);
 
             if (! $schedule->isUpdatable()) {
-                throw new BillingException("Schedule {$schedule->id} is {$schedule->status} and cannot be canceled.", errorCode: 'schedule_not_cancelable');
+                throw new BillingException('Schedule :id is :status and cannot be canceled.', errorCode: 'schedule_not_cancelable', replace: ['id' => $schedule->id, 'status' => $schedule->status]);
             }
 
             $previous = ['status' => $schedule->status];

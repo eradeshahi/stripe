@@ -92,9 +92,10 @@ class PricesController extends Controller
         foreach (self::IMMUTABLE as $field) {
             if ($request->has($field)) {
                 throw new BillingException(
-                    "Received unknown parameter: {$field}. Prices are immutable; create a new price and archive this one.",
+                    'Received unknown parameter: :field. Prices are immutable; create a new price and archive this one.',
                     param: $field,
                     errorCode: 'parameter_unknown',
+                    replace: ['field' => $field],
                 );
             }
         }

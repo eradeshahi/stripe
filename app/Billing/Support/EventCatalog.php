@@ -17,7 +17,7 @@ final class EventCatalog
         'customer.subscription.created', 'customer.subscription.updated', 'customer.subscription.deleted',
         'customer.subscription.paused', 'customer.subscription.resumed', 'customer.subscription.trial_will_end',
         'customer.subscription.pending_update_applied', 'customer.subscription.pending_update_expired',
-        'tax.settings.updated',
+        'tax.settings.updated', 'account.updated',
         'subscription_schedule.created', 'subscription_schedule.updated', 'subscription_schedule.released',
         'subscription_schedule.canceled', 'subscription_schedule.completed', 'subscription_schedule.aborted',
         'subscription_schedule.expiring',

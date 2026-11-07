@@ -115,7 +115,7 @@ class SubscriptionsController extends Controller
         $data = validator($this->input($request), $this->updateRules())->validate();
 
         if ($subscription->schedule_id && array_diff(array_keys($data), ['metadata', 'description', 'expand'])) {
-            throw new BillingException("The subscription is managed by the subscription schedule {$subscription->schedule_id}; update the schedule instead.", errorCode: 'subscription_managed_by_schedule');
+            throw new BillingException('The subscription is managed by the subscription schedule :id; update the schedule instead.', errorCode: 'subscription_managed_by_schedule', replace: ['id' => $subscription->schedule_id]);
         }
 
         // Checked here, not in the service: schedule phase changes keep applying an id detached in the meantime.
@@ -168,7 +168,7 @@ class SubscriptionsController extends Controller
         ])->validate();
 
         if ($subscription->schedule_id) {
-            throw new BillingException("The subscription is managed by the subscription schedule {$subscription->schedule_id}; update the schedule instead.", errorCode: 'subscription_managed_by_schedule');
+            throw new BillingException('The subscription is managed by the subscription schedule :id; update the schedule instead.', errorCode: 'subscription_managed_by_schedule', replace: ['id' => $subscription->schedule_id]);
         }
 
         return $this->respond($request, fn () => $this->subscriptions->pause($subscription, array_filter($data, fn ($v) => $v !== null)));

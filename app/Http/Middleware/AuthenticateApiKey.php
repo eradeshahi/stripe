@@ -28,7 +28,7 @@ class AuthenticateApiKey
         $key = preg_match('/^(sk|rk)_(test|live)_[A-Za-z0-9]{16,}$/', $token) ? ApiKey::findByToken($token) : null;
 
         if (! $key) {
-            throw BillingException::unauthenticated('Invalid API Key provided: '.$this->mask($token));
+            throw BillingException::unauthenticated('Invalid API Key provided: :key', replace: ['key' => $this->mask($token)]);
         }
 
         if (! $key->isUsable() || ! $key->account) {

@@ -452,7 +452,7 @@ class PortalService
         }
 
         if ($customer->taxIds()->count() >= CustomerTaxId::MAX_PER_CUSTOMER) {
-            throw BillingException::invalid('A customer can have at most '.CustomerTaxId::MAX_PER_CUSTOMER.' tax IDs.', 'tax_id');
+            throw BillingException::invalid('A customer can have at most :max tax IDs.', 'tax_id', replace: ['max' => CustomerTaxId::MAX_PER_CUSTOMER]);
         }
 
         $taxId = $customer->taxIds()->create($new + ['country' => CustomerTaxId::countryFor($new['type'])]);

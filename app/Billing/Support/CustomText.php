@@ -39,11 +39,11 @@ final class CustomText
 
         foreach ($input as $part => $value) {
             if (in_array($part, self::UNSUPPORTED, true)) {
-                throw new BillingException("custom_text[{$part}] is not supported: this platform has no such page.", param: "custom_text[{$part}]", errorCode: 'parameter_unsupported');
+                throw new BillingException('custom_text[:part] is not supported: this platform has no such page.', param: "custom_text[{$part}]", errorCode: 'parameter_unsupported', replace: ['part' => $part]);
             }
 
             if (! in_array($part, self::PARTS, true)) {
-                throw new BillingException("Received unknown parameter: custom_text[{$part}]", param: "custom_text[{$part}]", errorCode: 'parameter_unknown');
+                throw new BillingException('Received unknown parameter: custom_text[:part]', param: "custom_text[{$part}]", errorCode: 'parameter_unknown', replace: ['part' => $part]);
             }
 
             if ($value === '' || $value === null) {

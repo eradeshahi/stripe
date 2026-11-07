@@ -197,7 +197,7 @@ class InvoiceService
 
             foreach (array_keys($data) as $key) {
                 if (! in_array($key, $allowed, true)) {
-                    throw new BillingException("This invoice is {$invoice->status->value} and '{$key}' can no longer be changed.", param: $key, errorCode: 'invoice_not_editable');
+                    throw new BillingException("This invoice is :status and ':key' can no longer be changed.", param: $key, errorCode: 'invoice_not_editable', replace: ['status' => $invoice->status->value, 'key' => $key]);
                 }
             }
 
@@ -360,7 +360,7 @@ class InvoiceService
             $invoice = $this->lock($invoice);
 
             if ($invoice->status !== InvoiceStatus::Draft) {
-                throw new BillingException("Invoice {$invoice->id} is {$invoice->status->value}; only drafts can be finalized.", errorCode: 'invoice_not_draft');
+                throw new BillingException('Invoice :id is :status; only drafts can be finalized.', errorCode: 'invoice_not_draft', replace: ['id' => $invoice->id, 'status' => $invoice->status->value]);
             }
 
             $customer = Customer::withTrashed()->lockForUpdate()->findOrFail($invoice->customer_id);
@@ -545,8 +545,8 @@ class InvoiceService
             }
 
             match ($invoice->status) {
-                InvoiceStatus::Paid => throw new BillingException("Invoice {$invoice->id} is already paid.", errorCode: 'invoice_already_paid'),
-                InvoiceStatus::Void => throw new BillingException("Invoice {$invoice->id} is void and cannot be paid.", errorCode: 'invoice_not_payable'),
+                InvoiceStatus::Paid => throw new BillingException('Invoice :id is already paid.', errorCode: 'invoice_already_paid', replace: ['id' => $invoice->id]),
+                InvoiceStatus::Void => throw new BillingException('Invoice :id is void and cannot be paid.', errorCode: 'invoice_not_payable', replace: ['id' => $invoice->id]),
                 InvoiceStatus::Draft => throw new BillingException('Finalize the invoice before reporting a payment.', errorCode: 'invoice_not_open'),
                 default => null,
             };
@@ -650,7 +650,7 @@ class InvoiceService
             $invoice = $this->lock($invoice);
 
             if ($invoice->status !== InvoiceStatus::Open) {
-                throw new BillingException("Invoice {$invoice->id} is {$invoice->status->value}; only open invoices can have a failed payment.", errorCode: 'invoice_not_open');
+                throw new BillingException('Invoice :id is :status; only open invoices can have a failed payment.', errorCode: 'invoice_not_open', replace: ['id' => $invoice->id, 'status' => $invoice->status->value]);
             }
 
             $invoice->update([
@@ -670,7 +670,7 @@ class InvoiceService
             $invoice = $this->lock($invoice);
 
             if ($invoice->status !== InvoiceStatus::Open) {
-                throw new BillingException("Invoice {$invoice->id} is {$invoice->status->value}; only open invoices can be sent.", errorCode: 'invoice_not_open');
+                throw new BillingException('Invoice :id is :status; only open invoices can be sent.', errorCode: 'invoice_not_open', replace: ['id' => $invoice->id, 'status' => $invoice->status->value]);
             }
 
             $invoice->update(['sent_at' => now(), 'hosted_link_renewed_at' => now()]);
@@ -690,11 +690,11 @@ class InvoiceService
             }
 
             if (! in_array($invoice->status, [InvoiceStatus::Open, InvoiceStatus::Uncollectible], true)) {
-                throw new BillingException("Invoice {$invoice->id} is {$invoice->status->value}; only open or uncollectible invoices can be voided.", errorCode: 'invoice_not_voidable');
+                throw new BillingException('Invoice :id is :status; only open or uncollectible invoices can be voided.', errorCode: 'invoice_not_voidable', replace: ['id' => $invoice->id, 'status' => $invoice->status->value]);
             }
 
             if ($invoice->amount_paid > 0) {
-                throw new BillingException("Invoice {$invoice->id} is partially paid and cannot be voided; credit or refund the payment instead.", errorCode: 'invoice_not_voidable');
+                throw new BillingException('Invoice :id is partially paid and cannot be voided; credit or refund the payment instead.', errorCode: 'invoice_not_voidable', replace: ['id' => $invoice->id]);
             }
 
             app(CreditGrantService::class)->reverseForInvoice($invoice);
@@ -745,7 +745,7 @@ class InvoiceService
             }
 
             if ($invoice->status !== InvoiceStatus::Open) {
-                throw new BillingException("Invoice {$invoice->id} is {$invoice->status->value}; only open invoices can be marked uncollectible.", errorCode: 'invoice_not_open');
+                throw new BillingException('Invoice :id is :status; only open invoices can be marked uncollectible.', errorCode: 'invoice_not_open', replace: ['id' => $invoice->id, 'status' => $invoice->status->value]);
             }
 
             $invoice->update([
@@ -933,7 +933,7 @@ class InvoiceService
     public function addLines(Invoice $invoice, array $lines): array
     {
         if ($invoice->lines()->count() + count($lines) > self::MAX_LINES) {
-            throw BillingException::invalid('An invoice can have at most '.self::MAX_LINES.' line items.', 'invoice');
+            throw BillingException::invalid('An invoice can have at most :max line items.', 'invoice', replace: ['max' => self::MAX_LINES]);
         }
 
         $claimed = [];
@@ -1061,7 +1061,7 @@ class InvoiceService
     public function assertCurrency(Customer $customer, string $currency): void
     {
         if ($customer->currency !== null && $customer->currency !== strtolower($currency)) {
-            throw new BillingException("The customer's currency is {$customer->currency}; an invoice in {$currency} cannot be created for them.", param: 'currency', errorCode: 'currency_mismatch');
+            throw new BillingException("The customer's currency is :customerCurrency; an invoice in :currency cannot be created for them.", param: 'currency', errorCode: 'currency_mismatch', replace: ['customerCurrency' => $customer->currency, 'currency' => $currency]);
         }
     }
 
@@ -1178,7 +1178,7 @@ class InvoiceService
     private function assertNumberFree(string $number): void
     {
         if (Invoice::query()->where('number', $number)->exists()) {
-            throw new BillingException("The invoice number '{$number}' is already in use.", param: 'number', errorCode: 'invoice_number_conflict');
+            throw new BillingException("The invoice number ':number' is already in use.", param: 'number', errorCode: 'invoice_number_conflict', replace: ['number' => $number]);
         }
     }
 

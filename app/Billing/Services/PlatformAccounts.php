@@ -21,7 +21,7 @@ use Illuminate\Support\Facades\Notification;
  */
 class PlatformAccounts
 {
-    public function __construct(private readonly BillingContext $context, private readonly MetricsService $metrics, private readonly MetricsSnapshots $snapshots) {}
+    public function __construct(private readonly BillingContext $context, private readonly MetricsService $metrics, private readonly MetricsSnapshots $snapshots, private readonly AccountEvents $accountEvents) {}
 
     public function approveLive(User $admin, Account $account): bool
     {
@@ -96,6 +96,7 @@ class PlatformAccounts
             $before = array_map(fn ($value) => $value instanceof \DateTimeInterface ? $value->format(DATE_ATOM) : $value,
                 array_intersect_key($current->only(array_keys($changes)), $changes));
 
+            $snapshot = $this->accountEvents->snapshot($current);
             $current->forceFill($changes)->save();
 
             $after = array_map(fn ($value) => $value instanceof \DateTimeInterface ? $value->format(DATE_ATOM) : $value, $changes);
@@ -105,6 +106,8 @@ class PlatformAccounts
                 'user_id' => $admin->getKey(), 'user_email' => $admin->email, 'action' => $action,
                 'object_type' => 'account', 'object_id' => $current->getKey(), 'before' => $before, 'after' => $after,
             ]));
+
+            $this->accountEvents->updated($current, $snapshot);
 
             return true;
         });

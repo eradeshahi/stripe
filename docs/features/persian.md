@@ -3,7 +3,7 @@
 The dashboard, the customer-facing pages (hosted invoice, checkout, customer portal), invoice and credit note PDFs and
 customer emails can run in Persian (`fa`, right to left, Jalali calendar, Persian digits, rial/toman). The `/v1` API is
 unchanged: it stays English and Stripe-shaped, API errors and event payloads are never translated, and this feature adds
-no API endpoints, resources or events. Amounts stay in minor units (rials) everywhere; only their display changes.
+no API endpoints, resources or events of its own. Amounts stay in minor units (rials) everywhere; only their display changes.
 
 Supported languages: `en` (default) and `fa`.
 
@@ -19,14 +19,15 @@ Supported languages: `en` (default) and `fa`.
 | Customer language | `preferred_locales` on the customer (API or dashboard) | `customers.preferred_locales` | empty |
 
 Settings belong to the account, so test and live mode share them. Changes to the account are audited (`account.updated`).
-The API has no endpoint for them on purpose; `preferred_locales` is the existing Stripe-style customer field.
+The settings are not writable through the API on purpose (`preferred_locales` is the existing Stripe-style customer
+field); `GET /v1/account` shows the account's language, time zone and digit and rial display read-only.
 
 Migration: `2026_11_17_000100_add_localization_settings.php`.
 
 ### Which language a person sees
 
 - Dashboard: the user's override, else the active account's language, else `en`.
-- Hosted invoice page, credit note and invoice PDFs, checkout page, customer portal and customer emails: the customer's
+- Hosted invoice page, hosted credit note page, credit note and invoice PDFs, checkout page, customer portal and customer emails: the customer's
   `preferred_locales[0]` when it is `fa` or `en` (`fa-IR`, `en_US` count), else the account's language. Checkout sessions
   without a customer use the account's language. Expired-link pages follow the same rule.
 - Everything else (API, webhooks, logs, the login page of the dashboard) is English.
@@ -138,8 +139,17 @@ still follow `ApplyLocale`). Team invitations store the inviter's language (`tea
 language, and `BillingException::dashboardMessage()` translates the message shown in dashboard notifications through
 `lang/fa.json`; the API keeps `getMessage()`, so JSON API errors stay English (tested).
 
+Closed in round 13 and 14: billing exception messages carry a template with `:name` placeholders plus `replace:` values
+(`BillingException::dashboardMessage()` translates the template and fills the values; state words such as an invoice
+status or `voided` are shown through `Locale::value`), and the API text stays byte-identical. Every call site in
+`app/Billing`, `app/Models` and `app/Filament` that a dashboard action can reach is a template with a `lang/fa.json`
+key (`ExceptionTemplatesTest` scans for interpolated or untranslated messages), including the `Page` cursor lookup, test
+clock `frozen_time` bounds, checkout, refund, automatic tax, meter and parameter-validation messages.
+
 Still English:
 
-- Billing exception messages that contain an interpolated id or value (for example `No such customer: 'cus_x'`) and the
-  parameter-validation messages that only API callers reach: only the fixed messages a dashboard action can hit are in
-  `lang/fa.json`; the rest show in English.
+- Messages only API callers see: the files under `app/Http` (controllers and middleware: unknown-parameter checks,
+  list filters, idempotency, malformed input, key checks), search query errors, the customer portal API
+  (`Portal*Service`), signed provider callbacks, the suspension and live-mode gates, and the text a gateway returns
+  for a failed refund. They are also English in the API on purpose. A gateway's own failure text is shown as it came.
+- `Received unknown parameter: ...` style errors raised in controllers are never translated.

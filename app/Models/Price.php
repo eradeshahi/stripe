@@ -58,8 +58,9 @@ class Price extends Model
     {
         if (! $this->supportsCurrency($currency)) {
             throw BillingException::invalid(
-                "The price {$this->id} has no amount in {$currency}; it supports ".implode(', ', $this->currencies()).'.',
+                'The price :id has no amount in :currency; it supports :currencies.',
                 $param,
+                replace: ['id' => $this->id, 'currency' => $currency, 'currencies' => implode(', ', $this->currencies())],
             );
         }
     }

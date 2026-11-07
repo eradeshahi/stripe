@@ -142,6 +142,7 @@ final class RouteManifest
             ['GET', '/v1/webhook_endpoints/we_1/deliveries', fn ($c) => $c->webhookEndpoints->allDeliveries('we_1')],
             ['GET', '/v1/webhook_deliveries/whd_1', fn ($c) => $c->webhookEndpoints->retrieveDelivery('whd_1')],
             ['POST', '/v1/webhook_deliveries/whd_1/resend', fn ($c) => $c->webhookEndpoints->resendDelivery('whd_1')],
+            ['GET', '/v1/account', fn ($c) => $c->account->retrieve()],
             ['GET', '/v1/billing_settings', fn ($c) => $c->billingSettings->retrieve()],
             ['POST', '/v1/billing_settings', fn ($c) => $c->billingSettings->update(['renewal_grace_hours' => 12])],
 

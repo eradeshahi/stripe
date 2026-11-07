@@ -110,7 +110,7 @@ class InvoiceLinesController extends Controller
         $unknown = array_diff(array_keys($input), [...$allowed, 'id', 'behavior', 'expand']);
 
         if ($unknown !== []) {
-            throw new BillingException('Received unknown parameter: '.reset($unknown), param: $param, errorCode: 'parameter_unknown');
+            throw new BillingException('Received unknown parameter: :param', param: $param, errorCode: 'parameter_unknown', replace: ['param' => reset($unknown)]);
         }
 
         if (in_array($input['discountable'] ?? null, ['true', 'false'], true)) {

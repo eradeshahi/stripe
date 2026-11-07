@@ -80,8 +80,8 @@ final class BillingContext
     {
         if ($this->apiKey && ! $this->apiKey->allows($resource, $level)) {
             throw BillingException::forbidden(
-                "The provided key '{$this->apiKey->redacted()}' does not have the required permissions for this endpoint. "
-                ."It needs '{$resource}' with '{$level}' access."
+                "The provided key ':key' does not have the required permissions for this endpoint. It needs ':resource' with ':level' access.",
+                replace: ['key' => $this->apiKey->redacted(), 'resource' => $resource, 'level' => $level],
             );
         }
     }

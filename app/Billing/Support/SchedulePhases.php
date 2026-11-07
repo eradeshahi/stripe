@@ -37,7 +37,7 @@ class SchedulePhases
         }
 
         if ($specs === [] || count($specs) + $firstPosition > self::MAX_PHASES) {
-            throw BillingException::invalid('A schedule needs between 1 and '.self::MAX_PHASES.' phases.', 'phases');
+            throw BillingException::invalid('A schedule needs between 1 and :max phases.', 'phases', replace: ['max' => self::MAX_PHASES]);
         }
 
         $rows = [];
