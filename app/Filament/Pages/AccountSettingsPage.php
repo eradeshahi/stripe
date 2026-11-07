@@ -67,7 +67,11 @@ class AccountSettingsPage extends Page
     public function mount(): void
     {
         $account = app(BillingContext::class)->account();
-        $this->form->fill($account->only(self::FIELDS) + ['default_currency' => Currencies::default(), 'require_mfa' => (bool) ($account->settings['require_mfa'] ?? false)]);
+        $this->form->fill($account->only(self::FIELDS) + [
+            'default_currency' => Currencies::default(),
+            'require_mfa' => (bool) ($account->settings['require_mfa'] ?? false),
+            'terms_of_service_url' => $account->settings['terms_of_service_url'] ?? null,
+        ]);
     }
 
     public function form(Schema $schema): Schema
@@ -81,6 +85,8 @@ class AccountSettingsPage extends Page
                     Select::make('country')->label('Country')->options(fn () => Countries::names())->searchable()
                         ->helperText(__('Two-letter country code (ISO 3166-1), shown by GET /v1/account.')),
                     Select::make('default_currency')->label('Default currency')->required()->options(Currencies::options()),
+                    TextInput::make('terms_of_service_url')->label('Terms of service URL')->url()->maxLength(2048)->columnSpanFull()
+                        ->helperText(__('Linked from checkout pages that ask customers to accept your terms of service.')),
                 ]),
             Section::make(__('Language and time'))
                 ->description(__('The default language of the dashboard, hosted pages and customer emails (customers can override it with preferred_locales), and the time zone dates are shown in.'))
@@ -133,6 +139,7 @@ class AccountSettingsPage extends Page
             'timezone' => [Rule::in(timezone_identifiers_list())],
             'irr_display' => [Rule::in(['irr', 'irt'])],
             'default_currency' => [Rule::in(array_keys(Currencies::options()))],
+            'terms_of_service_url' => ['nullable', 'url:http,https', 'max:2048'],
         ])->validate();
 
         $account = app(BillingContext::class)->account();
@@ -147,7 +154,7 @@ class AccountSettingsPage extends Page
         }
 
         // Only a stored or changed choice is kept; an account that never chose follows config('billing.default_currency').
-        $settings = ['require_mfa' => $requireMfa] + ($account->settings ?? []);
+        $settings = ['require_mfa' => $requireMfa, 'terms_of_service_url' => filled($state['terms_of_service_url'] ?? null) ? trim($state['terms_of_service_url']) : null] + ($account->settings ?? []);
 
         if (isset($settings['default_currency']) || $state['default_currency'] !== Currencies::default()) {
             $settings['default_currency'] = $state['default_currency'];

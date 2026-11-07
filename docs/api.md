@@ -582,11 +582,21 @@ details and starts a subscription or payment through the payment provider. Only 
 | `GET /v1/checkout/sessions/{id}/line_items` | List line items. Expand `data.price`. |
 | `POST /v1/checkout/sessions/{id}/expire` | Expire an open session. |
 
-Create: `mode` (required), `line_items[{price, quantity, adjustable_quantity{enabled, minimum, maximum}}]` (required),
+Create: `mode` (required), `line_items[{price, quantity, adjustable_quantity{enabled, minimum, maximum}, tax_rates[]}]` (required),
 `success_url` (required), `cancel_url`, `customer` or `customer_email`, `client_reference_id`, `allow_promotion_codes`,
 `discounts[{coupon|promotion_code}]` (max 1), `subscription_data{trial_period_days, trial_end, trial_settings, metadata, description, billing_cycle_anchor, proration_behavior}`,
-`payment_method_collection`, `billing_address_collection`, `custom_text{submit{message}, after_submit{message}}`, `phone_number_collection{enabled}`, `expires_at`, `locale`, `metadata`.
-With `automatic_tax[enabled]`, an open session's `amount_total`, `total_details.amount_tax` and line item amounts include the estimated tax when the customer already has a tax location; the final tax is recomputed at completion.
+`payment_method_collection`, `billing_address_collection`, `custom_text{submit, after_submit, shipping_address, terms_of_service_acceptance}{message}`, `phone_number_collection{enabled}`,
+`shipping_address_collection{allowed_countries[]}`, `consent_collection{terms_of_service}`, `expires_at`, `locale`, `metadata`.
+An open session's `amount_total`, `total_details.amount_tax` and line item amounts include the tax completion will charge: the
+items' `tax_rates` (same math as invoices), or with `automatic_tax[enabled]` the estimate when the customer already has a tax
+location; the final tax is recomputed at completion.
+`shipping_address_collection` shows required shipping fields limited to those countries (ISO 3166-1, stored uppercase); the
+session then has `shipping_details{name, address}` (also under `collected_information`) and a customer the checkout creates gets
+it as `shipping`. `consent_collection[terms_of_service]=required` shows a required checkbox (the account's terms of service URL
+from Settings > Account, or the `custom_text[terms_of_service_acceptance]` text; one of them is required) and records
+`consent{terms_of_service: "accepted"}`. `custom_text[shipping_address]` needs shipping collection and
+`custom_text[terms_of_service_acceptance]` needs required consent (`400`). `consent_collection[promotions]` and
+`[payment_method_reuse_agreement]` answer `400 parameter_unsupported`.
 Lapsed sessions are expired by `billing:checkout:expire`.
 A session with something to pay now needs a payment gateway that collects its currency, else creation answers
 `400 payment_gateway_unavailable` (a trial session with nothing due is allowed). With several gateways the hosted page
@@ -595,10 +605,15 @@ update that removes the trial, changes the currency or activates the link again.
 
 Payment links (`/v1/payment_links`, scopes `payment_links:read|write`, see [the feature doc](features/payment-links.md)) also take
 `restrictions[completed_sessions][limit]` (read-only `count`; the link stops after that many completed sessions and shows
-its inactive page, `410` for sessions still open), `inactive_message` (500 characters), `custom_text{submit, after_submit}{message}`
-(1200 characters, rendered escaped; `shipping_address` and `terms_of_service_acceptance` answer `400 parameter_unsupported`) and
-`phone_number_collection[enabled]` (stored in `customer_details.phone`). An empty string unsets `inactive_message`, a custom text
-part or the limit on update.
+its inactive page, `410` for sessions still open), `inactive_message` (500 characters), `custom_text{submit, after_submit,
+shipping_address, terms_of_service_acceptance}{message}` (1200 characters, rendered escaped), `phone_number_collection[enabled]`
+(stored in `customer_details.phone`), `shipping_address_collection` and `consent_collection` (as on sessions, copied to every
+session the link opens) and `line_items[][tax_rates]` (up to 5 ids per item, not with `automatic_tax`; shown on the line items;
+updatable by item `id`). An empty string unsets `inactive_message`, a custom text part, the limit, `shipping_address_collection`,
+`consent_collection` or an item's `tax_rates` on update.
+
+Pricing tables have only `GET /v1/pricing_tables/{id}` (as in Stripe, they are built in the dashboard): the object adds
+`appearance{primary_color, background_color}` and per price `button_text` and `trial_period_days`.
 ## Customer portal
 
 Scopes: `billing_portal`. A hosted self-service area (`/p/{token}`, then `/portal`): invoice history, pay an open

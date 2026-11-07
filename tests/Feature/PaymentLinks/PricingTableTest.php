@@ -119,6 +119,59 @@ class PricingTableTest extends TestCase
         $this->get($table->url())->assertNotFound();
     }
 
+    public function test_per_price_button_text_and_trial_days_reach_the_page_and_the_links(): void
+    {
+        $basic = $this->plan('Basic', 1000);
+        $input = fn (?int $trial) => ['name' => 'Plans', 'columns' => [[
+            'product' => $basic['product']->id,
+            'prices' => [['price' => $basic['month']->id, 'button_text' => 'Try monthly', 'trial_period_days' => $trial], $basic['year']->id],
+        ]]];
+
+        $table = app(PricingTableService::class)->create($input(14));
+        $monthly = PaymentLink::query()->findOrFail($table->columns[0]['prices'][0]['payment_link_id']);
+        $this->assertSame(14, $monthly->subscription_data['trial_period_days']);
+        $this->assertNull(PaymentLink::query()->findOrFail($table->columns[0]['prices'][1]['payment_link_id'])->subscription_data);
+
+        $this->get($table->url())->assertOk()->assertSee('Try monthly')->assertSee('14-day free trial')->assertSee('Subscribe');
+        $this->getJson("/v1/pricing_tables/{$table->id}", $this->apiHeaders())
+            ->assertJsonPath('columns.0.prices.0.button_text', 'Try monthly')->assertJsonPath('columns.0.prices.0.trial_period_days', 14)
+            ->assertJsonPath('columns.0.prices.1.trial_period_days', null);
+
+        $this->get($monthly->url())->assertRedirect();
+        $this->assertSame(14, CheckoutSession::query()->sole()->subscription_data['trial_period_days']);
+
+        // The same link is kept and loses its trial with the entry.
+        $table = app(PricingTableService::class)->update($table, $input(null));
+        $this->assertSame($monthly->id, $table->columns[0]['prices'][0]['payment_link_id']);
+        $this->assertNull($monthly->fresh()->subscription_data);
+
+        $this->expectException(ValidationException::class);
+        app(PricingTableService::class)->update($table, $input(731));
+    }
+
+    public function test_custom_colors_are_validated_and_rendered_as_css_variables(): void
+    {
+        $table = $this->makeTable(['appearance' => ['primary_color' => '#FFCC00', 'background_color' => '#111111']]);
+        $this->assertSame(['primary_color' => '#ffcc00', 'background_color' => '#111111'], $table->appearance);
+
+        $this->get($table->url())->assertOk()
+            ->assertSee('--accent: #ffcc00; --accent-text: #111827;', false)->assertSee('--bg: #111111;', false)->assertSee('--text: #f3f4f6;', false);
+        $this->getJson("/v1/pricing_tables/{$table->id}", $this->apiHeaders())->assertJsonPath('appearance.primary_color', '#ffcc00');
+
+        foreach (['red', '#fff', '#ff0000; } body { display: none', '#ff0000</style><script>', 'url(x)'] as $color) {
+            try {
+                $this->makeTable(['name' => 'Bad', 'appearance' => ['primary_color' => $color]]);
+                $this->fail("Accepted color {$color}");
+            } catch (ValidationException $e) {
+                $this->assertArrayHasKey('appearance.primary_color', $e->errors());
+            }
+        }
+
+        // A stored value that is not a hex color never reaches the page.
+        $table->forceFill(['appearance' => ['primary_color' => '#000000;}*{display:none']])->save();
+        $this->get($table->url())->assertOk()->assertDontSee('display:none', false)->assertDontSee('#000000', false);
+    }
+
     public function test_frame_ancestors_are_only_open_on_the_pricing_table_page(): void
     {
         $table = $this->makeTable(['allowed_origins' => ['https://shop.example.com', 'https://*.example.org', 'http://localhost:3000']]);

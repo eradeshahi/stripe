@@ -26,6 +26,7 @@ class PaymentLink extends Model
             'automatic_tax_enabled' => 'boolean',
             'phone_number_collection' => 'boolean',
             'custom_text' => 'array',
+            'shipping_allowed_countries' => 'array',
             'completed_sessions_limit' => 'integer',
             'completed_sessions_count' => 'integer',
             'after_completion' => 'array',

@@ -36,6 +36,8 @@
         @endif
         @if ($session->automatic_tax_enabled)
             <p class="muted">{{ $session->amount_tax > 0 ? __('Estimated tax: :amount, included in the total. The final tax is calculated when you pay.', ['amount' => Money::format($session->amount_tax, $session->currency)]) : __('Tax is calculated from your address when you pay.') }}</p>
+        @elseif ($session->amount_tax > 0)
+            <p class="muted">{{ __('Tax: :amount, included in the total.', ['amount' => Money::format($session->amount_tax, $session->currency)]) }}</p>
         @endif
         @if (! $hasTrial || $session->amount_total > 0)
             <p><strong>{{ __('Total due today: :amount', ['amount' => Money::format($session->amount_total, $session->currency)]) }}</strong></p>
@@ -68,12 +70,40 @@
             <label>{{ __('Country (2-letter code)') }}</label><input name="address[country]" value="{{ old('address.country') }}" maxlength="2" required>
         @endif
 
+        @if ($session->shipping_allowed_countries)
+            @php($shipTo = array_intersect_key(\App\Billing\Support\Countries::names(), array_flip($session->shipping_allowed_countries)))
+            <fieldset class="shipping">
+                <legend>{{ __('Shipping address') }}</legend>
+                @isset ($session->custom_text['shipping_address']['message'])<p class="muted" style="white-space:pre-line">{{ $session->custom_text['shipping_address']['message'] }}</p>@endisset
+                <label for="shipping_name">{{ __('Full name') }}</label><input id="shipping_name" name="shipping[name]" value="{{ old('shipping.name') }}" required maxlength="256" autocomplete="shipping name">
+                <label>{{ __('Address line 1') }}</label><input name="shipping[address][line1]" value="{{ old('shipping.address.line1') }}" required maxlength="200" autocomplete="shipping address-line1">
+                <label>{{ __('Address line 2') }}</label><input name="shipping[address][line2]" value="{{ old('shipping.address.line2') }}" maxlength="200" autocomplete="shipping address-line2">
+                <label>{{ __('City') }}</label><input name="shipping[address][city]" value="{{ old('shipping.address.city') }}" required maxlength="100" autocomplete="shipping address-level2">
+                <label>{{ __('State / region') }}</label><input name="shipping[address][state]" value="{{ old('shipping.address.state') }}" maxlength="100" autocomplete="shipping address-level1">
+                <label>{{ __('Postal code') }}</label><input name="shipping[address][postal_code]" value="{{ old('shipping.address.postal_code') }}" maxlength="20" autocomplete="shipping postal-code">
+                <label for="shipping_country">{{ __('Country') }}</label>
+                <select id="shipping_country" name="shipping[address][country]" required autocomplete="shipping country">
+                    @if (count($shipTo) > 1)<option value="">{{ __('Choose a country') }}</option>@endif
+                    @foreach ($shipTo as $code => $countryName)<option value="{{ $code }}" @selected(old('shipping.address.country') === $code)>{{ $countryName }}</option>@endforeach
+                </select>
+            </fieldset>
+        @endif
+
         @if ($session->allow_promotion_codes)
             <label for="promotion_code">{{ __('Promotion code') }}</label>
             <input id="promotion_code" name="promotion_code" value="{{ old('promotion_code') }}" maxlength="100" autocomplete="off">
         @endif
 
         @include('checkout._gateways')
+
+        @if ($session->consent_terms_of_service === 'required')
+            @php($termsUrl = \App\Billing\Support\CheckoutCollection::termsUrl())
+            <label class="consent">
+                <input type="checkbox" name="terms_of_service" value="1" required @checked(old('terms_of_service'))>
+                <span style="white-space:pre-line">{{ $session->custom_text['terms_of_service_acceptance']['message'] ?? __('I agree to the terms of service of :name.', ['name' => $account->name]) }}</span>
+                @if ($termsUrl)<a href="{{ $termsUrl }}" target="_blank" rel="noopener noreferrer">{{ __('Terms of service') }}</a>@endif
+            </label>
+        @endif
 
         @isset ($session->custom_text['submit']['message'])<p class="muted" style="white-space:pre-line">{{ $session->custom_text['submit']['message'] }}</p>@endisset
         <div class="row">

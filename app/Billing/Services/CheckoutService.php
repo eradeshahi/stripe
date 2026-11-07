@@ -10,6 +10,7 @@ use App\Billing\Payments\Gateways\GatewayResolver;
 use App\Billing\Payments\Gateways\GatewayTarget;
 use App\Billing\Support\Amount;
 use App\Billing\Support\BillingContext;
+use App\Billing\Support\CheckoutCollection;
 use App\Billing\Support\Countries;
 use App\Billing\Support\CustomText;
 use App\Billing\Support\Period;
@@ -48,7 +49,7 @@ class CheckoutService
         'mode', 'ui_mode', 'line_items', 'success_url', 'cancel_url', 'customer', 'customer_email', 'client_reference_id',
         'allow_promotion_codes', 'discounts', 'subscription_data', 'payment_method_collection', 'billing_address_collection',
         'expires_at', 'locale', 'metadata', 'submit_type', 'currency', 'automatic_tax', 'customer_creation',
-        'custom_text', 'phone_number_collection',
+        'custom_text', 'phone_number_collection', 'shipping_address_collection', 'consent_collection',
     ];
 
     public function __construct(
@@ -65,10 +66,13 @@ class CheckoutService
         private readonly GatewayResolver $gateways,
     ) {}
 
-    /** @param  array<string, mixed>  $input */
-    public function create(array $input): CheckoutSession
+    /**
+     * @param  array<string, mixed>  $input
+     * @param  bool  $linkVisit  a payment link opens it: the link's settings were checked when it was saved
+     */
+    public function create(array $input, bool $linkVisit = false): CheckoutSession
     {
-        $input = $this->booleans($input);
+        $input = CheckoutCollection::prepare($this->booleans($input));
         CouponService::rejectUnknownParameters($input, self::FIELDS);
 
         if (array_key_exists('custom_text', $input)) {
@@ -114,6 +118,7 @@ class CheckoutService
             'phone_number_collection' => ['nullable', 'array'],
             'phone_number_collection.enabled' => ['required_with:phone_number_collection', 'boolean'],
             ...CustomText::rules(),
+            ...CheckoutCollection::rules(),
             'expires_at' => ['nullable', 'integer'],
             'locale' => ['nullable', 'string', 'max:20'],
             'metadata' => ['nullable', new Metadata],
@@ -141,17 +146,22 @@ class CheckoutService
             throw BillingException::invalid('tax_rates cannot be combined with automatic_tax.', 'line_items');
         }
 
+        $customText = CustomText::merge(null, $data['custom_text'] ?? []);
+        $countries = CheckoutCollection::countries($data['shipping_address_collection'] ?? null);
+        $terms = CheckoutCollection::terms($data['consent_collection'] ?? null);
+        CheckoutCollection::assertConsistent($customText, $countries, $terms, ! $linkVisit);
+
         [$token, $hash] = CheckoutSession::newSecret();
         $due = $this->dueToday($items, $subscriptionData);
         $itemDiscounts = $this->estimateDiscounts($items, $discountEntries, $due, $currency);
-        $tax = $automaticTax ? $this->estimateTax($items, $due, $itemDiscounts, $customer, $currency) : null;
+        $tax = $this->estimateTax($items, $due, $itemDiscounts, $customer, $currency, $automaticTax);
 
         // Something to pay right away needs a gateway; a session with nothing due now (a trial) does not.
         if (Amount::sum($due) - array_sum($itemDiscounts) > 0 && ! $this->gateways->canCollect($currency)) {
             throw GatewayException::unavailable('No payment gateway can collect '.strtoupper($currency).' payments, so this session could not be paid. Connect a payment gateway, or bill the customer with an invoice and report the payment.');
         }
 
-        return DB::transaction(function () use ($data, $success, $cancel, $customer, $subscriptionData, $discountEntries, $items, $expiresAt, $currency, $token, $hash, $due, $itemDiscounts, $automaticTax, $billingAddress, $tax): CheckoutSession {
+        return DB::transaction(function () use ($data, $success, $cancel, $customer, $subscriptionData, $discountEntries, $items, $expiresAt, $currency, $token, $hash, $due, $itemDiscounts, $automaticTax, $billingAddress, $tax, $customText, $countries, $terms): CheckoutSession {
             $subtotal = $tax['subtotal'] ?? Amount::sum($due);
             $discount = array_sum($itemDiscounts);
 
@@ -176,7 +186,9 @@ class CheckoutService
                 'billing_address_collection' => $billingAddress,
                 'automatic_tax_enabled' => $automaticTax,
                 'phone_number_collection' => (bool) ($data['phone_number_collection']['enabled'] ?? false),
-                'custom_text' => CustomText::merge(null, $data['custom_text'] ?? []),
+                'custom_text' => $customText,
+                'shipping_allowed_countries' => $countries,
+                'consent_terms_of_service' => $terms,
                 'subscription_data' => $subscriptionData ?: null,
                 'locale' => $data['locale'] ?? null,
                 'metadata' => Metadata::normalize($data['metadata'] ?? null) ?: null,
@@ -207,28 +219,40 @@ class CheckoutService
     }
 
     /**
-     * The tax an open session shows before payment, from the same automatic tax rules and invoice math as the first
-     * invoice. Null while the buyer has no tax location (the final tax is computed at completion either way).
+     * The tax an open session shows before payment, from the same rules and invoice math as the first invoice: automatic
+     * tax, or the items' tax_rates and the customer's default_tax_rates. Null when there is nothing to estimate, or while
+     * automatic tax has no location yet (the final tax is computed at completion either way).
      *
-     * @param  list<array{price: Price, amount: int}>  $items
+     * @param  list<array{price: Price, amount: int, tax_rates: list<string>}>  $items
      * @param  list<int>  $due
      * @param  list<int>  $itemDiscounts
      * @return array{subtotal: int, total: int, tax: int, items: list<array{tax: int, exclusive: int}>}|null
      */
-    private function estimateTax(array $items, array $due, array $itemDiscounts, ?Customer $customer, string $currency): ?array
+    private function estimateTax(array $items, array $due, array $itemDiscounts, ?Customer $customer, string $currency, bool $automaticTax): ?array
     {
-        $automatic = app(AutomaticTaxService::class);
-
-        if ($automatic->status($customer) === AutomaticTaxService::REQUIRES_LOCATION) {
-            return null;
-        }
-
         $lines = array_map(fn (array $item, int $i) => [
             'amount' => $due[$i] - $itemDiscounts[$i], 'price_id' => $item['price']->id, 'product_id' => $item['price']->product_id,
+            'tax_rate_ids' => $item['tax_rates'] ?: null,
         ], $items, array_keys($items));
+        $defaults = [];
 
-        ['lines' => $lines] = $automatic->apply($lines, $customer, $currency);
-        $result = app(InvoiceCalculator::class)->compute($lines, [], $currency, [], $this->invoices->isTaxExempt($customer));
+        if ($automaticTax) {
+            $automatic = app(AutomaticTaxService::class);
+
+            if ($automatic->status($customer) === AutomaticTaxService::REQUIRES_LOCATION) {
+                return null;
+            }
+
+            ['lines' => $lines] = $automatic->apply($lines, $customer, $currency);
+        } else {
+            $defaults = $this->invoices->defaultTaxRates(null, $customer);
+
+            if ($defaults === [] && ! array_filter(array_column($items, 'tax_rates'))) {
+                return null;
+            }
+        }
+
+        $result = app(InvoiceCalculator::class)->compute($lines, [], $currency, $defaults, $this->invoices->isTaxExempt($customer));
 
         return [
             'subtotal' => Amount::sum($due) - array_sum(array_column($result['lines'], 'exempt_amount')),
@@ -345,8 +369,10 @@ class CheckoutService
             $session->load('items');
             $payment = $session->mode === 'payment';
             $phone = $this->phone($session, $input);
+            $shipping = $this->shipping($session, $input);
+            $consent = $this->consent($session, $input);
             $link = $this->lockLink($session);
-            $customer = $this->resolveCustomer($session, $input, $phone);
+            $customer = $this->resolveCustomer($session, $input, $phone, $shipping);
             [$items, $oneTime] = $this->subscriptionLines($session, (array) ($input['quantities'] ?? []));
 
             if ($payment) {
@@ -376,6 +402,8 @@ class CheckoutService
                     'tax_exempt' => $customer->tax_exempt ?? 'none',
                     'tax_ids' => [],
                 ],
+                'shipping_details' => $shipping,
+                'consent' => $consent,
                 'subscription_id' => $subscription?->id,
                 'invoice_id' => $invoice?->id,
                 'amount_subtotal' => $invoice?->subtotal ?? $session->amount_subtotal,
@@ -714,8 +742,61 @@ class CheckoutService
         return Validator::make($input, ['phone' => ['required', 'string', 'regex:/^\+?[0-9 ()\-.]{5,20}$/']])->validate()['phone'];
     }
 
-    /** @param  array<string, mixed>  $input */
-    private function resolveCustomer(CheckoutSession $session, array $input, ?string $phone = null): Customer
+    /**
+     * @param  array<string, mixed>  $input
+     * @return array{address: array<string, ?string>, name: string}|null
+     */
+    private function shipping(CheckoutSession $session, array $input): ?array
+    {
+        if (! $session->shipping_allowed_countries) {
+            return null;
+        }
+
+        $shipping = is_array($input['shipping'] ?? null) ? $input['shipping'] : [];
+
+        if (is_array($shipping['address'] ?? null)) {
+            $shipping['address'] = Countries::normalizeAddress($shipping['address']);
+        }
+
+        $data = Validator::make(['shipping' => $shipping], [
+            'shipping.name' => ['required', 'string', 'max:256'],
+            'shipping.address' => ['required', 'array'],
+            'shipping.address.line1' => ['required', 'string', 'max:200'],
+            'shipping.address.line2' => ['nullable', 'string', 'max:200'],
+            'shipping.address.city' => ['required', 'string', 'max:100'],
+            'shipping.address.state' => ['nullable', 'string', 'max:100'],
+            'shipping.address.postal_code' => ['nullable', 'string', 'max:20'],
+            'shipping.address.country' => ['required', 'string', Rule::in($session->shipping_allowed_countries)],
+        ], ['shipping.address.country.in' => __('We do not ship to this country.')])->validate()['shipping'];
+
+        $address = $data['address'];
+
+        return ['address' => [
+            'city' => $address['city'], 'country' => $address['country'], 'line1' => $address['line1'], 'line2' => $address['line2'] ?? null,
+            'postal_code' => $address['postal_code'] ?? null, 'state' => $address['state'] ?? null,
+        ], 'name' => $data['name']];
+    }
+
+    /**
+     * @param  array<string, mixed>  $input
+     * @return array{promotions: null, terms_of_service: string}|null
+     */
+    private function consent(CheckoutSession $session, array $input): ?array
+    {
+        if ($session->consent_terms_of_service !== 'required') {
+            return null;
+        }
+
+        Validator::make($input, ['terms_of_service' => ['accepted']], ['terms_of_service.accepted' => __('Please accept the terms of service.')])->validate();
+
+        return ['promotions' => null, 'terms_of_service' => 'accepted'];
+    }
+
+    /**
+     * @param  array<string, mixed>  $input
+     * @param  array<string, mixed>|null  $shipping  kept on a customer this checkout creates; an existing customer keeps theirs
+     */
+    private function resolveCustomer(CheckoutSession $session, array $input, ?string $phone = null, ?array $shipping = null): Customer
     {
         $address = $session->billing_address_collection === 'required' ? $this->address((array) ($input['address'] ?? [])) : null;
 
@@ -737,6 +818,7 @@ class CheckoutService
             'email' => $session->customer_email ?? $data['email'],
             'name' => $data['name'] ?? null,
             'address' => $address,
+            'shipping' => $shipping,
             'phone' => $phone,
             'guest' => $guest ?: null,
         ]));

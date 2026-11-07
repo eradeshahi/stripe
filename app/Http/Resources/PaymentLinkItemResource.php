@@ -29,6 +29,7 @@ class PaymentLinkItemResource extends JsonResource
             'description' => $price?->product?->name,
             'price' => Expand::value($request, 'price', $this->price_id, Expand::has($request, 'price') ? $price : null, PriceResource::class),
             'quantity' => $this->quantity,
+            'tax_rates' => $this->tax_rates ?? [],
         ];
     }
 }

@@ -5,6 +5,7 @@ namespace App\Billing\Services;
 use App\Billing\Exceptions\BillingException;
 use App\Billing\Payments\Gateways\GatewayException;
 use App\Billing\Payments\Gateways\GatewayResolver;
+use App\Billing\Support\CheckoutCollection;
 use App\Billing\Support\CustomText;
 use App\Billing\Support\Patch;
 use App\Billing\Support\RedirectUrlGuard;
@@ -14,6 +15,7 @@ use App\Models\PaymentLink;
 use App\Models\PaymentLinkItem;
 use App\Models\Price;
 use Illuminate\Support\Arr;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Validator;
 use Illuminate\Validation\Rule;
@@ -29,7 +31,7 @@ class PaymentLinkService
     private const FIELDS = [
         'line_items', 'active', 'allow_promotion_codes', 'after_completion', 'customer_creation',
         'billing_address_collection', 'payment_method_collection', 'subscription_data', 'metadata', 'currency', 'automatic_tax',
-        'restrictions', 'inactive_message', 'custom_text', 'phone_number_collection',
+        'restrictions', 'inactive_message', 'custom_text', 'phone_number_collection', 'shipping_address_collection', 'consent_collection',
     ];
 
     public function __construct(
@@ -56,8 +58,14 @@ class PaymentLinkService
         $mode = $this->checkout->modeFor($this->checkoutLines($items));
         $this->assertModeData($mode, $data);
         $this->checkout->validateLineItems($this->checkoutLines($items), $mode, $currency);
+        $automaticTax = (bool) ($data['automatic_tax']['enabled'] ?? false);
+        $this->assertTaxRates($automaticTax, $items);
+        $customText = CustomText::merge(null, $data['custom_text'] ?? []);
+        $countries = CheckoutCollection::countries($data['shipping_address_collection'] ?? null);
+        $terms = CheckoutCollection::terms($data['consent_collection'] ?? null);
+        CheckoutCollection::assertConsistent($customText, $countries, $terms);
 
-        return DB::transaction(function () use ($data, $items, $currency, $mode): PaymentLink {
+        return DB::transaction(function () use ($data, $items, $currency, $mode, $automaticTax, $customText, $countries, $terms): PaymentLink {
             $link = PaymentLink::create([
                 'public_token' => PaymentLink::newToken(),
                 'active' => (bool) ($data['active'] ?? true),
@@ -65,15 +73,17 @@ class PaymentLinkService
                 'after_completion' => $this->afterCompletion($data['after_completion'] ?? null),
                 'customer_creation' => $data['customer_creation'] ?? 'if_required',
                 'currency' => $currency,
-                'automatic_tax_enabled' => (bool) ($data['automatic_tax']['enabled'] ?? false),
+                'automatic_tax_enabled' => $automaticTax,
                 'billing_address_collection' => $data['billing_address_collection'] ?? 'auto',
                 'payment_method_collection' => $data['payment_method_collection'] ?? 'always',
                 'subscription_data' => $mode === 'payment' ? null : ($this->subscriptionData($data['subscription_data'] ?? []) ?: null),
                 'metadata' => Metadata::normalize($data['metadata'] ?? null) ?: null,
                 'completed_sessions_limit' => $data['restrictions']['completed_sessions']['limit'] ?? null,
                 'inactive_message' => $data['inactive_message'] ?? null,
-                'custom_text' => CustomText::merge(null, $data['custom_text'] ?? []),
+                'custom_text' => $customText,
                 'phone_number_collection' => (bool) ($data['phone_number_collection']['enabled'] ?? false),
+                'shipping_allowed_countries' => $countries,
+                'consent_terms_of_service' => $terms,
             ]);
 
             foreach ($items as $position => $item) {
@@ -145,6 +155,18 @@ class PaymentLinkService
                 $link->custom_text = CustomText::merge($link->custom_text, $data['custom_text']);
             }
 
+            if (array_key_exists('shipping_address_collection', $data)) {
+                $link->shipping_allowed_countries = CheckoutCollection::countries($data['shipping_address_collection']);
+            }
+
+            if (array_key_exists('consent_collection', $data)) {
+                $link->consent_terms_of_service = CheckoutCollection::terms($data['consent_collection']);
+            }
+
+            if ($link->isDirty(['custom_text', 'shipping_allowed_countries', 'consent_terms_of_service'])) {
+                CheckoutCollection::assertConsistent($link->custom_text, $link->shipping_allowed_countries, $link->consent_terms_of_service);
+            }
+
             if (isset($data['after_completion'])) {
                 $link->after_completion = $this->afterCompletion($data['after_completion']);
             }
@@ -158,10 +180,10 @@ class PaymentLinkService
             }
 
             $itemsChanged = isset($data['line_items']) && $this->updateItems($link, $data['line_items']);
+            $stored = $this->storedItems($link->items()->get());
+            $this->assertTaxRates((bool) $link->automatic_tax_enabled, $stored);
 
-            $lines = $this->checkoutLines($link->items()->get()->map(fn (PaymentLinkItem $item) => [
-                'price_id' => $item->price_id, 'quantity' => $item->quantity, 'adjustable_quantity' => $item->adjustable_quantity,
-            ])->all());
+            $lines = $this->checkoutLines($stored);
             $mode = $this->checkout->modeFor($lines);
             $this->assertModeData($mode, $data);
 
@@ -194,9 +216,7 @@ class PaymentLinkService
      */
     public function checkoutSession(PaymentLink $link, array $prefill = []): CheckoutSession
     {
-        $items = $this->checkoutLines($link->items()->get()->map(fn (PaymentLinkItem $item) => [
-            'price_id' => $item->price_id, 'quantity' => $item->quantity, 'adjustable_quantity' => $item->adjustable_quantity,
-        ])->all());
+        $items = $this->checkoutLines($this->storedItems($link->items()->get()));
 
         $after = $link->after_completion;
         $mode = $this->checkout->modeFor($items);
@@ -218,9 +238,11 @@ class PaymentLinkService
                 'metadata' => $link->metadata ?: null,
                 'custom_text' => $link->custom_text ?: null,
                 'phone_number_collection' => $link->phone_number_collection ? ['enabled' => true] : null,
+                'shipping_address_collection' => CheckoutCollection::shippingResource($link->shipping_allowed_countries),
+                'consent_collection' => $link->consent_terms_of_service ? ['terms_of_service' => $link->consent_terms_of_service] : null,
                 'client_reference_id' => $prefill['client_reference_id'] ?? null,
                 'customer_email' => $prefill['prefilled_email'] ?? null,
-            ], fn ($v) => $v !== null));
+            ], fn ($v) => $v !== null), linkVisit: true);
 
             $session->update(['payment_link_id' => $link->id]);
 
@@ -273,6 +295,8 @@ class PaymentLinkService
             'line_items.*.adjustable_quantity.enabled' => ['required_with:line_items.*.adjustable_quantity', 'boolean'],
             'line_items.*.adjustable_quantity.minimum' => ['nullable', 'integer', 'min:0', 'max:999'],
             'line_items.*.adjustable_quantity.maximum' => ['nullable', 'integer', 'min:1', 'max:999'],
+            'line_items.*.tax_rates' => ['nullable', 'array', 'max:5'],
+            'line_items.*.tax_rates.*' => ['string'],
             'active' => ['nullable', 'boolean'],
             'automatic_tax' => ['nullable', 'array'],
             'automatic_tax.enabled' => ['required_with:automatic_tax', 'boolean'],
@@ -298,12 +322,13 @@ class PaymentLinkService
             'restrictions.completed_sessions' => ['nullable', 'array'],
             'restrictions.completed_sessions.limit' => ['nullable', 'integer', 'min:1', 'max:100000000'],
             ...CustomText::rules(),
+            ...CheckoutCollection::rules(),
         ];
     }
 
     /**
      * @param  list<array<string, mixed>>  $lines
-     * @return list<array{price_id: string, quantity: ?int, adjustable_quantity: ?array<string, mixed>}>
+     * @return list<array{price_id: string, quantity: ?int, adjustable_quantity: ?array<string, mixed>, tax_rates: ?list<string>}>
      */
     private function normalizeItems(array $lines): array
     {
@@ -320,6 +345,7 @@ class PaymentLinkService
                 'price_id' => $line['price'],
                 'quantity' => $metered ? ($line['quantity'] ?? null) : (int) ($line['quantity'] ?? 1),
                 'adjustable_quantity' => $adjustable,
+                'tax_rates' => array_values(array_unique($line['tax_rates'] ?? [])) ?: null,
             ];
         }, array_values($lines));
     }
@@ -362,6 +388,10 @@ class PaymentLinkService
                 $item->adjustable_quantity = $adjustable;
             }
 
+            if (array_key_exists('tax_rates', $line)) {
+                $item->tax_rates = array_values(array_unique($line['tax_rates'] ?? [])) ?: null;
+            }
+
             if (isset($line['quantity'])) {
                 if ($item->quantity === null) {
                     throw BillingException::invalid('quantity cannot be set on metered prices.', 'line_items');
@@ -371,9 +401,7 @@ class PaymentLinkService
             }
         }
 
-        $lines = $this->checkoutLines($items->map(fn (PaymentLinkItem $item) => [
-            'price_id' => $item->price_id, 'quantity' => $item->quantity, 'adjustable_quantity' => $item->adjustable_quantity,
-        ])->values()->all());
+        $lines = $this->checkoutLines($this->storedItems($items->values()));
         $this->checkout->validateLineItems($lines, $this->checkout->modeFor($lines), $link->currency);
 
         $dirty = $items->filter->isDirty();
@@ -383,9 +411,24 @@ class PaymentLinkService
     }
 
     /**
-     * @param  list<array{price_id: string, quantity: ?int, adjustable_quantity: ?array<string, mixed>}>  $items
-     * @return list<array<string, mixed>>
+     * @param  Collection<int, PaymentLinkItem>  $items
+     * @return list<array{price_id: string, quantity: ?int, adjustable_quantity: ?array<string, mixed>, tax_rates: ?list<string>}>
      */
+    private function storedItems(Collection $items): array
+    {
+        return $items->map(fn (PaymentLinkItem $item) => [
+            'price_id' => $item->price_id, 'quantity' => $item->quantity, 'adjustable_quantity' => $item->adjustable_quantity, 'tax_rates' => $item->tax_rates,
+        ])->values()->all();
+    }
+
+    /** @param  list<array<string, mixed>>  $items */
+    private function assertTaxRates(bool $automaticTax, array $items): void
+    {
+        if ($automaticTax && array_filter(array_column($items, 'tax_rates'))) {
+            throw BillingException::invalid('tax_rates cannot be combined with automatic_tax.', 'line_items');
+        }
+    }
+
     /**
      * A link whose sessions take a payment right away needs a gateway for its currency; a trial link does not.
      *
@@ -404,9 +447,7 @@ class PaymentLinkService
 
     private function paysNow(PaymentLink $link, ?string $mode = null): bool
     {
-        $mode ??= $this->checkout->modeFor($this->checkoutLines($link->items()->get()->map(fn (PaymentLinkItem $item) => [
-            'price_id' => $item->price_id, 'quantity' => $item->quantity, 'adjustable_quantity' => $item->adjustable_quantity,
-        ])->all()));
+        $mode ??= $this->checkout->modeFor($this->checkoutLines($this->storedItems($link->items()->get())));
 
         return $mode === 'payment' || empty($link->subscription_data['trial_period_days']);
     }
@@ -414,7 +455,7 @@ class PaymentLinkService
     private function checkoutLines(array $items): array
     {
         return array_map(fn (array $item) => array_filter([
-            'price' => $item['price_id'], 'quantity' => $item['quantity'], 'adjustable_quantity' => $item['adjustable_quantity'],
+            'price' => $item['price_id'], 'quantity' => $item['quantity'], 'adjustable_quantity' => $item['adjustable_quantity'], 'tax_rates' => $item['tax_rates'] ?? null,
         ], fn ($v) => $v !== null), $items);
     }
 
@@ -463,7 +504,13 @@ class PaymentLinkService
      */
     private function normalizeInput(array $input): array
     {
-        $input = $this->booleans($input);
+        $input = CheckoutCollection::prepare($this->booleans($input));
+
+        foreach (is_array($input['line_items'] ?? null) ? $input['line_items'] : [] as $i => $line) {
+            if (is_array($line) && ($line['tax_rates'] ?? null) === '') {
+                $input['line_items'][$i]['tax_rates'] = [];
+            }
+        }
 
         if (array_key_exists('custom_text', $input)) {
             $input['custom_text'] = CustomText::prepare($input['custom_text']);

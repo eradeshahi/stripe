@@ -17,6 +17,8 @@
         td.num, th.num { text-align: end; }
         label { display: block; font-size: 14px; margin: 12px 0 4px; } input, select, textarea { width: 100%; box-sizing: border-box; padding: 8px; border: 1px solid #cbd2d9; border-radius: 6px; font-size: 15px; }
         .qty { width: 80px; }
+        .shipping { border: 0; padding: 0; margin: 16px 0 0; } .shipping legend { font-weight: 600; }
+        .consent { display: flex; gap: 8px; align-items: flex-start; margin-top: 16px; } .consent input { width: auto; margin-top: 2px; }
         .btn { background: #1d4ed8; color: #fff; border: 0; border-radius: 6px; padding: 10px 18px; font-size: 15px; cursor: pointer; text-decoration: none; display: inline-block; }
         .choices { border: 0; padding: 0; margin: 12px 0; display: grid; gap: 6px; } .choices legend { font-weight: 600; margin-bottom: 6px; }
         .btn.secondary { background: #e4e7eb; color: #1f2933; } .btn.danger { background: #b42318; }

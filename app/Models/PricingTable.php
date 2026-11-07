@@ -23,6 +23,7 @@ class PricingTable extends Model
             'allow_promotion_codes' => 'boolean',
             'columns' => 'array',
             'allowed_origins' => 'array',
+            'appearance' => 'array',
         ];
     }
 

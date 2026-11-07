@@ -17,7 +17,7 @@ class PaymentLinkItem extends Model
 
     protected function casts(): array
     {
-        return ['quantity' => 'integer', 'adjustable_quantity' => 'array', 'position' => 'integer'];
+        return ['quantity' => 'integer', 'adjustable_quantity' => 'array', 'tax_rates' => 'array', 'position' => 'integer'];
     }
 
     public function link(): BelongsTo
