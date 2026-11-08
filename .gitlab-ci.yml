@@ -1,0 +1,68 @@
+# Same checks as .github/workflows/ci.yml, for GitLab: SQLite + SDK, MySQL 8.4, PostgreSQL 16, OpenAPI and code style.
+
+workflow:
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+    - if: $CI_COMMIT_BRANCH == "main" || $CI_COMMIT_BRANCH == "master"
+
+default:
+  image: php:8.4-cli
+  interruptible: true
+  cache:
+    key:
+      files: [composer.lock]
+    paths: [.cache/composer]
+  before_script:
+    - apt-get update -qq && apt-get install -y -qq git unzip > /dev/null
+    - curl -sSLf -o /usr/local/bin/install-php-extensions https://github.com/mlocati/docker-php-extension-installer/releases/latest/download/install-php-extensions
+    - chmod +x /usr/local/bin/install-php-extensions
+    - install-php-extensions @composer pdo_sqlite pdo_mysql pdo_pgsql bcmath intl zip > /dev/null
+    - COMPOSER_CACHE_DIR=.cache/composer composer install --no-interaction --prefer-dist --no-progress
+    - cp .env.example .env && php artisan key:generate
+
+variables:
+  MYSQL_ROOT_PASSWORD: root
+  MYSQL_DATABASE: billing_test
+  POSTGRES_USER: postgres
+  POSTGRES_PASSWORD: postgres
+  POSTGRES_DB: billing_test
+
+sqlite:
+  stage: test
+  script:
+    - php artisan test
+    - vendor/bin/phpunit -c sdk/php/phpunit.xml
+
+mysql:
+  stage: test
+  services:
+    - name: mysql:8.4
+      alias: mysql
+  variables:
+    DB_HOST: mysql
+    DB_PORT: '3306'
+    DB_USERNAME: root
+    DB_PASSWORD: root
+  script:
+    - for i in $(seq 1 60); do php -r 'new PDO("mysql:host=mysql;port=3306", "root", "root");' 2>/dev/null && break; sleep 2; done
+    - vendor/bin/phpunit -c phpunit.mysql.xml
+
+pgsql:
+  stage: test
+  services:
+    - name: postgres:16
+      alias: postgres
+  variables:
+    DB_HOST: postgres
+    DB_PORT: '5432'
+    DB_USERNAME: postgres
+    DB_PASSWORD: postgres
+  script:
+    - for i in $(seq 1 60); do php -r 'new PDO("pgsql:host=postgres;port=5432;dbname=billing_test", "postgres", "postgres");' 2>/dev/null && break; sleep 2; done
+    - vendor/bin/phpunit -c phpunit.pgsql.xml
+
+lint:
+  stage: test
+  script:
+    - php artisan docs:openapi --check
+    - vendor/bin/pint --test app config database routes tests sdk
