@@ -111,7 +111,7 @@ Verified scenarios (round 7, real deliveries to a local receiver):
   tests (real parallel processes, MySQL only). The SDK has its own unit suite
   (`vendor/bin/phpunit -c sdk/php/phpunit.xml`, 251 tests), and a route parity test keeps it in step with `/v1`.
   The OpenAPI spec is checked against the code (`docs:openapi --check`). CI runs all of it, plus PostgreSQL 16, on
-  every push.
+  every push to `main` (GitLab, all green since `a4b67f1`).
 - **Probe rounds**: each round, agents attacked one area at a time, wrote failing probe tests
   (`tests/Feature/Probe`, 25 files, 123 tests kept as regression tests) and the bugs were fixed.
 
@@ -148,10 +148,14 @@ The dashboard (`/dashboard`) follows OWASP ASVS L2 / NIST 800-63B; full list and
 
 ## Operations: CI, deployment, load test
 
-- **CI** (`.github/workflows/ci.yml`): the suite on SQLite, on MySQL 8.4 (`phpunit.mysql.xml`) and on PostgreSQL 16
-  (`phpunit.pgsql.xml`), plus the SDK unit suite, `docs:openapi --check` and Pint over the whole tree. The Postgres job is the first real Postgres run: portability was reviewed (savepoint around
-  idempotency keys, NUL bytes refused with 400, 64-bit webhook signature timestamps, 63-character identifiers) but
-  never executed on Postgres.
+- **CI**: the repository lives on GitLab (`https://gitlab.com/love4php/Subscription`, branch `main`), whose pipeline
+  (`.gitlab-ci.yml`) runs the suite on SQLite, on MySQL 8.4 (`phpunit.mysql.xml`) and on PostgreSQL 16
+  (`phpunit.pgsql.xml`), plus the SDK unit suite, `docs:openapi --check` and Pint, with JUnit reports in the
+  pipeline's Tests tab. `.github/workflows/ci.yml` holds the same jobs for GitHub. The first Postgres runs found and
+  fixed: `notifications.data` as text (Filament reads it as JSON; now `json` on Postgres), payment method and feature
+  creates catching a duplicate without their own subtransaction (a unique violation aborts the surrounding Postgres
+  transaction), and test assertions relying on row order. The test configs set `memory_limit=1G` (PHP's 128M default
+  runs out on the dashboard tests).
 - **Deployment samples** in `deploy/`: supervisor workers (`webhooks` and `default`), crontab, nginx (HTTPS, HSTS) and
   `deploy.sh` (install, migrate, caches, `queue:restart`). `composer.json` requires the PHP extensions used at run time.
 - **Concurrency tests** (`tests/Feature/Concurrency`, skipped unless the connection is MySQL, so the MySQL CI job runs them):
@@ -287,7 +291,7 @@ The dashboard (`/dashboard`) follows OWASP ASVS L2 / NIST 800-63B; full list and
 
 ## Next steps to production
 
-1. **Push to GitHub and watch the first CI run**, especially the PostgreSQL job (first real Postgres run).
+1. **CI**: done; the GitLab pipeline is green on SQLite, MySQL and PostgreSQL. Keep it green on every push.
 2. **Queue supervisor, cron, nginx**: adapt the samples in `deploy/`; monitor `/health` and `billing:health`, alert
    if `billing:advance` stops (it drives renewals and dunning). Set `BILLING_ENGINE_SHARDS` for large volumes.
 3. **Proxies and TLS**: set `TRUSTED_PROXIES`, serve hosted pages, callbacks and the dashboard only over HTTPS;
