@@ -457,6 +457,15 @@ gateway's sandbox (or with a test terminal) with real credentials and confirm:
   `VERIFIED` after (reconciliation verifies only then; if the endpoint differs, reconciliation decides nothing for
   Zarinpal and only the cut-off cancels); how long before Zarinpal reverses an unverified payment (reconciliation must reach it
   first).
+  **Verified on `sandbox.zarinpal.com` (2026-11-09, local app, random UUID merchant id, 500,000 IRR):** request with
+  `currency` `IRR` (code `100`, authority `S000…`), the StartPay page showing 500,000 rials, the GET return with
+  `Authority` and `Status=OK|NOK`, a successful verify (invoice paid once, `ref_id` kept in `provider_details`), a
+  cancel (`NOK`: payment `canceled`, invoice open, no attempt counted), and `inquiry.json` answering `IN_BANK` for
+  unpaid or canceled authorities and `VERIFIED` once verified. Reconciliation of a lost return (server down while the
+  bank sent the customer back) settled the payment through inquiry then verify, and the late return afterwards
+  changed nothing (one payment, one ledger row, one `invoice.paid`). Still unchecked: the `PAID` status between payment
+  and verify (the sandbox goes straight from `IN_BANK` to `VERIFIED` after our verify), `101` on a repeated verify,
+  `IRT`, the reversal window, and the production host with a real merchant id.
 - **Zarinpal refunds**: the GraphQL endpoint (`next.zarinpal.com/api/v4/graphql/`) and whether a sandbox exists
   (`ZarinpalDriver::SANDBOX_GRAPHQL` is a placeholder); the bearer access token and the panel scope it needs; what
   `session_id` is (the driver sends the verify `ref_id`; if it is another id, for example from the `Session` query,
