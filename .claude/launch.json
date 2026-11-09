@@ -1,0 +1,17 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    {
+      "name": "billing",
+      "runtimeExecutable": "php",
+      "runtimeArgs": [
+        "artisan",
+        "serve",
+        "--host=localhost",
+        "--port=8001"
+      ],
+      "port": 8001,
+      "autoPort": false
+    }
+  ]
+}

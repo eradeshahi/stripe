@@ -498,6 +498,13 @@ gateway's sandbox (or with a test terminal) with real credentials and confirm:
   `refund.updated` fire for dashboard refunds with the fields the driver reads (`id`, `amount`, `currency`, `status`,
   `payment_intent`); that Adaptive Pricing (local-currency presentment) is off on the account, otherwise
   the collected currency differs from the invoice and the driver refunds it as a mismatch.
+  **Verified in Stripe test mode (2026-11-09, local app, card 4242):** Checkout Session create and the `success_url`
+  return verified server-side (a `send_invoice` invoice paid once, amount and currency matched, events once);
+  `setup_future_usage` on a `charge_automatically` invoice saved the card as a `pm_` method linked to the connection
+  and made it the customer's default; an `off_session` PaymentIntent charged it for the next invoice (`pi_...`,
+  succeeded, invoice paid); a partial refund through `/v1/refunds` succeeded (`issued_via` `gateway`). Still
+  unchecked: webhooks (need a public URL or the Stripe CLI), declines and 3-D Secure (`4000 0000 0000 0002`,
+  `4000 0027 6000 3184`), Adaptive Pricing.
 - **PayPal**: OAuth token and `expires_in`; order create with `payment_source.paypal.experience_context` returning a
   `payer-action` link; the return `?token=<order id>`; capture idempotency with `PayPal-Request-Id` and the 422 issue
   names (`ORDER_ALREADY_CAPTURED`, `INSTRUMENT_DECLINED`, ...); `verify-webhook-signature` with the raw body and the
