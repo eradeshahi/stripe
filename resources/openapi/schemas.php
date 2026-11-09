@@ -1037,6 +1037,46 @@ return [
             ],
         ],
     ],
+    'TaxSettings' => [
+        'type' => 'object',
+        'properties' => [
+            'object' => ['type' => 'string', 'enum' => ['tax.settings']],
+            'defaults' => [
+                'type' => 'object',
+                'properties' => [
+                    'tax_behavior' => ['type' => ['string', 'null'], 'enum' => ['inclusive', 'exclusive', 'inferred_by_currency', null]],
+                    'tax_code' => ['type' => 'null'],
+                ],
+            ],
+            'head_office' => [
+                'type' => ['object', 'null'],
+                'properties' => ['address' => ['$ref' => '#/components/schemas/Address']],
+            ],
+            'livemode' => ['type' => 'boolean'],
+            'status' => ['type' => 'string', 'enum' => ['active', 'pending']],
+            'status_details' => [
+                'type' => 'object',
+                'description' => '`{"active": {}}`, or `{"pending": {"missing_fields": [...]}}` while the head office address is missing.',
+            ],
+        ],
+    ],
+    'TaxRegistration' => [
+        'type' => 'object',
+        'properties' => [
+            'id' => ['type' => 'string', 'example' => 'taxreg_01hx...'],
+            'object' => ['type' => 'string', 'enum' => ['tax.registration']],
+            'active_from' => ['type' => 'integer', 'format' => 'unix-time'],
+            'country' => ['type' => 'string', 'description' => 'ISO 3166-1 alpha-2 code.'],
+            'country_options' => [
+                'type' => 'object',
+                'description' => 'Keyed by the lowercase country code: `{"us": {"state": "CA"}}`.',
+            ],
+            'created' => ['type' => ['integer', 'null'], 'format' => 'unix-time'],
+            'expires_at' => ['type' => ['integer', 'null'], 'format' => 'unix-time'],
+            'livemode' => ['type' => 'boolean'],
+            'status' => ['type' => 'string', 'enum' => ['active', 'scheduled', 'expired']],
+        ],
+    ],
     'TaxRateCreateParams' => [
         'type' => 'object',
         'properties' => [

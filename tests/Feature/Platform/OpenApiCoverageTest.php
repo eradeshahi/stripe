@@ -30,6 +30,20 @@ class OpenApiCoverageTest extends TestCase
         $this->assertEqualsCanonicalizing($routes->values()->all(), $documented);
     }
 
+    public function test_every_reference_points_at_a_defined_component(): void
+    {
+        $document = app(SpecGenerator::class)->build();
+        $dangling = [];
+
+        array_walk_recursive($document, function ($value, $key) use ($document, &$dangling) {
+            if ($key === '$ref' && is_string($value) && preg_match('~^#/components/([^/]+)/(.+)$~', $value, $m) && ! isset($document['components'][$m[1]][$m[2]])) {
+                $dangling[] = $value;
+            }
+        });
+
+        $this->assertSame([], array_values(array_unique($dangling)));
+    }
+
     public function test_openapi_spec_is_regenerated_from_the_code(): void
     {
         $this->artisan('docs:openapi --check')->assertExitCode(0);
