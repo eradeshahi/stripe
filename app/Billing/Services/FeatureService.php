@@ -35,12 +35,13 @@ class FeatureService
         }
 
         try {
-            return Feature::create([
+            // Own (sub)transaction: on Postgres a unique violation poisons the surrounding transaction, if any.
+            return DB::transaction(fn () => Feature::create([
                 'name' => $data['name'],
                 'lookup_key' => $data['lookup_key'],
                 'active' => true,
                 'metadata' => Patch::metadata(null, $data['metadata'] ?? []),
-            ]);
+            ]));
         } catch (UniqueConstraintViolationException) {
             throw $taken();
         }

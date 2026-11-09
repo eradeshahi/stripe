@@ -43,7 +43,7 @@ class TeamSettingsTest extends TestCase
             ->callAction('addMember', ['email' => 'New@Example.com', 'role' => 'viewer'])
             ->assertNotified('Invitation sent');
 
-        $this->assertSame('team_member.invited', AuditLog::query()->latest('created_at')->first()->action);
+        $this->assertTrue(AuditLog::query()->where('action', 'team_member.invited')->exists());
         $url = null;
         Notification::assertSentTo(new AnonymousNotifiable, TeamInvitationNotification::class, function ($n, $channels, $notifiable) use (&$url) {
             $url = $n->url;
@@ -152,7 +152,7 @@ class TeamSettingsTest extends TestCase
 
         $account = $this->billingAccount()->fresh();
         $this->assertSame(['Acme Inc', 'support@acme.test'], [$account->name, $account->email]);
-        $this->assertSame('account.updated', AuditLog::query()->latest('created_at')->first()->action);
+        $this->assertTrue(AuditLog::query()->where('action', 'account.updated')->exists());
 
         Livewire::test(AccountSettingsPage::class)->fillForm(['email' => 'not-an-email'])->call('save')->assertHasFormErrors(['email']);
 

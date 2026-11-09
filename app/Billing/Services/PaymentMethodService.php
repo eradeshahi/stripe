@@ -97,7 +97,8 @@ class PaymentMethodService
         }
 
         try {
-            return PaymentMethod::create([
+            // Own (sub)transaction: on Postgres a unique violation poisons the surrounding transaction, if any.
+            return DB::transaction(fn () => PaymentMethod::create([
                 'type' => $type,
                 'provider' => $gateway?->driver ?? $data['provider'] ?? config('billing.payments.default'),
                 'payment_gateway_id' => $gateway?->id ?? $data['payment_gateway_id'] ?? null,
@@ -105,7 +106,7 @@ class PaymentMethodService
                 'card' => $card ? ['brand' => strtolower($card['brand']), 'last4' => (string) $card['last4'], 'exp_month' => (int) $card['exp_month'], 'exp_year' => (int) $card['exp_year']] : null,
                 'billing_details' => $this->details([], $data['billing_details'] ?? []) ?: null,
                 'metadata' => Metadata::normalize($data['metadata'] ?? null) ?: null,
-            ]);
+            ]));
         } catch (UniqueConstraintViolationException) {
             throw new BillingException('A payment method with this provider and provider_reference already exists.', param: 'provider_reference', errorCode: 'resource_already_exists');
         }

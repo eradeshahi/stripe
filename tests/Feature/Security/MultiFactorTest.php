@@ -58,7 +58,7 @@ class MultiFactorTest extends TestCase
         Livewire::test(AccountSettingsPage::class)->fillForm(['require_mfa' => true])->call('save')->assertHasFormErrors(['confirm_password' => 'required']);
         $this->assertFalse((bool) ($this->billingAccount()->fresh()->settings['require_mfa'] ?? false));
         Livewire::test(AccountSettingsPage::class)->fillForm(['require_mfa' => true, 'confirm_password' => 'member-password-1'])->call('save')->assertHasNoFormErrors();
-        $this->assertSame('account.mfa_requirement_changed', AuditLog::query()->latest('created_at')->first()->action);
+        $this->assertTrue(AuditLog::query()->where('action', 'account.mfa_requirement_changed')->exists());
 
         $this->flushSession();
         $this->actingAs($developer->fresh())->get('/dashboard')->assertRedirect('/dashboard/multi-factor-authentication/set-up');

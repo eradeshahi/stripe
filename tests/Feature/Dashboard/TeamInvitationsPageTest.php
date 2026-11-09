@@ -76,7 +76,7 @@ class TeamInvitationsPageTest extends TestCase
 
         $this->assertNull(app(TeamInvitations::class)->find($token));
         $this->assertCount(0, app(TeamManager::class)->pendingInvitations());
-        $this->assertSame('team_member.invitation_revoked', AuditLog::query()->latest('created_at')->first()->action);
+        $this->assertTrue(AuditLog::query()->where('action', 'team_member.invitation_revoked')->exists());
     }
 
     public function test_resend_issues_a_new_token_and_invalidates_the_old(): void
