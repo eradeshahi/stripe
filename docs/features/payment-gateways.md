@@ -502,9 +502,14 @@ gateway's sandbox (or with a test terminal) with real credentials and confirm:
   return verified server-side (a `send_invoice` invoice paid once, amount and currency matched, events once);
   `setup_future_usage` on a `charge_automatically` invoice saved the card as a `pm_` method linked to the connection
   and made it the customer's default; an `off_session` PaymentIntent charged it for the next invoice (`pi_...`,
-  succeeded, invoice paid); a partial refund through `/v1/refunds` succeeded (`issued_via` `gateway`). Still
-  unchecked: webhooks (need a public URL or the Stripe CLI), declines and 3-D Secure (`4000 0000 0000 0002`,
-  `4000 0027 6000 3184`), Adaptive Pricing.
+  succeeded, invoice paid); a partial refund through `/v1/refunds` succeeded (`issued_via` `gateway`). Declines and
+  3-D Secure: a Checkout decline (`4000 0000 0000 0002`) stays on Stripe's page and leaves our payment
+  `requires_action` with no attempt counted, and a retry with another card on the same session pays the invoice;
+  a Checkout payment with `4000 0025 0000 3155` passed the 3-D Secure challenge, paid the invoice and saved the card;
+  off-session, `pm_card_chargeCustomerFail` failed with `card_declined` and `pm_card_authenticationRequired` with
+  `authentication_required` (HTTP 402 with `error.payment_intent`), each counting one attempt, storing Stripe's
+  message in `last_payment_error` and sending `invoice.payment_failed`. Still unchecked: webhooks (need a public URL
+  or the Stripe CLI) and Adaptive Pricing.
 - **PayPal**: OAuth token and `expires_in`; order create with `payment_source.paypal.experience_context` returning a
   `payer-action` link; the return `?token=<order id>`; capture idempotency with `PayPal-Request-Id` and the 422 issue
   names (`ORDER_ALREADY_CAPTURED`, `INSTRUMENT_DECLINED`, ...); `verify-webhook-signature` with the raw body and the
