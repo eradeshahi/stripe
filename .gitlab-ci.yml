@@ -21,6 +21,13 @@ default:
     - COMPOSER_CACHE_DIR=.cache/composer composer install --no-interaction --prefer-dist --no-progress
     - cp .env.example .env && php artisan key:generate
 
+# Failed tests show in the pipeline's Tests tab even when the job log is cut off.
+.junit: &junit
+  artifacts:
+    when: always
+    reports:
+      junit: junit.xml
+
 variables:
   MYSQL_ROOT_PASSWORD: root
   MYSQL_DATABASE: billing_test
@@ -29,12 +36,14 @@ variables:
   POSTGRES_DB: billing_test
 
 sqlite:
+  <<: *junit
   stage: test
   script:
-    - php artisan test
+    - php artisan test --log-junit junit.xml
     - vendor/bin/phpunit -c sdk/php/phpunit.xml
 
 mysql:
+  <<: *junit
   stage: test
   services:
     - name: mysql:8.4
@@ -46,9 +55,10 @@ mysql:
     DB_PASSWORD: root
   script:
     - for i in $(seq 1 60); do php -r 'new PDO("mysql:host=mysql;port=3306", "root", "root");' 2>/dev/null && break; sleep 2; done
-    - vendor/bin/phpunit -c phpunit.mysql.xml
+    - vendor/bin/phpunit -c phpunit.mysql.xml --log-junit junit.xml
 
 pgsql:
+  <<: *junit
   stage: test
   services:
     - name: postgres:16
@@ -60,7 +70,7 @@ pgsql:
     DB_PASSWORD: postgres
   script:
     - for i in $(seq 1 60); do php -r 'new PDO("pgsql:host=postgres;port=5432;dbname=billing_test", "postgres", "postgres");' 2>/dev/null && break; sleep 2; done
-    - vendor/bin/phpunit -c phpunit.pgsql.xml
+    - vendor/bin/phpunit -c phpunit.pgsql.xml --log-junit junit.xml
 
 lint:
   stage: test
