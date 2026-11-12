@@ -8,6 +8,7 @@ use App\Billing\Enums\UserRole;
 use App\Billing\Jobs\SendCustomerNotification;
 use App\Billing\Services\EventRecorder;
 use App\Billing\Services\InvoiceService;
+use App\Billing\Services\PortalSessionService;
 use App\Billing\Services\SubscriptionService;
 use App\Billing\Support\LocalDate;
 use App\Billing\Support\Locale;
@@ -209,7 +210,16 @@ class CustomerEmailsTest extends TestCase
 
         preg_match('#/p/[A-Za-z0-9]{48}#', Mail::sent(CustomerNotificationMail::class)->first()->render(), $link);
         $this->travelTo(now()->addDays(6));
-        $this->get($link[0])->assertRedirect('/portal');
+        // A mail scanner fetching the link only gets the button page; pressing it opens the portal once.
+        $this->get($link[0])->assertOk()->assertSee(__('Open portal'))->assertHeader('Referrer-Policy', 'no-referrer');
+        $this->get($link[0])->assertOk();
+        $this->post($link[0])->assertRedirect('/portal');
+        $this->post($link[0])->assertStatus(410);
+
+        preg_match('#/p/[A-Za-z0-9]{48}#', $this->inMode(false, fn () => app(PortalSessionService::class)->emailLink($subscription->customer)), $other);
+        $this->inMode(false, fn () => $subscription->customer->delete());
+        $this->get($other[0])->assertStatus(410);
+        $this->post($other[0])->assertStatus(410);
     }
 
     public function test_renewal_reminder_follows_the_test_clock_once_per_period_in_the_customer_language(): void
@@ -255,7 +265,7 @@ class CustomerEmailsTest extends TestCase
             'type' => 'card', 'card' => ['brand' => 'visa', 'last4' => '4242', 'exp_month' => $month, 'exp_year' => $year],
         ]);
 
-        $jenny = $this->makeCustomer();
+        $jenny = $this->makeCustomer(['name' => '[Update your card](https://evil.example)']);
         $expiring = $card($jenny, 12, 2026);
         $this->makeSubscription($jenny, null, ['default_payment_method' => $expiring->id]);
 
@@ -285,7 +295,8 @@ class CustomerEmailsTest extends TestCase
         Mail::assertSent(CustomerNotificationMail::class, fn (CustomerNotificationMail $mail) => $mail->hasTo('clock@example.com'));
         Mail::assertSent(CustomerNotificationMail::class, fn (CustomerNotificationMail $mail) => $mail->hasTo('jenny@example.com')
             && str_contains($mail->render(), 'Visa card ending in 4242 expires at the end of 12/2026')
-            && str_contains($mail->render(), '/p/'));
+            && str_contains($mail->render(), '/p/')
+            && ! str_contains($mail->render(), 'href="https://evil.example"'));
     }
 
     public function test_refund_receipt_only_for_succeeded_refunds_once_each(): void

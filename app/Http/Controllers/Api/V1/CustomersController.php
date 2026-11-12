@@ -52,7 +52,7 @@ class CustomersController extends Controller
         ]);
 
         $limit = (int) $request->query('limit', 10);
-        $offset = $request->query('page') === null ? 0 : (int) base64_decode((string) $request->query('page'), true);
+        $offset = CustomerSearch::offset($request->query('page'));
 
         $query = Customer::query()->where('guest', false)->orderByDesc('id');
         CustomerSearch::apply($query, (string) $request->query('query'));

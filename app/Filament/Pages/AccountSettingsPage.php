@@ -35,6 +35,7 @@ use Filament\Schemas\Components\View;
 use Filament\Schemas\Schema;
 use Filament\Support\Icons\Heroicon;
 use Illuminate\Contracts\Support\Htmlable;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Gate;
 use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
@@ -185,7 +186,23 @@ class AccountSettingsPage extends Page
     /** @param  array<string, mixed>  $state */
     private function persist(array $state): void
     {
-        $account = app(BillingContext::class)->account();
+        $replaced = DB::transaction(fn (): array => $this->write($state));
+        app(BillingContext::class)->account()->refresh();
+
+        foreach ($replaced as $file) {
+            app(BrandingImages::class)->delete($file);
+        }
+    }
+
+    /**
+     * The row is re-read under a lock: a concurrent save of the other role (owner settings, admin branding) is kept.
+     *
+     * @param  array<string, mixed>  $state
+     * @return list<string> branding files that were replaced
+     */
+    private function write(array $state): array
+    {
+        $account = Account::query()->lockForUpdate()->findOrFail(app(BillingContext::class)->account()->id);
         $owner = Gate::allows('account.manage');
         $before = $account->only(self::FIELDS);
         $events = app(AccountEvents::class);
@@ -207,13 +224,6 @@ class AccountSettingsPage extends Page
         }
 
         $account->forceFill(['settings' => $settings])->save();
-
-        foreach (['icon', 'logo'] as $kind) {
-            if ($brandingBefore[$kind] !== $branding[$kind]) {
-                app(BrandingImages::class)->delete($brandingBefore[$kind]);
-            }
-        }
-
         $events->updated($account, $snapshot);
 
         if ($account->wasChanged(self::FIELDS)) {
@@ -227,6 +237,11 @@ class AccountSettingsPage extends Page
         if ($branding !== $brandingBefore) {
             app(AuditLogger::class)->record('account.branding_updated', $account, $brandingBefore, $branding);
         }
+
+        return array_values(array_filter(array_map(
+            fn (string $kind) => $brandingBefore[$kind] !== $branding[$kind] ? $brandingBefore[$kind] : null,
+            ['icon', 'logo'],
+        )));
     }
 
     /** @param  array<string, mixed>  $state */

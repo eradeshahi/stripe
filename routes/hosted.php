@@ -23,6 +23,7 @@ Route::middleware('throttle:60,1')->group(function (): void {
     Route::get('/q/{token}/pdf', [HostedQuoteController::class, 'pdf']);
 
     Route::get('/p/{token}', [PortalController::class, 'open']);
+    Route::post('/p/{token}', [PortalController::class, 'claim']);
     Route::get('/portal', [PortalController::class, 'home']);
     Route::get('/portal/return', [PortalController::class, 'leave']);
     Route::post('/portal/invoices/{invoice}/pay', [PortalController::class, 'pay']);

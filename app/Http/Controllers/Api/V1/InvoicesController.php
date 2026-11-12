@@ -304,7 +304,6 @@ class InvoicesController extends Controller
         return Invoice::query()->with($with)->find($id) ?? throw BillingException::missing("No such invoice: ':id'", replace: ['id' => $id]);
     }
 
-    /** @return list<string> */
     public function search(Request $request): JsonResponse
     {
         Expand::parse($request, self::EXPANDABLE, list: true);
@@ -317,6 +316,7 @@ class InvoicesController extends Controller
         return response()->json(InvoiceSearch::result($query, $request, InvoiceResource::class));
     }
 
+    /** @return list<string> */
     private function expansions(Request $request): array
     {
         return array_filter([

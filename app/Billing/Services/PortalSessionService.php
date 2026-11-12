@@ -114,6 +114,7 @@ class PortalSessionService
                 'configuration_id' => $config->id,
                 'return_url' => $config->default_return_url,
                 'secret_hash' => hash('sha256', $secret),
+                'emailed' => true,
                 'expires_at' => app(Clock::class)->wall()->addDays(self::EMAIL_LINK_TTL_DAYS),
             ]);
             $this->events->record('billing_portal.session.created', $session);
@@ -129,7 +130,7 @@ class PortalSessionService
      */
     public function open(string $secret): ?array
     {
-        $found = strlen($secret) >= 32 ? BillingPortalSession::withoutGlobalScopes()->where('secret_hash', hash('sha256', $secret))->first() : null;
+        $found = $this->unopened($secret);
         $account = $found ? Account::query()->find($found->account_id) : null;
 
         if (! $found || ! $account) {
@@ -151,6 +152,14 @@ class PortalSessionService
         return $claimed === 1 ? ['session' => $found->refresh(), 'account' => $account, 'cookie' => $found->id.'.'.$token] : null;
     }
 
+    /** An unused, unexpired link whose customer still exists; nothing is claimed. */
+    public function unopened(string $secret): ?BillingPortalSession
+    {
+        $found = strlen($secret) >= 32 ? BillingPortalSession::withoutGlobalScopes()->where('secret_hash', hash('sha256', $secret))->first() : null;
+
+        return $found && $found->opened_at === null && $found->expires_at->isFuture() && $this->customerExists($found) ? $found : null;
+    }
+
     /** @return array{session: BillingPortalSession, account: Account}|null */
     public function authenticate(?string $cookie): ?array
     {
@@ -158,13 +167,20 @@ class PortalSessionService
 
         $found = $id !== '' && $token !== '' ? BillingPortalSession::withoutGlobalScopes()->find($id) : null;
 
-        if (! $found || ! $found->access_hash || ! hash_equals($found->access_hash, hash('sha256', $token)) || ! $found->access_expires_at?->isFuture()) {
+        if (! $found || ! $found->access_hash || ! hash_equals($found->access_hash, hash('sha256', $token)) || ! $found->access_expires_at?->isFuture() || ! $this->customerExists($found)) {
             return null;
         }
 
         $account = Account::query()->find($found->account_id);
 
         return $account ? ['session' => $found, 'account' => $account] : null;
+    }
+
+    /** A deleted customer's links and open sessions stop working at once. */
+    private function customerExists(BillingPortalSession $session): bool
+    {
+        return Customer::withoutGlobalScopes()->whereKey($session->customer_id)
+            ->where('account_id', $session->account_id)->where('livemode', $session->livemode)->whereNull('deleted_at')->exists();
     }
 
     /** Deletes sessions whose links and cookies have long expired; run inside a billing context. */

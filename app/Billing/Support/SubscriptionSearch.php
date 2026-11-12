@@ -41,7 +41,7 @@ final class SubscriptionSearch
         ]);
 
         $limit = (int) $request->query('limit', 10);
-        $offset = $request->query('page') === null ? 0 : (int) base64_decode((string) $request->query('page'), true);
+        $offset = CustomerSearch::offset($request->query('page'));
 
         self::apply($query->orderByDesc('id'), (string) $request->query('query'));
 

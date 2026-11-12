@@ -24,6 +24,7 @@ class BillingPortalSession extends Model
     {
         return [
             'flow' => 'array',
+            'emailed' => 'boolean',
             'expires_at' => 'immutable_datetime',
             'opened_at' => 'immutable_datetime',
             'access_expires_at' => 'immutable_datetime',

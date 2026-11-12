@@ -15,6 +15,8 @@ final class CustomerSearch
 {
     private const TEXT = ['email', 'name', 'phone', 'external_id'];
 
+    private const MAX_OFFSET = 10000;
+
     /** @param  Builder<Customer>  $query */
     public static function apply(Builder $query, string $expression): void
     {
@@ -30,6 +32,22 @@ final class CustomerSearch
                 $group->{$method}(fn (Builder $q) => self::clause($q, $clause));
             }
         });
+    }
+
+    /** The `page` cursor of every search endpoint; deep offsets are refused, as each one scans the skipped rows. */
+    public static function offset(?string $page): int
+    {
+        if ($page === null) {
+            return 0;
+        }
+
+        $decoded = base64_decode($page, true);
+
+        if ($decoded === false || ! ctype_digit($decoded) || (int) $decoded > self::MAX_OFFSET) {
+            throw BillingException::invalid('Invalid page cursor.', 'page');
+        }
+
+        return (int) $decoded;
     }
 
     /** @return array{list<string>, string} */

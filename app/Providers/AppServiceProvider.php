@@ -16,6 +16,7 @@ use App\Models\SubscriptionItem;
 use Filament\Actions\Exports\Models\Export;
 use Illuminate\Http\Middleware\TrustProxies;
 use Illuminate\Http\Resources\Json\JsonResource;
+use Illuminate\Mail\Markdown;
 use Illuminate\Queue\Events\JobExceptionOccurred;
 use Illuminate\Queue\Events\Looping;
 use Illuminate\Support\Facades\Event;
@@ -34,6 +35,8 @@ class AppServiceProvider extends ServiceProvider
     public function boot(): void
     {
         JsonResource::withoutWrapping();
+        // Names and other values in customer emails must stay text: "[Pay here](https://...)" in a name is not a link.
+        Markdown::withSecuredEncoding();
         Gate::policy(TenantExport::class, ExportPolicy::class);
 
         foreach ([Subscription::class, SubscriptionItem::class, Invoice::class] as $model) {

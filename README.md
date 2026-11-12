@@ -325,6 +325,9 @@ clock customers at their clock's frozen time. `invoice.paid` is the payment rece
 
 Portal links in these emails open the customer portal once (like every portal link) and wait up to 7 days to be
 opened, so a customer who needs the portal again later gets a new link from you (`POST /v1/billing_portal/sessions`).
+Opening such a link shows an "Open portal" button and only pressing it uses the link, so mail scanners that fetch
+every link do not use it up. Links of a deleted customer stop working at once. Values in customer emails (names,
+product names) are plain text: Markdown in them is not rendered as links.
 
 ### Dashboard roles
 

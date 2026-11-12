@@ -37,7 +37,25 @@ class PortalController extends Controller
         private readonly Clock $clock,
     ) {}
 
+    /** Emailed links only show a button: mail scanners fetch every link, and a fetch must not use the link up. */
     public function open(Request $request, string $token): RedirectResponse|Response
+    {
+        $pending = $this->sessions->unopened($token);
+
+        if ($pending?->emailed) {
+            $account = Account::query()->findOrFail($pending->account_id);
+            $page = $this->context->runAs($account, (bool) $pending->livemode, fn () => Locale::run(
+                Locale::forCustomerId($pending->customer_id, $account),
+                fn () => View::make('portal.open', ['account' => $account, 'action' => url('/p/'.$token), 'testMode' => ! $pending->livemode])->render(),
+            ));
+
+            return $this->secure(response($page));
+        }
+
+        return $this->claim($request, $token);
+    }
+
+    public function claim(Request $request, string $token): RedirectResponse|Response
     {
         $opened = $this->sessions->open($token);
 

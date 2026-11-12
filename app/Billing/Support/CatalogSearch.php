@@ -48,7 +48,7 @@ final class CatalogSearch
         ]);
 
         $limit = (int) $request->query('limit', 10);
-        $offset = $request->query('page') === null ? 0 : (int) base64_decode((string) $request->query('page'), true);
+        $offset = CustomerSearch::offset($request->query('page'));
 
         // Product ids may be custom, so only created_at gives newest first.
         $query->when($kind === 'product', fn (Builder $q) => $q->orderByDesc('created_at'))->orderByDesc('id');

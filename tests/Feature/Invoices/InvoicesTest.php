@@ -103,6 +103,9 @@ class InvoicesTest extends TestCase
         $this->assertSame([$big['id']], $ids('created>1', ['limit' => 1, 'page' => $next]));
 
         $this->getJson('/v1/invoices/search?'.http_build_query(['query' => "customer:'{$customer->id}'"]), $this->apiHeaders(livemode: true))->assertOk()->assertJsonPath('data', []);
+        foreach ([base64_encode('10001'), base64_encode('-1'), 'not-a-cursor'] as $page) {
+            $this->getJson('/v1/invoices/search?'.http_build_query(['query' => 'created>1', 'page' => $page]), $this->h())->assertStatus(400)->assertJsonPath('error.param', 'page');
+        }
         foreach (["status:'bogus'", "nope:'x'", "total~'50'", "total:'abc'"] as $bad) {
             $this->getJson('/v1/invoices/search?query='.urlencode($bad), $this->h())->assertStatus(400)->assertJsonPath('error.param', 'query');
         }
