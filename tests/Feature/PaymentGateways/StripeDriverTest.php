@@ -770,6 +770,44 @@ class StripeDriverTest extends TestCase
             ->assertStatus(400)->assertJsonPath('error.code', 'payment_gateway_unavailable');
     }
 
+    public function test_expiring_a_setup_session_closes_its_stripe_page_and_a_card_saved_there_later_is_ignored(): void
+    {
+        $gateway = $this->gateway();
+        $customer = $this->makeCustomer();
+        $open = function (string $reference) use ($customer): string {
+            $this->answerSessions(['id' => $reference, 'url' => "https://checkout.stripe.com/c/pay/{$reference}", 'livemode' => false]);
+
+            return $this->postJson('/v1/checkout/sessions', ['mode' => 'setup', 'customer' => $customer->id, 'success_url' => 'https://shop.test/saved'], $this->apiHeaders())->assertOk()->json('id');
+        };
+        $expireAt = function (array $expire, array $current = []): void {
+            Http::swap(new Factory);
+            Http::fake([
+                self::API.'/v1/checkout/sessions/*/expire' => Http::response(...$expire),
+                self::API.'/v1/checkout/sessions/*' => Http::response($current + ['livemode' => false]),
+            ]);
+        };
+
+        $this->stripeObjects([]);
+        $session = $open('cs_stripe_revoked');
+        $expireAt([['id' => 'cs_stripe_revoked', 'status' => 'expired', 'livemode' => false]]);
+        $this->postJson("/v1/checkout/sessions/{$session}/expire", [], $this->apiHeaders())->assertOk()->assertJsonPath('status', 'expired');
+        Http::assertSent(fn (HttpRequest $r) => $r->method() === 'POST' && $r->url() === self::API.'/v1/checkout/sessions/cs_stripe_revoked/expire');
+
+        $this->stripeObjects([
+            '/v1/setup_intents/seti_late' => ['id' => 'seti_late', 'status' => 'succeeded', 'usage' => 'off_session', 'customer' => 'cus_stripe_1',
+                'payment_method' => $this->card('pm_late', 'cus_stripe_1'), 'metadata' => ['checkout_session' => $session]],
+        ]);
+        $this->webhook($gateway, $this->event('evt_late', 'setup_intent.succeeded', ['id' => 'seti_late']))->assertOk();
+        $this->assertSame(0, PaymentMethod::query()->count());
+
+        // Already saved at Stripe: the merchant is told, and the session stays open for its webhook.
+        $this->stripeObjects([]);
+        $saved = $open('cs_stripe_saved');
+        $expireAt([['error' => ['type' => 'invalid_request_error']], 400], ['id' => 'cs_stripe_saved', 'status' => 'complete']);
+        $this->postJson("/v1/checkout/sessions/{$saved}/expire", [], $this->apiHeaders())->assertStatus(409)->assertJsonPath('error.code', 'checkout_session_not_open');
+        $this->assertSame('open', CheckoutSession::query()->find($saved)->status);
+    }
+
     public function test_the_portal_offers_add_a_card_through_a_setup_session_when_payment_method_changes_are_enabled(): void
     {
         $this->gateway();

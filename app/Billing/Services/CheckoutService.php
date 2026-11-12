@@ -6,6 +6,7 @@ use App\Billing\Enums\InvoiceStatus;
 use App\Billing\Enums\SubscriptionStatus;
 use App\Billing\Exceptions\BillingException;
 use App\Billing\Payments\Gateways\GatewayException;
+use App\Billing\Payments\Gateways\GatewayRegistry;
 use App\Billing\Payments\Gateways\GatewayResolver;
 use App\Billing\Payments\Gateways\GatewayTarget;
 use App\Billing\Support\Amount;
@@ -23,13 +24,16 @@ use App\Models\CheckoutSessionItem;
 use App\Models\Customer;
 use App\Models\Invoice;
 use App\Models\Payment;
+use App\Models\PaymentGateway;
 use App\Models\PaymentLink;
 use App\Models\Price;
 use App\Models\PromotionCode;
 use Carbon\CarbonImmutable;
+use Illuminate\Http\Client\HttpClientException;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Validator;
 use Illuminate\Validation\Rule;
+use RuntimeException;
 use Throwable;
 
 /**
@@ -291,6 +295,11 @@ class CheckoutService
 
     public function expire(CheckoutSession $session, bool $lapsedOnly = false): CheckoutSession
     {
+        // The gateway's own setup page would otherwise keep saving cards to the customer until its expires_at.
+        if (! $lapsedOnly && $session->mode === 'setup' && $session->isOpen() && $session->provider_reference !== null) {
+            $this->expireAtGateway($session);
+        }
+
         return DB::transaction(function () use ($session, $lapsedOnly): CheckoutSession {
             $session = CheckoutSession::query()->lockForUpdate()->findOrFail($session->id);
 
@@ -307,6 +316,25 @@ class CheckoutService
 
             return $session;
         });
+    }
+
+    private function expireAtGateway(CheckoutSession $session): void
+    {
+        $gateway = PaymentGateway::query()->find($session->payment_gateway_id);
+
+        if ($gateway?->definition() === null) {
+            return;
+        }
+
+        try {
+            app(GatewayRegistry::class)->make($gateway->connection())->expireSetup($session);
+        } catch (HttpClientException|RuntimeException $e) {
+            if ($e instanceof BillingException) {
+                throw $e;
+            }
+
+            throw BillingException::state('The session could not be expired at the payment gateway; try again.');
+        }
     }
 
     /** Sweep: run inside a billing context. Sessions of test clock customers lapse on their clock's time when next read. */

@@ -78,6 +78,7 @@ class PaymentsTest extends TestCase
         $this->assertSame(PaymentStatus::Succeeded, Payment::query()->find($payment['id'])->status);
         $this->assertSame(InvoiceStatus::Paid, $invoice->fresh()->status);
         $this->assertEqualsCanonicalizing(['payment.requires_action', 'payment.succeeded'], Event::query()->where('type', 'like', 'payment.%')->pluck('type')->all());
+        $this->assertSame($invoice->id, Event::query()->where('type', 'invoice.payment_action_required')->sole()->object_id);
 
         $this->getJson("/v1/payments/{$payment['id']}?expand[]=invoice", $this->apiHeaders())
             ->assertOk()->assertJsonPath('amount_received', $invoice->amount_remaining)->assertJsonPath('invoice.id', $invoice->id);
@@ -247,6 +248,7 @@ class PaymentsTest extends TestCase
         $event = Event::query()->where('type', 'payment.refunded')->orderByDesc('id')->first();
         $this->assertSame(['refunded_amount' => 300], $event->previous_attributes);
         $this->getJson($url, $headers)->assertJsonCount(2, 'data');
+        $this->assertEqualsCanonicalizing([$first['id'], $pending['id']], Event::query()->where('type', 'refund.created')->pluck('object_id')->all());
         $this->getJson("{$url}/{$first['id']}", $this->apiHeaders(account: $this->createAccount('Mallory')))->assertStatus(404);
     }
 

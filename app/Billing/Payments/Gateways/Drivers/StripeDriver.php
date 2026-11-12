@@ -4,6 +4,7 @@ namespace App\Billing\Payments\Gateways\Drivers;
 
 use App\Billing\Enums\CollectionMethod;
 use App\Billing\Enums\PaymentStatus;
+use App\Billing\Exceptions\BillingException;
 use App\Billing\Payments\GatewayCustomers;
 use App\Billing\Payments\Gateways\AbstractGatewayDriver;
 use App\Billing\Payments\Gateways\CredentialField;
@@ -150,10 +151,31 @@ class StripeDriver extends AbstractGatewayDriver
         return ($body['metadata']['checkout_session'] ?? null) === $session->id ? $this->setupSessionNotice($body) : null;
     }
 
+    public function expireSetup(CheckoutSession $session): void
+    {
+        if ($session->provider_reference === null || $this->keyProblem() !== null) {
+            return;
+        }
+
+        $response = $this->http()->post("/v1/checkout/sessions/{$session->provider_reference}/expire");
+
+        if ($response->successful() || $response->status() === 404) {
+            return;
+        }
+
+        $current = $this->fetch("/v1/checkout/sessions/{$session->provider_reference}");
+
+        if (($current['status'] ?? null) === 'expired') {
+            return;
+        }
+
+        throw ($current['status'] ?? null) === 'complete'
+            ? new BillingException('The customer already saved a payment method with this session at Stripe.', status: 409, errorCode: 'checkout_session_not_open')
+            : new RuntimeException("Stripe could not expire the setup session (status {$response->status()}).");
+    }
+
     /**
-     * Checkout runs under a Stripe customer of ours (metadata billing_customer), created on first use: the cards it
-     * saves, and cards added to that customer at Stripe later, can then be mapped back. A mapped customer deleted at
-     * Stripe is replaced once.
+     * A Stripe customer tagged with ours (metadata billing_customer), so cards saved to it later map back.
      *
      * @param  array<string, mixed>  $params
      * @return array{0: Response, 1: ?string} the session answer and the Stripe customer it was opened for
@@ -375,10 +397,7 @@ class StripeDriver extends AbstractGatewayDriver
         };
     }
 
-    /**
-     * The endpoint is created with the driver's API version, so events have the shape verifyWebhook() reads. Endpoints
-     * of this connection (metadata) or this URL are replaced: Stripe shows a secret only when it creates one.
-     */
+    /** Existing endpoints for this connection are replaced: Stripe shows a secret only when it creates one. */
     public function registerWebhook(string $url, ?string $replaces = null): WebhookRegistration
     {
         if ($problem = $this->keyProblem()) {
@@ -546,11 +565,7 @@ class StripeDriver extends AbstractGatewayDriver
         return $this->methodDetails($method);
     }
 
-    /**
-     * Card events re-fetch the object they name; the gateway customer is mapped to ours by the core. A card is only
-     * mirrored once Stripe holds it for a customer, which needs the customer's consent (setup_future_usage, a
-     * SetupIntent) or the merchant's own attach.
-     */
+    /** Only a card Stripe holds for a customer is mirrored: that needs the customer's consent or the merchant's attach. */
     private function methodByWebhook(string $type, string $id, string $callbackId): ?PaymentResult
     {
         if (! preg_match('/^[A-Za-z0-9_]+$/', $id) || $this->keyProblem() !== null) {

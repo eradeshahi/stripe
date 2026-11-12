@@ -76,6 +76,8 @@ abstract class AbstractGatewayDriver implements GatewayDriver
         return null;
     }
 
+    public function expireSetup(CheckoutSession $session): void {}
+
     /**
      * Idempotency key of a gateway refund: a retry of an unrecorded refund (a timeout) repeats it, while a second
      * refund of the same amount gets a new key once the first is recorded, pending or not. A refund that failed gives

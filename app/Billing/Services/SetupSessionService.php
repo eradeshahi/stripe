@@ -23,11 +23,7 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Validator;
 use Throwable;
 
-/**
- * Checkout Sessions in mode=setup: the customer saves a method at the gateway's own page (Stripe Checkout), nothing
- * is charged. The return (verified server-to-server) and the gateway's signed webhook both save it through
- * PaymentMethodService::mirror(), whichever comes first.
- */
+/** Checkout Sessions in mode=setup: the return and the signed webhook both save the method, whichever comes first. */
 class SetupSessionService
 {
     private const FIELDS = ['mode', 'customer', 'success_url', 'cancel_url', 'payment_gateway', 'currency', 'client_reference_id', 'metadata', 'expires_at'];
@@ -123,10 +119,7 @@ class SetupSessionService
         return $this->gatewayFor($customer) !== null;
     }
 
-    /**
-     * The customer came back from the gateway (/c/setup/{token}). The gateway says whether a method was saved; the
-     * browser only says which session came back. Returns where to send the customer.
-     */
+    /** /c/setup/{token}: the gateway, not the browser, says whether a method was saved. Returns the redirect target. */
     public function handleReturn(string $token): ?string
     {
         $found = strlen($token) >= 40 ? CheckoutSession::withoutGlobalScopes()->where('secret_hash', hash('sha256', $token))->where('mode', 'setup')->first() : null;

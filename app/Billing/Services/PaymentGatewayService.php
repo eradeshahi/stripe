@@ -73,17 +73,12 @@ class PaymentGatewayService
             return $gateway;
         });
 
-        // Left empty, the webhook credential is the platform's to fill: the endpoint is created at the gateway.
         $manual = array_filter(array_intersect_key($credentials, array_flip($definition->registrationFields())), 'filled');
 
         return $definition->supports(GatewayCapability::WebhookRegistration) && $manual === [] ? $this->registerWebhook($gateway) : $gateway;
     }
 
-    /**
-     * Creates the connection's webhook endpoint at the gateway with its own credentials and stores what it fills
-     * (signing secret, webhook id). A failure is stored on the connection, never thrown: the connection still works
-     * for returns, and the merchant can retry or register by hand.
-     */
+    /** A failure is stored on the connection, not thrown: returns still settle payments and it can be retried. */
     public function registerWebhook(PaymentGateway $gateway): PaymentGateway
     {
         if (! $gateway->definition()?->supports(GatewayCapability::WebhookRegistration)) {
@@ -130,7 +125,6 @@ class PaymentGatewayService
         $url = $gateway->webhookUrl();
 
         try {
-            // Gateways only call public https addresses; a local or plain-http APP_URL cannot be registered.
             $this->urls->parse($url, livemode: true);
         } catch (UnsafeWebhookDestination) {
             return [null, "Automatic registration needs a public https webhook URL, and {$url} is not one (check APP_URL). Register the webhook at the gateway yourself and enter its credential."];
@@ -280,8 +274,7 @@ class PaymentGatewayService
     }
 
     /**
-     * After a credentials change of a connection whose webhook the platform registered: a webhook credential typed by
-     * hand makes it manual (our endpoint is deleted), a new key registers again (it may be another gateway account).
+     * A webhook credential typed by hand makes the webhook manual; a new key registers again (maybe another account).
      *
      * @param  array<string, mixed>  $old
      * @param  array<string, mixed>  $new
@@ -331,7 +324,6 @@ class PaymentGatewayService
             $gateway->is_default && $this->promoteSuccessor($gateway);
         });
 
-        // The endpoint the platform created would keep calling a URL that now answers 404.
         is_string($endpoint) && $this->removeWebhookQuietly($gateway->connection(), $endpoint);
     }
 

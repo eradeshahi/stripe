@@ -2,11 +2,7 @@
 
 namespace App\Billing\Payments\Gateways;
 
-/**
- * A saved method the gateway reports (a signed webhook, re-fetched server-to-server) or a completed setup. Nothing in
- * it comes from the browser. The core maps $customerReference to one of our customers through the stored mapping, or
- * through $customerHint: our cus_ id the driver read from the gateway customer itself (Stripe metadata).
- */
+/** A saved method the gateway reported (re-fetched server-to-server); nothing in it comes from the browser. */
 final readonly class PaymentMethodNotice
 {
     public const ATTACHED = 'attached';

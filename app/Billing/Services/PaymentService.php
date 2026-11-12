@@ -551,6 +551,10 @@ class PaymentService
 
             if ($changed && $result->status !== PaymentStatus::Canceled) {
                 $this->events->record("payment.{$result->status->value}", $payment);
+
+                if ($result->status === PaymentStatus::RequiresAction && $payment->invoice) {
+                    $this->events->record('invoice.payment_action_required', $payment->invoice);
+                }
             }
 
             if ($result->status === PaymentStatus::Succeeded) {

@@ -1767,6 +1767,8 @@
     "Register webhook": "ثبت وب‌هوک",
     "Creates the webhook endpoint at the gateway with this connection's credentials and stores its credential. An endpoint already pointing at this connection is replaced.": "وب‌هوک را با اطلاعات همین اتصال در درگاه می‌سازد و کلید یا شناسه‌ی آن را ذخیره می‌کند. وب‌هوکی که از قبل به این اتصال اشاره کند جایگزین می‌شود.",
     "Webhook registered at the gateway": "وب‌هوک در درگاه ثبت شد",
+    "The customer already saved a payment method with this session at Stripe.": "مشتری با همین جلسه در Stripe یک روش پرداخت ذخیره کرده است.",
+    "The session could not be expired at the payment gateway; try again.": "جلسه در درگاه پرداخت منقضی نشد؛ دوباره تلاش کنید.",
     "The webhook could not be registered automatically": "وب‌هوک به‌طور خودکار ثبت نشد",
     "The webhook of this payment gateway is already being registered; try again in a minute.": "وب‌هوک این درگاه در حال ثبت است؛ یک دقیقه‌ی دیگر دوباره تلاش کنید.",
     "This payment gateway still has payments in progress. Deactivate it instead, and delete it once they are settled.": "این درگاه هنوز پرداخت در جریان دارد. به‌جای حذف، آن را غیرفعال کنید و پس از تسویه حذف کنید.",

@@ -316,11 +316,8 @@ class PaymentMethodService
     }
 
     /**
-     * A method the gateway reports for one of its customers (a signed webhook, re-fetched from the gateway) or that a
-     * setup session saved: attached to our customer, refreshed, or detached. The customer comes from the setup
-     * session, the stored mapping or the gateway customer's own reference to us, and these must agree; an unknown
-     * customer is ignored. A token never moves between customers and a detached method stays detached. Becomes the
-     * customer's default only when they have none. Runs inside the caller's transaction.
+     * Applies a method the gateway reported (re-fetched) or a setup saved. The session, the mapping and the gateway
+     * customer must name one customer; a token never moves between customers and a detached one stays detached.
      */
     public function mirror(PaymentGateway $gateway, PaymentMethodNotice $notice): ?PaymentMethod
     {
@@ -345,6 +342,11 @@ class PaymentMethodService
         }
 
         $session = $this->setupSession($gateway, $notice);
+
+        if ($session?->status === 'expired') {
+            return null;
+        }
+
         $customer = $this->mirroredCustomer($gateway, $notice, $session);
         $data = ['provider_reference' => $notice->token] + $this->callbackData($notice->details ?? [], $gateway->driver, $gateway->id) + ['origin' => $notice->origin];
 

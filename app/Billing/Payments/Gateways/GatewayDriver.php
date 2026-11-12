@@ -75,4 +75,7 @@ interface GatewayDriver
 
     /** setup: the customer came back; ask the gateway whether the session saved a method (null = not yet). */
     public function verifySetup(CheckoutSession $session): ?PaymentMethodNotice;
+
+    /** setup: close the gateway's page so nothing can be saved through it any more; throws when it already saved one. */
+    public function expireSetup(CheckoutSession $session): void;
 }

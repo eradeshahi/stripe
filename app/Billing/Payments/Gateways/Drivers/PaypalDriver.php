@@ -315,11 +315,7 @@ class PaypalDriver extends AbstractGatewayDriver
         return $payment ? PaymentResult::refunded($payment->id, $callbackId, [new RefundNotice($refund['id'], $amount, $currency, $status)]) : null;
     }
 
-    /**
-     * A PayPal account saved in the vault for a PayPal customer (with a checkout of ours, or on the merchant's own
-     * site): re-read from the vault and mapped through the PayPal customer ids vaulting returned before. Card tokens
-     * are not mirrored: renewals charge PayPal accounts only.
-     */
+    /** Card tokens are not mirrored: renewals charge PayPal accounts only. */
     private function vaultedByWebhook(string $token, string $callbackId): ?PaymentResult
     {
         if (! preg_match('/^[A-Za-z0-9_-]+$/', $token)) {

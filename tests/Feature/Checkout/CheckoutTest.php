@@ -144,7 +144,8 @@ class CheckoutTest extends TestCase
     {
         $oneTime = $this->makePrice(['type' => 'one_time', 'recurring_interval' => null, 'recurring_interval_count' => null]);
         $this->makeSession([], $oneTime)->assertStatus(400)->assertJsonPath('error.param', 'line_items');
-        $this->makeSession(['mode' => 'setup'])->assertStatus(400)->assertJsonPath('error.param', 'mode');
+        $this->makeSession(['mode' => 'invoice'])->assertStatus(400)->assertJsonPath('error.param', 'mode');
+        $this->makeSession(['mode' => 'setup'])->assertStatus(400)->assertJsonPath('error.param', 'line_items');
         $this->makeSession(['success_url' => 'javascript:alert(1)'])->assertStatus(400)->assertJsonPath('error.param', 'success_url');
         $this->makeSession(['subscription_data' => ['trial_end' => now()->addHours(10)->getTimestamp()]])->assertStatus(400);
         $this->makeSession(['expires_at' => now()->addMinutes(5)->getTimestamp()])->assertStatus(400)->assertJsonPath('error.param', 'expires_at');

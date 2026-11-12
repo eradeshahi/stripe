@@ -69,6 +69,7 @@ class RefundRecorder
                 'reason' => $data['reason'] ?? null,
                 'metadata' => $data['metadata'] ?? null,
             ]);
+            $this->events->record('refund.created', $refund);
 
             if ($status === RefundStatus::Succeeded) {
                 $this->markRefunded($payment, $amount);

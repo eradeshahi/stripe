@@ -31,7 +31,7 @@ final class EventCatalog
         'billing.meter.created', 'billing.meter.updated', 'billing.meter.deactivated', 'billing.meter.reactivated',
         'billing.credit_grant.created', 'billing.credit_grant.updated', 'billing.credit_balance_transaction.created',
         'payment.succeeded', 'payment.failed', 'payment.requires_action', 'payment.requires_refund', 'payment.refunded',
-        'refund.updated', 'refund.failed',
+        'refund.created', 'refund.updated', 'refund.failed',
         'payment_method.attached', 'payment_method.detached', 'payment_method.updated',
         'payment_gateway.created', 'payment_gateway.updated', 'payment_gateway.deleted',
         'test_helpers.test_clock.created', 'test_helpers.test_clock.advancing', 'test_helpers.test_clock.ready',
