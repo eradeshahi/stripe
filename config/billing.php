@@ -56,6 +56,8 @@ return [
         'incomplete_expiry_hours' => 23,
         // invoice.upcoming goes out this many days before a renewal (charge_automatically only).
         'upcoming_invoice_days' => 7,
+        // invoice.will_be_due goes out this many days before an open send_invoice invoice's due date (0 = never).
+        'will_be_due_days' => 3,
     ],
 
     'payments' => [

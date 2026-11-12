@@ -345,6 +345,22 @@ class WebhooksTest extends TestCase
         $this->assertSame($invoice['id'], $paid[0]->data['invoice']);
     }
 
+    public function test_invoice_will_be_due_is_sent_once_three_days_before_the_due_date(): void
+    {
+        $start = CarbonImmutable::now();
+        $invoice = $this->openInvoice(daysUntilDue: 5);
+        $paid = $this->openInvoice(daysUntilDue: 5);
+        $this->postJson("/v1/invoices/{$paid['id']}/pay", ['payment_reference' => 'bank-1'], $this->apiHeaders())->assertOk();
+
+        foreach (['+1 day', '+2 days 12 hours', '+3 days'] as $at) {
+            $this->travelTo($start->modify($at));
+            app(BillingEngine::class)->run();
+        }
+
+        $this->assertSame(1, Event::query()->where('type', 'invoice.will_be_due')->where('object_id', $invoice['id'])->count());
+        $this->assertNotContains('invoice.will_be_due', $this->typesFor($paid['id']));
+    }
+
     public function test_subscription_schedule_expiring_is_sent_once_seven_days_before_the_last_phase_ends(): void
     {
         $start = CarbonImmutable::parse('2026-11-01 12:00:00');

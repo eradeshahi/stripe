@@ -65,6 +65,7 @@ class Invoice extends Model
             'voided_at' => 'immutable_datetime',
             'marked_uncollectible_at' => 'immutable_datetime',
             'sent_at' => 'immutable_datetime',
+            'will_be_due_sent_at' => 'immutable_datetime',
             'hosted_link_renewed_at' => 'immutable_datetime',
             'held_at' => 'immutable_datetime',
             'collection_paused_at' => 'immutable_datetime',

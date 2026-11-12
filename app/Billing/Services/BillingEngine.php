@@ -88,6 +88,7 @@ class BillingEngine
         $this->resumeScheduledPauses();
         $this->notifyTrialsEnding();
         $this->notifyUpcomingInvoices();
+        $this->notifyInvoicesDueSoon();
         // Schedules and quotes are small, order-sensitive sets: the first shard owns them.
         if (($this->shard[0] ?? 0) === 0) {
             $this->guarded(fn () => app(QuoteService::class)->expireDue());
@@ -402,6 +403,34 @@ class BillingEngine
 
                 $subscription->update(['upcoming_invoice_sent_at' => now()]);
                 $this->events->record('invoice.upcoming', $preview);
+            })));
+    }
+
+    /** invoice.will_be_due once per invoice, N days before the due date of an open send_invoice invoice. */
+    private function notifyInvoicesDueSoon(): void
+    {
+        $days = (int) config('billing.collection.will_be_due_days', 3);
+
+        if ($days < 1) {
+            return;
+        }
+
+        $due = fn ($q) => $q->where('status', InvoiceStatus::Open)
+            ->where('collection_method', CollectionMethod::SendInvoice)
+            ->where('amount_remaining', '>', 0)
+            ->whereNull('will_be_due_sent_at')
+            ->whereNull('collection_paused_at')
+            ->where('due_date', '>', now())
+            ->where('due_date', '<=', now()->addDays($days));
+
+        Invoice::query()->where($due)->pluck('id')->filter($this->inShard(...))
+            ->each(fn (string $id) => $this->guarded(fn () => DB::transaction(function () use ($id, $due): void {
+                $invoice = Invoice::query()->where($due)->lockForUpdate()->find($id);
+
+                if ($invoice) {
+                    $invoice->update(['will_be_due_sent_at' => now()]);
+                    $this->events->record('invoice.will_be_due', $invoice);
+                }
             })));
     }
 
