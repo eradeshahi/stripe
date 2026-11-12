@@ -2,6 +2,7 @@
 
 namespace App\Http\Resources;
 
+use App\Billing\Support\Branding;
 use App\Models\Account;
 use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\JsonResource;
@@ -13,6 +14,7 @@ class AccountResource extends JsonResource
     {
         /** @var Account $account */
         $account = $this->resource;
+        $branding = Branding::of($account);
 
         return [
             'id' => $account->getKey(),
@@ -26,6 +28,13 @@ class AccountResource extends JsonResource
                 'timezone' => $account->timezone,
                 'persian_digits' => (bool) $account->persian_digits,
                 'irr_display' => $account->irr_display,
+                // Stripe returns file ids here; without a Files API the images are given as their public URLs.
+                'branding' => [
+                    'icon' => Branding::url($branding->icon),
+                    'logo' => Branding::url($branding->logo),
+                    'primary_color' => $branding->primaryColor,
+                    'secondary_color' => $branding->secondaryColor,
+                ],
             ],
             'live_mode' => [
                 'enabled' => (bool) $account->live_enabled,

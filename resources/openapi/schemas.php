@@ -4001,6 +4001,16 @@ return [
                     'timezone' => ['type' => 'string'],
                     'persian_digits' => ['type' => 'boolean'],
                     'irr_display' => ['type' => 'string', 'enum' => ['irr', 'irt']],
+                    'branding' => [
+                        'type' => 'object',
+                        'description' => 'Set in the dashboard (Settings > Account > Branding), the same in test and live mode. Stripe returns file ids for icon and logo; here they are public image URLs.',
+                        'properties' => [
+                            'icon' => ['type' => ['string', 'null'], 'description' => 'URL of the square icon (PNG or JPEG).'],
+                            'logo' => ['type' => ['string', 'null'], 'description' => 'URL of the logo (PNG or JPEG).'],
+                            'primary_color' => ['type' => ['string', 'null'], 'description' => 'Brand color, #rrggbb.'],
+                            'secondary_color' => ['type' => ['string', 'null'], 'description' => 'Accent color, #rrggbb.'],
+                        ],
+                    ],
                 ],
             ],
             'live_mode' => [
