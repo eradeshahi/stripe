@@ -528,7 +528,8 @@ Scope: `billing_settings`. One settings object per account and mode.
 | `mark_uncollectible` | false | also mark the invoice `uncollectible` at the final action |
 | `incomplete_expiry_hours` | 23 | 1-72 |
 | `invoice_prefix` | null | up to 12 characters, letters, digits, dashes; null numbers invoices `INV-000001`, ... |
-| `customer_emails` | all on, `invoice.payment_requested` null | map of `invoice.finalized`, `invoice.payment_requested`, `invoice.payment_failed`, `invoice.paid`, `credit_note.created`, `customer.subscription.trial_will_end`, `customer.subscription.deleted` to a boolean; for payment requests null = only `send_invoice` invoices, true = all, false = never |
+| `customer_emails` | on, except `invoice.payment_requested` null and the opt-in `invoice.upcoming`, `payment_method.card_expiring`, `refund.succeeded` false | map of `invoice.finalized`, `invoice.payment_requested`, `invoice.payment_failed`, `invoice.paid`, `credit_note.created`, `customer.subscription.trial_will_end`, `customer.subscription.deleted`, `invoice.upcoming` (renewal reminder), `payment_method.card_expiring` (expiring card), `refund.succeeded` (refund receipt) to a boolean; for payment requests null = only `send_invoice` invoices, true = all, false = never. See README "Customer emails" |
+| `renewal_reminder_days` | 7 | 3, 7, 15 or 30; days before a renewal the `invoice.upcoming` customer email goes out |
 
 ## Events
 

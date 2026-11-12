@@ -26,7 +26,7 @@ described in the generated OpenAPI 3.1 spec, plus a Filament dashboard at `/dash
 | Events and webhooks: event catalog, endpoints, signing, rotation, SSRF guard, retries, auto-disable, deliveries, resend, test event | yes | yes (deliveries, resend, rotate, reveal secret audited) |
 | Test clocks | yes | yes |
 | Checkout sessions and customer portal (hosted pages, portal configurations) | yes | yes |
-| Notifications: customer emails, toggles per account | settings | yes |
+| Notifications: customer emails, toggles per account; opt-in like Stripe: upcoming renewal reminders (3/7/15/30 days before, once per period, replayed by test clocks), expiring card reminders (daily, once per card and expiry, for the card a live subscription is charged to) and refund receipts (succeeded refunds only, once per refund), with single-use 7-day portal links; `invoice.paid` stays the payment receipt | settings (`customer_emails`, `renewal_reminder_days`) | yes |
 | Dashboard overview: MRR, ARR, active/new/churned, past_due, revenue (cached snapshot); developers overview | - | yes |
 | [Entitlements](features/entitlements.md): features, product features, active entitlements per customer | yes | yes |
 | [Payment methods](features/payment-methods.md): saved provider tokens, attach/detach, defaults, off-session charges | yes | yes (customer page, portal) |

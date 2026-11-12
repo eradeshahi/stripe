@@ -94,6 +94,7 @@ The scheduler runs:
 | `billing:webhooks:prune` | daily | prune old events and delivery attempts (30 days) |
 | `queue:prune-failed --hours=168` | daily | drop failed queue jobs older than 7 days |
 | `billing:sync-entitlements` | daily | repair customers' active entitlements (see `docs/features/entitlements.md`) |
+| `billing:emails:expiring-cards` | daily, 09:00 | email customers whose subscription card expires at the end of next month (see [Customer emails](#customer-emails)) |
 
 Every entry runs `withoutOverlapping` and `onOneServer`, so several servers can run the same cron safely as long as
 they share the cache store (`CACHE_STORE=database` or `redis`). Each `billing:advance` run logs its duration
@@ -277,7 +278,9 @@ invoice is paid, and expires (`incomplete_expired`, invoice voided) after 23 hou
 
 The platform emails your customers (only those with an email address) when an invoice is finalized or sent, paid
 (receipt), a payment fails, a credit note is issued, a trial is about to end (3 days) and a subscription is canceled,
-plus optional payment reminders for `invoice.payment_requested`. Nothing is sent until a mailer is configured.
+plus optional payment reminders for `invoice.payment_requested`. Like Stripe, three more emails are off until you turn
+them on: upcoming renewal reminders, expiring card reminders and refund receipts (below). Nothing is sent until a
+mailer is configured.
 
 Set the mailer in `.env` (Laravel's standard `MAIL_*` variables; the default `MAIL_MAILER=log` only writes mails to the log):
 
@@ -298,14 +301,30 @@ so the worker must listen to it: `php artisan queue:work --queue=webhooks,defaul
 
 Toggles are stored per account and per mode (test and live are separate):
 
-- **Dashboard:** Settings > Customer emails (checkboxes per email, plus Payment reminders: only for invoices sent to
-  the customer, for every invoice, or never).
+- **Dashboard:** Settings > Customer emails (checkboxes per email, the renewal reminder lead time, plus Payment
+  reminders: only for invoices sent to the customer, for every invoice, or never).
 - **API:** `GET/POST /v1/billing_settings`, field `customer_emails`: a map of `invoice.finalized`,
   `invoice.payment_requested`, `invoice.payment_failed`, `invoice.paid` (receipt), `credit_note.created`,
   `customer.subscription.trial_will_end` and `customer.subscription.deleted` to a boolean. `invoice.sent` (an
   explicit send or resend) always emails and has no toggle; a credit note created with `email_type=none` is never
   emailed. For `invoice.payment_requested`, `null` (default) emails only
   `send_invoice` invoices, `true` all invoices, `false` none. Only the keys you send change.
+
+The opt-in emails (keys in `customer_emails`, all `false` by default):
+
+| Key | Email | When | Once per |
+|---|---|---|---|
+| `invoice.upcoming` | Renewal reminder: date, amount (the invoice preview's `amount_due`), what renews, a "Manage subscription" portal link | `renewal_reminder_days` (3, 7, 15 or 30; default 7) before `current_period_end` of an `active` or `past_due` subscription, from the `billing:advance` pass. Not for trials (the trial email covers them), subscriptions ending at period end or by `cancel_at`, paused ones, `pause_collection`, or a renewal that would bill nothing | subscription period |
+| `payment_method.card_expiring` | Expiring card: brand, last 4, expiry, an "Update payment method" portal link | daily (`billing:emails:expiring-cards`, 09:00), in the month before a card expires, when a live subscription is charged to it (its `default_payment_method`, else the customer's default). Only `card` methods; a card that is not what any subscription charges, for example because the customer's default is another card, gets nothing | card and expiry |
+| `refund.succeeded` | Refund receipt: amount, date, the payment and invoice it refunds, a link to the invoice | `refund.created` with status `succeeded`, or `refund.updated` to `succeeded`; never for pending, failed or canceled refunds | refund |
+
+The renewal reminder is separate from the `invoice.upcoming` webhook (fixed `upcoming_invoice_days`, only
+`charge_automatically`): it follows its own lead time and covers `send_invoice` subscriptions too. Test clocks: the
+reminder is replayed at its moment when a clock advances (also past the renewal), and the expiring card check runs for
+clock customers at their clock's frozen time. `invoice.paid` is the payment receipt; no second one is sent for payments.
+
+Portal links in these emails open the customer portal once (like every portal link) and wait up to 7 days to be
+opened, so a customer who needs the portal again later gets a new link from you (`POST /v1/billing_portal/sessions`).
 
 ### Dashboard roles
 
