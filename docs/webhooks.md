@@ -170,7 +170,7 @@ Events extend the object with extra keys only where noted. Subscribe with an exa
 | `invoice.created` | A draft invoice is created (including renewal invoices). | invoice |
 | `invoice.updated` | An invoice changes. | invoice |
 | `invoice.finalized` | The invoice becomes `open`, is numbered and immutable. | invoice |
-| `invoice.finalization_failed` | Reserved: selectable, not emitted yet. | invoice |
+| `invoice.finalization_failed` | Automatic finalization of a draft failed because the customer has no valid tax location for automatic tax. Sent once; finalization is retried every hour for 72 hours and the reason is in `last_finalization_error`. | invoice |
 | `invoice.paid` | The invoice reached `paid` (a payment report, a provider callback or a zero amount). | invoice |
 | `invoice.payment_succeeded` | A payment against the invoice succeeded. | invoice |
 | `invoice.payment_failed` | A payment attempt failed (reported via `/payment_failed` or by the provider). | invoice |
@@ -237,6 +237,7 @@ Details in the matching guide under `docs/features/`.
 | Type | Fires when | `data.object` |
 |---|---|---|
 | `test_helpers.test_clock.created` / `advancing` / `ready` / `advanced` / `deleted` | A test clock was created, started advancing, is ready again, finished advancing or was deleted. `advanced` is the final step of an advance; use `ready` to resume work. | test_clock |
+| `test_helpers.test_clock.internal_failure` | An advance failed: the clock's `status` is `internal_failure` and its `frozen_time` did not move. | test_clock |
 
 ### Webhook endpoints
 

@@ -7,6 +7,7 @@ use App\Billing\Services\EventRecorder;
 use App\Billing\Services\WebhookEndpointService;
 use App\Billing\Services\WebhookSigner;
 use App\Billing\Support\DnsResolver;
+use App\Billing\Support\EventCatalog;
 use App\Billing\Support\SafeWebhookTransport;
 use App\Billing\Support\UnsafeWebhookDestination;
 use App\Billing\Support\WebhookUrlGuard;
@@ -287,6 +288,19 @@ class WebhooksTest extends TestCase
 
         $this->expectException(UnsafeWebhookDestination::class);
         (new WebhookUrlGuard($this->dns))->validate('http://169.254.169.254/latest/meta-data', false);
+    }
+
+    public function test_every_recorded_event_type_is_in_the_catalog(): void
+    {
+        $emitted = [];
+
+        foreach (new \RecursiveIteratorIterator(new \RecursiveDirectoryIterator(app_path(), \FilesystemIterator::SKIP_DOTS)) as $file) {
+            preg_match_all('/\$this->events->record(?:Snapshot)?\(\s*\'([a-z_.]+)\'/', file_get_contents($file->getPathname()), $m);
+            array_push($emitted, ...$m[1]);
+        }
+
+        $this->assertGreaterThan(50, count($emitted));
+        $this->assertSame([], array_values(array_diff(array_unique($emitted), EventCatalog::TYPES)));
     }
 
     public function test_api_key_endpoint_changes_are_audited_with_the_key_as_actor(): void

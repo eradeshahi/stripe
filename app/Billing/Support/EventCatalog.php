@@ -34,7 +34,7 @@ final class EventCatalog
         'payment_method.attached', 'payment_method.detached', 'payment_method.updated',
         'payment_gateway.created', 'payment_gateway.updated', 'payment_gateway.deleted',
         'test_helpers.test_clock.created', 'test_helpers.test_clock.advancing', 'test_helpers.test_clock.ready',
-        'test_helpers.test_clock.advanced', 'test_helpers.test_clock.deleted',
+        'test_helpers.test_clock.advanced', 'test_helpers.test_clock.deleted', 'test_helpers.test_clock.internal_failure',
         'webhook_endpoint.disabled',
         'reporting.report_run.succeeded', 'reporting.report_run.failed',
         'checkout.session.completed', 'checkout.session.expired', 'checkout.session.async_payment_succeeded',
