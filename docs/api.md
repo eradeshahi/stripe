@@ -549,9 +549,9 @@ verification code: [webhooks.md](webhooks.md).
 | Method and path | Description |
 |---|---|
 | `GET /v1/webhook_endpoints` | List. |
-| `POST /v1/webhook_endpoints` | Create: `url`, `enabled_events[]` (required; exact types, `family.*` or `*`), `description`, `metadata`. The `secret` (`whsec_...`) is returned **only** here, on `rotate_secret` and when the URL changes. Live: https, public host. Max 16 per account and mode. |
+| `POST /v1/webhook_endpoints` | Create: `url`, `enabled_events[]` (required; exact types, `family.*` or `*`), `description`, `metadata`, `api_version` (only the current version, `2026-10-30`, is accepted; returned on the object, `null` when not given, not updatable). The `secret` (`whsec_...`) is returned **only** here, on `rotate_secret` and when the URL changes. Live: https, public host. Max 16 per account and mode. |
 | `GET /v1/webhook_endpoints/{id}` | Retrieve. |
-| `POST /v1/webhook_endpoints/{id}` | Update `url`, `enabled_events`, `description`, `metadata`, `disabled`. Changing the URL generates a new secret. |
+| `POST /v1/webhook_endpoints/{id}` | Update `url`, `enabled_events`, `description`, `metadata`, `disabled`. Changing the URL generates a new secret. `disabled=false` also ends a failing streak (see failure notices in [webhooks.md](webhooks.md#retries-and-automatic-disabling)). |
 | `DELETE /v1/webhook_endpoints/{id}` | Delete. |
 | `POST /v1/webhook_endpoints/{id}/rotate_secret` | New secret; `expire_current_secret_in_hours` (0-24, default 24) keeps the old one valid, both signatures are sent meanwhile. |
 | `POST /v1/webhook_endpoints/{id}/test` | Send a `test.webhook` event to this endpoint only. |

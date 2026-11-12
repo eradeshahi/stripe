@@ -42,9 +42,11 @@ class WebhookEndpointsController extends Controller
 
     public function store(Request $request): JsonResponse
     {
-        $this->rejectUnknown($request, ['url', 'enabled_events', 'description', 'metadata'], self::IGNORED);
+        $this->rejectUnknown($request, ['url', 'enabled_events', 'description', 'metadata', 'api_version'], ['connect']);
 
-        $data = $request->validate($this->rules(required: true));
+        $data = $request->validate($this->rules(required: true) + [
+            'api_version' => ['nullable', 'string', Rule::in([config('billing.api_version')])],
+        ]);
         $data['metadata'] = Metadata::normalize($data['metadata'] ?? null);
 
         return (new WebhookEndpointResource($this->endpoints->create($data)))->response()->setStatusCode(200);

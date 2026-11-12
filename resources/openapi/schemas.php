@@ -4243,6 +4243,10 @@ return [
                 'type' => 'string',
                 'enum' => ['webhook_endpoint'],
             ],
+            'api_version' => [
+                'type' => ['string', 'null'],
+                'description' => 'The API version events for this endpoint are rendered in; null uses the current one.',
+            ],
             'created' => ['type' => 'integer', 'format' => 'unix-time'],
             'description' => [
                 'type' => ['string', 'null'],
@@ -4290,6 +4294,7 @@ return [
             ],
             'description' => ['type' => 'string', 'maxLength' => 5000],
             'metadata' => ['$ref' => '#/components/schemas/Metadata'],
+            'api_version' => ['type' => 'string', 'description' => 'Only the current API version is accepted. Cannot be changed later.'],
         ],
         'required' => ['url', 'enabled_events'],
     ],

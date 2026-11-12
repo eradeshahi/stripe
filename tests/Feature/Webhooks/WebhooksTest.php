@@ -74,8 +74,13 @@ class WebhooksTest extends TestCase
         Http::fake(['hooks.example.com/*' => Http::response('ok')]);
 
         $created = $this->postJson('/v1/webhook_endpoints', ['url' => 'https://hooks.example.com/billing', 'enabled_events' => ['customer.*']], $this->apiHeaders())
-            ->assertOk()->assertJsonPath('status', 'enabled');
+            ->assertOk()->assertJsonPath('status', 'enabled')->assertJsonPath('api_version', null);
         $secret = $created->json('secret');
+        $endpoint = ['url' => 'https://hooks.example.com/pinned', 'enabled_events' => ['credit_note.*']];
+        $this->postJson('/v1/webhook_endpoints', $endpoint + ['api_version' => config('billing.api_version')], $this->apiHeaders())
+            ->assertOk()->assertJsonPath('api_version', config('billing.api_version'));
+        $this->postJson('/v1/webhook_endpoints', $endpoint + ['api_version' => '2020-08-27'], $this->apiHeaders())
+            ->assertStatus(400)->assertJsonPath('error.param', 'api_version');
         $this->assertStringStartsWith('whsec_', $secret);
         $this->getJson('/v1/webhook_endpoints/'.$created->json('id'), $this->apiHeaders())->assertOk()->assertJsonMissingPath('secret');
         $this->assertNotSame($secret, DB::table('webhook_endpoints')->value('secret'));

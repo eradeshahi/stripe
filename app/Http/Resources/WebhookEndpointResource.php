@@ -14,6 +14,7 @@ class WebhookEndpointResource extends JsonResource
         return [
             'id' => $this->id,
             'object' => 'webhook_endpoint',
+            'api_version' => $this->api_version,
             'created' => $this->created_at?->getTimestamp(),
             'description' => $this->description,
             'disabled_reason' => $this->disabled_reason,

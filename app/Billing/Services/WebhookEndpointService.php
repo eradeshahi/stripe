@@ -25,7 +25,7 @@ class WebhookEndpointService
         private readonly AuditLogger $audit,
     ) {}
 
-    /** @param  array<string, mixed>  $data  url, enabled_events, description?, metadata? */
+    /** @param  array<string, mixed>  $data  url, enabled_events, description?, metadata?, api_version? */
     public function create(array $data): WebhookEndpoint
     {
         if (WebhookEndpoint::query()->count() >= (int) config('billing.webhooks.max_endpoints')) {
@@ -40,6 +40,7 @@ class WebhookEndpointService
             'enabled_events' => array_values(array_unique($data['enabled_events'])),
             'description' => $data['description'] ?? null,
             'metadata' => $data['metadata'] ?? [],
+            'api_version' => $data['api_version'] ?? null,
             'secret' => WebhookSigner::generateSecret(),
             'status' => 'enabled',
         ]);

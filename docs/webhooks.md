@@ -18,6 +18,8 @@ written to the audit log).
 - Live mode requires `https`, a public domain name (no IP addresses, no `localhost`/`.internal`/`.local`) and port
   443, 8443 or 1024-65535. Test mode also accepts `http`.
 - Changing `url` generates a new secret (returned once in that response).
+- `api_version` may be passed on create; only the current version (`config('billing.api_version')`) is accepted. The
+  endpoint returns it (`null` when not given) and it cannot be changed. Events are rendered in that single version.
 - `POST /v1/webhook_endpoints/{id}` with `disabled=true|false` pauses or resumes delivery. Disabled endpoints receive nothing.
 - At most 16 endpoints per account and mode. Test and live mode are separate; a test event can never reach a live endpoint.
 - `POST /v1/webhook_endpoints/{id}/test` sends a `test.webhook` event to that endpoint only.
