@@ -6,6 +6,7 @@ use App\Billing\Enums\UserRole;
 use App\Filament\Resources\Customers\Pages\ViewCustomer;
 use App\Filament\Resources\Customers\RelationManagers\PaymentMethodsRelationManager;
 use App\Models\Customer;
+use App\Models\PaymentGateway;
 use App\Models\PaymentMethod;
 use App\Models\User;
 use Livewire\Livewire;
@@ -63,6 +64,11 @@ class PaymentMethodScreensTest extends TestCase
         $this->get('/dashboard/customers/'.$customer->id)->assertOk()->assertSee('Payment methods');
 
         $page = fn () => Livewire::test(PaymentMethodsRelationManager::class, ['ownerRecord' => $customer, 'pageClass' => ViewCustomer::class]);
+
+        $gateway = PaymentGateway::create(['driver' => 'stripe', 'name' => 'Stripe EU', 'credentials' => ['secret_key' => 'sk_test_51Key']]);
+        $first->update(['payment_gateway_id' => $gateway->id, 'origin' => 'gateway']);
+        // Where each method came from: connection, origin, the gateway token (copyable) and the card.
+        $page()->assertSee('Stripe EU')->assertSee('Added at the gateway')->assertSee('secret_tok_1')->assertSee('Visa')->assertSee('4242')->assertSee('03/2031');
 
         $page()->assertCanSeeTableRecords([$first, $second])
             ->assertTableActionHidden('setDefault', $first)

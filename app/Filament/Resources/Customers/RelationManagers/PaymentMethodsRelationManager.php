@@ -17,6 +17,8 @@ class PaymentMethodsRelationManager extends RelationManager
 {
     protected static string $relationship = 'paymentMethods';
 
+    private const ORIGINS = ['checkout' => 'Saved with a payment', 'setup' => 'Saved for later', 'gateway' => 'Added at the gateway', 'api' => 'Added through the API'];
+
     public static function getTitle(Model $ownerRecord, string $pageClass): string
     {
         return __('Payment methods');
@@ -34,14 +36,19 @@ class PaymentMethodsRelationManager extends RelationManager
 
         return $table
             ->defaultSort('created_at', 'desc')
+            ->modifyQueryUsing(fn ($query) => $query->with('paymentGateway'))
             ->columns([
                 TextColumn::make('label')->label('Method')->state(fn (PaymentMethod $m) => $m->label()),
                 TextColumn::make('default')->badge()->formatStateUsing(fn ($state) => __($state))->state(fn (PaymentMethod $m) => $isDefault($m) ? 'Default' : null)->color('success'),
+                TextColumn::make('card.brand')->label('Brand')->formatStateUsing(fn (?string $state) => $state ? ucfirst($state) : null)->placeholder('-'),
+                TextColumn::make('card.last4')->label('Last 4')->placeholder('-'),
                 TextColumn::make('expires')->state(fn (PaymentMethod $m) => $m->card ? sprintf('%02d/%d', $m->card['exp_month'], $m->card['exp_year']) : null)->placeholder('-'),
                 TextColumn::make('billing_details.name')->label('Name')->placeholder('-'),
-                TextColumn::make('provider'),
+                TextColumn::make('gateway')->label('Gateway')->state(fn (PaymentMethod $m) => $m->paymentGateway?->name ?? $m->provider),
+                TextColumn::make('origin')->badge()->color('gray')->formatStateUsing(fn (?string $state) => __(self::ORIGINS[$state] ?? (string) $state))->placeholder('-'),
+                TextColumn::make('provider_reference')->label('Token')->copyable()->fontFamily('mono')->limit(24),
                 TextColumn::make('id')->label('ID')->copyable()->toggleable(isToggledHiddenByDefault: true),
-                TextColumn::make('created_at')->dateTime()->sortable(),
+                TextColumn::make('created_at')->label('Added')->dateTime()->sortable(),
             ])
             ->recordActions([
                 Action::make('setDefault')->label('Set default')->icon(Heroicon::OutlinedCheckCircle)
