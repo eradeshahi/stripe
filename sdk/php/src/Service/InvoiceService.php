@@ -20,6 +20,17 @@ class InvoiceService extends AbstractService
     }
 
     /**
+     * GET /v1/invoices/search
+     *
+     * @param  array<string, mixed>  $params
+     * @param  array<string, mixed>  $opts
+     */
+    public function search(array $params = [], array $opts = []): ListObject
+    {
+        return $this->sendGetList('/v1/invoices/search', $params, $opts);
+    }
+
+    /**
      * GET /v1/invoices/{invoice}
      *
      * @param  array<string, mixed>  $params

@@ -981,6 +981,25 @@ Test mode only (live keys get `400`).',
                 ],
             ],
         ],
+        'GET /v1/invoices/search' => [
+            'summary' => 'Search invoices',
+            'query' => [
+                [
+                    'name' => 'query',
+                    'in' => 'query',
+                    'required' => true,
+                    'schema' => ['type' => 'string', 'maxLength' => 1000],
+                    'description' => 'Search query: field:\'value\', ~ for substring, - negates, clauses joined by AND or OR (not both). Fields: status, customer, subscription, currency, number (~), total and created (>, >=, <, <=), metadata[\'k\']. Example: status:\'open\' AND total>10000.',
+                ],
+                ['$ref' => '#/components/parameters/Limit'],
+                [
+                    'name' => 'page',
+                    'in' => 'query',
+                    'schema' => ['type' => 'string'],
+                    'description' => 'The next_page cursor of the previous result.',
+                ],
+            ],
+        ],
         'GET /v1/subscriptions/search' => [
             'summary' => 'Search subscriptions',
             'query' => [

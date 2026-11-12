@@ -240,6 +240,7 @@ reports back) or `send_invoice` (the customer pays a hosted page at `/i/{token}`
 | Method and path | Description |
 |---|---|
 | `GET /v1/invoices` | List. Filters: `customer`, `subscription`, `status`, `collection_method`, `due_date` (timestamp or `[gt|gte|lt|lte]`). Expand `data.customer`, `data.payments`. |
+| `GET /v1/invoices/search` | Search with `query` (required), `limit`, `page`. Fields: `status`, `customer`, `subscription`, `currency`, `number` (`~` substring), `metadata['k']`, and `total` and `created` (`:`, `>`, `>=`, `<`, `<=`); `-` negates, `null` matches empty, clauses joined by `AND` or `OR` (not both, max 10). Example: `status:'open' AND total>10000`. Expand `data.customer`, `data.payments`. |
 | `POST /v1/invoices` | Create a draft. `customer` required. |
 | `GET /v1/invoices/{id}` | Retrieve. Expand `customer`, `payments`. |
 | `POST /v1/invoices/{id}` | Update a draft (customer, currency, subscription and `pending_invoice_items_behavior` are fixed). |

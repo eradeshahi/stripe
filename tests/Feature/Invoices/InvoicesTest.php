@@ -80,6 +80,34 @@ class InvoicesTest extends TestCase
         $this->assertSame('draft', $second['status']);
     }
 
+    public function test_search_by_status_number_total_customer_and_metadata(): void
+    {
+        $customer = $this->makeCustomer();
+        $this->item($customer->id, 5000);
+        $big = $this->draft($customer->id, ['metadata' => ['order' => 'A-17']]);
+        $big = $this->postJson("/v1/invoices/{$big['id']}/finalize", [], $this->h())->json();
+        $other = $this->makeCustomer();
+        $this->item($other->id, 900);
+        $small = $this->draft($other->id);
+
+        $ids = fn (string $query, array $extra = []) => collect($this->getJson('/v1/invoices/search?'.http_build_query(['query' => $query] + $extra), $this->h())
+            ->assertOk()->assertJsonPath('object', 'search_result')->json('data'))->pluck('id')->all();
+
+        $this->assertSame([$big['id']], $ids("status:'open' AND total>=5000"));
+        $this->assertSame([$big['id']], $ids("number~'000001'"));
+        $this->assertSame([$small['id']], $ids("customer:'{$other->id}'"));
+        $this->assertSame([$big['id']], $ids("metadata['order']:'A-17'"));
+        $this->assertSame([$small['id']], $ids('-status:\'open\' AND total<1000'));
+        $this->assertSame([$small['id']], $ids('created>1', ['limit' => 1]));
+        $next = $this->getJson('/v1/invoices/search?'.http_build_query(['query' => 'created>1', 'limit' => 1]), $this->h())->assertJsonPath('has_more', true)->json('next_page');
+        $this->assertSame([$big['id']], $ids('created>1', ['limit' => 1, 'page' => $next]));
+
+        $this->getJson('/v1/invoices/search?'.http_build_query(['query' => "customer:'{$customer->id}'"]), $this->apiHeaders(livemode: true))->assertOk()->assertJsonPath('data', []);
+        foreach (["status:'bogus'", "nope:'x'", "total~'50'", "total:'abc'"] as $bad) {
+            $this->getJson('/v1/invoices/search?query='.urlencode($bad), $this->h())->assertStatus(400)->assertJsonPath('error.param', 'query');
+        }
+    }
+
     public function test_zero_total_invoice_is_paid_at_finalize_and_balance_is_applied(): void
     {
         $customer = $this->makeCustomer();

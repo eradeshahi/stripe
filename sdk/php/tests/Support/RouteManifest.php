@@ -85,6 +85,7 @@ final class RouteManifest
 
             // invoicing
             ['GET', '/v1/invoices', fn ($c) => $c->invoices->all()],
+            ['GET', '/v1/invoices/search', fn ($c) => $c->invoices->search(['query' => "status:'open'"])],
             ['GET', '/v1/invoices/upcoming', fn ($c) => $c->invoices->upcoming(['customer' => 'cus_1'])],
             ['POST', '/v1/invoices/create_preview', fn ($c) => $c->invoices->createPreview(['customer' => 'cus_1'])],
             ['GET', '/v1/invoices/in_1', fn ($c) => $c->invoices->retrieve('in_1')],

@@ -8,7 +8,7 @@ use Tests\TestCase;
 class ExceptionTemplatesTest extends TestCase
 {
     /** Files whose messages only API callers see (parameter filters, key handling, provider callbacks, the customer portal API). */
-    private const API_ONLY = ['Http', 'Payments/Providers', 'CatalogSearch', 'CustomerSearch', 'SubscriptionSearch', 'Expand', 'AccountAccess', 'Portal', 'CallbackGuard'];
+    private const API_ONLY = ['Http', 'Payments/Providers', 'CatalogSearch', 'CustomerSearch', 'SubscriptionSearch', 'InvoiceSearch', 'Expand', 'AccountAccess', 'Portal', 'CallbackGuard'];
 
     /** @return array{0: list<string>, 1: list<string>} fixed templates, and interpolated or concatenated first arguments */
     private function scan(): array

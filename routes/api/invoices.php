@@ -7,6 +7,7 @@ use Illuminate\Support\Facades\Route;
 
 Route::middleware('billing.scope:invoices,read')->group(function (): void {
     Route::get('invoices', [InvoicesController::class, 'index']);
+    Route::get('invoices/search', [InvoicesController::class, 'search']);
     Route::get('invoices/upcoming', [InvoicesController::class, 'upcoming']);
     Route::post('invoices/create_preview', [InvoicesController::class, 'createPreview']);
     Route::get('invoices/{invoice}', [InvoicesController::class, 'show']);

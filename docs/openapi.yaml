@@ -3069,6 +3069,52 @@ paths:
         '404': {$ref: '#/components/responses/NotFound'}
         '409': {$ref: '#/components/responses/Conflict'}
         '429': {$ref: '#/components/responses/TooManyRequests'}
+  /v1/invoices/search:
+    get:
+      tags: [Invoices]
+      summary: Search invoices
+      operationId: getInvoicesSearch
+      description: 'Restricted keys need scope `invoices:read`.'
+      x-required-scope: 'invoices:read'
+      parameters:
+        - name: query
+          in: query
+          required: true
+          schema: {type: string, maxLength: 1000}
+          description: 'Search query: field:''value'', ~ for substring, - negates, clauses joined by AND or OR (not both). Fields: status, customer, subscription, currency, number (~), total and created (>, >=, <, <=), metadata[''k'']. Example: status:''open'' AND total>10000.'
+        - {$ref: '#/components/parameters/Limit'}
+        - name: page
+          in: query
+          schema: {type: string}
+          description: The next_page cursor of the previous result.
+        - name: 'expand[]'
+          in: query
+          style: form
+          explode: true
+          description: Replace ids with full objects. On POST it may also be sent in the body.
+          schema:
+            type: array
+            items:
+              type: string
+              enum: [data.customer, data.payments]
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - {$ref: '#/components/schemas/SearchResult'}
+                  - type: object
+                    properties:
+                      data:
+                        type: array
+                        items: {$ref: '#/components/schemas/Invoice'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
   /v1/invoices/upcoming:
     get:
       tags: [Invoices]

@@ -9,6 +9,7 @@ use App\Billing\Services\DunningService;
 use App\Billing\Services\InvoicePreviewService;
 use App\Billing\Services\InvoiceService;
 use App\Billing\Support\Expand;
+use App\Billing\Support\InvoiceSearch;
 use App\Billing\Support\Page;
 use App\Billing\Support\Timestamp;
 use App\Http\Controllers\Api\V1\Concerns\ParsesInvoiceInput;
@@ -304,6 +305,18 @@ class InvoicesController extends Controller
     }
 
     /** @return list<string> */
+    public function search(Request $request): JsonResponse
+    {
+        Expand::parse($request, self::EXPANDABLE, list: true);
+
+        $query = Invoice::query()->with(['lines', ...$this->expansions($request)])
+            ->afterQuery(function ($invoices): void {
+                $invoices->where('status', InvoiceStatus::Draft)->loadMissing('customer');
+            });
+
+        return response()->json(InvoiceSearch::result($query, $request, InvoiceResource::class));
+    }
+
     private function expansions(Request $request): array
     {
         return array_filter([
