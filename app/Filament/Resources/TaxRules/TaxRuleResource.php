@@ -35,7 +35,9 @@ class TaxRuleResource extends Resource
 
     protected static string|UnitEnum|null $navigationGroup = NavGroups::SETTINGS;
 
-    protected static ?int $navigationSort = 40;
+    protected static ?int $navigationSort = 71;
+
+    protected static ?string $navigationLabel = 'Tax rules';
 
     protected static ?string $recordTitleAttribute = 'display_name';
 

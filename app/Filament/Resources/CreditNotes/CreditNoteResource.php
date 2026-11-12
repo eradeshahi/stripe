@@ -36,7 +36,9 @@ class CreditNoteResource extends Resource
 
     protected static string|UnitEnum|null $navigationGroup = NavGroups::BILLING;
 
-    protected static ?int $navigationSort = 20;
+    protected static ?int $navigationSort = 40;
+
+    protected static ?string $navigationLabel = 'Credit notes';
 
     protected static ?string $recordTitleAttribute = 'number';
 

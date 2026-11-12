@@ -5,6 +5,7 @@ namespace App\Filament\Resources\SubscriptionSchedules;
 use App\Billing\Support\Locale;
 use App\Filament\Concerns\AuthorizesByRole;
 use App\Filament\Concerns\TranslatesResourceLabels;
+use App\Filament\Resources\Subscriptions\SubscriptionResource;
 use App\Filament\Resources\SubscriptionSchedules\Pages\ListSubscriptionSchedules;
 use App\Filament\Resources\SubscriptionSchedules\Pages\ViewSubscriptionSchedule;
 use App\Filament\Support\NavGroups;
@@ -35,7 +36,11 @@ class SubscriptionScheduleResource extends Resource
 
     protected static string|UnitEnum|null $navigationGroup = NavGroups::BILLING;
 
-    protected static ?int $navigationSort = 20;
+    protected static ?int $navigationSort = 11;
+
+    protected static ?string $navigationParentItem = SubscriptionResource::class;
+
+    protected static ?string $navigationLabel = 'Subscription schedules';
 
     protected static ?string $modelLabel = 'subscription schedule';
 

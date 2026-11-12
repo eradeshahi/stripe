@@ -38,7 +38,7 @@ class QuoteResource extends Resource
 
     protected static string|UnitEnum|null $navigationGroup = NavGroups::BILLING;
 
-    protected static ?int $navigationSort = 25;
+    protected static ?int $navigationSort = 30;
 
     protected static ?string $recordTitleAttribute = 'number';
 

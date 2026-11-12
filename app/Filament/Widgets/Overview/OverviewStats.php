@@ -16,6 +16,11 @@ class OverviewStats extends StatsOverviewWidget
 
     protected ?string $pollingInterval = '60s';
 
+    protected function getHeading(): ?string
+    {
+        return __('Your overview');
+    }
+
     protected function getColumns(): int
     {
         return 4;

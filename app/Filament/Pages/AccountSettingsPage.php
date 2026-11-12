@@ -42,7 +42,7 @@ class AccountSettingsPage extends Page
 
     protected static string|UnitEnum|null $navigationGroup = NavGroups::SETTINGS;
 
-    protected static ?int $navigationSort = 15;
+    protected static ?int $navigationSort = 10;
 
     protected static ?string $slug = 'account';
 

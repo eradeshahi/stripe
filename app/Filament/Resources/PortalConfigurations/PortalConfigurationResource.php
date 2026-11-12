@@ -39,7 +39,7 @@ class PortalConfigurationResource extends Resource
 
     protected static string|UnitEnum|null $navigationGroup = NavGroups::SETTINGS;
 
-    protected static ?int $navigationSort = 20;
+    protected static ?int $navigationSort = 55;
 
     protected static ?string $navigationLabel = 'Customer portal';
 

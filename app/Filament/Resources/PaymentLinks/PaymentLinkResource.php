@@ -39,9 +39,9 @@ class PaymentLinkResource extends Resource
 
     protected static string|BackedEnum|null $navigationIcon = Heroicon::OutlinedLink;
 
-    protected static string|UnitEnum|null $navigationGroup = NavGroups::CATALOG;
+    protected static string|UnitEnum|null $navigationGroup = NavGroups::BILLING;
 
-    protected static ?int $navigationSort = 40;
+    protected static ?int $navigationSort = 70;
 
     protected static ?string $navigationLabel = 'Payment links';
 

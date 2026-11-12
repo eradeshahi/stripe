@@ -34,7 +34,7 @@ class CustomersDashboardTest extends TestCase
         $foreign = $this->inMode(false, fn () => $this->makeCustomer(['name' => 'Rival customer']), $this->createAccount('Rival'));
 
         $this->get('/dashboard/customers')->assertOk()->assertSee('Jenny Rosen');
-        $this->get('/dashboard/customers/'.$jenny->id)->assertOk()->assertSee('Balance transactions');
+        $this->get('/dashboard/customers/'.$jenny->id)->assertOk()->assertSee('Subscriptions')->assertSee('Payment methods');
 
         Livewire::test(ListCustomers::class)
             ->assertCanSeeTableRecords([$jenny, $other])

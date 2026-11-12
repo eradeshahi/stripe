@@ -4,6 +4,7 @@ namespace App\Filament\Widgets\Overview;
 
 use App\Billing\Services\MetricsService;
 use App\Billing\Support\Money;
+use App\Filament\Resources\Invoices\InvoiceResource;
 use App\Models\Invoice;
 use Filament\Tables\Columns\TextColumn;
 use Filament\Tables\Table;
@@ -32,6 +33,7 @@ class OverdueInvoices extends TableWidget
                 TextColumn::make('attempt_count')->label('Failed attempts')->placeholder('0'),
                 TextColumn::make('due_date')->label('Due')->localDateTime()->placeholder('-'),
             ])
+            ->recordUrl(fn (Invoice $record) => InvoiceResource::getUrl('view', ['record' => $record]))
             ->emptyStateHeading(__('Nothing overdue'));
     }
 }

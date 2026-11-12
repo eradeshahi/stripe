@@ -37,7 +37,7 @@ class BillingSettingsPage extends Page
 
     protected static string|UnitEnum|null $navigationGroup = NavGroups::SETTINGS;
 
-    protected static ?int $navigationSort = 10;
+    protected static ?int $navigationSort = 50;
 
     protected static ?string $navigationLabel = 'Billing settings';
 
