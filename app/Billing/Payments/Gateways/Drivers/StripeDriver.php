@@ -4,18 +4,22 @@ namespace App\Billing\Payments\Gateways\Drivers;
 
 use App\Billing\Enums\CollectionMethod;
 use App\Billing\Enums\PaymentStatus;
+use App\Billing\Payments\GatewayCustomers;
 use App\Billing\Payments\Gateways\AbstractGatewayDriver;
 use App\Billing\Payments\Gateways\CredentialField;
 use App\Billing\Payments\Gateways\GatewayCapability;
 use App\Billing\Payments\Gateways\GatewayDefinition;
 use App\Billing\Payments\Gateways\GatewayException;
+use App\Billing\Payments\Gateways\PaymentMethodNotice;
 use App\Billing\Payments\Gateways\PaymentRedirect;
 use App\Billing\Payments\Gateways\PaymentRequest;
 use App\Billing\Payments\Gateways\RefundNotice;
 use App\Billing\Payments\Gateways\RefundResult;
+use App\Billing\Payments\Gateways\SetupRequest;
 use App\Billing\Payments\Gateways\WebhookRegistration;
 use App\Billing\Payments\PaymentResult;
 use App\Billing\Payments\RefundStatus;
+use App\Models\CheckoutSession;
 use App\Models\Payment;
 use App\Models\PaymentMethod;
 use Illuminate\Http\Client\PendingRequest;
@@ -41,6 +45,14 @@ class StripeDriver extends AbstractGatewayDriver
         'checkout.session.completed', 'checkout.session.async_payment_succeeded', 'checkout.session.async_payment_failed',
         'checkout.session.expired', 'payment_intent.succeeded', 'payment_intent.payment_failed',
         'charge.refunded', 'refund.created', 'refund.updated', 'refund.failed', 'charge.refund.updated',
+        'payment_method.attached', 'payment_method.detached', 'payment_method.updated', 'payment_method.automatically_updated',
+        'setup_intent.succeeded', 'customer.deleted',
+    ];
+
+    /** Saved-card events mirrored on our customer (plus checkout.session.completed of a mode=setup session). */
+    private const METHOD_EVENTS = [
+        'payment_method.attached', 'payment_method.detached', 'payment_method.updated', 'payment_method.automatically_updated',
+        'setup_intent.succeeded', 'customer.deleted',
     ];
 
     public static function definition(): GatewayDefinition
@@ -64,7 +76,7 @@ class StripeDriver extends AbstractGatewayDriver
             capabilities: [
                 GatewayCapability::Redirect, GatewayCapability::ReturnVerify, GatewayCapability::Webhook,
                 GatewayCapability::OffSession, GatewayCapability::Refunds, GatewayCapability::RefundWebhooks,
-                GatewayCapability::WebhookRegistration,
+                GatewayCapability::WebhookRegistration, GatewayCapability::Setup,
             ],
             description: 'Cards and wallets through Stripe Checkout; saved cards are charged for renewals.',
         );
@@ -84,13 +96,11 @@ class StripeDriver extends AbstractGatewayDriver
             $intent['setup_future_usage'] = 'off_session';
         }
 
-        $response = $this->http()->withHeaders(['Idempotency-Key' => $request->idempotencyKey()])->post('/v1/checkout/sessions', array_filter([
+        [$response, $customer] = $this->openSession(array_filter([
             'mode' => 'payment',
             'success_url' => $request->returnUrl,
             'cancel_url' => $request->cancelUrl,
             'client_reference_id' => $request->payment->id,
-            'customer_creation' => 'always',
-            'customer_email' => $request->customerEmail,
             'metadata' => $metadata,
             'payment_intent_data' => $intent,
             'line_items' => [[
@@ -101,15 +111,90 @@ class StripeDriver extends AbstractGatewayDriver
                     'product_data' => ['name' => $request->description],
                 ],
             ]],
-        ], fn ($value) => $value !== null));
+        ], fn ($value) => $value !== null), $request->idempotencyKey(), $request->invoice->customer_id, $request->gatewayCustomer, $request->customerEmail, $request->customerName);
 
+        return $this->opened($response, $customer);
+    }
+
+    /** Checkout in mode=setup: the customer saves a card for later; the return and the webhook save it here. */
+    public function createSetup(SetupRequest $request): PaymentResult
+    {
+        if ($problem = $this->keyProblem()) {
+            return PaymentResult::failed('invalid_credentials', $problem);
+        }
+
+        $metadata = ['checkout_session' => $request->session->id, 'flow' => 'setup'];
+
+        [$response, $customer] = $this->openSession([
+            'mode' => 'setup',
+            'success_url' => $request->returnUrl,
+            'cancel_url' => $request->cancelUrl,
+            'payment_method_types' => ['card'],
+            'client_reference_id' => $request->session->id,
+            'metadata' => $metadata,
+            'setup_intent_data' => ['metadata' => $metadata],
+            'expires_at' => $request->expiresAt->getTimestamp(),
+        ], $request->idempotencyKey(), $request->customerId, $request->gatewayCustomer, $request->customerEmail, $request->customerName);
+
+        return $this->opened($response, $customer);
+    }
+
+    public function verifySetup(CheckoutSession $session): ?PaymentMethodNotice
+    {
+        if ($session->provider_reference === null || $this->keyProblem() !== null) {
+            return null;
+        }
+
+        $body = $this->fetch("/v1/checkout/sessions/{$session->provider_reference}", ['expand' => ['setup_intent.payment_method']]);
+
+        return ($body['metadata']['checkout_session'] ?? null) === $session->id ? $this->setupSessionNotice($body) : null;
+    }
+
+    /**
+     * Checkout runs under a Stripe customer of ours (metadata billing_customer), created on first use: the cards it
+     * saves, and cards added to that customer at Stripe later, can then be mapped back. A mapped customer deleted at
+     * Stripe is replaced once.
+     *
+     * @param  array<string, mixed>  $params
+     * @return array{0: Response, 1: ?string} the session answer and the Stripe customer it was opened for
+     */
+    private function openSession(array $params, string $key, string $customerId, ?string $mapped, ?string $email, ?string $name): array
+    {
+        $customer = $mapped;
+
+        for ($attempt = 0; ; $attempt++) {
+            if ($customer === null) {
+                $created = $this->http()->withHeaders(['Idempotency-Key' => "customer_{$key}".($attempt > 0 ? '_new' : '')])->post('/v1/customers', array_filter([
+                    'email' => $email,
+                    'name' => $name,
+                    'metadata' => ['billing_customer' => $customerId, 'payment_gateway' => (string) $this->connection->id],
+                ]));
+                $customer = $created->json('id');
+
+                if ($created->failed() || ! is_string($customer) || $created->json('livemode') !== $this->connection->livemode) {
+                    return [$created, null];
+                }
+            }
+
+            $response = $this->http()->withHeaders(['Idempotency-Key' => $key.($attempt > 0 ? '_new' : '')])->post('/v1/checkout/sessions', $params + ['customer' => $customer]);
+
+            if ($attempt > 0 || $mapped === null || $response->json('error.param') !== 'customer') {
+                return [$response, $customer];
+            }
+
+            $customer = null;
+        }
+    }
+
+    private function opened(Response $response, ?string $customer): PaymentResult
+    {
         $session = $response->json();
 
-        if ($response->failed() || ! is_string($session['id'] ?? null) || ! is_string($session['url'] ?? null) || ($session['livemode'] ?? null) !== $this->connection->livemode) {
+        if ($customer === null || $response->failed() || ! is_string($session['id'] ?? null) || ! is_string($session['url'] ?? null) || ($session['livemode'] ?? null) !== $this->connection->livemode) {
             return $this->failure($response, 'stripe_error');
         }
 
-        return PaymentResult::requiresAction(PaymentRedirect::get($session['url']), $session['id']);
+        return PaymentResult::requiresAction(PaymentRedirect::get($session['url']), $session['id'], $customer);
     }
 
     /** The browser only says which payment came back; the Checkout Session and its PaymentIntent decide the outcome. */
@@ -187,6 +272,10 @@ class StripeDriver extends AbstractGatewayDriver
 
         if (in_array($event['type'] ?? null, ['charge.refunded', 'refund.created', 'refund.updated', 'refund.failed', 'charge.refund.updated'], true)) {
             return $callbackId !== '' ? $this->refundsByWebhook($event['type'], $object, $callbackId) : null;
+        }
+
+        if (in_array($event['type'] ?? null, self::METHOD_EVENTS, true) || (($event['type'] ?? null) === 'checkout.session.completed' && ($object['mode'] ?? null) === 'setup')) {
+            return $callbackId !== '' ? $this->methodByWebhook($event['type'], (string) ($object['id'] ?? ''), $callbackId) : null;
         }
 
         if (! is_string($paymentId) || $callbackId === '') {
@@ -373,7 +462,9 @@ class StripeDriver extends AbstractGatewayDriver
             return PaymentResult::failed('amount_mismatch', 'The amount collected did not match the invoice and was refunded.', $reference, $payment->id, $callbackId);
         }
 
-        return PaymentResult::succeeded($reference, $amount, $currency, $payment->id, $callbackId, $this->savedMethod($intent));
+        $customer = is_string($intent['customer'] ?? null) ? $intent['customer'] : null;
+
+        return PaymentResult::succeeded($reference, $amount, $currency, $payment->id, $callbackId, $this->savedMethod($intent), gatewayCustomer: $customer);
     }
 
     private function collectedByWebhook(string $intentId, string $paymentId, string $callbackId): ?PaymentResult
@@ -448,7 +539,106 @@ class StripeDriver extends AbstractGatewayDriver
     {
         $method = $intent['payment_method'] ?? null;
 
-        if (($intent['setup_future_usage'] ?? null) !== 'off_session' || ! is_string($intent['customer'] ?? null) || ! is_array($method) || ! is_string($method['id'] ?? null)) {
+        if (($intent['setup_future_usage'] ?? null) !== 'off_session' || ! is_string($intent['customer'] ?? null) || ! is_array($method)) {
+            return null;
+        }
+
+        return $this->methodDetails($method);
+    }
+
+    /**
+     * Card events re-fetch the object they name; the gateway customer is mapped to ours by the core. A card is only
+     * mirrored once Stripe holds it for a customer, which needs the customer's consent (setup_future_usage, a
+     * SetupIntent) or the merchant's own attach.
+     */
+    private function methodByWebhook(string $type, string $id, string $callbackId): ?PaymentResult
+    {
+        if (! preg_match('/^[A-Za-z0-9_]+$/', $id) || $this->keyProblem() !== null) {
+            return null;
+        }
+
+        $notice = match ($type) {
+            'customer.deleted' => $this->customerGone($id) ? new PaymentMethodNotice(PaymentMethodNotice::CUSTOMER_DELETED, $id) : null,
+            'setup_intent.succeeded' => $this->setupIntentNotice($this->fetch("/v1/setup_intents/{$id}", ['expand' => ['payment_method']])),
+            'checkout.session.completed' => $this->setupSessionNotice($this->fetch("/v1/checkout/sessions/{$id}", ['expand' => ['setup_intent.payment_method']])),
+            default => $this->methodNotice($this->fetch("/v1/payment_methods/{$id}")),
+        };
+
+        return $notice ? PaymentResult::paymentMethod($notice, $callbackId) : null;
+    }
+
+    /** @param  array<string, mixed>|null  $method  a PaymentMethod as Stripe holds it now */
+    private function methodNotice(?array $method): ?PaymentMethodNotice
+    {
+        $details = $method ? $this->methodDetails($method) : null;
+        $customer = $method['customer'] ?? null;
+
+        return match (true) {
+            $details === null => null,
+            ! is_string($customer) => new PaymentMethodNotice(PaymentMethodNotice::DETACHED, $details['token']),
+            default => new PaymentMethodNotice(PaymentMethodNotice::ATTACHED, $details['token'], $customer, $this->customerHint($customer), $details),
+        };
+    }
+
+    /** @param  array<string, mixed>|null  $intent  a SetupIntent with its payment_method expanded */
+    private function setupIntentNotice(?array $intent, ?string $sessionReference = null): ?PaymentMethodNotice
+    {
+        $method = $intent['payment_method'] ?? null;
+        $details = is_array($method) ? $this->methodDetails($method) : null;
+        $customer = $intent['customer'] ?? $method['customer'] ?? null;
+        $session = $intent['metadata']['checkout_session'] ?? null;
+
+        if (($intent['status'] ?? null) !== 'succeeded' || ($intent['usage'] ?? 'off_session') !== 'off_session' || $details === null || ! is_string($customer)) {
+            return null;
+        }
+
+        return new PaymentMethodNotice(PaymentMethodNotice::ATTACHED, $details['token'], $customer, $this->customerHint($customer), $details, 'setup', is_string($session) ? $session : null, $sessionReference);
+    }
+
+    /** @param  array<string, mixed>|null  $session  a mode=setup Checkout Session with setup_intent.payment_method expanded */
+    private function setupSessionNotice(?array $session): ?PaymentMethodNotice
+    {
+        if (($session['mode'] ?? null) !== 'setup' || ($session['status'] ?? null) !== 'complete' || ! is_array($session['setup_intent'] ?? null) || ! is_string($session['id'] ?? null)) {
+            return null;
+        }
+
+        // The session's own metadata names our session; the SetupIntent's customer is the session's.
+        $intent = ['metadata' => ['checkout_session' => $session['metadata']['checkout_session'] ?? null], 'customer' => $session['customer'] ?? null] + $session['setup_intent'];
+
+        return $this->setupIntentNotice($intent, $session['id']);
+    }
+
+    /** A deleted Stripe customer answers {deleted: true} (without livemode); one this account never had answers 404. */
+    private function customerGone(string $id): bool
+    {
+        $response = $this->http()->get("/v1/customers/{$id}");
+
+        if ($response->status() === 404) {
+            return true;
+        }
+
+        return ($this->object($response)['deleted'] ?? false) === true;
+    }
+
+    /** Our cus_ id from the Stripe customer itself, only needed while the connection does not know that customer. */
+    private function customerHint(string $customer): ?string
+    {
+        if ($this->connection->id === null || app(GatewayCustomers::class)->customerId($this->connection->id, $customer) !== null || ! preg_match('/^[A-Za-z0-9_]+$/', $customer)) {
+            return null;
+        }
+
+        $ours = ($this->fetch("/v1/customers/{$customer}") ?? [])['metadata']['billing_customer'] ?? null;
+
+        return is_string($ours) && str_starts_with($ours, 'cus_') ? $ours : null;
+    }
+
+    /**
+     * @param  array<string, mixed>  $method  a Stripe PaymentMethod
+     * @return array<string, mixed>|null only cards, which renewals can charge off-session
+     */
+    private function methodDetails(array $method): ?array
+    {
+        if (! is_string($method['id'] ?? null) || ! str_starts_with($method['id'], 'pm_') || ($method['type'] ?? 'card') !== 'card') {
             return null;
         }
 
@@ -510,6 +700,24 @@ class StripeDriver extends AbstractGatewayDriver
         $mode = $this->connection->livemode ? 'live' : 'test';
 
         return preg_match("/^(sk|rk)_{$mode}_/", $key) ? null : "The Stripe secret key is not a {$mode} mode key.";
+    }
+
+    /**
+     * A Stripe object of this connection's mode, or null when it does not exist (404) or is of the other mode.
+     *
+     * @return array<string, mixed>|null
+     */
+    private function fetch(string $path, array $query = []): ?array
+    {
+        $response = $this->http()->get($path, $query);
+
+        if ($response->status() === 404) {
+            return null;
+        }
+
+        $body = $this->object($response);
+
+        return ($body['livemode'] ?? null) === $this->connection->livemode ? $body : null;
     }
 
     /** @return array<string, mixed> */
