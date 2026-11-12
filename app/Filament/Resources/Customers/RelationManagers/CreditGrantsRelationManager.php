@@ -39,6 +39,8 @@ class CreditGrantsRelationManager extends RelationManager
 
         return $table
             ->defaultSort('created_at', 'desc')
+            ->defaultPaginationPageOption(5)
+            ->paginated([5, 10, 25])
             ->description(fn () => $this->balanceSummary())
             ->columns([
                 TextColumn::make('name')->placeholder('-')->searchable(),

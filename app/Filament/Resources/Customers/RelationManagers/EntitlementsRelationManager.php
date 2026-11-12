@@ -32,6 +32,8 @@ class EntitlementsRelationManager extends RelationManager
         return $table
             ->modifyQueryUsing(fn ($query) => $query->with('feature'))
             ->defaultSort('created_at', 'desc')
+            ->defaultPaginationPageOption(5)
+            ->paginated([5, 10, 25])
             ->headerActions([
                 Action::make('recompute')->label('Recompute')->icon('heroicon-o-arrow-path')->color('gray')
                     ->visible(fn () => Gate::allows('billing.write'))

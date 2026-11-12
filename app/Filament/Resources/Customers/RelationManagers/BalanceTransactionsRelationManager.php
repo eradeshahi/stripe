@@ -28,6 +28,8 @@ class BalanceTransactionsRelationManager extends RelationManager
     {
         return $table
             ->defaultSort('created_at', 'desc')
+            ->defaultPaginationPageOption(5)
+            ->paginated([5, 10, 25])
             ->columns([
                 TextColumn::make('created_at')->localDateTime()->sortable(),
                 TextColumn::make('type')->badge()->formatStateUsing(fn ($state) => Locale::value($state))->color('gray'),
