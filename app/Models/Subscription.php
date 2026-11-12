@@ -48,6 +48,7 @@ class Subscription extends Model
             'incomplete_expires_at' => 'immutable_datetime',
             'trial_will_end_sent_at' => 'immutable_datetime',
             'upcoming_invoice_sent_at' => 'immutable_datetime',
+            'renewal_reminder_sent_at' => 'immutable_datetime',
             'metadata' => 'array',
             'automatic_tax_enabled' => 'boolean',
             'pending_update' => 'array',

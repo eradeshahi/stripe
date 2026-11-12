@@ -3,6 +3,7 @@
 namespace App\Filament\Pages;
 
 use App\Billing\Services\BillingSettingsService;
+use App\Billing\Support\Locale;
 use App\Filament\Support\NavGroups;
 use App\Filament\Support\SensitiveAction;
 use App\Models\BillingSettings;
@@ -120,7 +121,12 @@ class BillingSettingsPage extends Page
                         'credit_note.created' => __('A credit note is issued'),
                         'customer.subscription.trial_will_end' => __('A trial ends in 3 days'),
                         'customer.subscription.deleted' => __('A subscription is canceled'),
+                        'invoice.upcoming' => __('A subscription renews soon (reminder with the amount and a portal link)'),
+                        'payment_method.card_expiring' => __('The card a subscription is charged to expires at the end of next month'),
+                        'refund.succeeded' => __('A refund succeeds (refund receipt)'),
                     ]),
+                    Select::make('renewal_reminder_days')->label('Send renewal reminders')->required()
+                        ->options(collect(BillingSettings::RENEWAL_REMINDER_DAYS)->mapWithKeys(fn (int $days) => [$days => __(':days days before the renewal', ['days' => Locale::digits($days)])])->all()),
                     Select::make('payment_request_emails')->label('Payment reminders')->required()->options([
                         'auto' => __('Only for invoices sent to the customer'),
                         'all' => __('For every invoice, including merchant-collected ones'),

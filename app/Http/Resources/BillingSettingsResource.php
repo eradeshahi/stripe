@@ -23,6 +23,7 @@ class BillingSettingsResource extends JsonResource
             'incomplete_expiry_hours' => $this->incomplete_expiry_hours,
             'invoice_prefix' => $this->invoice_prefix,
             'customer_emails' => $this->customerEmails(),
+            'renewal_reminder_days' => $this->renewal_reminder_days,
         ];
     }
 }

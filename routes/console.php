@@ -46,3 +46,4 @@ Schedule::command('billing:checkout:expire')->everyMinute()->withoutOverlapping(
 Schedule::command('billing:payments:reconcile')->everyTenMinutes()->withoutOverlapping(30)->onOneServer();
 Schedule::command('queue:prune-failed', ['--hours' => 168])->daily()->withoutOverlapping(60)->onOneServer();
 Schedule::command('billing:sync-entitlements')->daily()->withoutOverlapping(120)->onOneServer();
+Schedule::command('billing:emails:expiring-cards')->dailyAt('09:00')->withoutOverlapping(120)->onOneServer();

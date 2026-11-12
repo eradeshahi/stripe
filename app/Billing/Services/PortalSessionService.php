@@ -3,6 +3,7 @@
 namespace App\Billing\Services;
 
 use App\Billing\Exceptions\BillingException;
+use App\Billing\Support\Clock;
 use App\Billing\Support\RedirectUrlGuard;
 use App\Models\Account;
 use App\Models\BillingPortalConfiguration;
@@ -24,6 +25,8 @@ class PortalSessionService
     public const LINK_TTL_MINUTES = 5;
 
     public const ACCESS_TTL_MINUTES = 60;
+
+    public const EMAIL_LINK_TTL_DAYS = 7;
 
     private const FIELDS = ['customer', 'configuration', 'return_url', 'locale', 'flow_data'];
 
@@ -94,6 +97,29 @@ class PortalSessionService
         $session->url = url('/p/'.$secret);
 
         return $session;
+    }
+
+    /**
+     * The portal link in a customer email: single-use like every portal link, but it waits days to be opened. Its
+     * expiry is wall time even when the email is built at a test clock's frozen time.
+     */
+    public function emailLink(Customer $customer): string
+    {
+        $config = $this->configurations->default();
+        $secret = Str::random(48);
+
+        DB::transaction(function () use ($customer, $config, $secret): void {
+            $session = BillingPortalSession::create([
+                'customer_id' => $customer->id,
+                'configuration_id' => $config->id,
+                'return_url' => $config->default_return_url,
+                'secret_hash' => hash('sha256', $secret),
+                'expires_at' => app(Clock::class)->wall()->addDays(self::EMAIL_LINK_TTL_DAYS),
+            ]);
+            $this->events->record('billing_portal.session.created', $session);
+        });
+
+        return url('/p/'.$secret);
     }
 
     /**

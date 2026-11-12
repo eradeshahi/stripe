@@ -2,17 +2,22 @@
 
 namespace Tests\Feature\Notifications;
 
+use App\Billing\Enums\PaymentStatus;
 use App\Billing\Enums\SubscriptionStatus;
 use App\Billing\Enums\UserRole;
 use App\Billing\Jobs\SendCustomerNotification;
 use App\Billing\Services\EventRecorder;
+use App\Billing\Services\InvoiceService;
 use App\Billing\Services\SubscriptionService;
+use App\Billing\Support\LocalDate;
+use App\Billing\Support\Locale;
 use App\Filament\Pages\BillingSettingsPage;
 use App\Mail\CustomerNotificationMail;
 use App\Models\BillingSettings;
 use App\Models\Customer;
 use App\Models\Event;
 use App\Models\Invoice;
+use App\Models\Payment;
 use App\Models\Subscription;
 use App\Models\User;
 use Carbon\CarbonImmutable;
@@ -138,9 +143,18 @@ class CustomerEmailsTest extends TestCase
             ->assertHasNoFormErrors();
 
         $this->assertSame(
-            ['invoice.finalized' => true, 'invoice.payment_requested' => true, 'invoice.payment_failed' => false, 'invoice.paid' => false, 'credit_note.created' => false, 'customer.subscription.trial_will_end' => false, 'customer.subscription.deleted' => false],
+            ['invoice.finalized' => true, 'invoice.payment_requested' => true, 'invoice.payment_failed' => false, 'invoice.paid' => false, 'credit_note.created' => false, 'customer.subscription.trial_will_end' => false, 'customer.subscription.deleted' => false, 'invoice.upcoming' => false, 'payment_method.card_expiring' => false, 'refund.succeeded' => false],
             BillingSettings::current()->customerEmails(),
         );
+
+        Livewire::test(BillingSettingsPage::class)
+            ->fillForm(['customer_emails_enabled' => ['invoice.upcoming', 'refund.succeeded'], 'renewal_reminder_days' => '15'])
+            ->call('save')
+            ->assertHasNoFormErrors();
+
+        $settings = BillingSettings::current();
+        $this->assertSame(15, $settings->renewal_reminder_days);
+        $this->assertSame([true, false, true], [$settings->customerEmails()['invoice.upcoming'], $settings->customerEmails()['payment_method.card_expiring'], $settings->customerEmails()['refund.succeeded']]);
     }
 
     public function test_settings_validate_toggles(): void
@@ -148,8 +162,159 @@ class CustomerEmailsTest extends TestCase
         $h = $this->apiHeaders();
 
         $this->getJson('/v1/billing_settings', $h)->assertOk()
-            ->assertJson(['customer_emails' => ['invoice.finalized' => true, 'invoice.payment_requested' => null]]);
+            ->assertJson(['renewal_reminder_days' => 7, 'customer_emails' => [
+                'invoice.finalized' => true, 'invoice.payment_requested' => null,
+                'invoice.upcoming' => false, 'payment_method.card_expiring' => false, 'refund.succeeded' => false,
+            ]]);
         $this->postJson('/v1/billing_settings', ['customer_emails' => ['invoice.voided' => true]], $h)->assertStatus(400);
         $this->postJson('/v1/billing_settings', ['customer_emails' => ['invoice.finalized' => 'maybe']], $h)->assertStatus(400);
+        $this->postJson('/v1/billing_settings', ['renewal_reminder_days' => 5], $h)->assertStatus(400)->assertJsonPath('error.param', 'renewal_reminder_days');
+        $this->postJson('/v1/billing_settings', ['renewal_reminder_days' => '30'], $h)->assertOk()->assertJsonPath('renewal_reminder_days', 30);
+    }
+
+    public function test_renewal_reminder_goes_out_once_before_a_renewal_that_bills(): void
+    {
+        $h = $this->apiHeaders();
+        $this->travelTo(CarbonImmutable::parse('2026-11-01 12:00:00'));
+        $price = $this->makePrice(['unit_amount' => 1500]);
+        $paid = function (Subscription $subscription) use ($h): Subscription {
+            $this->postJson('/v1/invoices/'.Invoice::query()->where('subscription_id', $subscription->id)->value('id').'/pay', ['payment_reference' => 'p_'.$subscription->id], $h)->assertOk();
+
+            return $subscription;
+        };
+        $subscription = $paid($this->makeSubscription(null, [['price' => $price->id, 'quantity' => 2]]));
+        $paid($this->makeSubscription($this->makeCustomer(['email' => 'ending@example.com']), $price))->update(['cancel_at_period_end' => true]);
+        $paid($this->makeSubscription($this->makeCustomer(['email' => 'paused@example.com']), $price))->update(['pause_collection_behavior' => 'void']);
+        Mail::fake();
+
+        $this->travelTo(CarbonImmutable::parse('2026-11-24 13:00:00'));
+        $this->artisan('billing:advance')->assertExitCode(0);
+        $this->assertSame([], $this->sentTypes());
+
+        $this->postJson('/v1/billing_settings', ['customer_emails' => ['invoice.upcoming' => true]], $h)->assertOk();
+        $this->artisan('billing:advance')->assertExitCode(0);
+        $this->artisan('billing:advance')->assertExitCode(0);
+
+        $this->assertSame(['subscription-renewal-reminder'], $this->sentTypes());
+        Mail::assertSent(CustomerNotificationMail::class, function (CustomerNotificationMail $mail) use ($subscription) {
+            $html = $mail->render();
+
+            return $mail->hasTo('jenny@example.com')
+                && $mail->mailSubject === 'Your subscription renews on '.$subscription->current_period_end->format('M j, Y')
+                && str_contains($html, '30.00 USD')
+                && str_contains($html, 'Pro plan × 2')
+                && preg_match('#/p/[A-Za-z0-9]{48}#', $html) === 1;
+        });
+        $this->assertNotNull($subscription->refresh()->renewal_reminder_sent_at);
+
+        preg_match('#/p/[A-Za-z0-9]{48}#', Mail::sent(CustomerNotificationMail::class)->first()->render(), $link);
+        $this->travelTo(now()->addDays(6));
+        $this->get($link[0])->assertRedirect('/portal');
+    }
+
+    public function test_renewal_reminder_follows_the_test_clock_once_per_period_in_the_customer_language(): void
+    {
+        $h = $this->apiHeaders();
+        $start = CarbonImmutable::parse('2025-01-15 12:00:00');
+        $this->postJson('/v1/billing_settings', ['customer_emails' => ['invoice.upcoming' => true], 'renewal_reminder_days' => 3], $h)->assertOk();
+        $clock = $this->postJson('/v1/test_helpers/test_clocks', ['frozen_time' => $start->getTimestamp()], $h)->json('id');
+        $customer = $this->postJson('/v1/customers', ['email' => 'clock@example.com', 'preferred_locales' => ['fa'], 'test_clock' => $clock], $h)->json('id');
+        $sub = $this->postJson('/v1/subscriptions', [
+            'customer' => $customer, 'items' => [['price' => $this->makePrice()->id]],
+            'collection_method' => 'charge_automatically', 'payment_behavior' => 'allow_incomplete',
+        ], $h)->assertOk()->json();
+        $this->postJson("/v1/invoices/{$sub['latest_invoice']}/pay", ['payment_reference' => 'first'], $h)->assertOk();
+        Mail::fake();
+
+        $this->artisan('billing:advance')->assertExitCode(0);
+        $advance = fn (string $to) => $this->postJson("/v1/test_helpers/test_clocks/{$clock}/advance", ['frozen_time' => $start->modify($to)->getTimestamp()], $h)->assertOk();
+        $advance('+27 days');
+        $this->assertSame([], $this->sentTypes());
+
+        $advance('+29 days');
+        $this->assertSame(['subscription-renewal-reminder'], $this->sentTypes());
+        Mail::assertSent(CustomerNotificationMail::class, fn (CustomerNotificationMail $mail) => $mail->locale === 'fa'
+            && str_contains($mail->render(), 'dir="rtl"')
+            && $mail->mailSubject === Locale::run('fa', fn () => __('Your subscription renews on :date', ['date' => LocalDate::date($sub['current_period_end'])])));
+
+        $advance('+31 days');
+        $renewal = Invoice::query()->where('subscription_id', $sub['id'])->where('status', 'open')->value('id');
+        $this->postJson("/v1/invoices/{$renewal}/pay", ['payment_reference' => 'second'], $h)->assertOk();
+        $reminders = fn () => collect($this->sentTypes())->filter(fn ($type) => $type === 'subscription-renewal-reminder')->count();
+        $this->assertSame(1, $reminders());
+
+        $advance('+2 months +1 day');
+        $this->assertSame(2, $reminders());
+    }
+
+    public function test_expiring_card_reminder_once_per_card_and_expiry_for_the_card_a_subscription_is_charged_to(): void
+    {
+        $h = $this->apiHeaders();
+        $this->travelTo(CarbonImmutable::parse('2026-11-10 12:00:00'));
+        $card = fn (Customer $customer, int $month, int $year) => $this->makePaymentMethod($customer, [
+            'type' => 'card', 'card' => ['brand' => 'visa', 'last4' => '4242', 'exp_month' => $month, 'exp_year' => $year],
+        ]);
+
+        $jenny = $this->makeCustomer();
+        $expiring = $card($jenny, 12, 2026);
+        $this->makeSubscription($jenny, null, ['default_payment_method' => $expiring->id]);
+
+        $covered = $this->makeCustomer(['email' => 'covered@example.com']);
+        $card($covered, 12, 2026);
+        $covered->update(['invoice_settings' => ['default_payment_method' => $card($covered, 1, 2030)->id]]);
+        $this->makeSubscription($covered);
+
+        $later = $this->makeCustomer(['email' => 'later@example.com']);
+        $later->update(['invoice_settings' => ['default_payment_method' => $card($later, 1, 2027)->id]]);
+        $this->makeSubscription($later);
+
+        $clock = $this->postJson('/v1/test_helpers/test_clocks', ['frozen_time' => CarbonImmutable::parse('2025-01-15')->getTimestamp()], $h)->json('id');
+        $clocked = Customer::query()->findOrFail($this->postJson('/v1/customers', ['email' => 'clock@example.com', 'test_clock' => $clock], $h)->json('id'));
+        $clocked->update(['invoice_settings' => ['default_payment_method' => $card($clocked, 2, 2025)->id]]);
+        $this->makeSubscription($clocked);
+        Mail::fake();
+
+        $this->artisan('billing:emails:expiring-cards')->assertExitCode(0);
+        $this->assertSame([], $this->sentTypes());
+
+        $this->postJson('/v1/billing_settings', ['customer_emails' => ['payment_method.card_expiring' => true]], $h)->assertOk();
+        $this->artisan('billing:emails:expiring-cards')->assertExitCode(0);
+        $this->artisan('billing:emails:expiring-cards')->assertExitCode(0);
+
+        $this->assertSame(['card-expiring', 'card-expiring'], $this->sentTypes());
+        Mail::assertSent(CustomerNotificationMail::class, fn (CustomerNotificationMail $mail) => $mail->hasTo('clock@example.com'));
+        Mail::assertSent(CustomerNotificationMail::class, fn (CustomerNotificationMail $mail) => $mail->hasTo('jenny@example.com')
+            && str_contains($mail->render(), 'Visa card ending in 4242 expires at the end of 12/2026')
+            && str_contains($mail->render(), '/p/'));
+    }
+
+    public function test_refund_receipt_only_for_succeeded_refunds_once_each(): void
+    {
+        $h = $this->apiHeaders();
+        $invoice = Invoice::query()->findOrFail($this->openInvoice()['id']);
+        $payment = Payment::create([
+            'invoice_id' => $invoice->id, 'customer_id' => $invoice->customer_id, 'provider' => 'fake', 'provider_reference' => 'prov_rf',
+            'amount' => 5000, 'currency' => 'usd', 'status' => PaymentStatus::Succeeded,
+        ]);
+        app(InvoiceService::class)->markPaid($invoice, $payment);
+        $url = "/v1/payments/{$payment->id}/refunds";
+        $this->postJson($url, ['reference' => 're_off', 'amount' => 100], $h)->assertOk();
+        $this->postJson('/v1/billing_settings', ['customer_emails' => ['refund.succeeded' => true]], $h)->assertOk();
+        Mail::fake();
+
+        $pending = $this->postJson($url, ['reference' => 're_pending', 'amount' => 300, 'status' => 'pending'], $h)->assertOk()->json('id');
+        $failing = $this->postJson($url, ['reference' => 're_failing', 'amount' => 200, 'status' => 'pending'], $h)->assertOk()->json('id');
+        $this->postJson("{$url}/{$failing}", ['status' => 'failed'], $h)->assertOk();
+        $this->assertSame([], $this->sentTypes());
+
+        $this->postJson("{$url}/{$pending}", ['status' => 'succeeded'], $h)->assertOk();
+        $now = $this->postJson($url, ['reference' => 're_now', 'amount' => 400], $h)->assertOk()->json('id');
+        Event::query()->whereIn('object_id', [$pending, $now])->pluck('id')->each(fn (string $id) => SendCustomerNotification::dispatchSync($id));
+
+        $this->assertSame(['refund-succeeded', 'refund-succeeded'], $this->sentTypes());
+        Mail::assertSent(CustomerNotificationMail::class, fn (CustomerNotificationMail $mail) => $mail->mailSubject === 'Refund from Acme'
+            && str_contains($mail->render(), '3.00 USD')
+            && str_contains($mail->render(), "It refunds your payment of 50.00 USD for invoice {$invoice->number}.")
+            && str_contains($mail->render(), $invoice->hostedUrl()));
     }
 }

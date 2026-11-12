@@ -5,6 +5,7 @@ namespace App\Billing\Services;
 use App\Billing\Enums\CollectionMethod;
 use App\Billing\Enums\InvoiceStatus;
 use App\Billing\Enums\SubscriptionStatus;
+use App\Billing\Payments\RefundStatus;
 use App\Billing\Support\BillingContext;
 use App\Billing\Support\LocalDate;
 use App\Billing\Support\Locale;
@@ -16,6 +17,9 @@ use App\Models\CreditNote;
 use App\Models\Customer;
 use App\Models\Event;
 use App\Models\Invoice;
+use App\Models\Payment;
+use App\Models\PaymentMethod;
+use App\Models\Refund;
 use App\Models\Subscription;
 use Closure;
 use Illuminate\Support\Facades\DB;
@@ -23,8 +27,9 @@ use Illuminate\Support\Facades\Mail;
 use Throwable;
 
 /**
- * Turns domain events into customer emails. Everything runs inside the event's own account + mode, so the
- * customer, invoice and settings can only ever be that tenant's; one email per event id.
+ * Turns domain events, and the reminders CustomerReminders schedules, into customer emails. Everything runs inside
+ * the account + mode they belong to, so the customer, invoice and settings can only ever be that tenant's. One email
+ * per event id; per refund, renewal period or card expiry for the others.
  */
 class CustomerNotifier
 {
@@ -33,9 +38,53 @@ class CustomerNotifier
         'invoice.finalized', 'invoice.sent', 'invoice.paid', 'invoice.payment_requested', 'invoice.payment_failed',
         'credit_note.created',
         'customer.subscription.trial_will_end', 'customer.subscription.deleted',
+        'refund.created', 'refund.updated',
     ];
 
+    /** Event types whose toggle is stored under another key. */
+    private const TOGGLES = ['refund.created' => 'refund.succeeded', 'refund.updated' => 'refund.succeeded'];
+
     public function __construct(private readonly BillingContext $context) {}
+
+    /** The customer_notifications key of an email that is not one per event. */
+    public static function dedupeKey(string ...$parts): string
+    {
+        return 'ntf_'.substr(hash('sha256', implode(':', $parts)), 0, 32);
+    }
+
+    public static function sent(string $key): bool
+    {
+        return DB::table('customer_notifications')->where('event_id', $key)->exists();
+    }
+
+    /**
+     * A reminder CustomerReminders scheduled; $data was captured when it fell due, so a test clock's frozen time
+     * does not matter here.
+     *
+     * @param  array<string, mixed>  $data
+     */
+    public function remind(string $type, string $accountId, bool $livemode, string $objectId, string $key, array $data): void
+    {
+        $account = Account::query()->find($accountId);
+
+        if (! $account) {
+            return;
+        }
+
+        $this->context->runAs($account, $livemode, function () use ($type, $account, $livemode, $objectId, $key, $data): void {
+            if ((BillingSettings::current()->customerEmails()[$type] ?? false) !== true) {
+                return;
+            }
+
+            $mail = match ($type) {
+                'invoice.upcoming' => $this->renewalMail($objectId, $account, $data),
+                'payment_method.card_expiring' => $this->cardExpiringMail($objectId, $account, $data),
+                default => null,
+            };
+
+            $mail && $this->deliver($key, $type, $mail[0], $account, $livemode, $mail[1]);
+        });
+    }
 
     public function handle(string $eventId): void
     {
@@ -53,13 +102,14 @@ class CustomerNotifier
     {
         $settings = BillingSettings::current();
 
-        if (($settings->customerEmails()[$event->type] ?? true) === false) {
+        if (($settings->customerEmails()[self::TOGGLES[$event->type] ?? $event->type] ?? true) === false) {
             return;
         }
 
         $mail = match (true) {
             $event->type === 'invoice.paid' => $this->receiptMail($event, $account),
             $event->type === 'credit_note.created' => $this->creditNoteMail($event, $account),
+            str_starts_with($event->type, 'refund.') => $this->refundMail($event, $account),
             str_starts_with($event->type, 'invoice.') => $this->invoiceMail($event, $account, $settings),
             default => $this->subscriptionMail($event, $account),
         };
@@ -68,14 +118,19 @@ class CustomerNotifier
             return;
         }
 
-        [$customer, $build] = $mail;
+        $this->deliver($mail[2] ?? $event->id, $event->type, $mail[0], $account, (bool) $event->livemode, $mail[1]);
+    }
+
+    /** @param  Closure(): CustomerNotificationMail  $build */
+    private function deliver(string $key, string $type, Customer $customer, Account $account, bool $livemode, Closure $build): void
+    {
         $locale = Locale::forCustomer($customer, $account);
 
         $claimed = DB::table('customer_notifications')->insertOrIgnore([
-            'event_id' => $event->id,
-            'account_id' => $event->account_id,
-            'livemode' => (bool) $event->livemode,
-            'type' => $event->type,
+            'event_id' => $key,
+            'account_id' => $account->id,
+            'livemode' => $livemode,
+            'type' => $type,
             'customer_id' => $customer->id,
             'recipient' => $customer->email,
             'created_at' => now(),
@@ -88,7 +143,7 @@ class CustomerNotifier
         try {
             Locale::run($locale, fn () => Mail::to($customer->email)->locale($locale)->send($build()));
         } catch (Throwable $e) {
-            DB::table('customer_notifications')->where('event_id', $event->id)->delete();
+            DB::table('customer_notifications')->where('event_id', $key)->delete();
 
             throw $e;
         }
@@ -188,6 +243,95 @@ class CustomerNotifier
             'memo' => $note->memo,
             'hostedUrl' => $note->hostedUrl(),
             'pdfUrl' => $note->pdfUrl(),
+        ])];
+    }
+
+    /**
+     * Only a refund that succeeded: recorded as succeeded, or a pending one that settled. Once per refund.
+     *
+     * @return array{0: Customer, 1: Closure(): CustomerNotificationMail, 2: string}|null
+     */
+    private function refundMail(Event $event, Account $account): ?array
+    {
+        $refund = Refund::query()->find($event->object_id);
+        $customer = $refund && $refund->status === RefundStatus::Succeeded && ($event->data['status'] ?? null) === RefundStatus::Succeeded->value
+            ? $this->recipient($refund->customer_id)
+            : null;
+
+        if (! $customer) {
+            return null;
+        }
+
+        $invoice = Invoice::query()->find($refund->invoice_id);
+        $payment = Payment::query()->find($refund->payment_id);
+
+        return [$customer, fn () => new CustomerNotificationMail('refund-succeeded', __('Refund from :name', ['name' => $account->name]), $account->name, $account->email, [
+            'name' => $customer->name ?: $customer->email,
+            'amount' => Money::format($refund->amount, $refund->currency),
+            'refundedAt' => LocalDate::date($event->created_at ?? now()),
+            'paid' => $payment ? Money::format($payment->amount, $payment->currency) : null,
+            'number' => $invoice?->number,
+            'hostedUrl' => $invoice?->hosted_token ? $invoice->hostedUrl() : null,
+        ]), self::dedupeKey('refund.succeeded', $refund->id)];
+    }
+
+    /**
+     * @param  array<string, mixed>  $data  amount, currency and renews_at of the renewal it announces
+     * @return array{0: Customer, 1: Closure(): CustomerNotificationMail}|null
+     */
+    private function renewalMail(string $subscriptionId, Account $account, array $data): ?array
+    {
+        $subscription = Subscription::query()->with('items.price.product')->find($subscriptionId);
+
+        // Not matched against the current period: a test clock replay may already have renewed it when the job runs.
+        if (! $subscription || ! CustomerReminders::renews($subscription)) {
+            return null;
+        }
+
+        $customer = $this->recipient($subscription->customer_id);
+
+        if (! $customer) {
+            return null;
+        }
+
+        return [$customer, fn () => new CustomerNotificationMail('subscription-renewal-reminder', __('Your subscription renews on :date', ['date' => LocalDate::date((int) $data['renews_at'])]), $account->name, $account->email, [
+            'name' => $customer->name ?: $customer->email,
+            'amount' => Money::format((int) $data['amount'], (string) $data['currency']),
+            'renewsAt' => LocalDate::date((int) $data['renews_at']),
+            'items' => $subscription->items->map(fn ($item) => [
+                'name' => $item->price?->product?->name ?? $item->price_id,
+                'quantity' => $item->quantity > 1 ? Locale::digits($item->quantity) : null,
+            ])->all(),
+            'portalUrl' => app(PortalSessionService::class)->emailLink($customer),
+        ])];
+    }
+
+    /**
+     * @param  array<string, mixed>  $data  the exp_month and exp_year the reminder is about
+     * @return array{0: Customer, 1: Closure(): CustomerNotificationMail}|null
+     */
+    private function cardExpiringMail(string $methodId, Account $account, array $data): ?array
+    {
+        $method = PaymentMethod::query()->find($methodId);
+        $card = $method?->card ?? [];
+
+        if (! $method || $method->type !== 'card' || $method->detached_at
+            || (int) ($card['exp_month'] ?? 0) !== (int) $data['exp_month'] || (int) ($card['exp_year'] ?? 0) !== (int) $data['exp_year']) {
+            return null;
+        }
+
+        $customer = $this->recipient($method->customer_id);
+
+        if (! $customer) {
+            return null;
+        }
+
+        return [$customer, fn () => new CustomerNotificationMail('card-expiring', __('Your card is expiring soon'), $account->name, $account->email, [
+            'name' => $customer->name ?: $customer->email,
+            'brand' => ucfirst((string) ($card['brand'] ?? 'card')),
+            'last4' => Locale::digits((string) ($card['last4'] ?? '')),
+            'expiry' => Locale::digits(sprintf('%02d/%d', $card['exp_month'], $card['exp_year'])),
+            'portalUrl' => app(PortalSessionService::class)->emailLink($customer),
         ])];
     }
 
