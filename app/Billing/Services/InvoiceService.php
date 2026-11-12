@@ -570,7 +570,7 @@ class InvoiceService
             $applied = min($amount, $invoice->amount_remaining);
             $excess = $amount - $applied;
 
-            InvoicePayment::create([
+            $ledger = InvoicePayment::create([
                 'invoice_id' => $invoice->id,
                 'payment_id' => $payment?->id,
                 'amount' => $applied,
@@ -579,6 +579,7 @@ class InvoiceService
                 'out_of_band' => $outOfBand,
                 'paid_at' => $paidAt,
             ]);
+            $this->events->record('invoice_payment.paid', $ledger);
 
             $remaining = $invoice->amount_remaining - $applied;
             $before = ['amount_paid' => $invoice->amount_paid, 'amount_remaining' => $invoice->amount_remaining];
@@ -1140,6 +1141,7 @@ class InvoiceService
         // Paid another way: an open provider payment must not be able to collect a second time.
         $this->cancelOpenPayments($invoice);
         $this->events->record('invoice.paid', $invoice);
+        $overpaid > 0 && $this->events->record('invoice.overpaid', $invoice);
 
         // Only its first invoice activates an incomplete subscription, not a manual invoice attached to it.
         $subscription = $invoice->subscription;

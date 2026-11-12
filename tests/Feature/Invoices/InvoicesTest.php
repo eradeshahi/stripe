@@ -69,7 +69,7 @@ class InvoicesTest extends TestCase
         $this->postJson("/v1/invoices/{$draft['id']}/pay", ['payment_reference' => 'bank-2'], $this->h())->assertStatus(400)->assertJsonPath('error.code', 'invoice_already_paid');
 
         $this->assertSame(
-            ['invoiceitem.created', 'invoiceitem.created', 'invoice.created', 'invoiceitem.updated', 'invoiceitem.updated', 'invoice.finalized', 'invoice.payment_requested', 'invoice.payment_succeeded', 'invoice.paid'],
+            ['invoiceitem.created', 'invoiceitem.created', 'invoice.created', 'invoiceitem.updated', 'invoiceitem.updated', 'invoice.finalized', 'invoice.payment_requested', 'invoice_payment.paid', 'invoice.payment_succeeded', 'invoice.paid'],
             $this->eventTypes(),
         );
 

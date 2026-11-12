@@ -127,7 +127,7 @@ Events extend the object with extra keys only where noted. Subscribe with an exa
 
 - `*` matches every type below. `test.webhook` is the one exception: it is sent only to the endpoint you call `/test` on
   and is never matched by any selector.
-- `family.*` matches every type starting with `family.`, so `invoice.*` does not include `invoiceitem.*`, while `customer.*`
+- `family.*` matches every type starting with `family.`, so `invoice.*` does not include `invoiceitem.*` or `invoice_payment.*`, while `customer.*`
   includes `customer.subscription.*`, `customer.discount.*` and `customer.tax_id.*`. Narrower selectors such as
   `customer.subscription.*` and `billing.meter.*` work too. A selector that matches no type is rejected.
 
@@ -181,7 +181,8 @@ Events extend the object with extra keys only where noted. Subscribe with an exa
 | `invoice.sent` | A `send_invoice` invoice was sent to the customer. | invoice |
 | `invoice.upcoming` | Once per period, `billing.collection.upcoming_invoice_days` (default 7) before renewal of a `charge_automatically` subscription. The object is a preview: its `id` (`upcoming_in_...`) is new on every preview, so do not store or deduplicate on it. | invoice preview |
 | `invoice.deleted` | A draft invoice was deleted. | invoice |
-| `invoice.overpaid` | Reserved: selectable, not emitted yet. An overpayment is credited to the customer balance and shown in `amount_overpaid`. | invoice |
+| `invoice.overpaid` | The invoice became `paid` by a payment larger than `amount_remaining`. The excess is credited to the customer balance (`customer.updated`) and shown in `amount_overpaid`. Sent right after `invoice.paid`. | invoice |
+| `invoice_payment.paid` | A payment was recorded against an invoice (a `/pay` report, a provider payment or Checkout), partial ones included. `invoice` names the invoice; `payment.type` is `payment` or `out_of_band`. One per reported payment; a repeated report with the same `payment_reference` sends nothing. | invoice_payment |
 | `invoiceitem.created` / `updated` / `deleted` | A pending invoice item changed. | invoiceitem |
 | `credit_note.created` / `updated` / `voided` | A credit note was issued, changed or voided. `updated` also follows the reversal of a refund the note names: the entry's `status` becomes `reversed` and its amount moves to `credit_amount` (customer balance credit); `previous_attributes.credit_amount`, `previous_attributes.refunds`. | credit_note |
 

@@ -303,6 +303,45 @@ class WebhooksTest extends TestCase
         $this->assertSame([], array_values(array_diff(array_unique($emitted), EventCatalog::TYPES)));
     }
 
+    /** @return array<string, mixed> a finalized send_invoice invoice of 5000 usd */
+    private function openInvoice(int $daysUntilDue = 7): array
+    {
+        $h = $this->apiHeaders();
+        $customer = $this->makeCustomer();
+
+        $this->postJson('/v1/invoiceitems', ['customer' => $customer->id, 'amount' => 5000, 'currency' => 'usd'], $h)->assertOk();
+        $draft = $this->postJson('/v1/invoices', [
+            'customer' => $customer->id, 'pending_invoice_items_behavior' => 'include', 'collection_method' => 'send_invoice', 'days_until_due' => $daysUntilDue,
+        ], $h)->assertOk()->json();
+
+        return $this->postJson("/v1/invoices/{$draft['id']}/finalize", [], $h)->assertOk()->json();
+    }
+
+    /** @return list<string> */
+    private function typesFor(string $objectId): array
+    {
+        return Event::query()->where('object_id', $objectId)->orderBy('id')->pluck('type')->all();
+    }
+
+    public function test_payments_record_invoice_payment_paid_and_an_overpayment_records_invoice_overpaid(): void
+    {
+        $h = $this->apiHeaders();
+        $invoice = $this->openInvoice();
+
+        $this->postJson("/v1/invoices/{$invoice['id']}/pay", ['payment_reference' => 'bank-1', 'amount' => 2000], $h)->assertOk();
+        $this->assertNotContains('invoice.overpaid', $this->typesFor($invoice['id']));
+
+        $this->postJson("/v1/invoices/{$invoice['id']}/pay", ['payment_reference' => 'bank-2', 'amount' => 3500], $h)->assertOk()
+            ->assertJsonPath('amount_overpaid', 500);
+
+        $types = $this->typesFor($invoice['id']);
+        $this->assertSame(['invoice.paid', 'invoice.overpaid'], array_slice($types, -2));
+        $paid = Event::query()->where('type', 'invoice_payment.paid')->orderBy('id')->get();
+        $this->assertSame([2000, 3000], $paid->map(fn (Event $e) => $e->data['amount_paid'])->all());
+        $this->assertSame('invoice_payment', $paid[0]->data['object']);
+        $this->assertSame($invoice['id'], $paid[0]->data['invoice']);
+    }
+
     public function test_api_key_endpoint_changes_are_audited_with_the_key_as_actor(): void
     {
         $this->postJson('/v1/webhook_endpoints', ['url' => 'https://hooks.example.com/a', 'enabled_events' => ['*']], $this->apiHeaders())->assertOk();
