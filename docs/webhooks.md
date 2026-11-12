@@ -161,7 +161,7 @@ Events extend the object with extra keys only where noted. Subscribe with an exa
 | `subscription_schedule.created` / `updated` | A schedule is created or changed. | subscription_schedule |
 | `subscription_schedule.released` / `canceled` / `completed` | A schedule was released (subscription continues on its own), canceled, or ran through its last phase. | subscription_schedule |
 | `subscription_schedule.aborted` | The managed subscription was canceled by dunning (`payment_failed`), which ends the schedule. | subscription_schedule |
-| `subscription_schedule.expiring` | Reserved: selectable, not emitted yet. | subscription_schedule |
+| `subscription_schedule.expiring` | Seven days before the last phase of a `not_started` or `active` schedule ends (immediately when it ends sooner). Once per end date: changing the phases so the schedule ends later sends it again before the new end. Not sent while the subscription is `paused`. | subscription_schedule |
 
 ### Invoices
 

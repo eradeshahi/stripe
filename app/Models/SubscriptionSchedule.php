@@ -36,6 +36,7 @@ class SubscriptionSchedule extends Model
             'canceled_at' => 'immutable_datetime',
             'completed_at' => 'immutable_datetime',
             'released_at' => 'immutable_datetime',
+            'expiring_notified_for' => 'immutable_datetime',
             'metadata' => 'array',
         ];
     }

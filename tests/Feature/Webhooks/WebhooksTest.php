@@ -3,6 +3,7 @@
 namespace Tests\Feature\Webhooks;
 
 use App\Billing\Jobs\DeliverWebhook;
+use App\Billing\Services\BillingEngine;
 use App\Billing\Services\EventRecorder;
 use App\Billing\Services\WebhookEndpointService;
 use App\Billing\Services\WebhookSigner;
@@ -13,9 +14,11 @@ use App\Billing\Support\UnsafeWebhookDestination;
 use App\Billing\Support\WebhookUrlGuard;
 use App\Models\AuditLog;
 use App\Models\Event;
+use App\Models\SubscriptionSchedule;
 use App\Models\WebhookDelivery;
 use App\Models\WebhookDeliveryAttempt;
 use App\Models\WebhookEndpoint;
+use Carbon\CarbonImmutable;
 use Illuminate\Http\Client\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
@@ -340,6 +343,25 @@ class WebhooksTest extends TestCase
         $this->assertSame([2000, 3000], $paid->map(fn (Event $e) => $e->data['amount_paid'])->all());
         $this->assertSame('invoice_payment', $paid[0]->data['object']);
         $this->assertSame($invoice['id'], $paid[0]->data['invoice']);
+    }
+
+    public function test_subscription_schedule_expiring_is_sent_once_seven_days_before_the_last_phase_ends(): void
+    {
+        $start = CarbonImmutable::parse('2026-11-01 12:00:00');
+        $this->travelTo($start);
+        $schedule = $this->postJson('/v1/subscription_schedules', [
+            'customer' => $this->makeCustomer()->id,
+            'phases' => [['items' => [['price' => $this->makePrice()->id]], 'iterations' => 1]],
+            'default_settings' => ['collection_method' => 'send_invoice', 'invoice_settings' => ['days_until_due' => 7]],
+        ], $this->apiHeaders())->assertOk()->json('id');
+
+        foreach (['+20 days', '+24 days', '+25 days'] as $at) {
+            $this->travelTo($start->modify($at));
+            app(BillingEngine::class)->run();
+        }
+
+        $this->assertSame(1, Event::query()->where('type', 'subscription_schedule.expiring')->where('object_id', $schedule)->count());
+        $this->assertSame($start->addMonth()->getTimestamp(), SubscriptionSchedule::query()->find($schedule)->expiring_notified_for->getTimestamp());
     }
 
     public function test_api_key_endpoint_changes_are_audited_with_the_key_as_actor(): void

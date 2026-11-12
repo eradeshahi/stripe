@@ -93,6 +93,7 @@ class BillingEngine
             $this->guarded(fn () => app(QuoteService::class)->expireDue());
             $this->guarded(fn () => app(QuoteService::class)->notifyExpiring());
             $this->guarded(fn () => app(ScheduleRunner::class)->advance());
+            $this->guarded(fn () => app(ScheduleRunner::class)->notifyExpiring());
         }
 
         $this->dueSubscriptionIds()->filter($this->inShard(...))

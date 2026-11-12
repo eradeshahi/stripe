@@ -18,6 +18,9 @@ class ScheduleRunner
     /** Phase transitions one schedule may apply in a single run; the rest waits for the next run. */
     private const MAX_STEPS_PER_RUN = 12;
 
+    /** Stripe's fixed lead time for subscription_schedule.expiring. */
+    private const EXPIRING_DAYS = 7;
+
     public function __construct(
         private readonly SchedulePhaseApplier $applier,
         private readonly EventRecorder $events,
@@ -40,6 +43,32 @@ class ScheduleRunner
                     // keep going until the schedule is caught up with the clock
                 }
             }));
+    }
+
+    /** subscription_schedule.expiring once per end date, when the last phase ends within seven days. */
+    public function notifyExpiring(): void
+    {
+        $horizon = CarbonImmutable::now()->addDays(self::EXPIRING_DAYS);
+
+        SubscriptionSchedule::query()
+            ->whereIn('status', [SubscriptionSchedule::NOT_STARTED, SubscriptionSchedule::ACTIVE])
+            ->whereHas('phases', fn ($q) => $q->where('end_date', '>', now()))
+            ->whereDoesntHave('phases', fn ($q) => $q->where('end_date', '>', $horizon))
+            ->pluck('id')
+            ->each(fn (string $id) => $this->guarded(fn () => DB::transaction(function () use ($id, $horizon): void {
+                $schedule = SubscriptionSchedule::query()->lockForUpdate()->with('phases', 'subscription')->find($id);
+                $end = $schedule?->phases->max('end_date');
+
+                if (! $end || ! in_array($schedule->status, [SubscriptionSchedule::NOT_STARTED, SubscriptionSchedule::ACTIVE], true)
+                    || $end->lessThanOrEqualTo(now()) || $end->greaterThan($horizon)
+                    || $schedule->expiring_notified_for?->equalTo($end)
+                    || $schedule->subscription?->status === SubscriptionStatus::Paused) {
+                    return;
+                }
+
+                $schedule->update(['expiring_notified_for' => $end]);
+                $this->events->record('subscription_schedule.expiring', $schedule);
+            })));
     }
 
     /** Starts a not_started schedule: its subscription is created from the first phase. */
