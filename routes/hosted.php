@@ -5,6 +5,7 @@ use App\Http\Controllers\HostedQuoteController;
 use App\Http\Controllers\PaymentLinkController;
 use App\Http\Controllers\PortalController;
 use App\Http\Controllers\PricingTableController;
+use App\Http\Controllers\SetupReturnController;
 use Illuminate\Foundation\Http\Middleware\PreventRequestForgery;
 use Illuminate\Session\Middleware\StartSession;
 use Illuminate\Support\Facades\Route;
@@ -15,6 +16,7 @@ use Illuminate\View\Middleware\ShareErrorsFromSession;
 Route::middleware('throttle:60,1')->group(function (): void {
     Route::get('/c/pay/{token}', [HostedCheckoutController::class, 'show']);
     Route::post('/c/pay/{token}', [HostedCheckoutController::class, 'submit']);
+    Route::get('/c/setup/{token}', SetupReturnController::class)->name('checkout.setup.return');
 
     Route::get('/q/{token}', [HostedQuoteController::class, 'show']);
     Route::post('/q/{token}/accept', [HostedQuoteController::class, 'accept']);
@@ -31,6 +33,7 @@ Route::middleware('throttle:60,1')->group(function (): void {
     Route::post('/portal/subscriptions/{subscription}/update', [PortalController::class, 'update']);
     Route::get('/portal/subscriptions/{subscription}/update/confirm', [PortalController::class, 'confirmForm']);
     Route::post('/portal/subscriptions/{subscription}/update/confirm', [PortalController::class, 'confirm']);
+    Route::post('/portal/payment_methods/setup', [PortalController::class, 'addPaymentMethod']);
     Route::post('/portal/payment_methods/{method}/default', [PortalController::class, 'defaultPaymentMethod']);
     Route::get('/portal/customer', [PortalController::class, 'customerForm']);
     Route::post('/portal/customer', [PortalController::class, 'customerUpdate']);

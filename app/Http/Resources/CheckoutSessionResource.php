@@ -51,6 +51,8 @@ class CheckoutSessionResource extends JsonResource
             'discounts' => $this->discounts ?? [],
             'allow_promotion_codes' => $this->allow_promotion_codes,
             'payment_link' => $this->payment_link_id,
+            'payment_gateway' => $this->payment_gateway_id,
+            'payment_method' => Expand::value($request, 'payment_method', $this->payment_method_id, $this->payment_method_id && Expand::has($request, 'payment_method') ? $this->paymentMethod : null, PaymentMethodResource::class),
             'payment_method_collection' => $this->payment_method_collection,
             'billing_address_collection' => $this->billing_address_collection,
             'automatic_tax' => ['enabled' => (bool) $this->automatic_tax_enabled, 'status' => $this->automatic_tax_status, 'liability' => null],

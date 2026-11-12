@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Api\V1;
 
 use App\Billing\Exceptions\BillingException;
 use App\Billing\Services\CheckoutService;
+use App\Billing\Services\SetupSessionService;
 use App\Billing\Support\Expand;
 use App\Billing\Support\Page;
 use App\Http\Controllers\Api\V1\Concerns\HandlesCatalogRequests;
@@ -19,9 +20,9 @@ class CheckoutSessionsController extends Controller
 {
     use HandlesCatalogRequests, ParsesSubscriptionInput;
 
-    private const EXPANDABLE = ['line_items', 'customer', 'subscription', 'invoice'];
+    private const EXPANDABLE = ['line_items', 'customer', 'subscription', 'invoice', 'payment_method'];
 
-    public function __construct(private readonly CheckoutService $checkout) {}
+    public function __construct(private readonly CheckoutService $checkout, private readonly SetupSessionService $setups) {}
 
     public function index(Request $request): JsonResponse
     {
@@ -47,7 +48,8 @@ class CheckoutSessionsController extends Controller
 
     public function store(Request $request): JsonResponse
     {
-        $session = $this->mutate($request, self::EXPANDABLE, fn () => $this->checkout->create($this->input($request)));
+        $input = $this->input($request);
+        $session = $this->mutate($request, self::EXPANDABLE, fn () => ($input['mode'] ?? null) === 'setup' ? $this->setups->create($input) : $this->checkout->create($input));
 
         return $this->respond($session);
     }

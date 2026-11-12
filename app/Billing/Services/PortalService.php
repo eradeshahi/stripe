@@ -43,6 +43,7 @@ class PortalService
         private readonly AuditLogger $audit,
         private readonly PaymentMethodService $paymentMethods,
         private readonly GatewayResolver $gateways,
+        private readonly SetupSessionService $setups,
     ) {}
 
     public function customer(BillingPortalSession $session): Customer
@@ -78,6 +79,23 @@ class PortalService
         $this->paymentMethods->setDefault($this->customer($session), $method, propagate: true);
 
         return $method;
+    }
+
+    /** "Add a card": with payment method changes enabled and a connection that can open a setup session for the customer. */
+    public function canAddPaymentMethod(BillingPortalSession $session, BillingPortalConfiguration $config): bool
+    {
+        return $this->canSetDefaultPaymentMethod($config) && $this->setups->available($this->customer($session));
+    }
+
+    /** Opens a mode=setup checkout session at the gateway and returns its page; the customer comes back to the portal. */
+    public function addPaymentMethodUrl(BillingPortalSession $session, BillingPortalConfiguration $config, string $returnTo): string
+    {
+        if (! $this->canSetDefaultPaymentMethod($config)) {
+            throw new BillingException('Payment method changes are not enabled.', status: 403, errorCode: 'portal_feature_disabled');
+        }
+
+        return $this->setups->start($this->customer($session), $returnTo, $returnTo)->url()
+            ?? throw BillingException::state('The page to add a payment method could not be opened.');
     }
 
     /** @return Collection<int, Subscription> */

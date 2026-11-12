@@ -48,7 +48,7 @@
     @endforelse
 </div>
 
-@if ($paymentMethods->isNotEmpty())
+@if ($paymentMethods->isNotEmpty() || $canAddMethod)
 <div class="card">
     <h2>Payment methods</h2>
     @php $defaultMethod = $customer->invoiceSettings()['default_payment_method']; @endphp
@@ -64,6 +64,9 @@
             @endif
         </div>
     @endforeach
+    @if ($canAddMethod)
+        <form method="post" action="{{ url('/portal/payment_methods/setup') }}">@csrf<button class="btn secondary" type="submit">{{ __('Add a card') }}</button></form>
+    @endif
 </div>
 @endif
 

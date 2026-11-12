@@ -68,6 +68,11 @@ class CheckoutSession extends Model
         return $this->belongsTo(Invoice::class);
     }
 
+    public function paymentMethod(): BelongsTo
+    {
+        return $this->belongsTo(PaymentMethod::class);
+    }
+
     public function items(): HasMany
     {
         return $this->hasMany(CheckoutSessionItem::class)->orderBy('created_at')->orderBy('id');
@@ -83,9 +88,14 @@ class CheckoutSession extends Model
         return $this->isOpen() && ! $this->expires_at->isFuture();
     }
 
+    /** The hosted page; a mode=setup session's page is the gateway's. */
     public function url(): ?string
     {
-        return $this->isOpen() ? url('/c/pay/'.$this->secret) : null;
+        return match (true) {
+            ! $this->isOpen() => null,
+            $this->mode === 'setup' => $this->gateway_url,
+            default => url('/c/pay/'.$this->secret),
+        };
     }
 
     public function successRedirect(): string
