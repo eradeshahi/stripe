@@ -2,6 +2,7 @@
 
 namespace App\Billing\Payments\Gateways;
 
+use App\Billing\Payments\GatewayCustomers;
 use App\Models\Customer;
 use App\Models\Invoice;
 use App\Models\Payment;
@@ -26,6 +27,8 @@ final readonly class PaymentRequest
         public ?string $customerEmail = null,
         public ?string $customerName = null,
         public ?string $customerPhone = null,
+        // The customer at this connection already mapped to the invoice's customer (Stripe cus_...), if any.
+        public ?string $gatewayCustomer = null,
     ) {}
 
     public static function for(Payment $payment, Invoice $invoice, ?string $returnUrl = null, ?string $cancelUrl = null): self
@@ -43,6 +46,7 @@ final readonly class PaymentRequest
             customerEmail: $invoice->customer_email ?? $customer?->email,
             customerName: $invoice->customer_name ?? $customer?->name,
             customerPhone: $invoice->customer_phone ?? $customer?->phone,
+            gatewayCustomer: $payment->payment_gateway_id ? app(GatewayCustomers::class)->reference($payment->payment_gateway_id, $invoice->customer_id) : null,
         );
     }
 

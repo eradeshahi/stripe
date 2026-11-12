@@ -24,6 +24,9 @@ class PaymentMethod extends Model
 
     public const TYPES = ['card', 'external'];
 
+    /** Where the method came from: saved with a payment, a setup session or SetupIntent, mirrored from the gateway, the API. */
+    public const ORIGINS = ['checkout', 'setup', 'gateway', 'api'];
+
     protected function casts(): array
     {
         return [
@@ -37,6 +40,11 @@ class PaymentMethod extends Model
     public function customer(): BelongsTo
     {
         return $this->belongsTo(Customer::class)->withTrashed();
+    }
+
+    public function paymentGateway(): BelongsTo
+    {
+        return $this->belongsTo(PaymentGateway::class);
     }
 
     /** @return array{name: ?string, email: ?string, phone: ?string, address: array<string, ?string>} */

@@ -3,6 +3,7 @@
 namespace App\Billing\Payments;
 
 use App\Billing\Enums\PaymentStatus;
+use App\Billing\Payments\Gateways\PaymentMethodNotice;
 use App\Billing\Payments\Gateways\PaymentRedirect;
 use App\Billing\Payments\Gateways\RefundNotice;
 
@@ -35,13 +36,20 @@ final readonly class PaymentResult
         public ?array $details = null,
         // Refunds the gateway reports for the payment (a webhook about them); such a result never settles the payment.
         public array $refunds = [],
-        // A saved token the gateway deleted (a webhook about it): the payment method is detached, no payment changes.
-        public ?string $deletedToken = null,
+        // A saved method the gateway reports (a webhook about it): mirrored on the customer, no payment changes.
+        public ?PaymentMethodNotice $method = null,
+        // The gateway customer the payment ran under (Stripe cus_..., PayPal customer id): mapped to the payment's customer.
+        public ?string $gatewayCustomer = null,
     ) {}
 
     public static function paymentMethodDeleted(string $token, string $callbackId): self
     {
-        return new self(PaymentStatus::Pending, callbackId: $callbackId, deletedToken: $token);
+        return self::paymentMethod(new PaymentMethodNotice(PaymentMethodNotice::DETACHED, $token), $callbackId);
+    }
+
+    public static function paymentMethod(PaymentMethodNotice $notice, string $callbackId): self
+    {
+        return new self(PaymentStatus::Pending, callbackId: $callbackId, method: $notice);
     }
 
     /** @param  list<RefundNotice>  $refunds */
@@ -50,18 +58,18 @@ final readonly class PaymentResult
         return new self(PaymentStatus::Pending, paymentId: $paymentId, callbackId: $callbackId, refunds: $refunds);
     }
 
-    public static function requiresAction(PaymentRedirect $redirect, ?string $reference = null): self
+    public static function requiresAction(PaymentRedirect $redirect, ?string $reference = null, ?string $gatewayCustomer = null): self
     {
-        return new self(PaymentStatus::RequiresAction, $reference, $redirect);
+        return new self(PaymentStatus::RequiresAction, $reference, $redirect, gatewayCustomer: $gatewayCustomer);
     }
 
     /**
      * @param  array<string, mixed>|null  $paymentMethod
      * @param  array<string, scalar>|null  $details
      */
-    public static function succeeded(?string $reference, int $amount, string $currency, ?string $paymentId = null, ?string $callbackId = null, ?array $paymentMethod = null, ?array $details = null): self
+    public static function succeeded(?string $reference, int $amount, string $currency, ?string $paymentId = null, ?string $callbackId = null, ?array $paymentMethod = null, ?array $details = null, ?string $gatewayCustomer = null): self
     {
-        return new self(PaymentStatus::Succeeded, $reference, amount: $amount, currency: strtolower($currency), paymentId: $paymentId, callbackId: $callbackId, paymentMethod: $paymentMethod, details: $details);
+        return new self(PaymentStatus::Succeeded, $reference, amount: $amount, currency: strtolower($currency), paymentId: $paymentId, callbackId: $callbackId, paymentMethod: $paymentMethod, details: $details, gatewayCustomer: $gatewayCustomer);
     }
 
     /** The gateway accepted the payment but has not settled it; a later webhook or return settles it. */

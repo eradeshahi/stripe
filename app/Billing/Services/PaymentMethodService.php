@@ -4,10 +4,13 @@ namespace App\Billing\Services;
 
 use App\Billing\Enums\SubscriptionStatus;
 use App\Billing\Exceptions\BillingException;
+use App\Billing\Payments\GatewayCustomers;
+use App\Billing\Payments\Gateways\PaymentMethodNotice;
 use App\Billing\Support\Countries;
 use App\Billing\Support\Patch;
 use App\Http\Rules\CountryCode;
 use App\Http\Rules\Metadata;
+use App\Models\CheckoutSession;
 use App\Models\Customer;
 use App\Models\Invoice;
 use App\Models\Payment;
@@ -34,7 +37,7 @@ class PaymentMethodService
 
     private const ENDED = [SubscriptionStatus::Canceled, SubscriptionStatus::IncompleteExpired];
 
-    public function __construct(private readonly EventRecorder $events) {}
+    public function __construct(private readonly EventRecorder $events, private readonly GatewayCustomers $gatewayCustomers) {}
 
     /** @return array<string, mixed> */
     public static function rules(): array
@@ -103,6 +106,7 @@ class PaymentMethodService
                 'provider' => $gateway?->driver ?? $data['provider'] ?? config('billing.payments.default'),
                 'payment_gateway_id' => $gateway?->id ?? $data['payment_gateway_id'] ?? null,
                 'provider_reference' => $data['provider_reference'],
+                'origin' => in_array($data['origin'] ?? null, PaymentMethod::ORIGINS, true) ? $data['origin'] : 'api',
                 'card' => $card ? ['brand' => strtolower($card['brand']), 'last4' => (string) $card['last4'], 'exp_month' => (int) $card['exp_month'], 'exp_year' => (int) $card['exp_year']] : null,
                 'billing_details' => $this->details([], $data['billing_details'] ?? []) ?: null,
                 'metadata' => Metadata::normalize($data['metadata'] ?? null) ?: null,
@@ -265,25 +269,7 @@ class PaymentMethodService
      */
     public function attachFromCallback(Payment $payment, array $details, string $provider): ?PaymentMethod
     {
-        $data = [
-            'type' => $details['type'] ?? (isset($details['card']) ? 'card' : 'external'),
-            'provider' => $provider,
-            'payment_gateway_id' => $payment->payment_gateway_id,
-            'provider_reference' => $details['token'] ?? null,
-            'card' => is_array($details['card'] ?? null) ? Arr::only($details['card'], self::CARD_FIELDS) : null,
-            'billing_details' => is_array($details['billing_details'] ?? null) ? Arr::only($details['billing_details'], ['name', 'email', 'phone', 'address']) : null,
-        ];
-
-        if (is_array($data['billing_details']['address'] ?? null)) {
-            $data['billing_details']['address'] = Arr::only($data['billing_details']['address'], self::ADDRESS_FIELDS);
-
-            // A country the gateway sends that the list does not know (Stripe's XK) is dropped, not the whole method.
-            $country = $data['billing_details']['address']['country'] ?? null;
-
-            if ($country !== null && ! (is_string($country) && Countries::valid($country))) {
-                unset($data['billing_details']['address']['country']);
-            }
-        }
+        $data = $this->callbackData($details, $provider, $payment->payment_gateway_id) + ['origin' => 'checkout'];
 
         $customer = Customer::query()->find($payment->customer_id);
 
@@ -301,6 +287,7 @@ class PaymentMethodService
                 }
 
                 $method ??= $this->create($data);
+                $this->promote($method, 'checkout');
 
                 return $method->customer_id === $customer->id ? $method : $this->attach($method, $customer);
             });
@@ -326,6 +313,159 @@ class PaymentMethodService
         }
 
         return $method;
+    }
+
+    /**
+     * A method the gateway reports for one of its customers (a signed webhook, re-fetched from the gateway) or that a
+     * setup session saved: attached to our customer, refreshed, or detached. The customer comes from the setup
+     * session, the stored mapping or the gateway customer's own reference to us, and these must agree; an unknown
+     * customer is ignored. A token never moves between customers and a detached method stays detached. Becomes the
+     * customer's default only when they have none. Runs inside the caller's transaction.
+     */
+    public function mirror(PaymentGateway $gateway, PaymentMethodNotice $notice): ?PaymentMethod
+    {
+        if ($notice->action === PaymentMethodNotice::CUSTOMER_DELETED) {
+            $this->gatewayCustomers->forget($gateway->id, $notice->token);
+
+            return null;
+        }
+
+        $method = PaymentMethod::query()->where('provider', $gateway->driver)->where('provider_reference', $notice->token)->first();
+
+        if ($method && $method->payment_gateway_id !== null && $method->payment_gateway_id !== $gateway->id) {
+            return null;
+        }
+
+        if ($notice->action === PaymentMethodNotice::DETACHED) {
+            try {
+                return $method?->customer_id && $method->payment_gateway_id === $gateway->id ? $this->detach($method) : null;
+            } catch (BillingException) {
+                return null; // detached meanwhile by a concurrent delivery
+            }
+        }
+
+        $session = $this->setupSession($gateway, $notice);
+        $customer = $this->mirroredCustomer($gateway, $notice, $session);
+        $data = ['provider_reference' => $notice->token] + $this->callbackData($notice->details ?? [], $gateway->driver, $gateway->id) + ['origin' => $notice->origin];
+
+        if (! $customer || Validator::make($data, self::rules())->fails()
+            || ($method && ($method->detached_at || ($method->customer_id && $method->customer_id !== $customer->id)))) {
+            return null;
+        }
+
+        try {
+            // Savepoint: a concurrent delivery creating the same token, or the 50-method cap, leaves nothing behind.
+            $method = DB::transaction(function () use ($method, $data, $customer): PaymentMethod {
+                $method = $method ? $this->sync($method, $data) : $this->create($data);
+
+                return $method->customer_id === $customer->id ? $method : $this->attach($method, $customer);
+            });
+        } catch (BillingException) {
+            return null;
+        }
+
+        if ($this->customerDefault($customer->id) === null) {
+            $this->setCustomerDefault($customer, $method->id);
+        }
+
+        if ($session?->isOpen()) {
+            $session->update(['status' => 'complete', 'payment_method_id' => $method->id, 'completed_at' => now()]);
+            $this->events->record('checkout.session.completed', $session);
+        }
+
+        return $method;
+    }
+
+    /**
+     * The gateway's view of its own token wins: card and billing details are replaced, an event only on a change.
+     *
+     * @param  array<string, mixed>  $data
+     */
+    private function sync(PaymentMethod $method, array $data): PaymentMethod
+    {
+        $method = PaymentMethod::query()->lockForUpdate()->findOrFail($method->id);
+        $before = $method->toResource()->resolve();
+
+        if ($method->type === 'card' && is_array($data['card'] ?? null)) {
+            $card = $data['card'];
+            $method->card = ['brand' => strtolower($card['brand']), 'last4' => (string) $card['last4'], 'exp_month' => (int) $card['exp_month'], 'exp_year' => (int) $card['exp_year']];
+        }
+
+        if (! empty($data['billing_details'])) {
+            $method->billing_details = $this->details([], $data['billing_details']) ?: null;
+        }
+
+        $method->payment_gateway_id ??= $data['payment_gateway_id'];
+        $this->promote($method, $data['origin'], save: false);
+
+        if ($method->isDirty()) {
+            $method->save();
+            $this->events->record('payment_method.updated', $method, Patch::previous($before, $method->toResource()->resolve()));
+        }
+
+        return $method;
+    }
+
+    /** A method first seen through the gateway's own event is credited to the flow that saved it once that is known. */
+    private function promote(PaymentMethod $method, string $origin, bool $save = true): void
+    {
+        if (in_array($method->origin, [null, 'gateway'], true) && in_array($origin, ['checkout', 'setup'], true)) {
+            $method->origin = $origin;
+            $save && $method->save();
+        }
+    }
+
+    private function setupSession(PaymentGateway $gateway, PaymentMethodNotice $notice): ?CheckoutSession
+    {
+        $session = $notice->setupSession === null ? null
+            : CheckoutSession::query()->where('mode', 'setup')->where('payment_gateway_id', $gateway->id)->lockForUpdate()->find($notice->setupSession);
+
+        return $session && $session->provider_reference !== null && $session->provider_reference === ($notice->sessionReference ?? $session->provider_reference) ? $session : null;
+    }
+
+    /** The setup session's customer, the mapping and the gateway customer's own reference to us must name one customer. */
+    private function mirroredCustomer(PaymentGateway $gateway, PaymentMethodNotice $notice, ?CheckoutSession $session): ?Customer
+    {
+        $mapped = $notice->customerReference !== null ? $this->gatewayCustomers->customerId($gateway->id, $notice->customerReference) : null;
+        $candidates = array_values(array_unique(array_filter([$session?->customer_id, $mapped, $notice->customerHint])));
+        $customer = count($candidates) === 1 ? Customer::query()->find($candidates[0]) : null;
+
+        if ($customer && $mapped === null && $notice->customerReference !== null && ! $this->gatewayCustomers->remember($gateway->id, $customer->id, $notice->customerReference)) {
+            return null;
+        }
+
+        return $customer;
+    }
+
+    /**
+     * Gateway details reduced to the documented fields; unknown keys and countries are dropped, not refused.
+     *
+     * @param  array<string, mixed>  $details  type, token, card{brand,last4,exp_month,exp_year}, billing_details
+     * @return array<string, mixed>
+     */
+    private function callbackData(array $details, string $provider, ?string $gatewayId): array
+    {
+        $data = [
+            'type' => $details['type'] ?? (isset($details['card']) ? 'card' : 'external'),
+            'provider' => $provider,
+            'payment_gateway_id' => $gatewayId,
+            'provider_reference' => $details['token'] ?? null,
+            'card' => is_array($details['card'] ?? null) ? Arr::only($details['card'], self::CARD_FIELDS) : null,
+            'billing_details' => is_array($details['billing_details'] ?? null) ? Arr::only($details['billing_details'], ['name', 'email', 'phone', 'address']) : null,
+        ];
+
+        if (is_array($data['billing_details']['address'] ?? null)) {
+            $data['billing_details']['address'] = Arr::only($data['billing_details']['address'], self::ADDRESS_FIELDS);
+
+            // A country the gateway sends that the list does not know (Stripe's XK) is dropped, not the whole method.
+            $country = $data['billing_details']['address']['country'] ?? null;
+
+            if ($country !== null && ! (is_string($country) && Countries::valid($country))) {
+                unset($data['billing_details']['address']['country']);
+            }
+        }
+
+        return $data;
     }
 
     /**

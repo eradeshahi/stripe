@@ -22,6 +22,7 @@ class PaymentMethodsApiTest extends TestCase
             ->assertOk()
             ->assertJsonPath('object', 'payment_method')
             ->assertJsonPath('type', 'card')
+            ->assertJsonPath('origin', 'api')
             ->assertJsonPath('card.brand', 'visa')
             ->assertJsonPath('card.last4', '4242')
             ->assertJsonPath('billing_details.address.country', 'US')
