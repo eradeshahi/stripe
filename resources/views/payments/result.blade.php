@@ -1,3 +1,4 @@
+@php($brand = \App\Billing\Support\Branding::of($account ?? null))
 <!DOCTYPE html>
 <html lang="{{ app()->getLocale() }}" dir="{{ \App\Billing\Support\Locale::dir() }}">
 <head>
@@ -9,6 +10,7 @@
     <style>body { font-family: system-ui, sans-serif; text-align: center; padding: 64px 16px; color: #1f2933; }</style>
 </head>
 <body>
+@include('branding.header', ['align' => 'center'])
 @if ($payment->status->value === 'succeeded')
     <h1>{{ __('Payment received') }}</h1>
     <p>{{ __('Thank you. :name has received your payment of :amount.', ['name' => $account->name, 'amount' => \App\Billing\Support\Money::format($payment->amount, $payment->currency)]) }}</p>

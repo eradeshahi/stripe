@@ -12,6 +12,7 @@
         @media (prefers-color-scheme: dark) {
             :root { --bg: #111827; --card: #1f2937; --text: #f3f4f6; --muted: #9ca3af; --line: #374151; --accent: #60a5fa; --accent-text: #0b1220; --soft: #1e3a5f; }
         }
+        {{ \App\Billing\Support\PricingTableTheme::css(['primary_color' => \App\Billing\Support\Branding::of($account)->primaryColor]) }}
         {{ $css }}
         * { box-sizing: border-box; }
         body { margin: 0; padding: 16px; font-family: system-ui, sans-serif; background: var(--bg); color: var(--text); }

@@ -1,3 +1,4 @@
+@php($brand = \App\Billing\Support\Branding::of($account ?? null))
 <!DOCTYPE html>
 <html lang="{{ app()->getLocale() }}" dir="{{ \App\Billing\Support\Locale::dir() }}">
 <head>
@@ -20,11 +21,13 @@
         .actions { margin-top: 24px; display: flex; gap: 12px; flex-wrap: wrap; align-items: center; }
         .btn { background: #1d4ed8; color: #fff; border: 0; border-radius: 6px; padding: 10px 18px; font-size: 15px; cursor: pointer; text-decoration: none; }
         .btn.secondary { background: #e4e7eb; color: #1f2933; } .footer { color: #52606d; font-size: 14px; margin-top: 24px; }
+        {{ $brand->css() }}
         @include('localization.dir-css')
     </style>
 </head>
 <body>
 <div class="card">
+    @include('branding.header')
     @if ($testMode)<div class="banner">{{ __('Test mode: this quote is not real.') }}</div>@endif
     @if (session('error'))<div class="error">{{ session('error') }}</div>@endif
     <p><span class="status {{ $quote->status }}">{{ \App\Billing\Support\Locale::value($quote->status) }}</span></p>

@@ -49,7 +49,7 @@ final class PricingTableTheme
     }
 
     /** WCAG relative luminance above the point where dark text contrasts better than white. */
-    private static function light(string $hex): bool
+    public static function light(string $hex): bool
     {
         $channel = function (string $pair): float {
             $c = hexdec($pair) / 255;

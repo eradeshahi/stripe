@@ -1,3 +1,4 @@
+@php($brand = \App\Billing\Support\Branding::of($account ?? null))
 <!DOCTYPE html>
 <html lang="{{ app()->getLocale() }}" dir="{{ \App\Billing\Support\Locale::dir() }}">
 <head>
@@ -24,9 +25,12 @@
         .btn.secondary { background: #e4e7eb; color: #1f2933; } .btn.danger { background: #b42318; }
         .muted { color: #52606d; font-size: 14px; } .row { display: flex; gap: 12px; flex-wrap: wrap; align-items: center; margin-top: 16px; }
         .status { display: inline-block; padding: 2px 10px; border-radius: 999px; font-size: 13px; background: #e4e7eb; }
+        .brand { max-width: 640px; margin: 0 auto; }
+        {{ $brand->css() }}
     </style>
 </head>
 <body>
+<div class="brand">@include('branding.header')</div>
 @yield('content')
 </body>
 </html>

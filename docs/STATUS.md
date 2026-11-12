@@ -36,6 +36,7 @@ described in the generated OpenAPI 3.1 spec, plus a Filament dashboard at `/dash
 | [Credits and thresholds](features/credits-thresholds.md): credit grants applied before tax, credit balance, billing thresholds | yes | yes |
 | [Currencies, tax, pending updates](features/pricing-tax-pending.md): currency_options, automatic tax (settings, registrations, rules), `pending_if_incomplete` | yes | yes |
 | [Self-service onboarding and platform admin](features/onboarding-admin.md): signup, live access review, suspension, `/platform` console | 403 codes | yes |
+| [Branding](features/branding.md): account icon, logo, brand and accent colors on hosted pages, PDFs, pricing tables and customer emails; `settings.branding` on `GET /v1/account` | read | yes (Settings > Account) |
 | [Persian localization](features/persian.md): fa/RTL dashboard, hosted pages and emails, Jalali dates, rial/toman display | - | yes |
 | [PHP SDK](features/sdk-php.md) (`sdk/php`): every `/v1` route, retries, idempotency, webhook verification | - | - |
 

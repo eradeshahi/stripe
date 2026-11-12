@@ -157,7 +157,9 @@ class TeamSettingsTest extends TestCase
         Livewire::test(AccountSettingsPage::class)->fillForm(['email' => 'not-an-email'])->call('save')->assertHasFormErrors(['email']);
 
         $this->signIn(UserRole::Admin);
-        $this->get('/dashboard/account')->assertForbidden();
+        $this->get('/dashboard/account')->assertOk();
+        Livewire::test(AccountSettingsPage::class)->fillForm(['name' => 'Taken over'])->call('save');
+        $this->assertSame('Acme Inc', $this->billingAccount()->fresh()->name);
         $this->get('/dashboard/team')->assertForbidden();
     }
 }

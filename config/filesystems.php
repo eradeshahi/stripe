@@ -46,6 +46,14 @@ return [
             'report' => false,
         ],
 
+        // Account icons and logos (re-encoded PNG/JPEG under random names), served by BrandingImageController only.
+        'branding' => [
+            'driver' => 'local',
+            'root' => storage_path('app/branding'),
+            'throw' => false,
+            'report' => false,
+        ],
+
         'public' => [
             'driver' => 'local',
             'root' => storage_path('app/public'),

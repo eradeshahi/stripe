@@ -1,3 +1,4 @@
+@php($brand = \App\Billing\Support\Branding::of($account ?? null))
 <!DOCTYPE html>
 <html lang="{{ app()->getLocale() }}" dir="{{ \App\Billing\Support\Locale::dir() }}">
 <head>
@@ -7,10 +8,13 @@
         table { border-collapse: collapse; } .meta td { vertical-align: top; padding-bottom: 16px; }
         .lines th, .lines td { padding: 6px 0; border-bottom: 1px solid #ccc; } .totals td { padding: 4px 0; }
         .totals { margin-top: 12px; } .strong td { font-weight: bold; border-top: 1px solid #999; } .footer { margin-top: 20px; color: #555; }
+        @if ($brand->headingColor()) h2 { color: {{ $brand->headingColor() }}; } @endif
+        @if ($brand->secondaryColor) .brand-mark { border-bottom: 3px solid {{ $brand->secondaryColor }}; padding-bottom: 8px; } @endif
         @include('localization.dir-css')
     </style>
 </head>
 <body>
+@include('branding.header', ['embed' => true])
 @if ($testMode)<p><strong>{{ __('TEST MODE') }}</strong></p>@endif
 <h2>{{ __('Quote') }}</h2>
 <p>{{ __('Status: :status', ['status' => \App\Billing\Support\Locale::isPersian() ? \App\Billing\Support\Locale::value($quote->status) : strtoupper($quote->status)]) }}</p>

@@ -4,6 +4,7 @@
     use App\Billing\Support\Money;
     $m = fn (int $v) => Money::format($v, $note->currency);
 @endphp
+@php($brand = \App\Billing\Support\Branding::of($account ?? null))
 <!DOCTYPE html>
 <html lang="{{ app()->getLocale() }}" dir="{{ Locale::dir() }}">
 <head>
@@ -24,11 +25,13 @@
         .actions { margin-top: 24px; display: flex; gap: 12px; flex-wrap: wrap; align-items: center; }
         .btn { background: #1d4ed8; color: #fff; border-radius: 6px; padding: 10px 18px; font-size: 15px; text-decoration: none; }
         .btn.secondary { background: #e4e7eb; color: #1f2933; }
+        {{ $brand->css() }}
         @include('localization.dir-css')
     </style>
 </head>
 <body>
 <div class="card">
+    @include('branding.header')
     @if ($testMode)<div class="banner">{{ __('Test mode: this credit note is not real.') }}</div>@endif
     <p><span class="status {{ $note->status }}">{{ Locale::value($note->status) }}</span></p>
     <table class="meta" width="100%">

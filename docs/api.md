@@ -503,12 +503,17 @@ at the gateway; `webhook_registration` is `null` (manual) or `{status: registere
 
 Scope: `account` (read). `GET /v1/account` returns the authenticated merchant account (`object` `account`, id `acct_...`):
 `name`, `email` (support email), `country` (ISO code, set in Dashboard > Settings > Account, otherwise `null`),
-`default_currency`, `settings` (`locale`, `timezone`, `persian_digits`, `irr_display`), `live_mode`
+`default_currency`, `settings` (`locale`, `timezone`, `persian_digits`, `irr_display`, `branding`), `live_mode`
 (`enabled`, `requested_at`, `approved_at`: the platform's approval), `suspended`, `suspended_at`, `created`. It is the
 same in test and live mode and has no secrets, keys, MFA settings or operator notes (the suspension reason is not
 included). There is no write endpoint; the dashboard owner edits the settings. A suspended account gets `403
 account_suspended` here like on every other call, so the suspension is visible to integrations through the error and the
 `account.updated` webhook ([webhooks.md](webhooks.md)).
+
+`settings.branding` follows Stripe's shape: `icon`, `logo`, `primary_color`, `secondary_color` (`#rrggbb` or `null`).
+Stripe gives `icon` and `logo` as file ids; there is no Files API here, so they are the images' public URLs
+(`/branding/<random name>.png|jpg`) or `null`. Branding is set in the dashboard only (Settings > Account > Branding), and a
+change emits `account.updated`. See [features/branding.md](features/branding.md).
 
 ## Billing settings
 
