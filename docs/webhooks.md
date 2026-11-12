@@ -146,7 +146,8 @@ Events extend the object with extra keys only where noted. Subscribe with an exa
 | Type | Fires when | `data.object` |
 |---|---|---|
 | `product.created` / `updated` / `deleted` | A product is created, changed (including archiving) or deleted. | product |
-| `price.created` / `updated` / `deleted` | A price is created, changed (including archiving) or deleted. | price |
+| `price.created` / `updated` | A price is created or changed (including archiving). | price |
+| `price.deleted` | Selectable for parity, never sent: prices cannot be deleted here, archive them instead (`price.updated`). | price |
 | `coupon.created` / `updated` / `deleted` | A coupon is created, changed or deleted. | coupon |
 | `promotion_code.created` / `updated` | A promotion code is created or changed (for example deactivated). | promotion_code |
 | `tax_rate.created` / `updated` | A tax rate is created or changed. | tax_rate |
@@ -252,7 +253,8 @@ Details in the matching guide under `docs/features/`.
 
 ## Charging customers: `invoice.payment_requested`
 
-For `collection_method=charge_automatically` this event is the "please charge now" signal. It is sent when a renewal invoice
+For `collection_method=charge_automatically` this event is the "please charge now" signal. It is the counterpart of Stripe's
+`invoice.payment_attempt_required`, which is not sent separately. It is sent when a renewal invoice
 is finalized and again every `payment_request_interval_hours` during the grace window (new `evt_` each time). Report the
 outcome with `POST /v1/invoices/{id}/pay` or `/payment_failed`; if nothing is reported the subscription goes `past_due`
 after the grace window and requests continue on the dunning schedule. Reporting a payment stops the requests.

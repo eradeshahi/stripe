@@ -31,7 +31,7 @@ Stripe retention: events are listable for 30 days. We mirror that (prune job, de
 |---|---|---|---|
 | `id` | `we_…` | yes | |
 | `object` | `"webhook_endpoint"` | yes | |
-| `api_version` | string, nullable | no | Only one version exists for us. Accept the param and ignore, or reject unknown values. Prefer: omit. |
+| `api_version` | string, nullable | yes | Accepted on create (only the current version), returned, not updatable. See 10.1. |
 | `application` | string, nullable | no | Connect. |
 | `created` | unix | yes | |
 | `description` | string, nullable | yes | |
@@ -220,12 +220,12 @@ Stripe publishes a fixed list of source IPs that receivers can allowlist (in add
 - Catalog: `product.created|updated|deleted`, `price.created|updated|deleted`, `coupon.created|updated|deleted`, `promotion_code.created|updated`, `tax_rate.created|updated`
 - Subscriptions: `customer.subscription.created|updated|deleted|paused|resumed|trial_will_end` (`trial_will_end` fires 3 days before trial end, or immediately when a trial is ended early; consumers should check status before reminders)
 - Schedules: `subscription_schedule.created|updated|released|canceled|completed|aborted|expiring`
-- Invoices: `invoice.created|updated|finalized|finalization_failed|paid|payment_succeeded|payment_failed|payment_action_required|voided|marked_uncollectible|overdue|sent|upcoming|deleted|overpaid`, plus ours `invoice.payment_requested` (the "please charge" signal, with `attempt`, `next_request_at`)
+- Invoices: `invoice.created|updated|finalized|finalization_failed|paid|payment_succeeded|payment_failed|payment_action_required|voided|marked_uncollectible|overdue|sent|upcoming|will_be_due|deleted|overpaid`, `invoice_payment.paid`, plus ours `invoice.payment_requested` (the "please charge" signal, with `attempt`, `next_request_at`)
 - Invoice items: `invoiceitem.created|deleted`
 - Credit notes: `credit_note.created|updated|voided`
 - Usage: `billing.meter.created|updated|deactivated|reactivated`
 - Payments: our `payment.succeeded|failed|requires_action`
-- Test clocks: `test_helpers.test_clock.created|advancing|ready|deleted`
+- Test clocks: `test_helpers.test_clock.created|advancing|ready|advanced|internal_failure|deleted`
 - Webhook: `webhook_endpoint.disabled`, plus `test.webhook`
 
 Stripe emits `invoice.created` first and the account has about 1 hour to react before auto-finalization for subscription invoices (draft grace). Our engine finalizes immediately per PLAN 2.5 unless an account setting `invoice_draft_grace_minutes` is added (P2).
@@ -263,10 +263,75 @@ Event-pair behavior to copy: subscription creation yields `customer.subscription
 - Tenancy: `events`, `webhook_endpoints`, `webhook_deliveries`, `webhook_delivery_attempts` all carry `account_id` + `livemode` and use `BelongsToAccount`. The delivery job and fan-out run without `BillingContext`, so they use `withoutGlobalScopes()` explicitly and assert tenancy by hand (6.4). No Connect: `account`/`context`/`application`/`connect` fields dropped.
 - No money movement: payment-related events are produced by merchant reports (`POST /v1/invoices/{id}/pay`, `/payment_failed`) or provider callbacks. We add `invoice.payment_requested` as the merchant's trigger to charge; it re-emits every `payment_request_interval_hours` during grace and dunning (PLAN 2.5). Each emission is a NEW event (new `evt_`), with `attempt` and `next_request_at` in the invoice snapshot extension (`data.object` plus top-level `data.payment_request: {attempt, next_request_at}` to avoid polluting the invoice object). Merchants dedupe by `(invoice.id, attempt)`.
 - Stripe events not emitted because there is no card/charge model: `charge.*`, `payment_intent.*`, `setup_intent.*`, `payment_method.*`, `refund.*`, `payout.*`, `balance.*`, `customer.source.*`, Connect/Issuing/Terminal/Identity/Radar/Treasury families. `payment.*` replaces them.
-- `api_version`: single constant; webhook endpoint creation ignores `api_version` input.
+- `api_version`: single constant; webhook endpoint creation accepts only that value and stores it (section 10.1).
 - Rendering: `data.object` uses the same Resource classes as the API; `previous_attributes` computed by `EventRecorder` from the model's `getOriginal()` diff on `updated`.
 - `request` object: filled from `BillingContext::requestId` and the current `Idempotency-Key` when the change came from an API call; null for scheduler/engine/dashboard.
 - Security parity: signature `Billing-Signature` (not `Stripe-Signature`), tolerance 300 s, rotation up to 24 h with dual `v1`, retries up to 72 h live / 3 attempts test, auto-disable at 72 h of continuous failure with `webhook_endpoint.disabled`, plus the SSRF guard and tenant assertion above, which Stripe does not need to expose because it controls its own egress.
 - Code placement: `app/Billing/Services/EventRecorder.php`, `app/Billing/Services/WebhookSigner.php`, `app/Billing/Support/WebhookUrlGuard.php`, `app/Billing/Jobs/FanOutEvent.php`, `app/Billing/Jobs/DeliverWebhook.php`, command `billing:webhooks:dispatch-due`, controllers `EventController`, `WebhookEndpointController`, `docs/webhooks.md` with PHP and Node verification snippets.
 - Tests (lean): one `tests/Feature/Webhooks/WebhooksTest.php` covering create+sign+verify, retry/backoff with `travelTo` and `Http::fake`, secret rotation dual signature, auto-disable after 72 h, tenant mismatch refusal; one data-provider unit test for the blocked IP table and redirect/rebinding refusal.
 - Out of scope for v1: thin events, event destinations (EventBridge/Event Grid), `api_version` per endpoint, endpoint-level metadata search, Stripe CLI-like `trigger`, verification ping.
+
+---
+
+## 10. Gap analysis against Stripe (2026-12)
+
+Sources: docs.stripe.com/api/events/types was fetched for this pass (event names and their one-line definitions,
+including "Selection required" types). The rest (webhooks guide, Event and WebhookEndpoint API pages) relies on the
+earlier reading in this file and on prior knowledge.
+
+### 10.1 Objects, API and delivery
+
+| Stripe capability | Status | Notes |
+|---|---|---|
+| WebhookEndpoint CRUD, `enabled_events` with `*`, `description`, `metadata`, `status`, `url`, list | matches | Plus `family.*` selectors and `disabled_reason`. |
+| `secret` shown once, secret rolling with overlap | matches | `rotate_secret` (0-24 h overlap, two `v1` signatures); URL change rolls it too. |
+| `api_version` on the endpoint | added | Accepted on create (only the current version), returned on the object (`null` when not pinned). Not updatable, as in Stripe. One version exists, so it changes nothing in the payload yet. |
+| Event object (`id`, `object`, `api_version`, `created`, `data.object`, `data.previous_attributes`, `livemode`, `pending_webhooks`, `request{id, idempotency_key}`, `type`) | matches | `account`/`context` skipped (no Connect). |
+| Events API: retrieve, list with `type`, `types[]`, `created`, `delivery_success`; 30-day retention | matches | `type` also takes `family.*`. |
+| Signature header with timestamp and several `v1` | matches | `Billing-Signature`; no `v0` test signature (useless to receivers). |
+| Retries with backoff for up to 3 days | matches | Live: 1 min ... 12 h, 72 h window; test: 3 attempts. |
+| Automatic disabling | matches | After a delivery's retries ran out (60-72 h of continuous failure); `webhook_endpoint.disabled` to the other endpoints. |
+| Notification to the account about failing / disabled endpoints | added | Email + dashboard notification to owners, admins and developers: once per failing streak after `failing_notice_after_hours` (24), and on disable. |
+| At-least-once, no ordering guarantee | matches | Documented in docs/webhooks.md. |
+| Manual resend | matches | `POST /v1/events/{id}/resend`, `POST /v1/webhook_deliveries/{id}/resend`, dashboard. |
+| Delivery attempt log in API and dashboard | matches | Stripe only has it in the dashboard; we also expose `webhook_delivery` + attempts. |
+| Test events | matches | `POST /v1/webhook_endpoints/{id}/test` (`test.webhook`, that endpoint only). Stripe's CLI `trigger` creates real objects; test clocks cover that here. |
+| "Selection required" event types | skipped | No type of ours is costly to build; `test.webhook` is the only one `*` never matches. |
+| Thin events / event destinations (EventBridge, Event Grid), v2 events | skipped | Out of scope: plain HTTPS endpoints only. |
+| Connect (`account`, `application`, `connect` endpoints) | skipped | No Connect; accounts are tenants. |
+
+### 10.2 Event coverage
+
+Stripe event types with an equivalent here, and how they stand. Families without an equivalent (charges,
+payment intents, setup intents, sources, payouts, balance, Connect, Issuing, Terminal, Identity, Radar, Treasury,
+`plan.*`) are skipped: there is no such object.
+
+| Stripe type | Status | Notes |
+|---|---|---|
+| `customer.*`, `customer.discount.*`, `customer.tax_id.created/deleted` | matches | |
+| `customer.tax_id.updated` | skipped | Tax ids are never verified or changed after creation. |
+| `customer.subscription.*` (incl. `pending_update_*`, `trial_will_end`, `paused`, `resumed`) | matches | |
+| `product.*`, `price.created/updated`, `coupon.*`, `promotion_code.*`, `tax_rate.*`, `tax.settings.updated` | matches | |
+| `price.deleted` | skipped | Kept selectable; prices are never deleted here (archive instead), so it is never sent. |
+| `subscription_schedule.created/updated/released/canceled/completed/aborted` | matches | |
+| `subscription_schedule.expiring` | added | Was in the catalog, never sent: now 7 days before the last phase ends, once per end date. |
+| `invoice.created/updated/finalized/paid/payment_succeeded/payment_failed/voided/marked_uncollectible/sent/upcoming/deleted/overdue` | matches | |
+| `invoice.finalization_failed` | matches | Was sent but documented as reserved; documentation fixed. |
+| `invoice.overpaid` | added | Was in the catalog, never sent: now after `invoice.paid` when `amount_overpaid > 0`. |
+| `invoice.will_be_due` | added | `billing.collection.will_be_due_days` (3) before the due date of open `send_invoice` invoices. |
+| `invoice_payment.paid` | added | One per recorded invoice payment (the `invoice_payment` ledger row). |
+| `invoice.payment_attempt_required` | matches (as `invoice.payment_requested`) | Same meaning ("charge it yourself"); ours also carries the attempt schedule. No alias, so receivers do not act twice. |
+| `invoice.payment_action_required` | open | Kept selectable, not sent yet. The signal comes from PaymentService (`payment.requires_action`), owned by the payments module. |
+| `invoiceitem.created/deleted` | matches | Plus our `invoiceitem.updated`. |
+| `credit_note.*`, `quote.*`, `checkout.session.*`, `payment_link.*`, `billing_portal.*` | matches | |
+| `billing.meter.*`, `billing.credit_grant.*`, `billing.credit_balance_transaction.created` | matches | |
+| `billing.alert.triggered` | skipped | No billing alerts object. |
+| `entitlements.active_entitlement_summary.updated`, `account.updated` | matches | |
+| `payment_method.attached/detached/updated` | matches | `automatically_updated` skipped (no card updater). |
+| `refund.updated/failed` | matches | |
+| `refund.created` | open | Not sent yet; belongs in PaymentService (payments module). |
+| `reporting.report_run.*` | matches | `reporting.report_type.updated` skipped (fixed report types). |
+| `test_helpers.test_clock.*` | matches | `internal_failure` was sent but missing from the catalog (not selectable); added. Plus our `advanced`. |
+
+A test (`test_every_recorded_event_type_is_in_the_catalog`) now fails when a service records a type that is not in
+`EventCatalog::TYPES`.
