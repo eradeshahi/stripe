@@ -111,7 +111,8 @@ class DashboardLocalizationTest extends TestCase
         $this->signIn(UserRole::Admin);
 
         $this->assertFalse(Gate::allows('account.manage'));
-        $this->get('/dashboard/account')->assertForbidden();
+        Livewire::test(AccountSettingsPage::class)->fillForm(['locale' => 'fa'])->call('save');
+        $this->assertSame('en', $this->billingAccount()->fresh()->locale);
     }
 
     public function test_a_user_stores_their_own_dashboard_language_on_the_profile_page(): void
