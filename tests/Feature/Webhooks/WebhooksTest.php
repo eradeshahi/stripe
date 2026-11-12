@@ -2,6 +2,7 @@
 
 namespace Tests\Feature\Webhooks;
 
+use App\Billing\Enums\UserRole;
 use App\Billing\Jobs\DeliverWebhook;
 use App\Billing\Services\BillingEngine;
 use App\Billing\Services\EventRecorder;
@@ -15,13 +16,16 @@ use App\Billing\Support\WebhookUrlGuard;
 use App\Models\AuditLog;
 use App\Models\Event;
 use App\Models\SubscriptionSchedule;
+use App\Models\User;
 use App\Models\WebhookDelivery;
 use App\Models\WebhookDeliveryAttempt;
 use App\Models\WebhookEndpoint;
+use App\Notifications\WebhookEndpointAlert;
 use Carbon\CarbonImmutable;
 use Illuminate\Http\Client\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Notification;
 use Illuminate\Support\Str;
 use PHPUnit\Framework\Attributes\DataProvider;
 use Tests\TestCase;
@@ -208,6 +212,14 @@ class WebhooksTest extends TestCase
     public function test_failures_back_off_for_three_days_then_disable_the_endpoint(): void
     {
         Http::fake(['hooks.example.com/*' => Http::response('nope', 500)]);
+        Notification::fake();
+        $user = fn (UserRole $role, string $email, ?string $account = null) => User::create([
+            'name' => 'Dev', 'email' => $email, 'password' => 'secret-pass', 'account_id' => $account ?? $this->billingAccount()->id, 'role' => $role,
+        ]);
+        $developer = $user(UserRole::Developer, 'dev@example.com');
+        $viewer = $user(UserRole::Viewer, 'viewer@example.com');
+        $member = $user(UserRole::Owner, 'owner@other.example.com', $this->createAccount()->id);
+        $member->memberships()->attach($this->billingAccount()->id, ['role' => UserRole::Admin->value]);
         $endpoint = $this->endpoint(livemode: true);
         $event = $this->emit(livemode: true);
 
@@ -232,6 +244,16 @@ class WebhooksTest extends TestCase
         $this->assertSame('disabled', $endpoint->status);
         $this->assertSame('failing', $endpoint->disabled_reason);
         $this->assertTrue(Event::withoutGlobalScopes()->where('type', 'webhook_endpoint.disabled')->where('object_id', $endpoint->id)->exists());
+
+        $subjects = [];
+        Notification::assertSentTo($developer, WebhookEndpointAlert::class, function (WebhookEndpointAlert $alert) use ($developer, &$subjects) {
+            $subjects[] = $alert->toMail($developer)->subject;
+
+            return str_contains($alert->toDatabase($developer)['body'], 'https://hooks.example.com/billing (live mode)');
+        });
+        $this->assertSame(['Webhook endpoint failing - Acme', 'Webhook endpoint disabled - Acme'], $subjects);
+        Notification::assertSentToTimes($member, WebhookEndpointAlert::class, 2);
+        Notification::assertNotSentTo($viewer, WebhookEndpointAlert::class);
     }
 
     public function test_events_api_filters_and_resend_and_test_event(): void

@@ -31,6 +31,7 @@ class WebhookEndpoint extends Model
             'disabled_at' => 'datetime',
             'last_success_at' => 'datetime',
             'first_failure_at' => 'datetime',
+            'failure_notified_at' => 'datetime',
         ];
     }
 

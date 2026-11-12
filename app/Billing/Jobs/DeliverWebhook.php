@@ -193,7 +193,7 @@ class DeliverWebhook implements ShouldBeUnique, ShouldQueue
 
         if ($result->succeeded()) {
             $deliveries->succeed($delivery, $record);
-            $endpoint->update(['last_success_at' => now(), 'first_failure_at' => null]);
+            $endpoint->update(['last_success_at' => now(), 'first_failure_at' => null, 'failure_notified_at' => null]);
 
             return;
         }
@@ -233,6 +233,8 @@ class DeliverWebhook implements ShouldBeUnique, ShouldQueue
 
         if ($endpoint->isEnabled() && $endpoint->first_failure_at->diffInSeconds(now(), absolute: true) >= $threshold) {
             $endpoints->disableFailing($endpoint->refresh());
+        } else {
+            $endpoints->warnIfFailing($endpoint);
         }
     }
 

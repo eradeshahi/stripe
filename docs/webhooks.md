@@ -245,7 +245,7 @@ Details in the matching guide under `docs/features/`.
 
 | Type | Fires when | `data.object` |
 |---|---|---|
-| `webhook_endpoint.disabled` | An endpoint kept failing until a delivery's retries ran out (about 3 days) and was disabled (`disabled_reason=failing`). Delivered to your other enabled endpoints that listen to it, never to the disabled one. | webhook_endpoint |
+| `webhook_endpoint.disabled` | An endpoint kept failing until a delivery's retries ran out (about 3 days) and was disabled (`disabled_reason=failing`). Delivered to your other enabled endpoints that listen to it, never to the disabled one; the account's owners, admins and developers are also emailed. | webhook_endpoint |
 | `test.webhook` | You called `POST /v1/webhook_endpoints/{id}/test`. Only that endpoint receives it. | `{id, object: "test", message}` |
 
 ## Charging customers: `invoice.payment_requested`
@@ -314,6 +314,9 @@ after the grace window and requests continue on the dunning schedule. Reporting 
   events with `POST /v1/events/{id}/resend`. `GET /v1/events?delivery_success=false` only lists deliveries that were
   abandoned when the endpoint was disabled: events emitted while it was disabled were never scheduled for it, so find
   them with `GET /v1/events?created[gte]=<disabled_at>`. They are not replayed automatically.
+- The account's owners, admins and developers are told by email and in the dashboard's notification panel: once when
+  an endpoint has been failing for `billing.webhooks.failing_notice_after_hours` (default 24; 0 turns the warning off),
+  and again when it is disabled. A success or re-enabling the endpoint ends the streak, so a new streak warns again.
 
 ## Secret rotation
 

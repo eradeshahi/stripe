@@ -125,6 +125,8 @@ return [
         'stored_response_bytes' => 2000,
         'event_retention_days' => 30,
         'max_endpoints' => 16,
+        // Owners, admins and developers are told once per failing streak after this long (0 = only when it is disabled).
+        'failing_notice_after_hours' => 24,
         // Local development only: lets test-mode endpoints point at private/loopback hosts.
         'allow_private_in_test' => (bool) env('BILLING_WEBHOOK_ALLOW_PRIVATE', false),
         'egress_ips' => array_filter(explode(',', (string) env('BILLING_WEBHOOK_EGRESS_IPS', ''))),

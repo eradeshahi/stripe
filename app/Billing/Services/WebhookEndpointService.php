@@ -6,10 +6,13 @@ use App\Billing\Exceptions\BillingException;
 use App\Billing\Support\BillingContext;
 use App\Billing\Support\UnsafeWebhookDestination;
 use App\Billing\Support\WebhookUrlGuard;
+use App\Models\Account;
 use App\Models\Event;
 use App\Models\WebhookDelivery;
 use App\Models\WebhookEndpoint;
+use App\Notifications\WebhookEndpointAlert;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Notification;
 
 /** Endpoint lifecycle. Everything here runs inside an active billing context (API request or job). */
 class WebhookEndpointService
@@ -70,7 +73,7 @@ class WebhookEndpointService
                 $changes += ['status' => 'disabled', 'disabled_reason' => 'manual', 'disabled_at' => now()];
             } else {
                 $this->validUrl($changes['url'] ?? $endpoint->url);
-                $changes += ['status' => 'enabled', 'disabled_reason' => null, 'disabled_at' => null, 'first_failure_at' => null];
+                $changes += ['status' => 'enabled', 'disabled_reason' => null, 'disabled_at' => null, 'first_failure_at' => null, 'failure_notified_at' => null];
             }
         }
 
@@ -102,14 +105,38 @@ class WebhookEndpointService
         });
     }
 
-    /** Disables for good reason (continuous failure) and tells the account's other endpoints. */
+    /** Disables for good reason (continuous failure) and tells the account's other endpoints and its developers. */
     public function disableFailing(WebhookEndpoint $endpoint): void
     {
         DB::transaction(function () use ($endpoint): void {
             $endpoint->update(['status' => 'disabled', 'disabled_reason' => 'failing', 'disabled_at' => now()]);
             $this->deliveries->abandonPending($endpoint->id, 'endpoint_disabled');
             $this->events->record('webhook_endpoint.disabled', $endpoint);
+            $this->alert($endpoint, WebhookEndpointAlert::DISABLED);
         });
+    }
+
+    /** Once per failing streak, after billing.webhooks.failing_notice_after_hours. */
+    public function warnIfFailing(WebhookEndpoint $endpoint): void
+    {
+        $after = (int) config('billing.webhooks.failing_notice_after_hours');
+
+        if ($after < 1 || ! $endpoint->isEnabled() || $endpoint->first_failure_at === null || $endpoint->first_failure_at->gt(now()->subHours($after))) {
+            return;
+        }
+
+        // Claimed with a conditional update: concurrent failing attempts must not warn twice.
+        $claimed = WebhookEndpoint::withoutGlobalScopes()->whereKey($endpoint->id)->whereNull('failure_notified_at')
+            ->update(['failure_notified_at' => now()]);
+
+        $claimed && $this->alert($endpoint, WebhookEndpointAlert::FAILING);
+    }
+
+    private function alert(WebhookEndpoint $endpoint, string $type): void
+    {
+        $account = Account::query()->find($endpoint->account_id);
+
+        $account && Notification::send(WebhookEndpointAlert::recipients($account), new WebhookEndpointAlert($account, $endpoint, $type));
     }
 
     public function delete(WebhookEndpoint $endpoint): void
