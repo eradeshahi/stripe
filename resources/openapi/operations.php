@@ -1094,7 +1094,7 @@ Test mode only (live keys get `400`).',
         ],
         'POST /v1/billing_settings' => [
             'summary' => 'Update billing settings',
-            'description' => 'Renewal grace window, payment request cadence, dunning schedule and final action for this account and mode.',
+            'description' => 'Renewal grace window, payment request cadence, dunning schedule, final action, customer email toggles and the renewal reminder lead time for this account and mode.',
             'body' => 'BillingSettingsUpdateParams',
         ],
         'POST /v1/checkout/sessions' => [

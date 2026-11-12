@@ -19,6 +19,9 @@ class BillingSettings extends Model
 
     public const FINAL_ACTIONS = ['cancel', 'unpaid', 'keep_past_due'];
 
+    /** Days before a renewal the reminder goes out (Stripe's choices). */
+    public const RENEWAL_REMINDER_DAYS = [3, 7, 15, 30];
+
     /** Toggle defaults; null (payment requests) = only for invoices that are sent to the customer. */
     public const EMAIL_DEFAULTS = [
         'invoice.finalized' => true,
@@ -28,6 +31,9 @@ class BillingSettings extends Model
         'credit_note.created' => true,
         'customer.subscription.trial_will_end' => true,
         'customer.subscription.deleted' => true,
+        'invoice.upcoming' => false,
+        'payment_method.card_expiring' => false,
+        'refund.succeeded' => false,
     ];
 
     protected $table = 'billing_settings';
@@ -41,6 +47,7 @@ class BillingSettings extends Model
             'dunning_max_days' => 'integer',
             'mark_uncollectible' => 'boolean',
             'incomplete_expiry_hours' => 'integer',
+            'renewal_reminder_days' => 'integer',
             'customer_emails' => 'array',
         ];
     }
@@ -48,7 +55,7 @@ class BillingSettings extends Model
     /** @return array<string, mixed> */
     public static function defaults(): array
     {
-        return config('billing.collection') + ['invoice_prefix' => null, 'customer_emails' => self::EMAIL_DEFAULTS];
+        return config('billing.collection') + ['invoice_prefix' => null, 'renewal_reminder_days' => 7, 'customer_emails' => self::EMAIL_DEFAULTS];
     }
 
     /** The effective settings of the active account + mode (an unsaved instance holding defaults when none were stored). */

@@ -11,6 +11,7 @@ class BillingSettingsService
     public const KEYS = [
         'renewal_grace_hours', 'payment_request_interval_hours', 'dunning_retry_days', 'dunning_max_days',
         'final_action', 'mark_uncollectible', 'incomplete_expiry_hours', 'invoice_prefix', 'customer_emails',
+        'renewal_reminder_days',
     ];
 
     /** @param  array<string, mixed>  $input */
@@ -37,6 +38,7 @@ class BillingSettingsService
             'incomplete_expiry_hours' => ['required', 'integer', 'between:1,72'],
             'invoice_prefix' => ['nullable', 'string', 'max:12', 'regex:/^[A-Za-z0-9-]+$/'],
             'customer_emails' => ['required', 'array'],
+            'renewal_reminder_days' => ['required', 'integer', Rule::in(BillingSettings::RENEWAL_REMINDER_DAYS)],
         ])->after(function ($validator) use ($merged): void {
             foreach (is_array($merged['customer_emails']) ? $merged['customer_emails'] : [] as $type => $value) {
                 if (! array_key_exists($type, BillingSettings::EMAIL_DEFAULTS)) {
@@ -66,6 +68,7 @@ class BillingSettingsService
         })->validate();
 
         $data['dunning_retry_days'] = array_map('intval', $data['dunning_retry_days']);
+        $data['renewal_reminder_days'] = (int) $data['renewal_reminder_days'];
         $data['mark_uncollectible'] = filter_var($data['mark_uncollectible'], FILTER_VALIDATE_BOOLEAN);
         $data['customer_emails'] = array_map(fn ($value) => $value === null ? null : filter_var($value, FILTER_VALIDATE_BOOLEAN), $data['customer_emails']);
         $data['invoice_prefix'] = ($data['invoice_prefix'] ?? '') === '' ? null : $data['invoice_prefix'];

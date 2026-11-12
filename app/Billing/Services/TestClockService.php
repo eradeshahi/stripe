@@ -181,6 +181,8 @@ class TestClockService
                     $moments[] = $subscription->current_period_end->subDays($upcomingDays);
                 }
 
+                $moments[] = app(CustomerReminders::class)->renewalReminderAt($subscription, $settings);
+
                 if ($subscription->pause_collection_behavior) {
                     $moments[] = $subscription->pause_collection_resumes_at;
                 }

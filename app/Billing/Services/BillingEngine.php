@@ -89,6 +89,7 @@ class BillingEngine
         $this->notifyTrialsEnding();
         $this->notifyUpcomingInvoices();
         $this->notifyInvoicesDueSoon();
+        $this->guarded(fn () => app(CustomerReminders::class)->remindRenewals($this->inShard(...)));
         // Schedules and quotes are small, order-sensitive sets: the first shard owns them.
         if (($this->shard[0] ?? 0) === 0) {
             $this->guarded(fn () => app(QuoteService::class)->expireDue());
