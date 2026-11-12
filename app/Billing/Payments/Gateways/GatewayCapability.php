@@ -18,4 +18,6 @@ enum GatewayCapability: string
     case RefundWebhooks = 'refund_webhooks';
     /** registerWebhook() creates the webhook endpoint at the gateway with the connection's own key and fills its credential. */
     case WebhookRegistration = 'webhook_registration';
+    /** createSetup() opens a gateway page where the customer saves a method for later (Checkout mode=setup). */
+    case Setup = 'setup';
 }

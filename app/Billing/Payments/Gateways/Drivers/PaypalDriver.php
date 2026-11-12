@@ -9,6 +9,7 @@ use App\Billing\Payments\Gateways\GatewayAmount;
 use App\Billing\Payments\Gateways\GatewayCapability;
 use App\Billing\Payments\Gateways\GatewayDefinition;
 use App\Billing\Payments\Gateways\GatewayException;
+use App\Billing\Payments\Gateways\PaymentMethodNotice;
 use App\Billing\Payments\Gateways\PaymentRedirect;
 use App\Billing\Payments\Gateways\PaymentRequest;
 use App\Billing\Payments\Gateways\RefundNotice;
@@ -51,7 +52,7 @@ class PaypalDriver extends AbstractGatewayDriver
 
     public const WEBHOOK_EVENTS = [
         'PAYMENT.CAPTURE.COMPLETED', 'PAYMENT.CAPTURE.DENIED', 'PAYMENT.CAPTURE.PENDING',
-        'PAYMENT.CAPTURE.REFUNDED', 'PAYMENT.CAPTURE.REVERSED', 'VAULT.PAYMENT-TOKEN.DELETED',
+        'PAYMENT.CAPTURE.REFUNDED', 'PAYMENT.CAPTURE.REVERSED', 'VAULT.PAYMENT-TOKEN.CREATED', 'VAULT.PAYMENT-TOKEN.DELETED',
     ];
 
     public static function definition(): GatewayDefinition
@@ -251,6 +252,10 @@ class PaypalDriver extends AbstractGatewayDriver
                 : null;
         }
 
+        if ($type === 'VAULT.PAYMENT-TOKEN.CREATED') {
+            return is_string($resource['id'] ?? null) && is_string($event['id'] ?? null) && $event['id'] !== '' ? $this->vaultedByWebhook($resource['id'], $event['id']) : null;
+        }
+
         if (is_array($resource) && in_array($type, ['PAYMENT.CAPTURE.REFUNDED', 'PAYMENT.CAPTURE.REVERSED'], true)) {
             return $this->refundByWebhook($resource, (string) ($event['id'] ?? ''));
         }
@@ -308,6 +313,37 @@ class PaypalDriver extends AbstractGatewayDriver
         $payment = is_string($order) ? Payment::query()->where('payment_gateway_id', $this->connection->id)->where('provider_reference', $order)->first() : null;
 
         return $payment ? PaymentResult::refunded($payment->id, $callbackId, [new RefundNotice($refund['id'], $amount, $currency, $status)]) : null;
+    }
+
+    /**
+     * A PayPal account saved in the vault for a PayPal customer (with a checkout of ours, or on the merchant's own
+     * site): re-read from the vault and mapped through the PayPal customer ids vaulting returned before. Card tokens
+     * are not mirrored: renewals charge PayPal accounts only.
+     */
+    private function vaultedByWebhook(string $token, string $callbackId): ?PaymentResult
+    {
+        if (! preg_match('/^[A-Za-z0-9_-]+$/', $token)) {
+            return null;
+        }
+
+        $response = $this->send('get', "/v3/vault/payment-tokens/{$token}");
+
+        if ($response->status() === 404) {
+            return null;
+        }
+
+        if (! $response->successful()) {
+            throw new RuntimeException('PayPal payment token lookup failed.');
+        }
+
+        $paypal = $response->json('payment_source.paypal');
+        $customer = $response->json('customer.id');
+
+        if (! is_array($paypal) || ! is_string($customer) || $customer === '' || $response->json('id') !== $token) {
+            return null;
+        }
+
+        return PaymentResult::paymentMethod(new PaymentMethodNotice(PaymentMethodNotice::ATTACHED, $token, $customer, details: $this->paypalAccount($token, $paypal)), $callbackId);
     }
 
     public function refund(Payment $payment, int $amount, ?string $reason = null): RefundResult
@@ -424,9 +460,9 @@ class PaypalDriver extends AbstractGatewayDriver
                     return PaymentResult::failed('amount_mismatch', 'PayPal collected another amount; it was refunded.', $order, $custom, $callback);
                 }
 
-                [$method, $details] = $this->vaulted($body);
+                [$method, $details, $customer] = $this->vaulted($body);
 
-                return PaymentResult::succeeded($order, $amount, $currency, $custom, $callback, $method, $details);
+                return PaymentResult::succeeded($order, $amount, $currency, $custom, $callback, $method, $details, $customer);
             case 'PENDING':
                 return PaymentResult::pending($order);
             default:
@@ -435,28 +471,36 @@ class PaypalDriver extends AbstractGatewayDriver
     }
 
     /**
-     * The vault PayPal created with this order; only a VAULTED one can be charged now (APPROVED is still being made).
+     * The vault PayPal created with this order; only a VAULTED one can be charged now (APPROVED is still being made,
+     * and arrives as VAULT.PAYMENT-TOKEN.CREATED). The PayPal customer is returned either way, for that event.
      *
      * @param  array<string, mixed>  $body
-     * @return array{0: ?array<string, mixed>, 1: ?array<string, string>} the payment method and the payment's details
+     * @return array{0: ?array<string, mixed>, 1: ?array<string, string>, 2: ?string} the payment method, the payment's details, the PayPal customer
      */
     private function vaulted(array $body): array
     {
         $paypal = (array) ($body['payment_source']['paypal'] ?? []);
         $vault = (array) ($paypal['attributes']['vault'] ?? []);
+        $customer = $vault['customer']['id'] ?? null;
+        $customer = is_string($customer) && $customer !== '' ? $customer : null;
 
         if (($vault['status'] ?? null) !== 'VAULTED' || ! is_string($vault['id'] ?? null) || $vault['id'] === '') {
-            return [null, null];
+            return [null, null, $customer];
         }
 
+        return [$this->paypalAccount($vault['id'], $paypal), $customer ? ['paypal_customer_id' => $customer] : null, $customer];
+    }
+
+    /**
+     * @param  array<string, mixed>  $paypal  payment_source.paypal of an order or a vault token
+     * @return array<string, mixed>
+     */
+    private function paypalAccount(string $token, array $paypal): array
+    {
         $name = trim(implode(' ', array_filter([$paypal['name']['given_name'] ?? null, $paypal['name']['surname'] ?? null], 'is_string')));
         $billing = array_filter(['name' => $name, 'email' => $paypal['email_address'] ?? null], fn ($v) => is_string($v) && $v !== '');
-        $customer = $vault['customer']['id'] ?? null;
 
-        return [
-            array_filter(['type' => 'external', 'token' => $vault['id'], 'billing_details' => $billing ?: null]),
-            is_string($customer) && $customer !== '' ? ['paypal_customer_id' => $customer] : null,
-        ];
+        return array_filter(['type' => 'external', 'token' => $token, 'billing_details' => $billing ?: null]);
     }
 
     private function needsCustomer(?string $order): PaymentResult

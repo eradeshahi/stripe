@@ -5,6 +5,7 @@ namespace App\Billing\Payments\Gateways;
 use App\Billing\Payments\PaymentResult;
 use App\Billing\Payments\RefundRecorder;
 use App\Billing\Payments\RefundStatus;
+use App\Models\CheckoutSession;
 use App\Models\Payment;
 use App\Models\PaymentMethod;
 use App\Models\Refund;
@@ -63,6 +64,16 @@ abstract class AbstractGatewayDriver implements GatewayDriver
     public function removeWebhook(string $id): void
     {
         throw GatewayException::unsupported(GatewayCapability::WebhookRegistration);
+    }
+
+    public function createSetup(SetupRequest $request): PaymentResult
+    {
+        throw GatewayException::unsupported(GatewayCapability::Setup);
+    }
+
+    public function verifySetup(CheckoutSession $session): ?PaymentMethodNotice
+    {
+        return null;
     }
 
     /**

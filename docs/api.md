@@ -485,7 +485,7 @@ driver, per mode (test-mode connections use the gateway sandbox). Guide: [featur
 
 | Method and path | Description |
 |---|---|
-| `GET /v1/payment_gateways/drivers` | The installed drivers: `id`, `label`, `credentials[{name, label, secret, required, help}]`, `currencies` (null = any), `minimum_amounts`, `capabilities` (`redirect`, `return_verify`, `webhook`, `off_session`, `refunds`, `refund_webhooks`: refunds made at the gateway are mirrored from its webhooks and only it changes their status; `webhook_registration`: the connection creates its own webhook at the gateway). |
+| `GET /v1/payment_gateways/drivers` | The installed drivers: `id`, `label`, `credentials[{name, label, secret, required, help}]`, `currencies` (null = any), `minimum_amounts`, `capabilities` (`redirect`, `return_verify`, `webhook`, `off_session`, `refunds`, `refund_webhooks`: refunds made at the gateway are mirrored from its webhooks and only it changes their status; `webhook_registration`: the connection creates its own webhook at the gateway; `setup`: it can open a page where the customer saves a payment method, `mode=setup` checkout sessions). |
 | `GET /v1/payment_gateways` | List. |
 | `POST /v1/payment_gateways` | Connect: `driver` (required), `credentials{...}` (the driver's fields), `name`, `active`, `is_default` (clears the other defaults, each emitting `payment_gateway.updated` with `previous_attributes.is_default`), `currencies` (subset of the driver's), `metadata`. With `webhook_registration` drivers (Stripe, PayPal) and the webhook credential (`webhook_secret`, `webhook_id`) left empty, the webhook is created at the gateway and its credential stored; the outcome is in `webhook_registration`, and a failure does not fail the request. |
 | `GET /v1/payment_gateways/{id}` | Retrieve. |
@@ -574,15 +574,27 @@ Scopes: `test_clocks`. Object `test_helpers.test_clock` (`clock_`). **Test mode 
 
 Attach a clock with `test_clock` on `POST /v1/customers`.
 
+## Payment methods
+
+Scopes: `payment_methods`. Object `payment_method` (`pm_`): a gateway token (Stripe `pm_...`, a PayPal vault id, a bank
+mandate) with display details, never a card number or CVC. Endpoints, attach/detach and defaults:
+[features/payment-methods.md](features/payment-methods.md). Fields that are not Stripe's: `provider`, `payment_gateway`
+(the connection, `pgw_...`, whose token it is; off-session charges go through it), `provider_reference` (the token) and
+`origin`: `checkout` (saved with a payment the customer agreed to save it for), `setup` (a `mode=setup` checkout session
+or a SetupIntent), `gateway` (added at the gateway, e.g. the Stripe dashboard or Elements on your site, and mirrored
+from its signed webhook) or `api` (`POST /v1/payment_methods`). Methods added at Stripe or PayPal are mirrored on the
+customer the connection maps them to; see [the guide](features/payment-methods.md#methods-added-at-the-gateway).
+
 ## Checkout sessions
 
 Scopes: `checkout_sessions`. Object `checkout.session` (`cs_`). A hosted page (`/c/pay/{token}`) that collects customer
-details and starts a subscription or payment through the payment provider. Only `mode=subscription` is supported.
+details and starts a subscription or payment through the payment provider (`mode=subscription` or `mode=payment`), or,
+with `mode=setup`, the gateway's own page where the customer saves a card for later.
 
 | Method and path | Description |
 |---|---|
 | `GET /v1/checkout/sessions` | List. Filters: `customer`, `subscription`, `status` (`open|complete|expired`), `payment_status` (`paid|unpaid|no_payment_required`), `client_reference_id`. Expand `data.line_items`, `data.customer`, `data.subscription`, `data.invoice`. |
-| `POST /v1/checkout/sessions` | Create (response includes the hosted `url`). |
+| `POST /v1/checkout/sessions` | Create (response includes the hosted `url`). `mode=setup`: see below. |
 | `GET /v1/checkout/sessions/{id}` | Retrieve. |
 | `GET /v1/checkout/sessions/{id}/line_items` | List line items. Expand `data.price`. |
 | `POST /v1/checkout/sessions/{id}/expire` | Expire an open session. |
@@ -603,6 +615,19 @@ from Settings > Account, or the `custom_text[terms_of_service_acceptance]` text;
 `custom_text[terms_of_service_acceptance]` needs required consent (`400`). `consent_collection[promotions]` and
 `[payment_method_reuse_agreement]` answer `400 parameter_unsupported`.
 Lapsed sessions are expired by `billing:checkout:expire`.
+
+`mode=setup` (as Stripe's, nothing is charged) takes only `customer` (required), `success_url` (required), `cancel_url`,
+`payment_gateway` (not a Stripe parameter), `currency`, `client_reference_id`, `metadata` and `expires_at`; anything else,
+`line_items` and card fields included, is `400 parameter_unknown`. It opens Stripe Checkout in setup mode on a connection
+with the `setup` capability: `payment_gateway`, else the connection that already knows the customer, else the one of
+their default payment method, else the default or only one (`400 payment_gateway_unavailable` when none can; a refusal by
+Stripe is `400 payment_gateway_error` and leaves the session `expired`). `url` is the Stripe page; `payment_status` is
+`no_payment_required`; `payment_gateway` is the connection. The customer returns through `/c/setup/{token}`, which
+asks Stripe whether the session saved a card and then redirects to `success_url` (`{CHECKOUT_SESSION_ID}` is replaced) or,
+when nothing was saved, to `cancel_url`. The return and Stripe's signed webhooks (`checkout.session.completed`,
+`setup_intent.succeeded`) attach the card to `customer` once (`origin` `setup`, the customer's default when they have
+none), complete the session with `payment_method` (expandable, not a Stripe field) and send `payment_method.attached`
+and `checkout.session.completed`. The customer portal's "Add a card" opens the same session.
 A session with something to pay now needs a payment gateway that collects its currency, else creation answers
 `400 payment_gateway_unavailable` (a trial session with nothing due is allowed). With several gateways the hosted page
 lets the customer choose. Payment links follow the same rule at creation (links with a trial are allowed) and on an
@@ -667,6 +692,12 @@ A processed `callback_id` (or, when absent, a hash of timestamp and body) can ne
   the outcome server-to-server; the browser's query or form values are never trusted. Then a redirect to the page that
   started the payment with `?payment=pay_...&payment_status=...`, or a small result page.
 - `GET /pay/redirect/{pay_id}?signature=...`: signed hosted page that auto-submits the POST form some gateways need.
+- `GET /c/setup/{token}`: the customer coming back from a `mode=setup` checkout session (60 per minute per IP). The driver
+  asks the gateway whether a method was saved; the browser's query is never trusted.
+- Saved-method events (Stripe `payment_method.*`, `setup_intent.succeeded`, `checkout.session.completed` of a setup session,
+  `customer.deleted`; PayPal `VAULT.PAYMENT-TOKEN.CREATED|DELETED`) arrive at the connection's webhook URL as well: the
+  object is re-fetched from the gateway and mirrored on the mapped customer, once per gateway event id. One for a
+  customer the connection does not know answers `ignored`.
 
 ## Restricted key scopes
 

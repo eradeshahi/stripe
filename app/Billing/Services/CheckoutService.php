@@ -125,7 +125,7 @@ class CheckoutService
         ]);
 
         if (! in_array($data['mode'], ['subscription', 'payment'], true)) {
-            throw new BillingException("mode ':mode' is not supported; only subscription and payment sessions can be created.", param: 'mode', errorCode: 'parameter_unsupported', replace: ['mode' => $data['mode']]);
+            throw new BillingException("mode ':mode' is not supported; only subscription, payment and setup sessions can be created.", param: 'mode', errorCode: 'parameter_unsupported', replace: ['mode' => $data['mode']]);
         }
 
         $this->assertModeParameters($data);
@@ -705,7 +705,8 @@ class CheckoutService
         return $shares;
     }
 
-    private function expiry(?int $requested): CarbonImmutable
+    /** expires_at of a new session: 30 minutes to 24 hours from now, 24 hours by default. */
+    public function expiry(?int $requested): CarbonImmutable
     {
         if ($requested === null) {
             return CarbonImmutable::now()->addHours(self::MAX_TTL_HOURS);

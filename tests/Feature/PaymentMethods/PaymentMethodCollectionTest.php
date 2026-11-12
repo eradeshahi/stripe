@@ -189,7 +189,7 @@ class PaymentMethodCollectionTest extends TestCase
         $this->sendCallback(['callback_id' => 'cb1', 'payment_id' => $payment['id'], 'status' => 'succeeded', 'amount' => $invoice->amount_remaining, 'currency' => 'usd', 'payment_method_details' => $details], 'fake', 'fake_secret')->assertOk();
 
         $method = $customer->paymentMethods()->firstOrFail();
-        $this->assertSame(['tok_reusable', 'fake', 'card'], [$method->provider_reference, $method->provider, $method->type]);
+        $this->assertSame(['tok_reusable', 'fake', 'card', 'checkout'], [$method->provider_reference, $method->provider, $method->type, $method->origin]);
         $this->assertEquals([['brand' => 'visa', 'last4' => '4242', 'exp_month' => 1, 'exp_year' => 2031], ['name' => 'Jenny', 'address' => ['country' => 'US']]], [$method->card, $method->billing_details]);
         $this->assertSame($method->id, $customer->refresh()->invoiceSettings()['default_payment_method']);
         $this->assertSame($method->id, $subscription->refresh()->default_payment_method);

@@ -3,6 +3,7 @@
 namespace App\Billing\Payments\Gateways;
 
 use App\Billing\Payments\PaymentResult;
+use App\Models\CheckoutSession;
 use App\Models\Payment;
 use App\Models\PaymentMethod;
 use Illuminate\Http\Request;
@@ -68,4 +69,10 @@ interface GatewayDriver
 
     /** webhook_registration: delete endpoint $id at the gateway; one that is already gone is not an error. */
     public function removeWebhook(string $id): void;
+
+    /** setup: open the gateway's save-a-method page; requiresAction($redirect, $sessionReference, $gatewayCustomer) or failed(). */
+    public function createSetup(SetupRequest $request): PaymentResult;
+
+    /** setup: the customer came back; ask the gateway whether the session saved a method (null = not yet). */
+    public function verifySetup(CheckoutSession $session): ?PaymentMethodNotice;
 }

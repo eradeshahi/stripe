@@ -556,6 +556,37 @@ class PaypalDriverTest extends TestCase
         $this->assertSame(InvoiceStatus::Open, $this->latestInvoice($subscription)->status);
     }
 
+    public function test_a_vault_token_created_at_paypal_is_saved_on_the_customer_its_paypal_customer_was_mapped_to(): void
+    {
+        $gateway = $this->gateway(['vault' => 'on']);
+        $invoice = $this->openInvoice(auto: true);
+        [$paymentId, $returnToken] = $this->start($invoice);
+        // PayPal is still creating the vault: the payment settles, the PayPal customer is remembered, nothing is saved yet.
+        $approved = $this->vaultedOrder();
+        $approved['payment_source']['paypal']['attributes']['vault'] = ['id' => 'VAULT-9', 'status' => 'APPROVED', 'customer' => ['id' => 'PPCUST-1']];
+        $this->fake([self::API.'/v2/checkout/orders/ORD-1/capture' => Http::response($approved, 201)]);
+        $this->get("/pay/return/{$returnToken}?token=ORD-1")->assertRedirect("https://shop.test/done?payment={$paymentId}&payment_status=succeeded");
+        $this->assertSame(0, PaymentMethod::query()->count());
+        $this->assertDatabaseHas('gateway_customers', ['payment_gateway_id' => $gateway->id, 'reference' => 'PPCUST-1', 'customer_id' => $invoice->customer_id]);
+
+        $created = fn (string $id, string $token) => ['id' => $id, 'event_type' => 'VAULT.PAYMENT-TOKEN.CREATED', 'resource' => ['id' => $token]];
+        $vault = fn (string $token, string $customer, array $source) => [self::API."/v3/vault/payment-tokens/{$token}" => Http::response(['id' => $token, 'customer' => ['id' => $customer], 'payment_source' => $source])];
+        $paypal = ['paypal' => ['email_address' => 'jenny@example.com', 'name' => ['given_name' => 'Jenny', 'surname' => 'Rosen']]];
+
+        $this->webhook($gateway, $created('WH-C1', 'VAULT-9'), stubs: $vault('VAULT-9', 'PPCUST-1', $paypal))->assertOk()->assertJsonMissingPath('ignored');
+        $this->webhook($gateway, $created('WH-C1', 'VAULT-9'), stubs: $vault('VAULT-9', 'PPCUST-1', $paypal))->assertOk();
+        // A PayPal customer nobody mapped, and a vaulted card (renewals charge PayPal accounts only), are ignored.
+        $this->webhook($gateway, $created('WH-C2', 'VAULT-X'), stubs: $vault('VAULT-X', 'PPCUST-X', $paypal))->assertOk()->assertJsonPath('ignored', true);
+        $this->webhook($gateway, $created('WH-C3', 'VAULT-C'), stubs: $vault('VAULT-C', 'PPCUST-1', ['card' => ['brand' => 'VISA', 'last_digits' => '4242']]))->assertOk()->assertJsonPath('ignored', true);
+        Http::assertSent(fn (HttpRequest $r) => $r->method() === 'GET' && $r->url() === self::API.'/v3/vault/payment-tokens/VAULT-C' && $r->hasHeader('Authorization', 'Bearer '.self::ACCESS));
+
+        $method = PaymentMethod::query()->sole();
+        $this->assertSame(['VAULT-9', 'paypal', 'external', $gateway->id, 'gateway', $invoice->customer_id], [$method->provider_reference, $method->provider, $method->type, $method->payment_gateway_id, $method->origin, $method->customer_id]);
+        $this->assertSame(['name' => 'Jenny Rosen', 'email' => 'jenny@example.com'], $method->billing_details);
+        $this->assertSame($method->id, Customer::query()->find($invoice->customer_id)->invoiceSettings()['default_payment_method']);
+        $this->assertSame(1, Event::query()->where('type', 'payment_method.attached')->count());
+    }
+
     public function test_vaulted_renewals_stay_on_their_own_connection_and_mode(): void
     {
         $this->travelTo(CarbonImmutable::parse('2026-11-01 12:00:00'));

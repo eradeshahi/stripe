@@ -98,6 +98,11 @@ class HostedCheckoutController extends Controller
         return $this->context->runAs($account, (bool) $found->livemode, fn () => Locale::run(Locale::forCustomerId($found->customer_id, $account), fn () => $this->clock->forCustomer($found->customer_id, function () use ($found, $account, $callback) {
             $session = $this->checkout->refresh(CheckoutSession::query()->findOrFail($found->id));
 
+            // A setup session runs on the gateway's page; this page never completes one.
+            if ($session->mode === 'setup') {
+                return $session->url() ? redirect()->away($session->url()) : $this->gone($account, __('This checkout session is no longer open.'));
+            }
+
             return $callback($session, $account);
         })));
     }

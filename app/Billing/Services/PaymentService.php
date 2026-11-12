@@ -5,6 +5,7 @@ namespace App\Billing\Services;
 use App\Billing\Enums\InvoiceStatus;
 use App\Billing\Enums\PaymentStatus;
 use App\Billing\Exceptions\BillingException;
+use App\Billing\Payments\GatewayCustomers;
 use App\Billing\Payments\Gateways\GatewayCapability;
 use App\Billing\Payments\Gateways\GatewayResolver;
 use App\Billing\Payments\Gateways\GatewayTarget;
@@ -26,6 +27,7 @@ use App\Models\ProviderCallback;
 use App\Models\Refund;
 use App\Models\Subscription;
 use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Cache;
@@ -56,6 +58,7 @@ class PaymentService
         private readonly BillingContext $context,
         private readonly PaymentMethodService $methods,
         private readonly RefundRecorder $refunds,
+        private readonly GatewayCustomers $gatewayCustomers,
     ) {}
 
     /**
@@ -175,8 +178,9 @@ class PaymentService
     /**
      * Inbound webhook of a merchant connection (/webhooks/gateways/{pgw_id}), authenticated by its driver with the
      * connection's own credentials. Events about payments that are not ours, and replays, are acknowledged and ignored.
+     * Saved-method events are mirrored on the customer the connection maps them to (the payment method, or null).
      */
-    public function handleGatewayWebhook(string $gatewayId, Request $request): ?Payment
+    public function handleGatewayWebhook(string $gatewayId, Request $request): ?Model
     {
         $gateway = str_starts_with($gatewayId, 'pgw_') ? PaymentGateway::withoutGlobalScopes()->find($gatewayId) : null;
         $account = $gateway ? Account::query()->find($gateway->account_id) : null;
@@ -185,7 +189,7 @@ class PaymentService
             throw BillingException::missing('No such payment gateway.');
         }
 
-        return $this->context->runAs($account, (bool) $gateway->livemode, function () use ($gateway, $request): ?Payment {
+        return $this->context->runAs($account, (bool) $gateway->livemode, function () use ($gateway, $request): ?Model {
             $gateway = PaymentGateway::query()->findOrFail($gateway->id);
             $target = $gateway->definition() ? $this->gateways->target($gateway) : null;
 
@@ -195,10 +199,12 @@ class PaymentService
 
             $result = $target->driver->verifyWebhook($request);
 
-            if ($result?->deletedToken !== null) {
-                $this->detachDeleted($gateway, $result->deletedToken);
+            if ($result?->method !== null) {
+                $callbackId = $result->callbackId ?? hash('sha256', $request->getContent());
 
-                return null;
+                return DB::transaction(fn () => $this->ledgerEntry($gateway->id, $callbackId, $gateway->account_id, (bool) $gateway->livemode)
+                    ? $this->methods->mirror($gateway, $result->method)
+                    : null);
             }
 
             if ($result === null || ($result->paymentId === null && $result->reference === null)) {
@@ -230,18 +236,6 @@ class PaymentService
                 return $payment->refresh();
             });
         });
-    }
-
-    /** The gateway deleted a saved token (the customer revoked it): its method is detached; a repeat changes nothing. */
-    private function detachDeleted(PaymentGateway $gateway, string $token): void
-    {
-        $method = PaymentMethod::query()->where('payment_gateway_id', $gateway->id)->where('provider_reference', $token)->whereNotNull('customer_id')->first();
-
-        try {
-            $method && $this->methods->detach($method);
-        } catch (BillingException) {
-            // Detached meanwhile by a concurrent delivery of the same event.
-        }
     }
 
     /**
@@ -475,13 +469,18 @@ class PaymentService
     /** Replay ledger row; false when this callback was processed before. Runs inside the caller's transaction. */
     private function ledger(string $provider, string $callbackId, Payment $payment): bool
     {
+        return $this->ledgerEntry($provider, $callbackId, $payment->account_id, (bool) $payment->livemode, $payment->id);
+    }
+
+    private function ledgerEntry(string $provider, string $callbackId, string $accountId, bool $livemode, ?string $paymentId = null): bool
+    {
         try {
             DB::transaction(fn () => ProviderCallback::create([
                 'provider' => $provider,
                 'callback_id' => $callbackId,
-                'account_id' => $payment->account_id,
-                'livemode' => $payment->livemode,
-                'payment_id' => $payment->id,
+                'account_id' => $accountId,
+                'livemode' => $livemode,
+                'payment_id' => $paymentId,
             ]));
         } catch (UniqueConstraintViolationException) {
             return false;
@@ -511,6 +510,10 @@ class PaymentService
 
             if ($payment->status->isFinal() && ! $revived) {
                 return $payment;
+            }
+
+            if ($result->gatewayCustomer !== null && $payment->payment_gateway_id !== null && in_array($result->status, [PaymentStatus::RequiresAction, PaymentStatus::Succeeded], true)) {
+                $this->gatewayCustomers->remember($payment->payment_gateway_id, $payment->customer_id, $result->gatewayCustomer);
             }
 
             // A charge the provider accepted but has not settled: remember its reference so the callback can find it.

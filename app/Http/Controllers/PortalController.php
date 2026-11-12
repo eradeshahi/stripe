@@ -76,6 +76,7 @@ class PortalController extends Controller
                 'canEditCustomer' => $this->portal->customerFields($config) !== [],
                 'paymentMethods' => $this->portal->paymentMethods($session),
                 'canSetDefaultMethod' => $this->portal->canSetDefaultPaymentMethod($config),
+                'canAddMethod' => $this->portal->canAddPaymentMethod($session, $config),
                 'testMode' => ! $session->livemode,
             ])));
         });
@@ -243,6 +244,17 @@ class PortalController extends Controller
             fn () => $this->portal->setDefaultPaymentMethod($session, $config, $method),
             'portal.payment_method_default',
         ));
+    }
+
+    public function addPaymentMethod(Request $request): RedirectResponse|Response
+    {
+        return $this->withPortal($request, function (BillingPortalSession $session, Account $account, BillingPortalConfiguration $config) {
+            try {
+                return redirect()->away($this->portal->addPaymentMethodUrl($session, $config, url('/portal')));
+            } catch (BillingException $e) {
+                return redirect('/portal')->with('error', $e->getMessage());
+            }
+        });
     }
 
     public function customerForm(Request $request): RedirectResponse|Response

@@ -4,14 +4,19 @@ namespace Tests\Feature\PaymentGateways;
 
 use App\Billing\Enums\InvoiceStatus;
 use App\Billing\Enums\PaymentStatus;
+use App\Billing\Payments\GatewayCustomers;
 use App\Billing\Payments\Gateways\Drivers\StripeDriver;
 use App\Billing\Payments\RefundRecorder;
 use App\Billing\Services\BillingEngine;
 use App\Billing\Services\InvoiceService;
+use App\Models\CheckoutSession;
+use App\Models\Customer;
 use App\Models\Event;
+use App\Models\GatewayCustomer;
 use App\Models\Invoice;
 use App\Models\Payment;
 use App\Models\PaymentGateway;
+use App\Models\PaymentMethod;
 use App\Models\ProviderCallback;
 use App\Models\Refund;
 use Carbon\CarbonImmutable;
@@ -37,7 +42,10 @@ class StripeDriverTest extends TestCase
 
         config(['billing.payments.drivers.stripe' => StripeDriver::class]);
         // The session endpoint answers whatever the test sets last; later Http::fake() calls only add other URLs.
-        Http::fake([self::API.'/v1/checkout/sessions' => fn () => Http::response(...$this->sessionAnswer)]);
+        Http::fake([
+            self::API.'/v1/checkout/sessions' => fn () => Http::response(...$this->sessionAnswer),
+            self::API.'/v1/customers' => Http::response(['id' => 'cus_stripe_1', 'object' => 'customer', 'livemode' => false]),
+        ]);
         $this->sessionAnswer = [[]];
     }
 
@@ -128,7 +136,12 @@ class StripeDriverTest extends TestCase
             && $r['mode'] === 'payment' && $r['success_url'] === url("/pay/return/{$token}") && $r['cancel_url'] === 'https://shop.test/done'
             && $r['client_reference_id'] === $payment->id && $r['metadata']['payment_id'] === $payment->id
             && $r['line_items'][0]['price_data']['currency'] === 'usd' && $r['line_items'][0]['price_data']['unit_amount'] === 1000
-            && $r['payment_intent_data']['setup_future_usage'] === 'off_session' && $r['payment_intent_data']['metadata']['payment_id'] === $payment->id);
+            && $r['payment_intent_data']['setup_future_usage'] === 'off_session' && $r['payment_intent_data']['metadata']['payment_id'] === $payment->id
+            && $r['customer'] === 'cus_stripe_1' && ! isset($r['customer_creation']) && ! isset($r['customer_email']));
+        // Checkout runs under a Stripe customer of ours that names our customer, so cards added to it later map back.
+        Http::assertSent(fn (HttpRequest $r) => $r->url() === self::API.'/v1/customers' && $r['metadata']['billing_customer'] === $invoice->customer_id
+            && $r['metadata']['payment_gateway'] === $gateway->id && $r->hasHeader('Idempotency-Key', "customer_{$payment->id}"));
+        $this->assertDatabaseHas('gateway_customers', ['payment_gateway_id' => $gateway->id, 'customer_id' => $invoice->customer_id, 'reference' => 'cus_stripe_1']);
 
         // An open or unpaid session is not a payment, whatever the browser claims.
         Http::fake([self::API.'/v1/checkout/sessions/cs_test_1*' => Http::sequence()
@@ -147,12 +160,32 @@ class StripeDriverTest extends TestCase
         $this->assertDatabaseHas('payment_methods', ['provider' => 'stripe', 'payment_gateway_id' => $gateway->id, 'provider_reference' => 'pm_1', 'customer_id' => $invoice->customer_id]);
     }
 
+    public function test_a_mapped_stripe_customer_is_reused_and_one_deleted_at_stripe_is_replaced_once(): void
+    {
+        $gateway = $this->gateway();
+        $invoice = $this->openInvoice();
+        GatewayCustomer::create(['payment_gateway_id' => $gateway->id, 'customer_id' => $invoice->customer_id, 'reference' => 'cus_gone']);
+        Http::swap(new Factory);
+        Http::fake([
+            self::API.'/v1/checkout/sessions' => Http::sequence()
+                ->push(['error' => ['type' => 'invalid_request_error', 'code' => 'resource_missing', 'param' => 'customer', 'message' => 'No such customer.']], 400)
+                ->push(['id' => 'cs_test_1', 'url' => 'https://checkout.stripe.com/c/pay/cs_test_1', 'livemode' => false]),
+            self::API.'/v1/customers' => Http::response(['id' => 'cus_stripe_new', 'livemode' => false]),
+        ]);
+
+        $payment = $this->postJson('/v1/payments', ['invoice' => $invoice->id], $this->apiHeaders())->assertOk()->assertJsonPath('status', 'requires_action')->json('id');
+
+        Http::assertSent(fn (HttpRequest $r) => $r->url() === self::API.'/v1/checkout/sessions' && $r['customer'] === 'cus_gone' && $r->hasHeader('Idempotency-Key', $payment));
+        Http::assertSent(fn (HttpRequest $r) => $r->url() === self::API.'/v1/checkout/sessions' && $r['customer'] === 'cus_stripe_new' && $r->hasHeader('Idempotency-Key', "{$payment}_new"));
+        $this->assertSame('cus_stripe_new', $this->inMode(false, fn () => app(GatewayCustomers::class)->reference($gateway->id, $invoice->customer_id)));
+    }
+
     public function test_send_invoice_payments_do_not_save_a_card_and_zero_decimal_amounts_are_sent_as_they_are(): void
     {
         $this->gateway();
         $payment = $this->start($this->openInvoice(price: ['currency' => 'jpy', 'unit_amount' => 1500]));
 
-        Http::assertSent(fn (HttpRequest $r) => $r['line_items'][0]['price_data']['currency'] === 'jpy' && $r['line_items'][0]['price_data']['unit_amount'] === 1500
+        Http::assertSent(fn (HttpRequest $r) => $r->url() === self::API.'/v1/checkout/sessions' && $r['line_items'][0]['price_data']['currency'] === 'jpy' && $r['line_items'][0]['price_data']['unit_amount'] === 1500
             && ! isset($r['payment_intent_data']['setup_future_usage']));
         $this->assertSame(1500, $payment->amount);
     }
@@ -608,6 +641,158 @@ class StripeDriverTest extends TestCase
     }
 
     /** Fresh stubs for /v1/webhook_endpoints only: the list answers $listed, each create the next of $created, deletes succeed. */
+    /** GET /v1/... answers the object at that path (404 otherwise); POSTs answer as in setUp(). */
+    protected function stripeObjects(array $objects): void
+    {
+        Http::swap(new Factory);
+        Http::fake([self::API.'/v1/*' => function (HttpRequest $r) use ($objects) {
+            $path = (string) parse_url($r->url(), PHP_URL_PATH);
+
+            return match (true) {
+                $r->method() === 'POST' && $path === '/v1/checkout/sessions' => Http::response(...$this->sessionAnswer),
+                $r->method() === 'POST' && $path === '/v1/customers' => Http::response(['id' => 'cus_stripe_1', 'livemode' => false]),
+                $r->method() === 'GET' && isset($objects[$path]) => Http::response($objects[$path] + ['livemode' => false]),
+                default => Http::response(['error' => ['type' => 'invalid_request_error', 'code' => 'resource_missing']], 404),
+            };
+        }]);
+    }
+
+    protected function card(string $id, ?string $customer, array $card = []): array
+    {
+        return ['id' => $id, 'object' => 'payment_method', 'type' => 'card', 'customer' => $customer, 'livemode' => false,
+            'billing_details' => ['name' => 'Jenny Rosen', 'email' => null, 'phone' => null, 'address' => ['country' => 'US', 'city' => null]],
+            'card' => $card + ['brand' => 'visa', 'last4' => '4242', 'exp_month' => 12, 'exp_year' => 2030]];
+    }
+
+    public function test_cards_added_at_stripe_are_mirrored_on_the_mapped_customer_updated_and_detached_once(): void
+    {
+        $gateway = $this->gateway();
+        $mapped = $this->makeCustomer();
+        GatewayCustomer::create(['payment_gateway_id' => $gateway->id, 'customer_id' => $mapped->id, 'reference' => 'cus_stripe_A']);
+        $tagged = $this->makeCustomer(['email' => 'b@example.com']);
+        $foreign = $this->inMode(false, fn () => $this->makeCustomer(['email' => 'x@example.com']), $this->createAccount());
+        $this->stripeObjects([
+            '/v1/payment_methods/pm_a' => $this->card('pm_a', 'cus_stripe_A'),
+            '/v1/payment_methods/pm_b' => $this->card('pm_b', 'cus_stripe_B'),
+            '/v1/customers/cus_stripe_B' => ['id' => 'cus_stripe_B', 'metadata' => ['billing_customer' => $tagged->id]],
+            '/v1/payment_methods/pm_x' => $this->card('pm_x', 'cus_stripe_X'),
+            '/v1/customers/cus_stripe_X' => ['id' => 'cus_stripe_X', 'metadata' => ['billing_customer' => $foreign->id]],
+            '/v1/payment_methods/pm_live' => ['livemode' => true] + $this->card('pm_live', 'cus_stripe_A'),
+        ]);
+
+        $attached = $this->event('evt_pm_a', 'payment_method.attached', ['id' => 'pm_a']);
+        $this->webhook($gateway, $attached)->assertOk()->assertJsonMissingPath('ignored');
+        $this->webhook($gateway, $attached)->assertOk();
+        $this->webhook($gateway, $this->event('evt_pm_b', 'payment_method.attached', ['id' => 'pm_b']))->assertOk();
+        // A Stripe customer naming a customer of another account, and an object of the other mode, are ignored.
+        $this->webhook($gateway, $this->event('evt_pm_x', 'payment_method.attached', ['id' => 'pm_x']))->assertOk()->assertJsonPath('ignored', true);
+        $this->webhook($gateway, $this->event('evt_pm_l', 'payment_method.attached', ['id' => 'pm_live']))->assertOk()->assertJsonPath('ignored', true);
+
+        $method = PaymentMethod::query()->where('provider_reference', 'pm_a')->firstOrFail();
+        $this->assertSame([$mapped->id, $gateway->id, 'gateway', 'stripe'], [$method->customer_id, $method->payment_gateway_id, $method->origin, $method->provider]);
+        $this->assertSame(['brand' => 'visa', 'last4' => '4242', 'exp_month' => 12, 'exp_year' => 2030], $method->card);
+        $this->assertSame($method->id, $mapped->refresh()->invoiceSettings()['default_payment_method']);
+        $this->assertSame($tagged->id, PaymentMethod::query()->where('provider_reference', 'pm_b')->value('customer_id'));
+        $this->assertDatabaseHas('gateway_customers', ['payment_gateway_id' => $gateway->id, 'reference' => 'cus_stripe_B', 'customer_id' => $tagged->id]);
+        $this->assertSame(0, PaymentMethod::withoutGlobalScopes()->whereIn('provider_reference', ['pm_x', 'pm_live'])->count());
+        $this->assertSame(2, Event::query()->where('type', 'payment_method.attached')->count());
+        $this->getJson("/v1/payment_methods/{$method->id}", $this->apiHeaders())->assertOk()
+            ->assertJsonPath('origin', 'gateway')->assertJsonPath('payment_gateway', $gateway->id)->assertJsonPath('provider_reference', 'pm_a');
+
+        // The card updater replaced the card, then the customer removed it at Stripe; a late attached event changes nothing.
+        $this->stripeObjects(['/v1/payment_methods/pm_a' => $this->card('pm_a', 'cus_stripe_A', ['last4' => '1881', 'exp_year' => 2033])]);
+        $this->webhook($gateway, $this->event('evt_pm_u', 'payment_method.automatically_updated', ['id' => 'pm_a']))->assertOk();
+        $this->assertSame(['1881', 2033], [$method->fresh()->card['last4'], $method->fresh()->card['exp_year']]);
+        $this->assertSame('4242', Event::query()->where('type', 'payment_method.updated')->sole()->previous_attributes['card']['last4']);
+
+        $this->stripeObjects(['/v1/payment_methods/pm_a' => $this->card('pm_a', null), '/v1/customers/cus_stripe_B' => ['id' => 'cus_stripe_B', 'deleted' => true]]);
+        $this->webhook($gateway, $this->event('evt_pm_d', 'payment_method.detached', ['id' => 'pm_a']))->assertOk();
+        $this->webhook($gateway, $attached + ['id' => 'evt_pm_a2'])->assertOk();
+        $this->assertNotNull($method->fresh()->detached_at);
+        $this->assertNull($mapped->refresh()->invoiceSettings()['default_payment_method']);
+        $this->assertSame(1, Event::query()->where('type', 'payment_method.detached')->count());
+
+        $this->webhook($gateway, $this->event('evt_cus_d', 'customer.deleted', ['id' => 'cus_stripe_B']))->assertOk();
+        $this->assertDatabaseMissing('gateway_customers', ['reference' => 'cus_stripe_B']);
+    }
+
+    public function test_a_setup_session_saves_the_card_at_stripe_checkout_once_through_the_return_and_the_webhooks(): void
+    {
+        $gateway = $this->gateway();
+        $customer = $this->makeCustomer();
+        $this->answerSessions(['id' => 'cs_stripe_setup', 'url' => 'https://checkout.stripe.com/c/pay/cs_stripe_setup', 'livemode' => false]);
+
+        $session = $this->postJson('/v1/checkout/sessions', [
+            'mode' => 'setup', 'customer' => $customer->id, 'success_url' => 'https://shop.test/saved?s={CHECKOUT_SESSION_ID}', 'cancel_url' => 'https://shop.test/account',
+        ], $this->apiHeaders())->assertOk()
+            ->assertJsonPath('mode', 'setup')->assertJsonPath('status', 'open')->assertJsonPath('payment_status', 'no_payment_required')
+            ->assertJsonPath('url', 'https://checkout.stripe.com/c/pay/cs_stripe_setup')->assertJsonPath('payment_gateway', $gateway->id)->assertJsonPath('payment_method', null)->json('id');
+        $token = CheckoutSession::query()->findOrFail($session)->secret;
+
+        Http::assertSent(fn (HttpRequest $r) => $r->url() === self::API.'/v1/checkout/sessions' && $r['mode'] === 'setup' && $r['customer'] === 'cus_stripe_1'
+            && $r['payment_method_types'] === ['card'] && $r['success_url'] === url("/c/setup/{$token}") && $r['cancel_url'] === 'https://shop.test/account'
+            && $r['metadata']['checkout_session'] === $session && $r['setup_intent_data']['metadata']['checkout_session'] === $session
+            && $r->hasHeader('Idempotency-Key', "setup_{$session}") && ! isset($r['line_items']));
+
+        $stripeSession = fn (string $status) => ['id' => 'cs_stripe_setup', 'mode' => 'setup', 'status' => $status, 'customer' => 'cus_stripe_1', 'metadata' => ['checkout_session' => $session],
+            'setup_intent' => ['id' => 'seti_1', 'status' => $status === 'complete' ? 'succeeded' : 'requires_payment_method', 'usage' => 'off_session', 'customer' => 'cus_stripe_1',
+                'payment_method' => $status === 'complete' ? $this->card('pm_s', 'cus_stripe_1') : null, 'metadata' => ['checkout_session' => $session]]];
+
+        // Back without saving: nothing is saved, whatever the browser says.
+        $this->stripeObjects(['/v1/checkout/sessions/cs_stripe_setup' => $stripeSession('open')]);
+        $this->get("/c/setup/{$token}?status=complete")->assertRedirect('https://shop.test/account');
+        $this->assertSame(0, PaymentMethod::query()->count());
+
+        $this->stripeObjects([
+            '/v1/checkout/sessions/cs_stripe_setup' => $stripeSession('complete'),
+            '/v1/setup_intents/seti_1' => $stripeSession('complete')['setup_intent'],
+            '/v1/payment_methods/pm_s' => $this->card('pm_s', 'cus_stripe_1'),
+        ]);
+        $this->get("/c/setup/{$token}")->assertRedirect("https://shop.test/saved?s={$session}");
+        $this->webhook($gateway, $this->event('evt_s1', 'payment_method.attached', ['id' => 'pm_s']))->assertOk();
+        $this->webhook($gateway, $this->event('evt_s2', 'setup_intent.succeeded', ['id' => 'seti_1']))->assertOk();
+        $this->webhook($gateway, $this->event('evt_s3', 'checkout.session.completed', ['id' => 'cs_stripe_setup', 'mode' => 'setup']))->assertOk();
+        $this->get("/c/setup/{$token}")->assertRedirect("https://shop.test/saved?s={$session}");
+
+        $method = PaymentMethod::query()->sole();
+        $this->assertSame([$customer->id, 'setup', 'pm_s', $gateway->id], [$method->customer_id, $method->origin, $method->provider_reference, $method->payment_gateway_id]);
+        $this->assertSame($method->id, $customer->refresh()->invoiceSettings()['default_payment_method']);
+        $this->getJson("/v1/checkout/sessions/{$session}?expand[]=payment_method", $this->apiHeaders())->assertOk()
+            ->assertJsonPath('status', 'complete')->assertJsonPath('url', null)->assertJsonPath('payment_method.id', $method->id);
+        $this->assertSame([1, 1], [Event::query()->where('type', 'payment_method.attached')->count(), Event::query()->where('type', 'checkout.session.completed')->count()]);
+        $this->get('/c/pay/'.$token)->assertStatus(410);
+
+        // Card data is never accepted here, and a setup needs a connection that can open one.
+        $this->postJson('/v1/checkout/sessions', ['mode' => 'setup', 'customer' => $customer->id, 'success_url' => 'https://shop.test/x', 'card' => ['number' => '4242424242424242']], $this->apiHeaders())
+            ->assertStatus(400)->assertJsonPath('error.code', 'parameter_unknown');
+        $gateway->update(['active' => false]);
+        $this->postJson('/v1/checkout/sessions', ['mode' => 'setup', 'customer' => $customer->id, 'success_url' => 'https://shop.test/x'], $this->apiHeaders())
+            ->assertStatus(400)->assertJsonPath('error.code', 'payment_gateway_unavailable');
+    }
+
+    public function test_the_portal_offers_add_a_card_through_a_setup_session_when_payment_method_changes_are_enabled(): void
+    {
+        $this->gateway();
+        $customer = $this->makeCustomer();
+        $this->answerSessions(['id' => 'cs_stripe_portal', 'url' => 'https://checkout.stripe.com/c/pay/cs_stripe_portal', 'livemode' => false]);
+        $open = function (array $params = []) use ($customer): string {
+            $url = $this->postJson('/v1/billing_portal/sessions', ['customer' => $customer->id] + $params, $this->apiHeaders())->assertOk()->json('url');
+
+            return $this->get($url)->getCookie('portal_session')->getValue();
+        };
+
+        $cookie = $open();
+        $this->withCookie('portal_session', $cookie)->get('/portal')->assertOk()->assertDontSee('Add a card');
+        $this->withCookie('portal_session', $cookie)->post('/portal/payment_methods/setup')->assertRedirect('/portal');
+
+        $configuration = $this->postJson('/v1/billing_portal/configurations', ['features' => ['payment_method_update' => ['enabled' => true]]], $this->apiHeaders())->json('id');
+        $cookie = $open(['configuration' => $configuration]);
+        $this->withCookie('portal_session', $cookie)->get('/portal')->assertOk()->assertSee('Add a card');
+        $this->withCookie('portal_session', $cookie)->post('/portal/payment_methods/setup')->assertRedirect('https://checkout.stripe.com/c/pay/cs_stripe_portal');
+
+        $this->assertDatabaseHas('checkout_sessions', ['mode' => 'setup', 'customer_id' => $customer->id, 'success_url' => url('/portal'), 'provider_reference' => 'cs_stripe_portal']);
+    }
+
     protected function fakeEndpoints(array $listed, array $created = [], int $listStatus = 200): void
     {
         Http::swap(new Factory);
