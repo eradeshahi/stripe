@@ -2,6 +2,7 @@
     use App\Billing\Support\Locale;
     use App\Billing\Support\Money;
     $m = fn (int $v) => Money::format($v, $note->currency);
+    $brand = \App\Billing\Support\Branding::of($account ?? null);
 @endphp
 <!DOCTYPE html>
 <html lang="{{ app()->getLocale() }}" dir="{{ Locale::dir() }}">
@@ -10,10 +11,13 @@
     <style>
         body { font-family: DejaVu Sans, sans-serif; font-size: 12px; color: #1f2933; direction: {{ Locale::dir() }}; }
         table { border-collapse: collapse; } th, td { padding: 6px 0; border-bottom: 1px solid #ccc; }
+        @if ($brand->headingColor()) h2 { color: {{ $brand->headingColor() }}; } @endif
+        @if ($brand->secondaryColor) .brand-mark { border-bottom: 3px solid {{ $brand->secondaryColor }}; padding-bottom: 8px; } @endif
         @include('localization.dir-css')
     </style>
 </head>
 <body>
+@include('branding.header', ['embed' => true])
 <h2>{{ __('Credit note :number', ['number' => $note->number]) }}</h2>
 <p>
     {{ $account->name }}<br>
