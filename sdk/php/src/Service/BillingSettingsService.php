@@ -4,7 +4,7 @@ namespace BillingPlatform\Sdk\Service;
 
 use BillingPlatform\Sdk\BillingObject;
 
-/** Renewal and dunning settings (one object per account and mode). */
+/** Renewal, dunning and customer email settings, including `renewal_reminder_days` (one object per account and mode). */
 class BillingSettingsService extends AbstractService
 {
     /**
