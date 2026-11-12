@@ -12,5 +12,6 @@ Route::middleware('billing.scope:payment_gateways,read')->group(function (): voi
 Route::middleware('billing.scope:payment_gateways,write')->group(function (): void {
     Route::post('payment_gateways', [PaymentGatewaysController::class, 'store']);
     Route::post('payment_gateways/{paymentGateway}', [PaymentGatewaysController::class, 'update']);
+    Route::post('payment_gateways/{paymentGateway}/register_webhook', [PaymentGatewaysController::class, 'registerWebhook']);
     Route::delete('payment_gateways/{paymentGateway}', [PaymentGatewaysController::class, 'destroy']);
 });

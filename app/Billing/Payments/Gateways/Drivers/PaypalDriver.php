@@ -13,6 +13,7 @@ use App\Billing\Payments\Gateways\PaymentRedirect;
 use App\Billing\Payments\Gateways\PaymentRequest;
 use App\Billing\Payments\Gateways\RefundNotice;
 use App\Billing\Payments\Gateways\RefundResult;
+use App\Billing\Payments\Gateways\WebhookRegistration;
 use App\Billing\Payments\PaymentResult;
 use App\Billing\Payments\RefundStatus;
 use App\Models\Payment;
@@ -48,6 +49,11 @@ class PaypalDriver extends AbstractGatewayDriver
 
     private const VAULT_ON = ['on', 'true', 'yes', '1'];
 
+    public const WEBHOOK_EVENTS = [
+        'PAYMENT.CAPTURE.COMPLETED', 'PAYMENT.CAPTURE.DENIED', 'PAYMENT.CAPTURE.PENDING',
+        'PAYMENT.CAPTURE.REFUNDED', 'PAYMENT.CAPTURE.REVERSED', 'VAULT.PAYMENT-TOKEN.DELETED',
+    ];
+
     public static function definition(): GatewayDefinition
     {
         return new GatewayDefinition(
@@ -56,7 +62,7 @@ class PaypalDriver extends AbstractGatewayDriver
             credentials: [
                 new CredentialField('client_id', 'Client ID', secret: false),
                 new CredentialField('client_secret', 'Client secret'),
-                new CredentialField('webhook_id', 'Webhook ID', secret: false, required: false, help: 'From the webhook you register at PayPal; without it webhooks are refused (returns still settle payments).'),
+                new CredentialField('webhook_id', 'Webhook ID', secret: false, required: false, help: 'Leave empty: the webhook is created in your PayPal app with these credentials and its ID stored here. Enter an ID only for a webhook you created yourself.', fromRegistration: true),
                 new CredentialField('vault', 'Save PayPal accounts for renewals', secret: false, required: false, help: 'Enter "on" once PayPal has enabled Vault for this REST app: automatically collected invoices then save the PayPal account and renewals are charged without the customer. Empty: checkout only.'),
             ],
             currencies: ['aud', 'brl', 'cad', 'chf', 'cny', 'czk', 'dkk', 'eur', 'gbp', 'hkd', 'huf', 'ils', 'jpy', 'mxn', 'myr', 'nok', 'nzd', 'php', 'pln', 'sek', 'sgd', 'thb', 'twd', 'usd'],
@@ -64,6 +70,7 @@ class PaypalDriver extends AbstractGatewayDriver
             capabilities: [
                 GatewayCapability::Redirect, GatewayCapability::ReturnVerify, GatewayCapability::Webhook,
                 GatewayCapability::OffSession, GatewayCapability::Refunds, GatewayCapability::RefundWebhooks,
+                GatewayCapability::WebhookRegistration,
             ],
             description: 'International PayPal checkout (cards and PayPal balance) through the Orders API; with Vault on, saved PayPal accounts are charged for renewals.',
         );
@@ -329,6 +336,63 @@ class PaypalDriver extends AbstractGatewayDriver
         };
     }
 
+    /** PayPal refuses a second webhook for the same URL in one app, so an existing one is removed first. */
+    public function registerWebhook(string $url, ?string $replaces = null): WebhookRegistration
+    {
+        try {
+            $existing = $this->send('get', '/v1/notifications/webhooks');
+            $this->assertRegistrable($existing);
+
+            foreach ((array) $existing->json('webhooks') as $webhook) {
+                if (is_string($webhook['id'] ?? null) && (($webhook['url'] ?? null) === $url || $webhook['id'] === $replaces)) {
+                    $this->removeWebhook($webhook['id']);
+                }
+            }
+
+            $response = $this->send('post', '/v1/notifications/webhooks', [
+                'url' => $url,
+                'event_types' => array_map(fn (string $name) => ['name' => $name], self::WEBHOOK_EVENTS),
+            ]);
+        } catch (RuntimeException $e) {
+            throw $e instanceof GatewayException ? $e : GatewayException::registrationFailed('PayPal refused the client ID or secret, or is unavailable.');
+        }
+
+        $this->assertRegistrable($response);
+        $id = $response->json('id');
+
+        if (! is_string($id) || $id === '') {
+            throw GatewayException::registrationFailed('PayPal did not return a webhook ID.');
+        }
+
+        return new WebhookRegistration($id, ['webhook_id' => $id]);
+    }
+
+    public function removeWebhook(string $id): void
+    {
+        $response = $this->send('delete', '/v1/notifications/webhooks/'.rawurlencode($id));
+
+        if ($response->failed() && $response->status() !== 404) {
+            throw new RuntimeException("PayPal webhook removal failed with status {$response->status()}.");
+        }
+    }
+
+    private function assertRegistrable(Response $response): void
+    {
+        if ($response->successful()) {
+            return;
+        }
+
+        $issue = $response->json('name') ?? $response->json('details.0.issue');
+
+        throw GatewayException::registrationFailed(match (true) {
+            $response->status() === 401 || $response->status() === 403 => 'PayPal did not allow these credentials to manage webhooks.',
+            $issue === 'WEBHOOK_NUMBER_LIMIT_EXCEEDED' => 'The PayPal app already has the most webhooks it may have; delete one there and try again.',
+            $issue === 'INVALID_PARAMETER_SYNTAX' || $issue === 'VALIDATION_ERROR' => 'PayPal refused the webhook URL; it must be a public https address.',
+            $response->serverError() => 'PayPal is unavailable; try again later.',
+            default => 'PayPal refused the webhook'.(is_string($issue) ? " ({$issue})." : '.'),
+        });
+    }
+
     /**
      * A completed capture for the wrong amount is refunded at once and never settles the invoice. $body is the order,
      * when known: a PayPal account vaulted with it is saved on the customer (the vault id is the token).
@@ -459,9 +523,11 @@ class PaypalDriver extends AbstractGatewayDriver
     {
         for ($attempt = 0; ; $attempt++) {
             $http = $this->http($this->token($attempt > 0))->withHeaders($headers);
-            $response = $method === 'get'
-                ? $http->get($path)
-                : $http->withBody($raw ?? json_encode($json ?: new stdClass, JSON_UNESCAPED_SLASHES), 'application/json')->post($path);
+            $response = match ($method) {
+                'get' => $http->get($path),
+                'delete' => $http->delete($path),
+                default => $http->withBody($raw ?? json_encode($json ?: new stdClass, JSON_UNESCAPED_SLASHES), 'application/json')->post($path),
+            };
 
             if ($response->status() !== 401 || $attempt > 0) {
                 return $response;

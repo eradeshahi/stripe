@@ -175,6 +175,7 @@ final class RouteManifest
             ['GET', '/v1/payment_gateways/pgw_1', fn ($c) => $c->paymentGateways->retrieve('pgw_1')],
             ['POST', '/v1/payment_gateways', fn ($c) => $c->paymentGateways->create(['driver' => 'zarinpal'])],
             ['POST', '/v1/payment_gateways/pgw_1', fn ($c) => $c->paymentGateways->update('pgw_1', ['active' => false])],
+            ['POST', '/v1/payment_gateways/pgw_1/register_webhook', fn ($c) => $c->paymentGateways->registerWebhook('pgw_1')],
             ['DELETE', '/v1/payment_gateways/pgw_1', fn ($c) => $c->paymentGateways->delete('pgw_1')],
             ['GET', '/v1/payment_methods', fn ($c) => $c->paymentMethods->all(['customer' => 'cus_1'])],
             ['GET', '/v1/payment_methods/pm_1', fn ($c) => $c->paymentMethods->retrieve('pm_1')],

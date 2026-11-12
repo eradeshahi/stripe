@@ -2,6 +2,7 @@
 
 namespace App\Billing\Payments\Gateways;
 
+use App\Security\SecureUrl;
 use SensitiveParameter;
 
 /**
@@ -41,8 +42,8 @@ final readonly class GatewayConnection
     public function webhookUrl(): string
     {
         return $this->id === null
-            ? route('webhooks.payments', ['provider' => $this->driver])
-            : route('webhooks.gateways', ['gateway' => $this->id]);
+            ? SecureUrl::route('webhooks.payments', ['provider' => $this->driver])
+            : SecureUrl::route('webhooks.gateways', ['gateway' => $this->id]);
     }
 
     public function __debugInfo(): array

@@ -13,6 +13,7 @@ use App\Billing\Payments\Gateways\PaymentRedirect;
 use App\Billing\Payments\Gateways\PaymentRequest;
 use App\Billing\Payments\Gateways\RefundNotice;
 use App\Billing\Payments\Gateways\RefundResult;
+use App\Billing\Payments\Gateways\WebhookRegistration;
 use App\Billing\Payments\PaymentResult;
 use App\Billing\Payments\RefundStatus;
 use App\Models\Payment;
@@ -36,6 +37,12 @@ class StripeDriver extends AbstractGatewayDriver
 
     private const TOLERANCE = 300;
 
+    public const WEBHOOK_EVENTS = [
+        'checkout.session.completed', 'checkout.session.async_payment_succeeded', 'checkout.session.async_payment_failed',
+        'checkout.session.expired', 'payment_intent.succeeded', 'payment_intent.payment_failed',
+        'charge.refunded', 'refund.created', 'refund.updated', 'refund.failed', 'charge.refund.updated',
+    ];
+
     public static function definition(): GatewayDefinition
     {
         return new GatewayDefinition(
@@ -43,7 +50,7 @@ class StripeDriver extends AbstractGatewayDriver
             label: 'Stripe',
             credentials: [
                 new CredentialField('secret_key', 'Secret key (sk_... or restricted rk_...)'),
-                new CredentialField('webhook_secret', 'Webhook signing secret (whsec_...)', required: false, help: 'Create the endpoint at Stripe with the webhook URL shown for this connection, then paste its signing secret here.'),
+                new CredentialField('webhook_secret', 'Webhook signing secret (whsec_...)', required: false, help: 'Leave empty: the webhook endpoint is created at Stripe with your key and its secret stored here. Paste a secret only for an endpoint you created yourself.', fromRegistration: true),
             ],
             currencies: [
                 'usd', 'eur', 'gbp', 'cad', 'aud', 'nzd', 'chf', 'sek', 'nok', 'dkk', 'pln', 'czk', 'huf', 'ron', 'bgn',
@@ -57,6 +64,7 @@ class StripeDriver extends AbstractGatewayDriver
             capabilities: [
                 GatewayCapability::Redirect, GatewayCapability::ReturnVerify, GatewayCapability::Webhook,
                 GatewayCapability::OffSession, GatewayCapability::Refunds, GatewayCapability::RefundWebhooks,
+                GatewayCapability::WebhookRegistration,
             ],
             description: 'Cards and wallets through Stripe Checkout; saved cards are charged for renewals.',
         );
@@ -276,6 +284,70 @@ class StripeDriver extends AbstractGatewayDriver
             'failed', 'canceled' => RefundResult::failed((string) ($response->json('failure_reason') ?? 'refund_failed'), 'Stripe could not complete the refund.', $id),
             default => RefundResult::pending($id),
         };
+    }
+
+    /**
+     * The endpoint is created with the driver's API version, so events have the shape verifyWebhook() reads. Endpoints
+     * of this connection (metadata) or this URL are replaced: Stripe shows a secret only when it creates one.
+     */
+    public function registerWebhook(string $url, ?string $replaces = null): WebhookRegistration
+    {
+        if ($problem = $this->keyProblem()) {
+            throw GatewayException::registrationFailed($problem);
+        }
+
+        $existing = $this->http()->get('/v1/webhook_endpoints', ['limit' => 100]);
+        $this->assertRegistrable($existing);
+
+        foreach ((array) $existing->json('data') as $endpoint) {
+            $id = $endpoint['id'] ?? null;
+            $ours = ($endpoint['url'] ?? null) === $url || $id === $replaces || ($endpoint['metadata']['payment_gateway'] ?? null) === $this->connection->id;
+
+            if (is_string($id) && $ours) {
+                $this->removeWebhook($id);
+            }
+        }
+
+        $response = $this->http()->post('/v1/webhook_endpoints', [
+            'url' => $url,
+            'enabled_events' => self::WEBHOOK_EVENTS,
+            'api_version' => self::API_VERSION,
+            'description' => 'Billing platform payment gateway '.$this->connection->id,
+            'metadata' => ['payment_gateway' => $this->connection->id],
+        ]);
+        $this->assertRegistrable($response);
+
+        $id = $response->json('id');
+        $secret = $response->json('secret');
+
+        if (! is_string($id) || ! is_string($secret) || ! str_starts_with($secret, 'whsec_') || $response->json('livemode') !== $this->connection->livemode) {
+            throw GatewayException::registrationFailed('Stripe did not return a usable webhook endpoint.');
+        }
+
+        return new WebhookRegistration($id, ['webhook_secret' => $secret]);
+    }
+
+    public function removeWebhook(string $id): void
+    {
+        $response = $this->http()->delete('/v1/webhook_endpoints/'.rawurlencode($id));
+
+        if ($response->failed() && $response->status() !== 404) {
+            throw new RuntimeException("Stripe webhook endpoint removal failed with status {$response->status()}.");
+        }
+    }
+
+    private function assertRegistrable(Response $response): void
+    {
+        if ($response->successful()) {
+            return;
+        }
+
+        throw GatewayException::registrationFailed(match (true) {
+            $response->status() === 401 => 'Stripe refused the secret key.',
+            $response->status() === 403 || $response->json('error.type') === 'permission_error' => 'This Stripe key cannot manage webhook endpoints. Give the restricted key write access to Webhook Endpoints, or create the endpoint at Stripe yourself and paste its signing secret.',
+            $response->serverError() => 'Stripe is unavailable; try again later.',
+            default => 'Stripe refused the webhook endpoint: '.$this->clean((string) ($response->json('error.message') ?? 'unknown error')),
+        });
     }
 
     /** The PaymentIntent is paid: compare what was collected with the payment; a difference is refunded and blocked. */

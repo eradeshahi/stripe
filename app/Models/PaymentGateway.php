@@ -8,6 +8,7 @@ use App\Billing\Payments\Gateways\GatewayRegistry;
 use App\Billing\Support\BelongsToAccount;
 use App\Billing\Support\HasPrefixedId;
 use App\Http\Resources\PaymentGatewayEventResource;
+use App\Security\SecureUrl;
 use Illuminate\Database\Eloquent\Attributes\Hidden;
 use Illuminate\Database\Eloquent\Attributes\Unguarded;
 use Illuminate\Database\Eloquent\Attributes\UseResource;
@@ -34,6 +35,7 @@ class PaymentGateway extends Model
             'is_default' => 'boolean',
             'currencies' => 'array',
             'metadata' => 'array',
+            'webhook_registration' => 'array',
         ];
     }
 
@@ -73,8 +75,9 @@ class PaymentGateway extends Model
         return $hints;
     }
 
+    /** On APP_URL, never the request's Host header: this URL is registered at the gateway. */
     public function webhookUrl(): string
     {
-        return route('webhooks.gateways', ['gateway' => $this->id]);
+        return SecureUrl::route('webhooks.gateways', ['gateway' => $this->id]);
     }
 }

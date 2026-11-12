@@ -16,4 +16,6 @@ enum GatewayCapability: string
     case Refunds = 'refunds';
     /** verifyWebhook() reports refunds made at the gateway (RefundNotice): their status is the gateway's, never changed by hand. */
     case RefundWebhooks = 'refund_webhooks';
+    /** registerWebhook() creates the webhook endpoint at the gateway with the connection's own key and fills its credential. */
+    case WebhookRegistration = 'webhook_registration';
 }

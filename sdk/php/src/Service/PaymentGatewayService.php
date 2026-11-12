@@ -64,6 +64,17 @@ class PaymentGatewayService extends AbstractService
     }
 
     /**
+     * POST /v1/payment_gateways/{paymentGateway}/register_webhook
+     *
+     * @param  array<string, mixed>  $params
+     * @param  array<string, mixed>  $opts
+     */
+    public function registerWebhook(string $paymentGateway, array $params = [], array $opts = []): BillingObject
+    {
+        return $this->sendPost($this->path('/v1/payment_gateways/%s/register_webhook', $paymentGateway), $params, $opts);
+    }
+
+    /**
      * DELETE /v1/payment_gateways/{paymentGateway}
      *
      * @param  array<string, mixed>  $params

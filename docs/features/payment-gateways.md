@@ -63,7 +63,8 @@ contract. They are used only when the account has no active connection that can 
    | `canChargeOffSession(?PaymentMethod $m): bool` and `chargeOffSession(PaymentRequest $r, ?PaymentMethod $m): PaymentResult` | `off_session` | charge `$m->provider_reference`; never `requires_action` (the core turns it into `authentication_required`); a charge that needs the customer is `failed('authentication_required')` |
    | `verifyWebhook()` returning `PaymentResult::paymentMethodDeleted($token, $eventId)` | `webhook` (optional) | the gateway deleted a saved token: the core detaches the payment method of this connection with that `provider_reference` (once; a repeat changes nothing) |
    | `refund(Payment $p, int $amount, ?string $reason): RefundResult` | `refunds` | `RefundResult::succeeded($refundId)`, `pending($refundId)` or `failed($code, $message)`; `$amount` is in `$p->collectedCurrency()` (the reported currency of an unkept mismatch) |
-   | `verifyWebhook()` returning `PaymentResult::refunded(...)` with `RefundNotice`s | `refund_webhooks` | refunds made at the gateway, mirrored by the core; with this capability the gateway owns the status of the refunds it issued or reported (`issued_via` `gateway` or `mirrored`), so the merchant cannot change those by hand; refunds the merchant recorded stay the merchant's |
+   | `registerWebhook(string $url, ?string $replaces): WebhookRegistration` and `removeWebhook(string $id): void` | `webhook_registration` | create the endpoint for `$url` with the connection's own credentials (after deleting `$replaces` and any endpoint already at `$url`) and return its id plus the credentials it fills; mark those credential fields `fromRegistration: true`. Throw `GatewayException::registrationFailed($message)` with a message safe to show; removing an endpoint that is already gone is not an error |
+| `verifyWebhook()` returning `PaymentResult::refunded(...)` with `RefundNotice`s | `refund_webhooks` | refunds made at the gateway, mirrored by the core; with this capability the gateway owns the status of the refunds it issued or reported (`issued_via` `gateway` or `mirrored`), so the merchant cannot change those by hand; refunds the merchant recorded stay the merchant's |
 
    `PaymentRequest` carries `payment` (the `pay_` row), `invoice`, `amount` (minor units), `currency` (lowercase),
    `description`, `returnUrl`, `cancelUrl`, `customerEmail`, `customerName`, `customerPhone` and `idempotencyKey()`
@@ -71,12 +72,12 @@ contract. They are used only when the account has no active connection that can 
 
 ### Capabilities of the included drivers
 
-| Driver | `redirect` | `return_verify` | `webhook` | `off_session` | `refunds` | `refund_webhooks` |
-|---|---|---|---|---|---|---|
-| Zarinpal (`zarinpal`) | yes | yes | - | - | - | - |
-| SEP (`sep`) | yes (POST) | yes | - | - | - | - |
-| Stripe (`stripe`) | yes | yes | yes | saved cards (`pm_`) | yes | yes |
-| PayPal (`paypal`) | yes | yes | yes | vaulted PayPal accounts, only with the connection's `vault` option on | yes | yes |
+| Driver | `redirect` | `return_verify` | `webhook` | `off_session` | `refunds` | `refund_webhooks` | `webhook_registration` |
+|---|---|---|---|---|---|---|---|
+| Zarinpal (`zarinpal`) | yes | yes | - | - | - | - | - |
+| SEP (`sep`) | yes (POST) | yes | - | - | - | - | - |
+| Stripe (`stripe`) | yes | yes | yes | saved cards (`pm_`) | yes | yes | yes |
+| PayPal (`paypal`) | yes | yes | yes | vaulted PayPal accounts, only with the connection's `vault` option on | yes | yes | yes |
 
 `off_session` is declared per driver; whether a given saved method can be charged is `canChargeOffSession()` of its
 own connection. A connection that cannot charge it (PayPal without `vault`) is skipped and the invoice waits for the
@@ -187,7 +188,7 @@ With no active connection that can collect (and no configured platform provider)
 ## Management
 
 `/v1/payment_gateways` (scope `payment_gateways`): list, create, retrieve, update, delete, plus
-`GET /v1/payment_gateways/drivers`. Credentials are encrypted with `APP_KEY`, write-only (responses show `••••1234`
+`GET /v1/payment_gateways/drivers` and `POST /v1/payment_gateways/{id}/register_webhook`. Credentials are encrypted with `APP_KEY`, write-only (responses show `••••1234`
 for secret fields, non-secret fields in full), merged on update (an empty value removes one), never in events
 (`payment_gateway.created|updated|deleted`) or audit entries. Delete is refused while a payment is pending or a
 redirect is younger than 24 hours. Dashboard: Settings > Payment gateways (owner/admin, password confirmation for
@@ -344,11 +345,17 @@ Capabilities: redirect, return verification, webhook, off-session, refunds, refu
   PaymentIntents, PaymentMethods (read), Refunds) and `webhook_secret` (`whsec_...`). Test and live are separate
   connections: a key whose prefix does not match the connection mode is refused without calling Stripe, and every
   Stripe object must carry the same `livemode`.
-- **Register at Stripe**: Developers > Webhooks > add endpoint with the webhook URL shown for the connection
-  (`/webhooks/gateways/{pgw_id}`), events `checkout.session.completed`, `checkout.session.async_payment_succeeded`,
-  `checkout.session.async_payment_failed`, `checkout.session.expired`, `payment_intent.succeeded`,
-  `payment_intent.payment_failed`, and for refunds made in the Stripe dashboard `charge.refunded`, `refund.created`,
-  `refund.updated`, `refund.failed`, `charge.refund.updated`. Create the connection first (the URL needs its id), then paste the signing secret
+- **Webhook endpoint (automatic)**: a connection created without `webhook_secret` creates its own endpoint with the
+  secret key (`POST /v1/webhook_endpoints`: the connection's `/webhooks/gateways/{pgw_id}` URL, the events below, the
+  driver's API version `2024-06-20`, metadata `payment_gateway`) and stores the returned `whsec_...`. Endpoints of the
+  account with that URL or that metadata are deleted first, as Stripe shows a secret only when it creates one. A
+  restricted key needs write access to Webhook Endpoints, or registration fails (see [Webhook registration](#webhook-registration)).
+- **Register at Stripe by hand** (a `webhook_secret` typed with the connection makes it manual): Developers > Webhooks >
+  add endpoint with the webhook URL shown for the connection (`/webhooks/gateways/{pgw_id}`), events
+  `checkout.session.completed`, `checkout.session.async_payment_succeeded`, `checkout.session.async_payment_failed`,
+  `checkout.session.expired`, `payment_intent.succeeded`, `payment_intent.payment_failed`, and for refunds made in the
+  Stripe dashboard `charge.refunded`, `refund.created`, `refund.updated`, `refund.failed`, `charge.refund.updated`
+  (`StripeDriver::WEBHOOK_EVENTS`). Create the connection first (the URL needs its id), then paste the signing secret
   into it. Without a secret every webhook is refused (401); returns still settle by retrieving the session.
 - **Flow**: `POST /v1/checkout/sessions` (`mode=payment`, `price_data` for the invoice amount, `success_url` = our
   `/pay/return/{token}`, `cancel_url` = the page that started the payment, metadata `payment_id`). The return retrieves
@@ -398,7 +405,11 @@ open and the customer is asked to pay, as with any redirect-only gateway.
   with the sandbox app's credentials, a live one to `api-m.paypal.com`. Optional `vault` (not secret): `on` (also
   `true`, `yes`, `1`) turns on saved PayPal accounts for renewals; set it only once PayPal has enabled Vault ("Save
   payment methods") for the REST app, as orders asking to vault are refused otherwise. Empty = checkout only.
-- **Register at PayPal**: a webhook pointing at the connection's `webhook_url` (`/webhooks/gateways/pgw_...`, shown in
+- **Webhook (automatic)**: a connection created without `webhook_id` creates the webhook in the REST app
+  (`POST /v1/notifications/webhooks`, all events of `PaypalDriver::WEBHOOK_EVENTS`, `VAULT.PAYMENT-TOKEN.DELETED`
+  included) and stores its id as `webhook_id`. PayPal refuses a second webhook for one URL, so one already at the URL is
+  deleted first. See [Webhook registration](#webhook-registration).
+- **Register at PayPal by hand**: a webhook pointing at the connection's `webhook_url` (`/webhooks/gateways/pgw_...`, shown in
   Settings > Payment gateways), events `PAYMENT.CAPTURE.COMPLETED`, `PAYMENT.CAPTURE.DENIED`, `PAYMENT.CAPTURE.PENDING`,
   and for refunds made at PayPal `PAYMENT.CAPTURE.REFUNDED` and `PAYMENT.CAPTURE.REVERSED`; with `vault`, also
   `VAULT.PAYMENT-TOKEN.DELETED`. Put the webhook's ID in `webhook_id`.
@@ -547,6 +558,32 @@ gateway's sandbox (or with a test terminal) with real credentials and confirm:
 
 Everywhere: `APP_URL` equals the public host (the signed `/pay/redirect` link and the return URL depend on it), and
 the server's outbound IP is allowed by the gateway when it filters by IP (SEP, Mellat, Parsian, Pasargad, often Zarinpal).
+
+## Webhook registration
+
+Drivers with `webhook_registration` (Stripe, PayPal) create their webhook at the gateway, so the merchant only enters
+the API credentials. `PaymentGatewayService::registerWebhook()` runs:
+
+- after `create` when the driver's `fromRegistration` credentials (`webhook_secret`, `webhook_id`) are left empty; a
+  value typed with the connection means the merchant registered the webhook and nothing is created;
+- on `POST /v1/payment_gateways/{id}/register_webhook` and the dashboard's "Register webhook" action (password
+  confirmation), to retry or to replace the endpoint;
+- after an update that changes other credentials of a connection with a registration (a new key can be another
+  gateway account): the endpoint is created with the new credentials, then the old one is deleted with the old ones.
+
+The outcome is stored as `webhook_registration` (`status` `registered` or `failed`, `endpoint` = the gateway's id,
+`error`, `updated`); `null` means manual. A failure never fails the create or update: the connection still settles
+payments through returns, the reason is stored and shown (dashboard notification and "Webhook" column), and the API
+action answers `400 webhook_registration_failed`. Registration needs a public `https` webhook URL (built from the
+request host, or `APP_URL` in the console; checked with `WebhookUrlGuard::parse()` in live rules): a local or
+plain-http URL fails without calling the gateway. It runs after the database transaction, under a per-connection
+cache lock (a second registration of the same connection meanwhile answers 409). Each attempt records
+`payment_gateway.updated` and an audit row `payment_gateway.webhook_registered` or
+`payment_gateway.webhook_registration_failed`; the stored secret never appears in responses, events or audit entries.
+
+Typing a webhook credential later takes the webhook over: `webhook_registration` becomes `null` and the endpoint the
+platform created is deleted. Deleting the connection deletes its endpoint too. Removals are best effort: a failure is
+logged (connection, endpoint id, exception class) and never blocks the change.
 
 ## Management rules
 

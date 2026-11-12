@@ -20,6 +20,7 @@ use Filament\Forms\Components\CheckboxList;
 use Filament\Forms\Components\TagsInput;
 use Filament\Forms\Components\TextInput;
 use Filament\Forms\Components\Toggle;
+use Filament\Notifications\Notification;
 use Filament\Resources\Resource;
 use Filament\Support\Icons\Heroicon;
 use Filament\Tables\Columns\IconColumn;
@@ -124,6 +125,11 @@ class PaymentGatewayResource extends Resource
                 TextColumn::make('currencies')->badge()->placeholder(__('All'))->formatStateUsing(fn ($state) => strtoupper((string) $state)),
                 TextColumn::make('webhook_url')->label('Webhook URL')->copyable()->placeholder('-')
                     ->state(fn (PaymentGateway $r) => $r->definition()?->supports(GatewayCapability::Webhook) ? $r->webhookUrl() : null),
+                TextColumn::make('webhook_registration')->label('Webhook')->badge()->placeholder(__('Manual'))
+                    ->state(fn (PaymentGateway $r) => $r->webhook_registration['status'] ?? null)
+                    ->formatStateUsing(fn (string $state) => $state === 'registered' ? __('Registered automatically') : __('Registration failed'))
+                    ->color(fn (string $state) => $state === 'registered' ? 'success' : 'danger')
+                    ->tooltip(fn (PaymentGateway $r) => $r->webhook_registration['error'] ?? null),
                 TextColumn::make('created_at')->dateTime()->toggleable(),
             ])
             ->recordActions([
@@ -142,6 +148,12 @@ class PaymentGatewayResource extends Resource
                         ->action(fn (PaymentGateway $record, array $data, Action $action) => ServiceCall::run(
                             $action, fn () => app(PaymentGatewayManager::class)->updateCredentials($record, (array) ($data['credentials'] ?? []), (array) ($data['remove_credentials'] ?? [])), 'Credentials updated',
                         )),
+                    SensitiveAction::protect(Action::make('register_webhook'))->label('Register webhook')->icon(Heroicon::OutlinedLink)
+                        ->visible(fn (PaymentGateway $r) => $writable() && ($r->definition()?->supports(GatewayCapability::WebhookRegistration) ?? false))
+                        ->modalDescription(__('Creates the webhook endpoint at the gateway with this connection\'s credentials and stores its credential. An endpoint already pointing at this connection is replaced.'))
+                        ->action(fn (PaymentGateway $record, Action $action) => static::notifyRegistration(ServiceCall::run(
+                            $action, fn () => app(PaymentGatewayManager::class)->registerWebhook($record),
+                        ))),
                     Action::make('delete')->icon(Heroicon::OutlinedTrash)->color('danger')->visible($writable)
                         ->requiresConfirmation()->modalDescription(__('Customers can no longer pay through this gateway. Saved payment methods of this gateway stop being charged.'))
                         ->action(fn (PaymentGateway $record, Action $action) => ServiceCall::run(
@@ -149,6 +161,20 @@ class PaymentGatewayResource extends Resource
                         )),
                 ]),
             ]);
+    }
+
+    /** After connecting or registering: whether the webhook endpoint now exists at the gateway, and why not. */
+    public static function notifyRegistration(?PaymentGateway $gateway): void
+    {
+        $registration = $gateway?->webhook_registration;
+
+        if ($registration === null) {
+            return;
+        }
+
+        $registration['status'] === 'registered'
+            ? Notification::make()->success()->title(__('Webhook registered at the gateway'))->send()
+            : Notification::make()->warning()->title(__('The webhook could not be registered automatically'))->body($registration['error'])->persistent()->send();
     }
 
     public static function getPages(): array

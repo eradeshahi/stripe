@@ -15,6 +15,7 @@ use App\Models\PaymentGateway;
 use App\Models\ProviderCallback;
 use App\Models\Refund;
 use Carbon\CarbonImmutable;
+use Illuminate\Http\Client\Factory;
 use Illuminate\Http\Client\Request as HttpRequest;
 use Illuminate\Log\Events\MessageLogged;
 use Illuminate\Support\Facades\Event as EventBus;
@@ -604,5 +605,99 @@ class StripeDriverTest extends TestCase
 
         $via = Refund::query()->pluck('issued_via', 'id');
         $this->assertSame(['gateway', 'gateway', 'recorded', 'gateway', 'recorded', 'recorded'], $stripe->merge($paypal)->merge($platform)->map(fn ($id) => $via[$id])->all());
+    }
+
+    /** Fresh stubs for /v1/webhook_endpoints only: the list answers $listed, each create the next of $created, deletes succeed. */
+    protected function fakeEndpoints(array $listed, array $created = [], int $listStatus = 200): void
+    {
+        Http::swap(new Factory);
+        Http::fake([self::API.'/v1/webhook_endpoints*' => function (HttpRequest $request) use ($listed, &$created, $listStatus) {
+            return match ($request->method()) {
+                'GET' => Http::response($listStatus === 200 ? ['object' => 'list', 'data' => $listed] : ['error' => ['type' => 'permission_error', 'message' => 'no']], $listStatus),
+                'POST' => Http::response(array_shift($created) + ['object' => 'webhook_endpoint', 'livemode' => false]),
+                'DELETE' => Http::response(['deleted' => true]),
+            };
+        }]);
+    }
+
+    public function test_a_connection_without_a_webhook_secret_registers_its_endpoint_at_stripe_and_removes_it_when_deleted(): void
+    {
+        config(['app.url' => 'https://billing.example.com']);
+        $this->fakeEndpoints([['id' => 'we_other', 'url' => 'https://elsewhere.example.com/hook', 'metadata' => []]], [
+            ['id' => 'we_1', 'secret' => 'whsec_registered_1'],
+        ]);
+
+        $created = $this->postJson('/v1/payment_gateways', ['driver' => 'stripe', 'credentials' => ['secret_key' => self::KEY]], $this->apiHeaders())->assertOk()
+            ->assertJsonPath('webhook_registration.error', null)->assertJsonPath('webhook_registration.status', 'registered')
+            ->assertJsonPath('webhook_registration.endpoint', 'we_1')->assertJsonPath('credentials.webhook_secret', '••••ed_1');
+        $gateway = PaymentGateway::query()->findOrFail($created->json('id'));
+        $this->assertStringNotContainsString('whsec_registered_1', $created->getContent());
+        $this->assertStringNotContainsString('whsec_registered_1', json_encode(Event::query()->pluck('data')));
+
+        Http::assertSent(fn (HttpRequest $r) => $r->method() === 'POST' && $r->url() === self::API.'/v1/webhook_endpoints'
+            && $r['url'] === "https://billing.example.com/webhooks/gateways/{$gateway->id}" && $r['enabled_events'] === StripeDriver::WEBHOOK_EVENTS
+            && $r['api_version'] === '2024-06-20' && $r['metadata'] === ['payment_gateway' => $gateway->id] && $r->hasHeader('Authorization', 'Bearer '.self::KEY));
+        Http::assertNotSent(fn (HttpRequest $r) => $r->method() === 'DELETE');
+        $this->webhook($gateway, $this->event('evt_1', 'customer.created', []), secret: 'whsec_registered_1')->assertOk();
+
+        // Registering again replaces our endpoint (its secret cannot be read back) and leaves other endpoints alone.
+        $this->fakeEndpoints([['id' => 'we_1', 'url' => $gateway->webhookUrl(), 'metadata' => []], ['id' => 'we_other', 'url' => 'https://elsewhere.example.com/hook']], [['id' => 'we_2', 'secret' => 'whsec_registered_2']]);
+        $this->postJson("/v1/payment_gateways/{$gateway->id}/register_webhook", [], $this->apiHeaders())->assertOk()->assertJsonPath('webhook_registration.endpoint', 'we_2');
+        Http::assertSent(fn (HttpRequest $r) => $r->method() === 'DELETE' && $r->url() === self::API.'/v1/webhook_endpoints/we_1');
+        Http::assertNotSent(fn (HttpRequest $r) => $r->method() === 'DELETE' && str_ends_with($r->url(), 'we_other'));
+        $this->webhook($gateway->fresh(), $this->event('evt_2', 'customer.created', []), secret: 'whsec_registered_1')->assertStatus(401);
+        $this->assertDatabaseHas('audit_logs', ['action' => 'payment_gateway.webhook_registered', 'object_id' => $gateway->id]);
+
+        $this->deleteJson("/v1/payment_gateways/{$gateway->id}", [], $this->apiHeaders())->assertOk();
+        Http::assertSent(fn (HttpRequest $r) => $r->method() === 'DELETE' && $r->url() === self::API.'/v1/webhook_endpoints/we_2');
+    }
+
+    public function test_registration_is_skipped_for_a_typed_secret_and_a_refusal_or_local_url_is_stored_without_failing_the_connection(): void
+    {
+        $this->fakeEndpoints([], [['id' => 'we_1', 'secret' => 'whsec_registered_1']]);
+        $connect = fn (array $credentials = []) => $this->postJson('/v1/payment_gateways', ['driver' => 'stripe', 'credentials' => $credentials + ['secret_key' => self::KEY]], $this->apiHeaders())->assertOk();
+
+        $connect()->assertJsonPath('webhook_registration.status', 'failed')
+            ->assertJsonPath('webhook_registration.error', fn (string $e) => str_contains($e, 'public https webhook URL'));
+        config(['app.url' => 'https://billing.example.com']);
+        $connect(['webhook_secret' => self::WHSEC])->assertJsonPath('webhook_registration', null)->assertJsonPath('credentials.webhook_secret', '••••cret');
+        Http::assertNotSent(fn (HttpRequest $r) => str_contains($r->url(), 'webhook_endpoints'));
+
+        $this->fakeEndpoints([], listStatus: 403);
+        $id = $connect(['secret_key' => 'rk_test_51RestrictedKey0001'])->assertJsonPath('webhook_registration.status', 'failed')
+            ->assertJsonPath('webhook_registration.error', fn (string $e) => str_contains($e, 'write access to Webhook Endpoints'))->json('id');
+        $this->postJson("/v1/payment_gateways/{$id}/register_webhook", [], $this->apiHeaders())->assertStatus(400)->assertJsonPath('error.code', 'webhook_registration_failed');
+        $this->assertDatabaseHas('audit_logs', ['action' => 'payment_gateway.webhook_registration_failed', 'object_id' => $id]);
+    }
+
+    public function test_a_new_key_registers_again_and_a_secret_typed_by_hand_takes_the_webhook_over(): void
+    {
+        config(['app.url' => 'https://billing.example.com']);
+        $this->fakeEndpoints([], [['id' => 'we_1', 'secret' => 'whsec_registered_1']]);
+        $id = $this->postJson('/v1/payment_gateways', ['driver' => 'stripe', 'credentials' => ['secret_key' => self::KEY]], $this->apiHeaders())->json('id');
+
+        $this->fakeEndpoints([], [['id' => 'we_2', 'secret' => 'whsec_registered_2']]);
+        $this->postJson("/v1/payment_gateways/{$id}", ['credentials' => ['secret_key' => 'sk_test_51OtherAccount0002']], $this->apiHeaders())->assertOk()
+            ->assertJsonPath('webhook_registration.endpoint', 'we_2');
+        // The old endpoint belongs to the old key's account: it is removed with the old key.
+        Http::assertSent(fn (HttpRequest $r) => $r->method() === 'DELETE' && str_ends_with($r->url(), '/we_1') && $r->hasHeader('Authorization', 'Bearer '.self::KEY));
+        Http::assertSent(fn (HttpRequest $r) => $r->method() === 'POST' && str_ends_with($r->url(), '/v1/webhook_endpoints') && $r->hasHeader('Authorization', 'Bearer sk_test_51OtherAccount0002'));
+
+        $this->postJson("/v1/payment_gateways/{$id}", ['name' => 'Renamed'], $this->apiHeaders())->assertJsonPath('webhook_registration.endpoint', 'we_2');
+
+        // A new key that cannot register drops the old account's secret and endpoint: webhooks are refused, not trusted.
+        $this->fakeEndpoints([], listStatus: 403);
+        $this->postJson("/v1/payment_gateways/{$id}", ['credentials' => ['secret_key' => 'rk_test_51NoWebhookAccess03']], $this->apiHeaders())->assertOk()
+            ->assertJsonPath('webhook_registration.status', 'failed')->assertJsonPath('webhook_registration.endpoint', null)
+            ->assertJsonPath('credentials.webhook_secret', null);
+        Http::assertSent(fn (HttpRequest $r) => $r->method() === 'DELETE' && str_ends_with($r->url(), '/we_2') && $r->hasHeader('Authorization', 'Bearer sk_test_51OtherAccount0002'));
+        $this->webhook(PaymentGateway::query()->find($id), $this->event('evt_3', 'refund.updated', []), secret: 'whsec_registered_2')->assertStatus(401);
+
+        $this->fakeEndpoints([], [['id' => 'we_3', 'secret' => 'whsec_registered_3']]);
+        $this->postJson("/v1/payment_gateways/{$id}/register_webhook", [], $this->apiHeaders())->assertOk()->assertJsonPath('webhook_registration.endpoint', 'we_3');
+        $this->postJson("/v1/payment_gateways/{$id}", ['credentials' => ['webhook_secret' => 'whsec_my_own_endpoint']], $this->apiHeaders())->assertOk()
+            ->assertJsonPath('webhook_registration', null);
+        Http::assertSent(fn (HttpRequest $r) => $r->method() === 'DELETE' && str_ends_with($r->url(), '/we_3'));
+        $this->assertSame('whsec_my_own_endpoint', PaymentGateway::query()->find($id)->connection()->credential('webhook_secret'));
     }
 }

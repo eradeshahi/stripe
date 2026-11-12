@@ -3,12 +3,15 @@
 namespace Tests\Feature\PaymentGateways;
 
 use App\Billing\Enums\UserRole;
+use App\Billing\Payments\Gateways\Drivers\StripeDriver;
 use App\Billing\Services\AuditLogger;
 use App\Filament\Resources\PaymentGateways\Pages\ManagePaymentGateways;
 use App\Models\AuditLog;
 use App\Models\Event;
 use App\Models\PaymentGateway;
 use App\Models\User;
+use Illuminate\Http\Client\Request as HttpRequest;
+use Illuminate\Support\Facades\Http;
 use Livewire\Livewire;
 use Tests\Support\Gateways\AcmeDriver;
 use Tests\TestCase;
@@ -131,5 +134,26 @@ class PaymentGatewaysDashboardTest extends TestCase
             ->assertTableActionHidden('edit', $gateway)->assertTableActionHidden('credentials', $gateway)->assertTableActionVisible('delete', $gateway)
             ->callTableAction('delete', $gateway);
         $this->assertSame(0, PaymentGateway::query()->count());
+    }
+
+    public function test_connecting_stripe_reports_the_webhook_registration_and_the_admin_can_register_it_again(): void
+    {
+        config(['billing.payments.drivers.stripe' => StripeDriver::class]);
+        $this->signIn(UserRole::Admin);
+        $form = ['driver' => 'stripe', 'name' => 'Stripe', 'active' => true, 'credentials' => ['stripe' => ['secret_key' => 'sk_test_51DashboardKey0001']], 'confirm_password' => 'tester-password-1'];
+
+        Livewire::test(ManagePaymentGateways::class)->mountAction('connect')->fillForm($form)->callMountedAction()
+            ->assertHasNoFormErrors()->assertNotified(__('The webhook could not be registered automatically'));
+        $gateway = PaymentGateway::query()->sole();
+        $this->assertSame('failed', $gateway->webhook_registration['status']);
+
+        config(['app.url' => 'https://billing.example.com']);
+        Http::fake(['https://api.stripe.com/v1/webhook_endpoints*' => fn (HttpRequest $r) => $r->method() === 'GET'
+            ? Http::response(['data' => []])
+            : Http::response(['id' => 'we_1', 'secret' => 'whsec_dashboard_1', 'livemode' => false])]);
+
+        Livewire::test(ManagePaymentGateways::class)->callTableAction('register_webhook', $gateway)
+            ->assertHasNoTableActionErrors()->assertNotified(__('Webhook registered at the gateway'))->assertSee(__('Registered automatically'));
+        $this->assertSame('whsec_dashboard_1', $gateway->fresh()->connection()->credential('webhook_secret'));
     }
 }

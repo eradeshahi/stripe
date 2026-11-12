@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Api\V1;
 
 use App\Billing\Payments\Gateways\GatewayDefinition;
+use App\Billing\Payments\Gateways\GatewayException;
 use App\Billing\Payments\Gateways\GatewayRegistry;
 use App\Billing\Services\PaymentGatewayService;
 use App\Billing\Support\Expand;
@@ -58,6 +59,19 @@ class PaymentGatewaysController extends Controller
         $this->rejectUnknown($request, self::FIELDS);
 
         return new PaymentGatewayResource($this->gateways->update($paymentGateway, $request->all()));
+    }
+
+    /** Creates (or replaces) the webhook endpoint at the gateway; a refusal is stored on the connection and answered 400. */
+    public function registerWebhook(Request $request, PaymentGateway $paymentGateway): PaymentGatewayResource
+    {
+        $this->rejectUnknown($request, []);
+        $gateway = $this->gateways->registerWebhook($paymentGateway);
+
+        if ($gateway->webhook_registration['status'] !== 'registered') {
+            throw GatewayException::registrationFailed((string) $gateway->webhook_registration['error']);
+        }
+
+        return new PaymentGatewayResource($gateway);
     }
 
     public function destroy(PaymentGateway $paymentGateway): JsonResponse

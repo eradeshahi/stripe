@@ -59,4 +59,13 @@ interface GatewayDriver
 
     /** refunds: issue a refund of $amount (our minor units) for a succeeded payment. */
     public function refund(Payment $payment, int $amount, ?string $reason = null): RefundResult;
+
+    /**
+     * webhook_registration: create the endpoint for $url at the gateway, after removing $replaces and any endpoint
+     * already pointing at $url (their secrets cannot be read back). Throws GatewayException::registrationFailed().
+     */
+    public function registerWebhook(string $url, ?string $replaces = null): WebhookRegistration;
+
+    /** webhook_registration: delete endpoint $id at the gateway; one that is already gone is not an error. */
+    public function removeWebhook(string $id): void;
 }

@@ -1190,6 +1190,10 @@ Test mode only (live keys get `400`).',
             'body' => 'PaymentGatewayCreateParams',
         ],
         'POST /v1/payment_gateways/{paymentGateway}' => ['summary' => 'Update a payment gateway', 'body' => 'PaymentGatewayUpdateParams'],
+        'POST /v1/payment_gateways/{paymentGateway}/register_webhook' => [
+            'summary' => 'Register the webhook at the gateway',
+            'description' => 'Creates (or replaces) the webhook endpoint at the gateway with the connection credentials and stores its credential. `400 webhook_registration_failed` with the reason, which is also stored in `webhook_registration.error`. Needs a public https webhook URL.',
+        ],
         'POST /v1/payment_methods' => [
             'summary' => 'Create a payment method from a provider token',
             'description' => 'Stores the provider token and display details only, never card numbers. Attach it to a customer with `/attach`.',

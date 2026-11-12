@@ -56,13 +56,13 @@ class ManagePaymentGateways extends ManageRecords
         ])->label('Connect a gateway')->icon('heroicon-o-plus')
             ->visible(fn () => Gate::allows('settings.write') && $definitions !== [])
             ->modalHeading(__('Connect a payment gateway'))
-            ->action(fn (array $data, Action $action) => ServiceCall::run($action, fn () => app(PaymentGatewayManager::class)->create([
+            ->action(fn (array $data, Action $action) => PaymentGatewayResource::notifyRegistration(ServiceCall::run($action, fn () => app(PaymentGatewayManager::class)->create([
                 'driver' => $data['driver'],
                 'name' => $data['name'] ?? null,
                 'active' => (bool) ($data['active'] ?? true),
                 'is_default' => (bool) ($data['is_default'] ?? false),
                 'currencies' => $data['currencies'] ?? null,
                 'credentials' => array_filter((array) ($data['credentials'][$data['driver']] ?? []), 'filled'),
-            ]), 'Payment gateway connected'));
+            ]), 'Payment gateway connected')));
     }
 }

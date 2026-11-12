@@ -21,6 +21,7 @@ use Illuminate\Http\Client\Request as HttpRequest;
 use Illuminate\Log\Events\MessageLogged;
 use Illuminate\Support\Facades\Event as EventBus;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\URL;
 use Tests\TestCase;
 
 class PaypalDriverTest extends TestCase
@@ -581,5 +582,41 @@ class PaypalDriverTest extends TestCase
         $this->assertSame(InvoiceStatus::Paid, $this->inMode(true, fn () => $this->latestInvoice($liveSubscription)->status));
         $this->assertSame(InvoiceStatus::Paid, $this->latestInvoice($testSubscription)->status);
         $this->assertSame(['ORD-T'], Payment::query()->whereNotNull('provider_reference')->pluck('provider_reference')->all());
+    }
+
+    public function test_a_connection_without_a_webhook_id_creates_its_webhook_in_the_paypal_app_and_removes_it_when_deleted(): void
+    {
+        config(['app.url' => 'https://billing.example.com']);
+        $hooks = fn (array $listed, string $created) => [self::API.'/v1/notifications/webhooks*' => fn (HttpRequest $r) => match ($r->method()) {
+            'GET' => Http::response(['webhooks' => $listed]),
+            'POST' => Http::response(['id' => $created, 'url' => $r['url']], 201),
+            'DELETE' => Http::response(null, 204),
+        }];
+
+        $this->fake($hooks([], 'WH-AUTO-1'));
+        $id = $this->postJson('/v1/payment_gateways', ['driver' => 'paypal', 'credentials' => ['client_id' => 'AclientId', 'client_secret' => self::SECRET]], $this->apiHeaders())->assertOk()
+            ->assertJsonPath('webhook_registration.status', 'registered')->assertJsonPath('credentials.webhook_id', 'WH-AUTO-1')->json('id');
+        $url = "https://billing.example.com/webhooks/gateways/{$id}";
+        Http::assertSent(fn (HttpRequest $r) => $r->method() === 'POST' && $r->url() === self::API.'/v1/notifications/webhooks' && $r['url'] === $url
+            && $r['event_types'] === array_map(fn ($name) => ['name' => $name], PaypalDriver::WEBHOOK_EVENTS) && $r->hasHeader('Authorization', 'Bearer '.self::ACCESS));
+
+        $gateway = PaymentGateway::query()->findOrFail($id);
+        $this->webhook($gateway, ['id' => 'WH-EVT-1', 'event_type' => 'CHECKOUT.ORDER.APPROVED', 'resource' => []])->assertOk();
+        Http::assertSent(fn (HttpRequest $r) => str_ends_with($r->url(), '/verify-webhook-signature') && $r['webhook_id'] === 'WH-AUTO-1');
+
+        // PayPal refuses a second webhook for the same URL: the existing one is deleted first.
+        $this->fake($hooks([['id' => 'WH-AUTO-1', 'url' => $url], ['id' => 'WH-OTHER', 'url' => 'https://shop.example.com/paypal']], 'WH-AUTO-2'));
+        $this->postJson("/v1/payment_gateways/{$id}/register_webhook", [], $this->apiHeaders())->assertOk()->assertJsonPath('credentials.webhook_id', 'WH-AUTO-2');
+        Http::assertSent(fn (HttpRequest $r) => $r->method() === 'DELETE' && str_ends_with($r->url(), '/v1/notifications/webhooks/WH-AUTO-1'));
+        Http::assertNotSent(fn (HttpRequest $r) => $r->method() === 'DELETE' && str_ends_with($r->url(), 'WH-OTHER'));
+
+        $this->deleteJson("/v1/payment_gateways/{$id}", [], $this->apiHeaders())->assertOk();
+        Http::assertSent(fn (HttpRequest $r) => $r->method() === 'DELETE' && str_ends_with($r->url(), '/v1/notifications/webhooks/WH-AUTO-2'));
+
+        Http::swap(new Factory);
+        Http::fake([self::API.'/v1/oauth2/token' => Http::response(['error' => 'invalid_client'], 401)]);
+        $this->postJson('/v1/payment_gateways', ['driver' => 'paypal', 'credentials' => ['client_id' => 'Awrong', 'client_secret' => 'nope']], $this->apiHeaders())->assertOk()
+            ->assertJsonPath('webhook_registration.status', 'failed')->assertJsonPath('webhook_registration.error', 'PayPal refused the client ID or secret, or is unavailable.')
+            ->assertJsonPath('credentials.webhook_id', null);
     }
 }

@@ -55,6 +55,13 @@ class PaymentGatewayManager
         return $updated;
     }
 
+    public function registerWebhook(PaymentGateway $gateway): PaymentGateway
+    {
+        $this->authorize(sensitive: true);
+
+        return $this->gateways->registerWebhook($gateway);
+    }
+
     public function delete(PaymentGateway $gateway): void
     {
         $this->authorize();

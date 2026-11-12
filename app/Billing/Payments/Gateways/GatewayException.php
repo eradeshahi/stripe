@@ -18,6 +18,12 @@ final class GatewayException extends BillingException
         return new self($message, 'authentication_error', status: 401, errorCode: 'invalid_signature');
     }
 
+    /** The gateway refused to create the webhook endpoint; $message is safe to show (no credentials). */
+    public static function registrationFailed(string $message): self
+    {
+        return new self($message, errorCode: 'webhook_registration_failed');
+    }
+
     public static function unsupported(GatewayCapability $capability): self
     {
         return new self("This payment gateway does not support {$capability->value}.", errorCode: 'payment_gateway_unsupported');

@@ -485,16 +485,18 @@ driver, per mode (test-mode connections use the gateway sandbox). Guide: [featur
 
 | Method and path | Description |
 |---|---|
-| `GET /v1/payment_gateways/drivers` | The installed drivers: `id`, `label`, `credentials[{name, label, secret, required, help}]`, `currencies` (null = any), `minimum_amounts`, `capabilities` (`redirect`, `return_verify`, `webhook`, `off_session`, `refunds`, `refund_webhooks`: refunds made at the gateway are mirrored from its webhooks and only it changes their status). |
+| `GET /v1/payment_gateways/drivers` | The installed drivers: `id`, `label`, `credentials[{name, label, secret, required, help}]`, `currencies` (null = any), `minimum_amounts`, `capabilities` (`redirect`, `return_verify`, `webhook`, `off_session`, `refunds`, `refund_webhooks`: refunds made at the gateway are mirrored from its webhooks and only it changes their status; `webhook_registration`: the connection creates its own webhook at the gateway). |
 | `GET /v1/payment_gateways` | List. |
-| `POST /v1/payment_gateways` | Connect: `driver` (required), `credentials{...}` (the driver's fields), `name`, `active`, `is_default` (clears the other defaults, each emitting `payment_gateway.updated` with `previous_attributes.is_default`), `currencies` (subset of the driver's), `metadata`. |
+| `POST /v1/payment_gateways` | Connect: `driver` (required), `credentials{...}` (the driver's fields), `name`, `active`, `is_default` (clears the other defaults, each emitting `payment_gateway.updated` with `previous_attributes.is_default`), `currencies` (subset of the driver's), `metadata`. With `webhook_registration` drivers (Stripe, PayPal) and the webhook credential (`webhook_secret`, `webhook_id`) left empty, the webhook is created at the gateway and its credential stored; the outcome is in `webhook_registration`, and a failure does not fail the request. |
 | `GET /v1/payment_gateways/{id}` | Retrieve. |
-| `POST /v1/payment_gateways/{id}` | Update the same fields except `driver`; `credentials` merge (an empty value removes one, required ones must stay). |
-| `DELETE /v1/payment_gateways/{id}` | Delete. 409 while a payment is pending or a redirect is younger than 24 hours. Deleting the default makes the only other active connection of the mode the default (`payment_gateway.updated`, `previous_attributes.is_default` false); with several left, none is. |
+| `POST /v1/payment_gateways/{id}` | Update the same fields except `driver`; `credentials` merge (an empty value removes one, required ones must stay). On a connection with a registration, new credentials register the webhook again (the old endpoint is deleted with the old ones); a webhook credential typed by hand makes it manual and deletes the platform's endpoint. |
+| `POST /v1/payment_gateways/{id}/register_webhook` | Create (or replace) the connection's webhook at the gateway with its credentials. `400 webhook_registration_failed` with the reason (also stored in `webhook_registration.error`); `400 payment_gateway_unsupported` for drivers without `webhook_registration`; 409 while another registration of it runs. Needs a public https webhook URL. |
+| `DELETE /v1/payment_gateways/{id}` | Delete, with the webhook the platform registered for it. 409 while a payment is pending or a redirect is younger than 24 hours. Deleting the default makes the only other active connection of the mode the default (`payment_gateway.updated`, `previous_attributes.is_default` false); with several left, none is. |
 
 Credentials are encrypted and write-only: responses carry `credentials` hints (`••••1234` for secret fields, the value
 for non-secret ones), events `payment_gateway.created|updated|deleted` carry none. `webhook_url` is the URL to register
-at the gateway; `return_url` is the prefix of the per-payment return URLs.
+at the gateway; `webhook_registration` is `null` (manual) or `{status: registered|failed, endpoint, error, updated}`;
+`return_url` is the prefix of the per-payment return URLs.
 
 ## Account
 

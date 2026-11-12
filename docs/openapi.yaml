@@ -3788,6 +3788,35 @@ paths:
         '404': {$ref: '#/components/responses/NotFound'}
         '409': {$ref: '#/components/responses/Conflict'}
         '429': {$ref: '#/components/responses/TooManyRequests'}
+  '/v1/payment_gateways/{paymentGateway}/register_webhook':
+    post:
+      tags: [Payment gateways]
+      summary: Register the webhook at the gateway
+      operationId: postPaymentGatewaysPaymentGatewayRegisterWebhook
+      description: |-
+        Creates (or replaces) the webhook endpoint at the gateway with the connection credentials and stores its credential. `400 webhook_registration_failed` with the reason, which is also stored in `webhook_registration.error`. Needs a public https webhook URL.
+
+        Restricted keys need scope `payment_gateways:write`.
+      x-required-scope: 'payment_gateways:write'
+      parameters:
+        - name: paymentGateway
+          in: path
+          required: true
+          schema: {type: string}
+          description: Payment gateway id (pgw_...).
+        - {$ref: '#/components/parameters/IdempotencyKey'}
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/PaymentGateway'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
   /v1/payment_links:
     get:
       tags: [Payment links]
@@ -10293,14 +10322,28 @@ components:
           type: array
           items:
             type: string
-            enum: [redirect, return_verify, webhook, off_session, refunds, refund_webhooks]
+            enum: [redirect, return_verify, webhook, off_session, refunds, refund_webhooks, webhook_registration]
         credentials:
           type: object
           additionalProperties: {type: string}
           description: 'Masked hints only: secret values as ••••1234, non-secret ones in full.'
         webhook_url:
           type: [string, 'null']
-          description: Register this URL at the gateway (drivers with the webhook capability).
+          description: 'Where the gateway sends webhooks (drivers with the webhook capability); registered automatically by drivers with webhook_registration.'
+        webhook_registration:
+          type: [object, 'null']
+          description: 'The webhook the platform created at the gateway; null = registered by you (or not at all).'
+          properties:
+            status:
+              type: string
+              enum: [registered, failed]
+            endpoint:
+              type: [string, 'null']
+              description: 'The gateway''s id of the endpoint (we_..., WH-...).'
+            error:
+              type: [string, 'null']
+              description: Why the last registration failed.
+            updated: {type: integer, format: unix-time}
         return_url:
           type: [string, 'null']
           description: 'Prefix of the per-payment return URLs (drivers with return_verify); some gateways ask you to allow it.'
@@ -10370,7 +10413,7 @@ components:
           type: array
           items:
             type: string
-            enum: [redirect, return_verify, webhook, off_session, refunds, refund_webhooks]
+            enum: [redirect, return_verify, webhook, off_session, refunds, refund_webhooks, webhook_registration]
     Refund:
       type: object
       properties:

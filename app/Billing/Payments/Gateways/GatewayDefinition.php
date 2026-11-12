@@ -47,6 +47,12 @@ final readonly class GatewayDefinition
         return null;
     }
 
+    /** @return list<string> the credentials webhook registration fills */
+    public function registrationFields(): array
+    {
+        return array_values(array_map(fn (CredentialField $f) => $f->name, array_filter($this->credentials, fn (CredentialField $f) => $f->fromRegistration)));
+    }
+
     /** @return array<string, mixed> the API shape (GET /v1/payment_gateways/drivers) */
     public function toArray(): array
     {

@@ -4,16 +4,28 @@ namespace App\Billing\Services;
 
 use App\Billing\Enums\PaymentStatus;
 use App\Billing\Exceptions\BillingException;
+use App\Billing\Payments\Gateways\GatewayCapability;
+use App\Billing\Payments\Gateways\GatewayConnection;
 use App\Billing\Payments\Gateways\GatewayDefinition;
+use App\Billing\Payments\Gateways\GatewayException;
 use App\Billing\Payments\Gateways\GatewayRegistry;
+use App\Billing\Payments\Gateways\WebhookRegistration;
 use App\Billing\Support\Patch;
+use App\Billing\Support\UnsafeWebhookDestination;
+use App\Billing\Support\WebhookUrlGuard;
 use App\Http\Rules\Metadata;
 use App\Models\Payment;
 use App\Models\PaymentGateway;
+use Closure;
 use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Http\Client\HttpClientException;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Validator;
 use Illuminate\Validation\Rule;
+use InvalidArgumentException;
+use RuntimeException;
 
 /**
  * Lifecycle of merchant gateway connections. Credentials are validated against the driver's definition, stored
@@ -28,6 +40,7 @@ class PaymentGatewayService
         private readonly GatewayRegistry $registry,
         private readonly EventRecorder $events,
         private readonly AuditLogger $audit,
+        private readonly WebhookUrlGuard $urls,
     ) {}
 
     /** @param  array<string, mixed>  $input */
@@ -42,7 +55,7 @@ class PaymentGatewayService
         $definition = $this->registry->definition($data['driver']);
         $credentials = $this->credentials($definition, [], (array) ($data['credentials'] ?? []));
 
-        return DB::transaction(function () use ($data, $definition, $credentials): PaymentGateway {
+        $gateway = DB::transaction(function () use ($data, $definition, $credentials): PaymentGateway {
             $gateway = PaymentGateway::create([
                 'driver' => $definition->key,
                 'name' => $data['name'] ?? $definition->label,
@@ -59,6 +72,119 @@ class PaymentGatewayService
 
             return $gateway;
         });
+
+        // Left empty, the webhook credential is the platform's to fill: the endpoint is created at the gateway.
+        $manual = array_filter(array_intersect_key($credentials, array_flip($definition->registrationFields())), 'filled');
+
+        return $definition->supports(GatewayCapability::WebhookRegistration) && $manual === [] ? $this->registerWebhook($gateway) : $gateway;
+    }
+
+    /**
+     * Creates the connection's webhook endpoint at the gateway with its own credentials and stores what it fills
+     * (signing secret, webhook id). A failure is stored on the connection, never thrown: the connection still works
+     * for returns, and the merchant can retry or register by hand.
+     */
+    public function registerWebhook(PaymentGateway $gateway): PaymentGateway
+    {
+        if (! $gateway->definition()?->supports(GatewayCapability::WebhookRegistration)) {
+            throw GatewayException::unsupported(GatewayCapability::WebhookRegistration);
+        }
+
+        return $this->locked($gateway, fn () => $this->register($gateway, null));
+    }
+
+    /** Registration, credential changes and deletion of one connection never overlap. */
+    private function locked(PaymentGateway $gateway, Closure $callback): mixed
+    {
+        $lock = Cache::lock("payment_gateway:webhook_registration:{$gateway->id}", 120);
+
+        if (! $lock->get()) {
+            throw BillingException::state('The webhook of this payment gateway is already being registered; try again in a minute.');
+        }
+
+        try {
+            return $callback();
+        } finally {
+            $lock->release();
+        }
+    }
+
+    private function register(PaymentGateway $gateway, ?GatewayConnection $previous): PaymentGateway
+    {
+        $gateway = PaymentGateway::query()->findOrFail($gateway->id);
+        $old = $gateway->webhook_registration['id'] ?? null;
+        [$registration, $error] = $this->attemptRegistration($gateway, $old);
+        // After a key change the old endpoint may live in another gateway account: it goes even if registration failed.
+        $removed = $previous !== null && is_string($old) && $old !== $registration?->id;
+
+        if ($removed) {
+            $this->removeWebhookQuietly($previous, $old);
+        }
+
+        return $this->storeRegistration($gateway, $registration, $error, keepEndpoint: ! $removed);
+    }
+
+    /** @return array{0: ?WebhookRegistration, 1: ?string} the registration, or the reason it failed */
+    private function attemptRegistration(PaymentGateway $gateway, ?string $old): array
+    {
+        $url = $gateway->webhookUrl();
+
+        try {
+            // Gateways only call public https addresses; a local or plain-http APP_URL cannot be registered.
+            $this->urls->parse($url, livemode: true);
+        } catch (UnsafeWebhookDestination) {
+            return [null, "Automatic registration needs a public https webhook URL, and {$url} is not one (check APP_URL). Register the webhook at the gateway yourself and enter its credential."];
+        }
+
+        try {
+            return [$this->registry->make($gateway->connection())->registerWebhook($url, $old), null];
+        } catch (GatewayException $e) {
+            return [null, $e->getMessage()];
+        } catch (HttpClientException|RuntimeException $e) {
+            Log::warning('Payment gateway webhook registration failed.', ['payment_gateway' => $gateway->id, 'exception' => $e::class]);
+
+            return [null, 'The gateway could not be reached; try again later.'];
+        }
+    }
+
+    private function storeRegistration(PaymentGateway $gateway, ?WebhookRegistration $registration, ?string $error, bool $keepEndpoint): PaymentGateway
+    {
+        return DB::transaction(function () use ($gateway, $registration, $error, $keepEndpoint): PaymentGateway {
+            $gateway = PaymentGateway::query()->lockForUpdate()->findOrFail($gateway->id);
+            $before = $gateway->toResource()->resolve();
+
+            if ($registration !== null) {
+                $credentials = $registration->credentials + (array) $gateway->credentials;
+                ksort($credentials);
+                $gateway->credentials = $credentials;
+            }
+
+            $gateway->webhook_registration = [
+                'status' => $registration !== null ? 'registered' : 'failed',
+                // A failed retry keeps the endpoint that may still exist, so deleting the connection still removes it.
+                'id' => $registration?->id ?? ($keepEndpoint ? ($gateway->webhook_registration['id'] ?? null) : null),
+                'error' => $error,
+                'updated' => now()->getTimestamp(),
+            ];
+            $gateway->save();
+
+            $after = $gateway->toResource()->resolve();
+            $this->events->record('payment_gateway.updated', $gateway, Patch::previous($before, $after) + ($registration !== null ? ['credentials_updated' => true] : []));
+            $this->auditAny($registration !== null ? 'payment_gateway.webhook_registered' : 'payment_gateway.webhook_registration_failed', $gateway, null, [
+                'endpoint' => $gateway->webhook_registration['id'], 'error' => $error,
+            ]);
+
+            return $gateway;
+        });
+    }
+
+    private function removeWebhookQuietly(GatewayConnection $connection, string $id): void
+    {
+        try {
+            $this->registry->make($connection)->removeWebhook($id);
+        } catch (HttpClientException|RuntimeException|InvalidArgumentException $e) {
+            Log::warning('Payment gateway webhook endpoint not removed.', ['payment_gateway' => $connection->id, 'endpoint' => $id, 'exception' => $e::class]);
+        }
     }
 
     /**
@@ -75,9 +201,25 @@ class PaymentGatewayService
         $data = Validator::validate($this->booleans($input), $this->rules() + ['name' => ['sometimes', 'required', 'string', 'max:100']]);
         $definition = $gateway->definition() ?? throw BillingException::state("The driver ':driver' is no longer installed; this payment gateway can only be deleted.", replace: ['driver' => $gateway->driver]);
 
-        return DB::transaction(function () use ($gateway, $data, $definition, $input): PaymentGateway {
+        $apply = fn () => $this->applyUpdate($gateway, $data, $definition, $input);
+
+        return array_key_exists('credentials', $data) && $definition->supports(GatewayCapability::WebhookRegistration)
+            ? $this->locked($gateway, $apply)
+            : $apply();
+    }
+
+    /**
+     * @param  array<string, mixed>  $data
+     * @param  array<string, mixed>  $input
+     */
+    private function applyUpdate(PaymentGateway $gateway, array $data, GatewayDefinition $definition, array $input): PaymentGateway
+    {
+        $previous = $followUp = $endpoint = null;
+
+        $gateway = DB::transaction(function () use ($gateway, $data, $definition, $input, &$previous, &$followUp, &$endpoint): PaymentGateway {
             $gateway = PaymentGateway::query()->lockForUpdate()->findOrFail($gateway->id);
             $before = $gateway->toResource()->resolve();
+            $previous = $gateway->connection();
             $credentialsChanged = false;
 
             foreach (['name', 'active', 'is_default'] as $field) {
@@ -97,7 +239,19 @@ class PaymentGatewayService
             if (array_key_exists('credentials', $data)) {
                 $merged = $this->credentials($definition, (array) $gateway->credentials, (array) ($data['credentials'] ?? []));
                 $credentialsChanged = $merged !== (array) $gateway->credentials;
+                $followUp = $gateway->webhook_registration !== null ? $this->registrationFollowUp($definition, (array) $gateway->credentials, $merged, (array) $data['credentials']) : null;
+
+                // The old secret belongs to the old key's endpoint: until registration succeeds, webhooks are refused.
+                if ($followUp === 'register') {
+                    $merged = array_diff_key($merged, array_flip($definition->registrationFields()));
+                }
+
                 $gateway->credentials = $merged;
+
+                if ($followUp === 'manual') {
+                    $endpoint = $gateway->webhook_registration['id'] ?? null;
+                    $gateway->webhook_registration = null;
+                }
             }
 
             if (! $gateway->isDirty()) {
@@ -113,6 +267,35 @@ class PaymentGatewayService
 
             return $gateway;
         });
+
+        if ($followUp === 'register') {
+            return $this->register($gateway, $previous);
+        }
+
+        if ($followUp === 'manual' && is_string($endpoint)) {
+            $this->removeWebhookQuietly($previous, $endpoint);
+        }
+
+        return $gateway;
+    }
+
+    /**
+     * After a credentials change of a connection whose webhook the platform registered: a webhook credential typed by
+     * hand makes it manual (our endpoint is deleted), a new key registers again (it may be another gateway account).
+     *
+     * @param  array<string, mixed>  $old
+     * @param  array<string, mixed>  $new
+     * @param  array<string, mixed>  $typed
+     */
+    private function registrationFollowUp(GatewayDefinition $definition, array $old, array $new, array $typed): ?string
+    {
+        $fields = array_flip($definition->registrationFields());
+
+        if (array_intersect_key($typed, $fields) !== [] && array_intersect_key($old, $fields) != array_intersect_key($new, $fields)) {
+            return 'manual';
+        }
+
+        return array_diff_key($old, $fields) != array_diff_key($new, $fields) ? 'register' : null;
     }
 
     /**
@@ -121,8 +304,18 @@ class PaymentGatewayService
      */
     public function delete(PaymentGateway $gateway): void
     {
-        DB::transaction(function () use ($gateway): void {
+        $gateway->definition()?->supports(GatewayCapability::WebhookRegistration)
+            ? $this->locked($gateway, fn () => $this->destroy($gateway))
+            : $this->destroy($gateway);
+    }
+
+    private function destroy(PaymentGateway $gateway): void
+    {
+        $endpoint = null;
+
+        DB::transaction(function () use (&$gateway, &$endpoint): void {
             $gateway = PaymentGateway::query()->lockForUpdate()->findOrFail($gateway->id);
+            $endpoint = $gateway->definition() !== null ? ($gateway->webhook_registration['id'] ?? null) : null;
 
             if ($this->inFlight($gateway)->exists()) {
                 throw BillingException::state('This payment gateway still has payments in progress. Deactivate it instead, and delete it once they are settled.');
@@ -137,6 +330,9 @@ class PaymentGatewayService
 
             $gateway->is_default && $this->promoteSuccessor($gateway);
         });
+
+        // The endpoint the platform created would keep calling a URL that now answers 404.
+        is_string($endpoint) && $this->removeWebhookQuietly($gateway->connection(), $endpoint);
     }
 
     private function promoteSuccessor(PaymentGateway $deleted): void
