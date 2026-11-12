@@ -37,7 +37,9 @@ class TaxRateResource extends Resource
 
     protected static string|UnitEnum|null $navigationGroup = NavGroups::CATALOG;
 
-    protected static ?int $navigationSort = 40;
+    protected static ?int $navigationSort = 30;
+
+    protected static ?string $navigationLabel = 'Tax rates';
 
     protected static ?string $recordTitleAttribute = 'display_name';
 

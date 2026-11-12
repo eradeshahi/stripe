@@ -2,12 +2,19 @@
 
 namespace App\Filament\Support;
 
-/** Use these constants as `$navigationGroup` in resources and pages so the sidebar order stays fixed. */
+/**
+ * Use these constants as `$navigationGroup` in resources and pages so the sidebar follows Stripe's layout:
+ * Home, Payments and Customers sit ungrouped at the top, then the groups in ORDER.
+ */
 final class NavGroups
 {
-    public const OVERVIEW = 'Overview';
+    public const TOP = null;
 
-    public const CUSTOMERS = 'Customers';
+    public const OVERVIEW = self::TOP;
+
+    public const PAYMENTS = self::TOP;
+
+    public const CUSTOMERS = self::TOP;
 
     public const CATALOG = 'Product catalog';
 
@@ -20,8 +27,6 @@ final class NavGroups
     public const SETTINGS = 'Settings';
 
     public const ORDER = [
-        self::OVERVIEW,
-        self::CUSTOMERS,
         self::CATALOG,
         self::BILLING,
         self::REPORTS,

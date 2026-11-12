@@ -30,7 +30,9 @@ class TaxRegistrationResource extends Resource
 
     protected static string|UnitEnum|null $navigationGroup = NavGroups::SETTINGS;
 
-    protected static ?int $navigationSort = 41;
+    protected static ?int $navigationSort = 72;
+
+    protected static ?string $navigationLabel = 'Tax registrations';
 
     protected static ?string $modelLabel = 'tax registration';
 

@@ -40,9 +40,11 @@ class TestClockResource extends Resource
 
     protected static string|BackedEnum|null $navigationIcon = Heroicon::OutlinedClock;
 
-    protected static string|UnitEnum|null $navigationGroup = NavGroups::DEVELOPERS;
+    protected static string|UnitEnum|null $navigationGroup = NavGroups::BILLING;
 
-    protected static ?int $navigationSort = 60;
+    protected static ?int $navigationSort = 90;
+
+    protected static ?string $navigationLabel = 'Test clocks';
 
     protected static ?string $modelLabel = 'test clock';
 

@@ -6,6 +6,7 @@ use App\Billing\Services\CheckoutService;
 use App\Billing\Support\Locale;
 use App\Filament\Concerns\TranslatesResourceLabels;
 use App\Filament\Resources\CheckoutSessions\Pages\ManageCheckoutSessions;
+use App\Filament\Resources\PaymentLinks\PaymentLinkResource;
 use App\Filament\Support\Currencies;
 use App\Filament\Support\NavGroups;
 use App\Filament\Support\ServiceCall;
@@ -33,7 +34,9 @@ class CheckoutSessionResource extends Resource
 
     protected static string|UnitEnum|null $navigationGroup = NavGroups::BILLING;
 
-    protected static ?int $navigationSort = 90;
+    protected static ?int $navigationSort = 71;
+
+    protected static ?string $navigationParentItem = PaymentLinkResource::class;
 
     protected static ?string $navigationLabel = 'Checkout sessions';
 

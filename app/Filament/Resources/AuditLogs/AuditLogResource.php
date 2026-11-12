@@ -26,6 +26,8 @@ class AuditLogResource extends Resource
 
     protected static string|UnitEnum|null $navigationGroup = NavGroups::SETTINGS;
 
+    protected static ?int $navigationSort = 40;
+
     protected static ?string $navigationLabel = 'Audit log';
 
     public static function canCreate(): bool

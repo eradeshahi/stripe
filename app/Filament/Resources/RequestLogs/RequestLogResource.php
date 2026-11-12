@@ -31,7 +31,7 @@ class RequestLogResource extends Resource
 
     protected static ?int $navigationSort = 30;
 
-    protected static ?string $navigationLabel = 'Request logs';
+    protected static ?string $navigationLabel = 'Logs';
 
     protected static ?string $modelLabel = 'request log';
 

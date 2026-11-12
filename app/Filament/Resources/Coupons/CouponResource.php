@@ -41,9 +41,9 @@ class CouponResource extends Resource
 
     protected static string|BackedEnum|null $navigationIcon = Heroicon::OutlinedReceiptPercent;
 
-    protected static string|UnitEnum|null $navigationGroup = NavGroups::CATALOG;
+    protected static string|UnitEnum|null $navigationGroup = NavGroups::BILLING;
 
-    protected static ?int $navigationSort = 20;
+    protected static ?int $navigationSort = 60;
 
     protected static ?string $recordTitleAttribute = 'name';
 

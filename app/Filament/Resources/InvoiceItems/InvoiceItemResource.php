@@ -6,6 +6,7 @@ use App\Billing\Services\InvoiceItemService;
 use App\Filament\Concerns\AuthorizesByRole;
 use App\Filament\Concerns\TranslatesResourceLabels;
 use App\Filament\Resources\InvoiceItems\Pages\ManageInvoiceItems;
+use App\Filament\Resources\Invoices\InvoiceResource;
 use App\Filament\Support\BillingActions;
 use App\Filament\Support\Currencies;
 use App\Filament\Support\NavGroups;
@@ -34,7 +35,9 @@ class InvoiceItemResource extends Resource
 
     protected static ?string $navigationLabel = 'Invoice items';
 
-    protected static ?int $navigationSort = 15;
+    protected static ?int $navigationSort = 21;
+
+    protected static ?string $navigationParentItem = InvoiceResource::class;
 
     public static function getEloquentQuery(): Builder
     {
