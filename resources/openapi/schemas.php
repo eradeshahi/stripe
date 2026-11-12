@@ -3844,7 +3844,7 @@ return [
             'active' => ['type' => 'boolean'],
             'is_default' => ['type' => 'boolean'],
             'currencies' => ['type' => ['array', 'null'], 'items' => ['type' => 'string'], 'description' => 'Subset of the driver currencies; null = all of them.'],
-            'capabilities' => ['type' => 'array', 'items' => ['type' => 'string', 'enum' => ['redirect', 'return_verify', 'webhook', 'off_session', 'refunds', 'refund_webhooks', 'webhook_registration']]],
+            'capabilities' => ['type' => 'array', 'items' => ['type' => 'string', 'enum' => ['redirect', 'return_verify', 'webhook', 'off_session', 'refunds', 'refund_webhooks', 'webhook_registration', 'setup']]],
             'credentials' => ['type' => 'object', 'additionalProperties' => ['type' => 'string'], 'description' => 'Masked hints only: secret values as ••••1234, non-secret ones in full.'],
             'webhook_url' => ['type' => ['string', 'null'], 'description' => 'Where the gateway sends webhooks (drivers with the webhook capability); registered automatically by drivers with webhook_registration.'],
             'webhook_registration' => [
@@ -3909,7 +3909,7 @@ return [
             ],
             'currencies' => ['type' => ['array', 'null'], 'items' => ['type' => 'string'], 'description' => 'null = any currency.'],
             'minimum_amounts' => ['type' => 'object', 'additionalProperties' => ['type' => 'integer'], 'description' => 'Smallest amount per currency, in minor units.'],
-            'capabilities' => ['type' => 'array', 'items' => ['type' => 'string', 'enum' => ['redirect', 'return_verify', 'webhook', 'off_session', 'refunds', 'refund_webhooks', 'webhook_registration']]],
+            'capabilities' => ['type' => 'array', 'items' => ['type' => 'string', 'enum' => ['redirect', 'return_verify', 'webhook', 'off_session', 'refunds', 'refund_webhooks', 'webhook_registration', 'setup']]],
         ],
     ],
     'Refund' => [
@@ -4560,7 +4560,8 @@ return [
             'livemode' => ['type' => 'boolean'],
             'mode' => [
                 'type' => 'string',
-                'enum' => ['subscription', 'payment'],
+                'enum' => ['subscription', 'payment', 'setup'],
+                'description' => 'setup: the customer saves a payment method at the gateway (Stripe Checkout in setup mode); nothing is charged and payment_status is no_payment_required.',
             ],
             'status' => [
                 'type' => 'string',
@@ -4577,7 +4578,19 @@ return [
             ],
             'url' => [
                 'type' => ['string', 'null'],
-                'description' => 'Hosted page; send the customer here.',
+                'description' => "Hosted page; send the customer here. In setup mode the gateway's own page (checkout.stripe.com). Null once the session is complete or expired.",
+            ],
+            'payment_gateway' => [
+                'type' => ['string', 'null'],
+                'description' => 'Not a Stripe field. Setup mode: the connection (pgw_...) the session runs on.',
+            ],
+            'payment_method' => [
+                'oneOf' => [
+                    ['type' => 'string'],
+                    ['$ref' => '#/components/schemas/PaymentMethod'],
+                    ['type' => 'null'],
+                ],
+                'description' => 'Not a Stripe field (Stripe puts it on the SetupIntent). Setup mode: the payment method the session saved, once complete; the full object with expand[]=payment_method.',
             ],
             'success_url' => ['type' => 'string'],
             'cancel_url' => [
@@ -4700,8 +4713,13 @@ return [
             ],
             'mode' => [
                 'type' => 'string',
-                'enum' => ['subscription', 'payment'],
-                'description' => 'payment sells one-time prices only (an invoice is created and handed to the merchant for collection); subscription needs a recurring price.',
+                'enum' => ['subscription', 'payment', 'setup'],
+                'description' => 'payment sells one-time prices only (an invoice is created and handed to the merchant for collection); subscription needs a recurring price. setup opens Stripe Checkout in setup mode for `customer` (required) so they save a card; it takes only customer, success_url, cancel_url, payment_gateway, currency, client_reference_id, metadata and expires_at, and no line_items.',
+            ],
+            'payment_gateway' => [
+                'type' => 'string',
+                'maxLength' => 40,
+                'description' => "Not a Stripe parameter. Setup mode only: the connection (pgw_...) to save the card at. Default: the connection that already knows the customer, else the one of their default payment method, else the default or only connection that can (Stripe). 400 payment_gateway_unavailable when none can.",
             ],
             'customer_creation' => [
                 'type' => 'string',
@@ -4785,7 +4803,7 @@ return [
             'locale' => ['type' => 'string', 'maxLength' => 20],
             'metadata' => ['$ref' => '#/components/schemas/Metadata'],
         ],
-        'required' => ['mode', 'line_items', 'success_url'],
+        'required' => ['mode', 'success_url'],
         'description' => 'Pass customer or customer_email.',
     ],
     'BillingPortalConfiguration' => [
@@ -5580,8 +5598,13 @@ return [
             'livemode' => ['type' => 'boolean'],
             'type' => ['type' => 'string', 'enum' => ['card', 'external']],
             'provider' => ['type' => 'string', 'example' => 'external'],
-            'payment_gateway' => ['type' => ['string', 'null'], 'description' => 'The connection whose token this is (pgw_...); off-session charges go through it.'],
-            'provider_reference' => ['type' => 'string', 'description' => 'The provider token that is charged for off-session payments.'],
+            'payment_gateway' => ['type' => ['string', 'null'], 'description' => 'Not a Stripe field. The connection whose token this is (pgw_...); off-session charges go through it.'],
+            'provider_reference' => ['type' => 'string', 'description' => 'Not a Stripe field. The gateway token that is charged for off-session payments (Stripe pm_..., PayPal vault id, a bank mandate).'],
+            'origin' => [
+                'type' => 'string',
+                'enum' => ['checkout', 'setup', 'gateway', 'api'],
+                'description' => 'Not a Stripe field. Where the method came from: checkout (saved with a payment the customer agreed to save it for), setup (a setup session or a SetupIntent), gateway (added at the gateway and mirrored from its signed webhook), api (POST /v1/payment_methods).',
+            ],
             'card' => [
                 'type' => 'object',
                 'description' => 'Display details of a card token (type=card only).',

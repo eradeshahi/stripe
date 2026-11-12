@@ -1080,7 +1080,7 @@ Test mode only (live keys get `400`).',
         ],
         'POST /v1/checkout/sessions' => [
             'summary' => 'Create a checkout session',
-            'description' => 'Only `mode=subscription` is supported. The response includes the hosted `url`.',
+            'description' => '`mode=subscription`, `mode=payment` or `mode=setup`. The response includes the hosted `url`; for `mode=setup` it is the gateway\'s page where the customer saves a card (Stripe Checkout in setup mode), and the return and the gateway webhook attach it to `customer`.',
             'body' => 'CheckoutSessionCreateParams',
         ],
         'POST /v1/checkout/sessions/{session}/expire' => ['summary' => 'Expire a checkout session'],

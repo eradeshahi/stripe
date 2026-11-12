@@ -984,7 +984,7 @@ paths:
             type: array
             items:
               type: string
-              enum: [data.line_items, data.customer, data.subscription, data.invoice]
+              enum: [data.line_items, data.customer, data.subscription, data.invoice, data.payment_method]
       responses:
         '200':
           description: OK
@@ -1008,7 +1008,7 @@ paths:
       summary: Create a checkout session
       operationId: postCheckoutSessions
       description: |-
-        Only `mode=subscription` is supported. The response includes the hosted `url`.
+        `mode=subscription`, `mode=payment` or `mode=setup`. The response includes the hosted `url`; for `mode=setup` it is the gateway's page where the customer saves a card (Stripe Checkout in setup mode), and the return and the gateway webhook attach it to `customer`.
 
         Restricted keys need scope `checkout_sessions:write`.
       x-required-scope: 'checkout_sessions:write'
@@ -1055,7 +1055,7 @@ paths:
             type: array
             items:
               type: string
-              enum: [line_items, customer, subscription, invoice]
+              enum: [line_items, customer, subscription, invoice, payment_method]
       responses:
         '200':
           description: OK
@@ -10322,7 +10322,7 @@ components:
           type: array
           items:
             type: string
-            enum: [redirect, return_verify, webhook, off_session, refunds, refund_webhooks, webhook_registration]
+            enum: [redirect, return_verify, webhook, off_session, refunds, refund_webhooks, webhook_registration, setup]
         credentials:
           type: object
           additionalProperties: {type: string}
@@ -10413,7 +10413,7 @@ components:
           type: array
           items:
             type: string
-            enum: [redirect, return_verify, webhook, off_session, refunds, refund_webhooks, webhook_registration]
+            enum: [redirect, return_verify, webhook, off_session, refunds, refund_webhooks, webhook_registration, setup]
     Refund:
       type: object
       properties:
@@ -10976,7 +10976,8 @@ components:
         livemode: {type: boolean}
         mode:
           type: string
-          enum: [subscription, payment]
+          enum: [subscription, payment, setup]
+          description: 'setup: the customer saves a payment method at the gateway (Stripe Checkout in setup mode); nothing is charged and payment_status is no_payment_required.'
         status:
           type: string
           enum: [open, complete, expired]
@@ -10989,7 +10990,16 @@ components:
           description: Id of the payment link that created the session.
         url:
           type: [string, 'null']
-          description: 'Hosted page; send the customer here.'
+          description: 'Hosted page; send the customer here. In setup mode the gateway''s own page (checkout.stripe.com). Null once the session is complete or expired.'
+        payment_gateway:
+          type: [string, 'null']
+          description: 'Not a Stripe field. Setup mode: the connection (pgw_...) the session runs on.'
+        payment_method:
+          oneOf:
+            - {type: string}
+            - {$ref: '#/components/schemas/PaymentMethod'}
+            - {type: 'null'}
+          description: 'Not a Stripe field (Stripe puts it on the SetupIntent). Setup mode: the payment method the session saved, once complete; the full object with expand[]=payment_method.'
         success_url: {type: string}
         cancel_url:
           type: [string, 'null']
@@ -11088,8 +11098,12 @@ components:
             enabled: {type: boolean}
         mode:
           type: string
-          enum: [subscription, payment]
-          description: 'payment sells one-time prices only (an invoice is created and handed to the merchant for collection); subscription needs a recurring price.'
+          enum: [subscription, payment, setup]
+          description: 'payment sells one-time prices only (an invoice is created and handed to the merchant for collection); subscription needs a recurring price. setup opens Stripe Checkout in setup mode for `customer` (required) so they save a card; it takes only customer, success_url, cancel_url, payment_gateway, currency, client_reference_id, metadata and expires_at, and no line_items.'
+        payment_gateway:
+          type: string
+          maxLength: 40
+          description: 'Not a Stripe parameter. Setup mode only: the connection (pgw_...) to save the card at. Default: the connection that already knows the customer, else the one of their default payment method, else the default or only connection that can (Stripe). 400 payment_gateway_unavailable when none can.'
         customer_creation:
           type: string
           enum: [always, if_required]
@@ -11157,7 +11171,7 @@ components:
         expires_at: {type: integer, format: unix-time}
         locale: {type: string, maxLength: 20}
         metadata: {$ref: '#/components/schemas/Metadata'}
-      required: [mode, line_items, success_url]
+      required: [mode, success_url]
       description: Pass customer or customer_email.
     BillingPortalConfiguration:
       type: object
@@ -11845,8 +11859,14 @@ components:
         provider: {type: string, example: external}
         payment_gateway:
           type: [string, 'null']
-          description: 'The connection whose token this is (pgw_...); off-session charges go through it.'
-        provider_reference: {type: string, description: The provider token that is charged for off-session payments.}
+          description: 'Not a Stripe field. The connection whose token this is (pgw_...); off-session charges go through it.'
+        provider_reference:
+          type: string
+          description: Not a Stripe field. The gateway token that is charged for off-session payments (Stripe pm_..., PayPal vault id, a bank mandate).
+        origin:
+          type: string
+          enum: [checkout, setup, gateway, api]
+          description: 'Not a Stripe field. Where the method came from: checkout (saved with a payment the customer agreed to save it for), setup (a setup session or a SetupIntent), gateway (added at the gateway and mirrored from its signed webhook), api (POST /v1/payment_methods).'
         card:
           type: object
           description: 'Display details of a card token (type=card only).'
