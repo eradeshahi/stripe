@@ -62,7 +62,7 @@ class LiveAccessTest extends TestCase
         $user = $this->lockedAccount()->users()->firstOrFail();
         $user->markEmailAsVerified();
 
-        $this->actingAs($user)->get('/dashboard')->assertOk()->assertSee('Live (locked)');
+        $this->actingAs($user)->get('/dashboard')->assertOk()->assertSeeText('Live (locked)');
         $this->post('/dashboard/context/mode', ['mode' => 'live'])->assertRedirect();
         $this->assertFalse($user->fresh()->dashboard_livemode);
 

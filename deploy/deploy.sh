@@ -7,6 +7,9 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 
 composer install --no-dev --no-interaction --prefer-dist --optimize-autoloader
+# The dashboard theme (resources/css/filament/dashboard) is compiled into public/build.
+npm ci --no-fund --no-audit
+npm run build
 php artisan migrate --force
 php artisan config:cache
 php artisan route:cache

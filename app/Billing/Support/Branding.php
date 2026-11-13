@@ -95,7 +95,7 @@ final class Branding
         return $this->primaryColor && ! PricingTableTheme::light($this->primaryColor) ? $this->primaryColor : null;
     }
 
-    /** Rules for the hosted pages' shared classes: primary actions in the brand color, an accent bar on the card. */
+    /** Rules for the hosted pages' shared classes: primary actions in the brand color, an accent bar on the first card. */
     public function css(): string
     {
         $css = '';
@@ -105,7 +105,7 @@ final class Branding
         }
 
         if ($this->secondaryColor) {
-            $css .= ".card { border-top: 4px solid {$this->secondaryColor}; }";
+            $css .= ".card:not(.card ~ .card) { border-top: 4px solid {$this->secondaryColor}; }";
         }
 
         return trim($css);

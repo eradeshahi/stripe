@@ -1811,6 +1811,8 @@
     "Manage your billing": "مدیریت صورتحساب",
     "Open your billing portal for :business to manage your subscription and payment methods.": "پورتال صورتحساب :business را باز کنید تا اشتراک و روش‌های پرداخت خود را مدیریت کنید.",
     "Open portal": "باز کردن پورتال",
+    "Live mode is locked until your account is approved": "حالت واقعی تا تأیید حساب شما قفل است",
+    "(locked)": "(قفل)",
     "The customer already saved a payment method with this session at Stripe.": "مشتری با همین جلسه در Stripe یک روش پرداخت ذخیره کرده است.",
     "The session could not be expired at the payment gateway; try again.": "جلسه در درگاه پرداخت منقضی نشد؛ دوباره تلاش کنید.",
     "The webhook could not be registered automatically": "وب‌هوک به‌طور خودکار ثبت نشد",

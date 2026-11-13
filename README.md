@@ -54,8 +54,12 @@ php artisan key:generate
 touch database/database.sqlite      # SQLite only (not in the repository)
 php artisan migrate
 php artisan filament:upgrade         # re-publish dashboard assets if composer scripts were skipped
+npm ci && npm run build              # the dashboard theme (Tailwind classes of the app's own views)
 php artisan billing:account "Acme" owner@example.com
 ```
+
+Run `npm run build` again after changing views under `resources/views/filament`, `resources/views/components` or
+`app/Filament`: their Tailwind classes are compiled into the theme.
 
 `billing:account` creates an account, its owner user and one test and one live secret key. The keys and the
 dashboard password are printed **once**; store them. At first sign-in the owner must replace that password and set
@@ -124,7 +128,8 @@ stale scheduler, and `array` never persists between processes (`billing:health` 
   PostgreSQL, `QUEUE_CONNECTION=database` (or redis), `CACHE_STORE=database` (or redis) shared by all servers,
   `SESSION_SECURE_COOKIE=true`. Set `BILLING_BRAND` (or `APP_NAME`) for the dashboard name. Fill every variable in
   `.env.example` that applies to you; payment provider secrets must be set or callbacks are rejected.
-- **Deploy**: [`deploy/deploy.sh`](deploy/deploy.sh) runs `composer install --no-dev`, `migrate --force`, the config,
+- **Deploy**: [`deploy/deploy.sh`](deploy/deploy.sh) runs `composer install --no-dev`, `npm ci` and `npm run build` (the
+  dashboard theme; the server needs Node 20+), `migrate --force`, the config,
   route and view caches, `filament:optimize` and `queue:restart` (so workers pick up the new code). Back up the database first.
 - **Samples** in [`deploy/`](deploy): [`supervisor-billing.conf`](deploy/supervisor-billing.conf) (queue workers),
   [`crontab`](deploy/crontab) (`schedule:run`), [`nginx-billing.conf`](deploy/nginx-billing.conf) (HTTPS site; set

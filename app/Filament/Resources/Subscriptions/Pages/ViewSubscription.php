@@ -64,7 +64,7 @@ class ViewSubscription extends ViewRecord
                 $this->editMetadataAction(),
                 $this->createScheduleAction(),
                 $this->cancelOnDateAction(),
-            ])->label('More')->icon(Heroicon::OutlinedEllipsisVertical)->button()->color('gray'),
+            ])->label(__('More'))->icon(Heroicon::OutlinedEllipsisVertical)->button()->color('gray'),
         ];
     }
 

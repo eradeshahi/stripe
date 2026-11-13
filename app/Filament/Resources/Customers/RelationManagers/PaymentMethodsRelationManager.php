@@ -40,10 +40,10 @@ class PaymentMethodsRelationManager extends RelationManager
             ->columns([
                 TextColumn::make('label')->label('Method')->state(fn (PaymentMethod $m) => $m->label()),
                 TextColumn::make('default')->badge()->formatStateUsing(fn ($state) => __($state))->state(fn (PaymentMethod $m) => $isDefault($m) ? 'Default' : null)->color('success'),
-                TextColumn::make('card.brand')->label('Brand')->formatStateUsing(fn (?string $state) => $state ? ucfirst($state) : null)->placeholder('-'),
-                TextColumn::make('card.last4')->label('Last 4')->placeholder('-'),
+                TextColumn::make('card.brand')->label('Brand')->formatStateUsing(fn (?string $state) => $state ? ucfirst($state) : null)->placeholder('-')->toggleable(isToggledHiddenByDefault: true),
+                TextColumn::make('card.last4')->label('Last 4')->placeholder('-')->toggleable(isToggledHiddenByDefault: true),
                 TextColumn::make('expires')->state(fn (PaymentMethod $m) => $m->card ? sprintf('%02d/%d', $m->card['exp_month'], $m->card['exp_year']) : null)->placeholder('-'),
-                TextColumn::make('billing_details.name')->label('Name')->placeholder('-'),
+                TextColumn::make('billing_details.name')->label('Name')->placeholder('-')->toggleable(isToggledHiddenByDefault: true),
                 TextColumn::make('gateway')->label('Gateway')->state(fn (PaymentMethod $m) => $m->paymentGateway?->name ?? $m->provider),
                 TextColumn::make('origin')->badge()->color('gray')->formatStateUsing(fn (?string $state) => __(self::ORIGINS[$state] ?? (string) $state))->placeholder('-'),
                 TextColumn::make('provider_reference')->label('Token')->copyable()->fontFamily('mono')->limit(24),

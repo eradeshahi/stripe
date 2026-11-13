@@ -181,7 +181,7 @@ class ViewCustomer extends ViewRecord
 
                         $this->redirect(CustomerResource::getUrl());
                     }),
-            ])->label('More')->icon(Heroicon::EllipsisHorizontal)->color('gray')->button(),
+            ])->label(__('More'))->icon(Heroicon::EllipsisHorizontal)->color('gray')->button(),
         ];
     }
 

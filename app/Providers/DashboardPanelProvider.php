@@ -98,6 +98,7 @@ class DashboardPanelProvider extends PanelProvider
             ->databaseNotifications()
             ->brandName(config('billing.brand'))
             ->colors(['primary' => Color::Indigo])
+            ->viteTheme('resources/css/filament/dashboard/theme.css')
             ->navigationGroups(array_combine(NavGroups::ORDER, array_map(fn (string $group) => NavigationGroup::make()->label(fn () => __($group)), NavGroups::ORDER)))
             ->discoverResources(in: app_path('Filament/Resources'), for: 'App\Filament\Resources')
             ->discoverPages(in: app_path('Filament/Pages'), for: 'App\Filament\Pages')
