@@ -166,17 +166,17 @@ class StripeDriverTest extends TestCase
         $invoice = $this->openInvoice();
         GatewayCustomer::create(['payment_gateway_id' => $gateway->id, 'customer_id' => $invoice->customer_id, 'reference' => 'cus_gone']);
         Http::swap(new Factory);
-        Http::fake([
-            self::API.'/v1/checkout/sessions' => Http::sequence()
-                ->push(['error' => ['type' => 'invalid_request_error', 'code' => 'resource_missing', 'param' => 'customer', 'message' => 'No such customer.']], 400)
-                ->push(['id' => 'cs_test_1', 'url' => 'https://checkout.stripe.com/c/pay/cs_test_1', 'livemode' => false]),
-            self::API.'/v1/customers' => Http::response(['id' => 'cus_stripe_new', 'livemode' => false]),
-        ]);
+        // As in Stripe's sandbox: a deleted customer still reads back ({deleted: true}) and a session for it is not refused.
+        Http::fake([self::API.'/v1/*' => fn (HttpRequest $r) => match (true) {
+            $r->method() === 'GET' && str_ends_with($r->url(), '/v1/customers/cus_gone') => Http::response(['id' => 'cus_gone', 'object' => 'customer', 'deleted' => true]),
+            $r->method() === 'POST' && str_ends_with($r->url(), '/v1/customers') => Http::response(['id' => 'cus_stripe_new', 'livemode' => false]),
+            default => Http::response(['id' => 'cs_test_1', 'url' => 'https://checkout.stripe.com/c/pay/cs_test_1', 'livemode' => false]),
+        }]);
 
-        $payment = $this->postJson('/v1/payments', ['invoice' => $invoice->id], $this->apiHeaders())->assertOk()->assertJsonPath('status', 'requires_action')->json('id');
+        $this->postJson('/v1/payments', ['invoice' => $invoice->id], $this->apiHeaders())->assertOk()->assertJsonPath('status', 'requires_action');
 
-        Http::assertSent(fn (HttpRequest $r) => $r->url() === self::API.'/v1/checkout/sessions' && $r['customer'] === 'cus_gone' && $r->hasHeader('Idempotency-Key', $payment));
-        Http::assertSent(fn (HttpRequest $r) => $r->url() === self::API.'/v1/checkout/sessions' && $r['customer'] === 'cus_stripe_new' && $r->hasHeader('Idempotency-Key', "{$payment}_new"));
+        Http::assertSent(fn (HttpRequest $r) => str_ends_with($r->url(), '/v1/checkout/sessions') && $r['customer'] === 'cus_stripe_new');
+        Http::assertNotSent(fn (HttpRequest $r) => str_ends_with($r->url(), '/v1/checkout/sessions') && $r['customer'] === 'cus_gone');
         $this->assertSame('cus_stripe_new', $this->inMode(false, fn () => app(GatewayCustomers::class)->reference($gateway->id, $invoice->customer_id)));
     }
 

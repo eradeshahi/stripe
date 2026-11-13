@@ -182,7 +182,8 @@ class StripeDriver extends AbstractGatewayDriver
      */
     private function openSession(array $params, string $key, string $customerId, ?string $mapped, ?string $email, ?string $name): array
     {
-        $customer = $mapped;
+        // Stripe opens a session for a deleted customer without complaint; a card saved there would be lost to us.
+        $customer = $mapped !== null && $this->mappedCustomerGone($mapped) ? null : $mapped;
 
         for ($attempt = 0; ; $attempt++) {
             if ($customer === null) {
@@ -633,6 +634,15 @@ class StripeDriver extends AbstractGatewayDriver
         }
 
         return ($this->object($response)['deleted'] ?? false) === true;
+    }
+
+    private function mappedCustomerGone(string $id): bool
+    {
+        try {
+            return $this->customerGone($id);
+        } catch (RuntimeException) {
+            return false;
+        }
     }
 
     /** Our cus_ id from the Stripe customer itself, only needed while the connection does not know that customer. */

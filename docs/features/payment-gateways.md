@@ -369,8 +369,11 @@ Capabilities: redirect, return verification, webhook, off-session, refunds, refu
   `/pay/return/{token}`, `cancel_url` = the page that started the payment, metadata `payment_id`, `customer` = the
   connection's Stripe customer for our customer). That Stripe customer is created on first use (`POST /v1/customers`,
   email and name, metadata `billing_customer` = our `cus_` id and `payment_gateway` = the connection, idempotency key
-  `customer_<pay_ id>`) and stored in the connection's customer mapping; later payments reuse it. One deleted at Stripe
-  (the session answers an error on `customer`) is replaced once, with a new customer and the key `<pay_ id>_new`. The return retrieves
+  `customer_<pay_ id>`) and stored in the connection's customer mapping; later payments reuse it. Stripe opens a session
+  for a deleted customer without an error, so a mapped customer is read first (`GET /v1/customers/{id}`): one deleted
+  (or unknown to the key's account) is replaced by a new one, which becomes the mapping. `customer.deleted` drops the
+  mapping as well. A session still refused on `customer` is retried once with a new customer and the key
+  `<pay_ id>_new`. The return retrieves
   the session with its PaymentIntent; only `payment_status=paid` settles. Webhooks re-fetch the PaymentIntent. An
   expired session cancels the payment (no dunning attempt); a declined Checkout card lets the customer retry inside Stripe.
 - **Saved card**: invoices collected automatically add `setup_future_usage=off_session`; the PaymentMethod `pm_...` is
@@ -557,11 +560,18 @@ gateway's sandbox (or with a test terminal) with real credentials and confirm:
   a Checkout payment with `4000 0025 0000 3155` passed the 3-D Secure challenge, paid the invoice and saved the card;
   off-session, `pm_card_chargeCustomerFail` failed with `card_declined` and `pm_card_authenticationRequired` with
   `authentication_required` (HTTP 402 with `error.payment_intent`), each counting one attempt, storing Stripe's
-  message in `last_payment_error` and sending `invoice.payment_failed`. Still unchecked: webhooks (need a public URL
-  or the Stripe CLI) and Adaptive Pricing; and, added after that run, Checkout under a customer we create
-  (`customer` instead of `customer_creation`), Checkout `mode=setup` with `setup_intent_data`, the saved-card events
-  (`payment_method.*`, `setup_intent.succeeded`, `customer.deleted`) and the answer Stripe gives a session for a deleted
-  customer (`error.param` = `customer` is assumed).
+  message in `last_payment_error` and sending `invoice.payment_failed`.
+  **Verified in Stripe test mode (2026-11-13, local app behind a public https tunnel):** automatic webhook registration
+  (endpoint with our URL, API version `2024-06-20`, metadata `payment_gateway`, all events of `WEBHOOK_EVENTS`; signing
+  secret stored, deliveries verified and recorded); Checkout under a Stripe customer we create (`customer`, metadata
+  `billing_customer`, mapping stored), card 4242 paid the invoice and was saved (`origin` `checkout`) as the
+  subscription's default; Checkout `mode=setup` saved card 5555...4444 (`origin` `setup`, session `complete`); a card
+  attached directly at Stripe (`pm_card_amex`) appeared on our customer through `payment_method.attached` (`origin`
+  `gateway`) and its detach at Stripe detached it here; a refund issued through `POST /v1/payments/{id}/refunds`
+  (`issued_via` `gateway`) and one made at Stripe (`mirrored`) both counted once; an off-session charge succeeded and
+  `pm_card_chargeCustomerFail` failed with `card_declined`, leaving the invoice open; `customer.deleted` dropped the
+  mapping. Stripe accepted a Checkout Session for a deleted customer without an error, which led to the customer check
+  above. Still unchecked: Adaptive Pricing.
 - **PayPal**: OAuth token and `expires_in`; order create with `payment_source.paypal.experience_context` returning a
   `payer-action` link; the return `?token=<order id>`; capture idempotency with `PayPal-Request-Id` and the 422 issue
   names (`ORDER_ALREADY_CAPTURED`, `INSTRUMENT_DECLINED`, ...); `verify-webhook-signature` with the raw body and the
