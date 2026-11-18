@@ -10,6 +10,8 @@ use App\Billing\Payments\Gateways\GatewayDefinition;
 use App\Billing\Payments\Gateways\GatewayException;
 use App\Billing\Payments\Gateways\GatewayRegistry;
 use App\Billing\Payments\Gateways\WebhookRegistration;
+use App\Billing\Payments\Providers\SandboxProvider;
+use App\Billing\Support\BillingContext;
 use App\Billing\Support\Patch;
 use App\Billing\Support\UnsafeWebhookDestination;
 use App\Billing\Support\WebhookUrlGuard;
@@ -399,8 +401,11 @@ class PaymentGatewayService
             }
         }
 
+        // A simulated test-mode connection never calls the gateway, so it needs no credentials.
+        $simulated = ! app(BillingContext::class)->livemode() && SandboxProvider::simulates($definition);
+
         foreach ($definition->credentials as $field) {
-            if ($field->required && blank($current[$field->name] ?? null)) {
+            if ($field->required && ! $simulated && blank($current[$field->name] ?? null)) {
                 throw BillingException::invalid("The credential ':name' (:label) is required.", "credentials[{$field->name}]", replace: ['name' => $field->name, 'label' => $field->label]);
             }
         }

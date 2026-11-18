@@ -15,6 +15,7 @@ class CustomerEmailsExtrasTest extends TestCase
         parent::setUp();
 
         Mail::fake();
+        config(['billing.sandbox.email_customers' => true]);
     }
 
     private function openInvoice(): array

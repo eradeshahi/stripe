@@ -2,6 +2,7 @@
 
 namespace App\Http\Resources;
 
+use App\Billing\Services\SandboxReset;
 use App\Billing\Support\Branding;
 use App\Models\Account;
 use Illuminate\Http\Request;
@@ -15,6 +16,7 @@ class AccountResource extends JsonResource
         /** @var Account $account */
         $account = $this->resource;
         $branding = Branding::of($account);
+        $sandbox = app(SandboxReset::class);
 
         return [
             'id' => $account->getKey(),
@@ -35,6 +37,12 @@ class AccountResource extends JsonResource
                     'primary_color' => $branding->primaryColor,
                     'secondary_color' => $branding->secondaryColor,
                 ],
+            ],
+            // Test mode is the sandbox: its data is deleted on this schedule, its setup is kept.
+            'sandbox' => [
+                'reset_interval' => $sandbox->interval($account),
+                'last_reset_at' => $account->sandbox_reset_at?->getTimestamp(),
+                'next_reset_at' => $sandbox->nextResetAt($account)?->getTimestamp(),
             ],
             'live_mode' => [
                 'enabled' => (bool) $account->live_enabled,

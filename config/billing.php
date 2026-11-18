@@ -105,6 +105,10 @@ return [
                 ],
             ],
 
+            // Built-in payment simulator: test mode only, in every environment; never contacts a gateway. It takes
+            // test-mode payments when nothing else can, and every test payment of a gateway without a sandbox.
+            'sandbox' => [],
+
             // Local/test only; has no secret (callbacks rejected) unless one is configured.
             'fake' => [
                 'webhook_secret' => env('BILLING_FAKE_WEBHOOK_SECRET'),
@@ -151,6 +155,23 @@ return [
     // The overview checklist is shown to accounts younger than this while steps are open.
     'onboarding' => [
         'checklist_days' => 30,
+    ],
+
+    // Test mode is each account's sandbox: its data is wiped on a schedule, its setup is kept (docs/features/sandbox.md).
+    'sandbox' => [
+        // never, daily, weekly, monthly or a number of days. Accounts may pick one of `choices` instead.
+        'reset' => env('SANDBOX_RESET', 'monthly'),
+        'choices' => array_values(array_filter(array_map('trim', explode(',', (string) env('SANDBOX_RESET_CHOICES', 'never,daily,weekly,monthly'))))),
+        // Gateways without an official sandbox (Shaparak banks) are simulated in test mode. List a driver key here only
+        // when the bank issued you a test terminal and you want test mode to call its test endpoint.
+        'real_gateways' => array_values(array_filter(array_map('trim', explode(',', (string) env('SANDBOX_REAL_GATEWAYS', ''))))),
+        // Test-mode customer emails go only to the account's own team (as Stripe does); true sends them to customers too.
+        'email_customers' => (bool) env('SANDBOX_EMAIL_CUSTOMERS', false),
+        // Test-mode tables that survive a reset. Every other table with account_id + livemode is emptied.
+        'keep' => [
+            'api_keys', 'audit_logs', 'webhook_endpoints', 'payment_gateways', 'billing_portal_configurations',
+            'billing_settings', 'tax_settings', 'tax_registrations', 'tax_rules',
+        ],
     ],
 
 ];

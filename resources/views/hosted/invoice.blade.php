@@ -30,6 +30,7 @@
     @include('branding.header')
     @if ($testMode)<div class="banner">{{ __('Test mode: this invoice is not real.') }}</div>@endif
     @if (session('error'))<div class="error">{{ session('error') }}</div>@endif
+    @if ($paymentOutcome ?? null)<div class="error">{{ $paymentOutcome }}</div>@endif
     <p><span class="status {{ $invoice->status->value }}">{{ \App\Billing\Support\Locale::value($invoice->status) }}</span></p>
     @include('hosted._body')
     <div class="actions">

@@ -48,7 +48,9 @@ contract. They are used only when the account has no active connection that can 
 3. **Register**: one line in `config/billing.php`, `'payments' => ['drivers' => ['zarinpal' => ZarinpalDriver::class]]`.
    The dashboard (Settings > Payment gateways) and `GET /v1/payment_gateways/drivers` list it at once.
 4. **Credentials and mode**: `$this->connection->credential('merchant_id')` (string or null),
-   `$this->connection->livemode` (false = use the gateway sandbox), `$this->connection->id` (`pgw_...`),
+   `$this->connection->livemode` (false = use the gateway sandbox; set `sandbox: true` in the definition only when the
+   gateway has an official sandbox, otherwise test-mode connections are served by the built-in simulator and your
+   driver is never called in test mode, see [sandbox.md](sandbox.md#payments-in-test-mode)), `$this->connection->id` (`pgw_...`),
    `$this->connection->webhookUrl()`. Base URLs are constants of the driver chosen by `livemode`; never take a URL
    from credentials. Never log credentials or full responses that echo them.
 5. **Methods** (only those your capabilities need; the rest keep the base class refusal):

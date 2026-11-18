@@ -77,3 +77,23 @@ lint:
   script:
     - php artisan docs:openapi --check
     - vendor/bin/pint --test app config database routes tests sdk
+
+# Public developer docs (docs-site/, Astro Starlight), published to GitLab Pages independently of the test jobs.
+pages:
+  stage: deploy
+  image: node:22
+  needs: []
+  before_script: []
+  cache:
+    key:
+      files: [docs-site/package-lock.json]
+    paths: [docs-site/node_modules]
+  script:
+    - cd docs-site
+    - npm ci --no-fund --no-audit
+    - npm run build
+    - mv dist ../public
+  artifacts:
+    paths: [public]
+  rules:
+    - if: $CI_COMMIT_BRANCH == "main"

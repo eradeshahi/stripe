@@ -310,9 +310,9 @@ class ViewSubscription extends ViewRecord
                 ['amount' => $amount, 'credit' => $credit] = $this->operator()->resumePreview($this->record);
                 $money = fn (int $value) => Money::format($value, $this->record->currency);
 
-                return 'A new billing period starts now and an invoice for it is created immediately: '.$money($amount)
-                    .($credit > 0 ? ' minus the pause credit of '.$money($credit) : '')
-                    .' (before discounts and tax). Open invoices that were frozen resume collection; the paused time does not count toward their grace or dunning.';
+                return __('A new billing period starts now and an invoice for it is created immediately: :amount', ['amount' => $money($amount)])
+                    .($credit > 0 ? ' '.__('minus the pause credit of :credit', ['credit' => $money($credit)]) : '')
+                    .' '.__('(before discounts and tax). Open invoices that were frozen resume collection; the paused time does not count toward their grace or dunning.');
             })
             ->visible(fn () => $this->can(fn (Subscription $s) => $s->status === SubscriptionStatus::Paused))
             ->action(fn () => $this->done($this->operator()->resumePaused($this->record)));
@@ -323,7 +323,7 @@ class ViewSubscription extends ViewRecord
         return Action::make('changePlan')->label('Change plan or quantity')->icon(Heroicon::OutlinedArrowsRightLeft)
             ->visible(fn () => $this->can(fn (Subscription $s) => in_array($s->status, self::LIVE, true) && $s->items->isNotEmpty()))
             ->modalHeading(__('Change plan or quantity'))
-            ->fillForm(fn () => $this->changeDefaults($this->record->items->first()->id))
+            ->fillForm(fn () => [...$this->changeDefaults($this->record->items->first()->id), 'proration' => 'create_prorations'])
             ->schema([
                 Select::make('item')->label('Item')->required()->live()
                     ->options(fn () => $this->record->items->mapWithKeys(fn ($i) => [$i->id => $i->price->product->name.($i->quantity !== null ? " × {$i->quantity}" : ' '.__('(metered)'))])->all())

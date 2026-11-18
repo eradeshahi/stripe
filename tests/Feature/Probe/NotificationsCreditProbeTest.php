@@ -18,6 +18,8 @@ class NotificationsCreditProbeTest extends TestCase
         parent::setUp();
 
         Mail::fake();
+
+        config(['billing.sandbox.email_customers' => true]); // checks email content, not the test-mode recipient rule
         $this->start = CarbonImmutable::parse('2026-01-01 00:00:00');
         $this->travelTo($this->start);
     }

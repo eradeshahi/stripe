@@ -34,6 +34,7 @@ class Account extends Model
             'live_requested_at' => 'datetime',
             'live_approved_at' => 'datetime',
             'suspended_at' => 'datetime',
+            'sandbox_reset_at' => 'datetime',
         ];
     }
 

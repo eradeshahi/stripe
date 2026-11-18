@@ -42,7 +42,7 @@ class CustomersDashboardTest extends TestCase
             ->searchTable("email:'bob@example.com'")
             ->assertCanSeeTableRecords([$other])->assertCanNotSeeTableRecords([$jenny])
             ->mountAction('create')
-            ->fillForm(['name' => 'Alice', 'email' => 'alice@example.com', 'currency' => 'usd', 'tax_exempt' => 'none', 'metadata' => ['tier' => 'a']])
+            ->fillForm(['name' => 'Alice', 'email' => 'alice@example.com', 'currency' => 'usd', 'tax_exempt' => 'none', 'metadata' => [['key' => 'tier', 'value' => 'a']]])
             ->callMountedAction()
             ->assertHasNoFormErrors();
 

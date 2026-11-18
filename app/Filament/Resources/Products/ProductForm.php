@@ -23,7 +23,7 @@ final class ProductForm
             Textarea::make('description')->maxLength(40000)->columnSpanFull(),
             TextInput::make('statement_descriptor')->maxLength(22),
             TextInput::make('url')->url()->maxLength(2048),
-            KeyValue::make('metadata')->rule(new Metadata)->columnSpanFull(),
+            KeyValue::make('metadata')->rule(new Metadata(keyValueRows: true))->columnSpanFull(),
         ];
 
         if ($creating) {

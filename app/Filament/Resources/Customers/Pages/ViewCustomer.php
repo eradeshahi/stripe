@@ -170,7 +170,7 @@ class ViewCustomer extends ViewRecord
                     }),
 
                 QuoteActions::create()->icon('heroicon-o-document-text')
-                    ->fillForm(fn () => ['customer' => $customer->getKey(), 'collection_method' => 'charge_automatically', 'expires_at' => now()->addDays(30)]),
+                    ->fillForm(fn () => [...QuoteActions::createDefaults(), 'customer' => $customer->getKey()]),
 
                 SensitiveAction::protect(Action::make('delete'))->label('Delete customer')->icon('heroicon-o-trash')->color('danger')->visible($write)
                     ->requiresConfirmation()

@@ -2,6 +2,8 @@
 
 namespace App\Billing\Payments\Gateways;
 
+use App\Billing\Payments\Providers\SandboxProvider;
+
 /** What a driver is: returned by GatewayDriver::definition(), never depends on a connection. */
 final readonly class GatewayDefinition
 {
@@ -10,6 +12,8 @@ final readonly class GatewayDefinition
      * @param  list<string>|null  $currencies  lowercase ISO codes the gateway collects; null = any
      * @param  array<string, int>  $minimumAmounts  smallest amount per currency, in our minor units
      * @param  list<GatewayCapability>  $capabilities
+     * @param  bool  $sandbox  the gateway has an official sandbox the driver uses in test mode. Without one, test-mode
+     *                         connections are served by the built-in simulator and never reach the gateway.
      */
     public function __construct(
         public string $key,
@@ -19,6 +23,7 @@ final readonly class GatewayDefinition
         public array $minimumAmounts = [],
         public array $capabilities = [],
         public ?string $description = null,
+        public bool $sandbox = false,
     ) {}
 
     public function supports(GatewayCapability $capability): bool
@@ -65,6 +70,7 @@ final readonly class GatewayDefinition
             'currencies' => $this->currencies,
             'minimum_amounts' => (object) $this->minimumAmounts,
             'capabilities' => array_map(fn (GatewayCapability $c) => $c->value, $this->capabilities),
+            'test_mode' => SandboxProvider::simulates($this) ? 'simulated' : 'gateway_sandbox',
         ];
     }
 }

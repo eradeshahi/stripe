@@ -56,7 +56,7 @@ class TaxRateResource extends Resource
             TextInput::make('state')->maxLength(10),
             Select::make('tax_type')->options(collect(TaxRateService::TAX_TYPES)->mapWithKeys(fn ($t) => [$t => Locale::value($t, true)])->all())->searchable(),
             Textarea::make('description')->maxLength(5000)->columnSpanFull(),
-            KeyValue::make('metadata')->rule(new Metadata)->columnSpanFull(),
+            KeyValue::make('metadata')->rule(new Metadata(keyValueRows: true))->columnSpanFull(),
         ];
     }
 
@@ -98,7 +98,7 @@ class TaxRateResource extends Resource
                         TextInput::make('display_name')->required()->maxLength(50),
                         TextInput::make('jurisdiction')->maxLength(50),
                         Textarea::make('description')->maxLength(5000),
-                        KeyValue::make('metadata')->rule(new Metadata),
+                        KeyValue::make('metadata')->rule(new Metadata(keyValueRows: true)),
                     ])
                     ->fillForm(fn (TaxRate $record) => $record->only(['display_name', 'jurisdiction', 'description']) + ['metadata' => $record->metadata ?? []])
                     ->action(function (array $data, TaxRate $record, Action $action): void {

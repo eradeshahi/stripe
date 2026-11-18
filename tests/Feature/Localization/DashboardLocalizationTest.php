@@ -45,11 +45,14 @@ class DashboardLocalizationTest extends TestCase
             ->assertSee('dir="rtl"', false)->assertSee('lang="fa"', false)->assertSee('Vazirmatn', false)
             ->assertSee('مشتریان')->assertSee('کاتالوگ محصولات')->assertSee('نمای کلی');
 
+        // A real request starts with fresh scoped services; Filament keeps the mounted navigation in one.
         $user->forceFill(['locale' => 'en'])->save();
+        app()->forgetScopedInstances();
         $this->get('/dashboard')->assertOk()->assertSee('dir="ltr"', false)->assertSee('Customers');
 
         $this->billingAccount()->update(['locale' => 'en']);
         $user->forceFill(['locale' => 'fa'])->save();
+        app()->forgetScopedInstances();
         $this->get('/dashboard')->assertOk()->assertSee('dir="rtl"', false);
     }
 

@@ -3,6 +3,7 @@
 namespace Tests\Feature\PaymentLinks;
 
 use App\Billing\Enums\UserRole;
+use App\Billing\Support\BillingContext;
 use App\Filament\Resources\PaymentLinks\Pages\ManagePaymentLinks;
 use App\Models\PaymentGateway;
 use App\Models\PaymentLink;
@@ -13,10 +14,17 @@ use Tests\TestCase;
 
 class PaymentLinkGatewayRecheckTest extends TestCase
 {
+    /** Live mode: test mode always has the sandbox simulator. */
+    private function liveMode(): void
+    {
+        app(BillingContext::class)->activate($this->billingAccount(), true);
+    }
+
     public function test_removing_the_trial_needs_a_gateway_that_can_collect_as_creation_does(): void
     {
         config(['billing.payments.drivers' => ['acme' => AcmeDriver::class]]);
-        $headers = $this->apiHeaders();
+        $this->liveMode();
+        $headers = $this->apiHeaders(true);
         $link = $this->postJson('/v1/payment_links', [
             'line_items' => [['price' => $this->makePrice()->id]], 'subscription_data' => ['trial_period_days' => 7],
         ], $headers)->assertOk()->json();
@@ -45,8 +53,9 @@ class PaymentLinkGatewayRecheckTest extends TestCase
     public function test_raising_the_limit_of_an_exhausted_link_reopens_it_only_when_a_gateway_can_collect(): void
     {
         config(['billing.payments.drivers' => ['acme' => AcmeDriver::class]]);
+        $this->liveMode();
         $gateway = PaymentGateway::create(['driver' => 'acme', 'name' => 'Acme', 'credentials' => ['merchant_id' => 'm', 'api_key' => 'k']]);
-        $headers = $this->apiHeaders();
+        $headers = $this->apiHeaders(true);
         $id = $this->postJson('/v1/payment_links', [
             'line_items' => [['price' => $this->makePrice()->id]], 'restrictions' => ['completed_sessions' => ['limit' => 1]],
         ], $headers)->assertOk()->json('id');

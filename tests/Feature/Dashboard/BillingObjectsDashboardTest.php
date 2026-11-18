@@ -69,7 +69,8 @@ class BillingObjectsDashboardTest extends TestCase
 
         $page = Livewire::test(ViewSubscription::class, ['record' => $subscription->id]);
         $page->mountAction('changePlan')
-            ->fillForm(['item' => $item->id, 'price' => $item->price_id, 'quantity' => 5, 'proration' => 'create_prorations'])
+            ->assertActionDataSet(['proration' => 'create_prorations'])
+            ->fillForm(['item' => $item->id, 'price' => $item->price_id, 'quantity' => 5])
             ->assertMountedActionModalSee('Proration adjustment');
 
         $preview = app(SubscriptionOperator::class)

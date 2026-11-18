@@ -132,6 +132,7 @@ class BrandingTest extends TestCase
     public function test_customer_pages_pdfs_and_emails_show_the_branding_and_look_unchanged_without_it(): void
     {
         Mail::fake();
+        config(['billing.sandbox.email_customers' => true]); // checks email content, not the test-mode recipient rule
         $account = $this->billingAccount();
         $customer = $this->makeCustomer();
         $h = $this->apiHeaders();
@@ -148,6 +149,7 @@ class BrandingTest extends TestCase
 
         $branding = $this->brand($account);
         Mail::fake();
+        config(['billing.sandbox.email_customers' => true]); // checks email content, not the test-mode recipient rule
         $branded = $invoice();
         $path = parse_url($branded['hosted_invoice_url'], PHP_URL_PATH);
 

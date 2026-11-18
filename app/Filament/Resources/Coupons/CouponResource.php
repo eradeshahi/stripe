@@ -71,7 +71,7 @@ class CouponResource extends Resource
             Select::make('products')->label('Limit to products')->multiple()->searchable()
                 ->options(fn () => Product::query()->orderBy('name')->pluck('name', 'id')->all())
                 ->helperText(__('Empty means it applies to everything.'))->columnSpanFull(),
-            KeyValue::make('metadata')->rule(new Metadata)->columnSpanFull(),
+            KeyValue::make('metadata')->rule(new Metadata(keyValueRows: true))->columnSpanFull(),
         ];
     }
 
@@ -128,7 +128,7 @@ class CouponResource extends Resource
                 ->modalDescription(__('The discount itself is immutable. Create a new coupon to change it.'))
                 ->schema([
                     TextInput::make('name')->maxLength(40),
-                    KeyValue::make('metadata')->rule(new Metadata),
+                    KeyValue::make('metadata')->rule(new Metadata(keyValueRows: true)),
                 ])
                 ->fillForm(fn (Coupon $record) => ['name' => $record->name, 'metadata' => $record->metadata ?? []])
                 ->action(function (array $data, Coupon $record, Action $action): void {

@@ -78,6 +78,11 @@ class DashboardPanelProvider extends PanelProvider
             PanelsRenderHook::USER_MENU_BEFORE,
             fn () => Blade::render('<x-dashboard.context-switcher />'),
         );
+
+        FilamentView::registerRenderHook(
+            PanelsRenderHook::PAGE_START,
+            fn () => auth()->check() ? Blade::render('<x-dashboard.sandbox-notice />') : '',
+        );
     }
 
     public function panel(Panel $panel): Panel

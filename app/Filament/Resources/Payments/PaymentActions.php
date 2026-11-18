@@ -39,7 +39,7 @@ final class PaymentActions
             ->modalDescription(__('Record a refund that was already made outside this system. No money is moved.'))
             ->visible(fn (Payment $record) => BillingActions::canWrite()
                 && $record->isRefundable() && self::refundable($record) > 0)
-            ->fillForm(fn (Payment $record) => ['amount' => BillingActions::majorAmount(self::refundable($record), $record->collectedCurrency())])
+            ->fillForm(fn (Payment $record) => ['amount' => BillingActions::majorAmount(self::refundable($record), $record->collectedCurrency()), 'status' => 'succeeded'])
             ->schema([
                 TextInput::make('reference')->label('Refund reference')->required()->maxLength(255),
                 TextInput::make('amount')->numeric()->minValue(0.01)->required()->helperText(__('Defaults to the full refundable amount.')),

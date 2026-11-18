@@ -3,6 +3,8 @@
 namespace App\Billing\Payments\Gateways;
 
 use App\Billing\Payments\PaymentManager;
+use App\Billing\Payments\Providers\SandboxProvider;
+use App\Billing\Support\BillingContext;
 use App\Models\Invoice;
 use App\Models\Payment;
 use App\Models\PaymentGateway;
@@ -36,6 +38,11 @@ class GatewayResolver
 
         if ($candidates->isNotEmpty()) {
             return $candidates->map(fn (PaymentGateway $g) => $this->target($g))->all();
+        }
+
+        // Test mode mirrors live: connections that cannot take this payment are not papered over by the simulator.
+        if ($this->platform->defaultFor(app(BillingContext::class)->livemode()) === SandboxProvider::KEY && PaymentGateway::query()->where('active', true)->exists()) {
+            return [];
         }
 
         return $this->platform->configured() ? [$this->platformTarget()] : [];
@@ -107,11 +114,14 @@ class GatewayResolver
             return $target->driver->canChargeOffSession($method) ? $target : null;
         }
 
-        if (! $this->platform->configured()) {
+        // Test cards saved through the simulator are charged by the simulator, whatever the platform default is.
+        $name = str_starts_with((string) $method?->provider_reference, SandboxProvider::TOKEN_PREFIX) ? SandboxProvider::KEY : null;
+
+        if (! $this->platform->configured($name)) {
             return null;
         }
 
-        $target = $this->platformTarget();
+        $target = $this->platformTarget($name);
 
         return $target->driver->canChargeOffSession($method) ? $target : null;
     }

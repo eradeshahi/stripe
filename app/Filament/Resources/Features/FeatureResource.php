@@ -61,7 +61,7 @@ class FeatureResource extends Resource
                     ->modalDescription(__('The lookup key is fixed once the feature is created.'))
                     ->schema([
                         TextInput::make('name')->required()->maxLength(80),
-                        KeyValue::make('metadata')->rule(new Metadata),
+                        KeyValue::make('metadata')->rule(new Metadata(keyValueRows: true)),
                     ])
                     ->fillForm(fn (Feature $record) => ['name' => $record->name, 'metadata' => $record->metadata ?? []])
                     ->action(function (array $data, Feature $record, Action $action): void {

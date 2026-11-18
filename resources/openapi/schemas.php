@@ -3910,6 +3910,7 @@ return [
             'currencies' => ['type' => ['array', 'null'], 'items' => ['type' => 'string'], 'description' => 'null = any currency.'],
             'minimum_amounts' => ['type' => 'object', 'additionalProperties' => ['type' => 'integer'], 'description' => 'Smallest amount per currency, in minor units.'],
             'capabilities' => ['type' => 'array', 'items' => ['type' => 'string', 'enum' => ['redirect', 'return_verify', 'webhook', 'off_session', 'refunds', 'refund_webhooks', 'webhook_registration', 'setup']]],
+            'test_mode' => ['type' => 'string', 'enum' => ['simulated', 'gateway_sandbox'], 'description' => 'What test-mode connections of this driver do: simulated by the built-in sandbox (no call to the gateway), or the official sandbox of the gateway.'],
         ],
     ],
     'Refund' => [
@@ -4011,6 +4012,15 @@ return [
                             'secondary_color' => ['type' => ['string', 'null'], 'description' => 'Accent color, #rrggbb.'],
                         ],
                     ],
+                ],
+            ],
+            'sandbox' => [
+                'type' => 'object',
+                'description' => 'Test mode is the sandbox: its data is deleted on this schedule while API keys, webhook endpoints, payment gateways, the customer portal, billing and tax settings are kept.',
+                'properties' => [
+                    'reset_interval' => ['type' => 'string', 'description' => 'never, daily, weekly, monthly or a number of days.'],
+                    'last_reset_at' => ['type' => ['integer', 'null']],
+                    'next_reset_at' => ['type' => ['integer', 'null']],
                 ],
             ],
             'live_mode' => [

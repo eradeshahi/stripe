@@ -44,6 +44,8 @@ class ParsianDriverTest extends TestCase
     {
         parent::setUp();
 
+        config(['billing.sandbox.real_gateways' => ['parsian']]); // a bank-issued test terminal, not the simulator
+
         Http::fake([self::TEST.'/*' => function (HttpRequest $request) {
             [$operation] = self::soapCall($request);
             $status = $this->status[$operation] ?? '0';

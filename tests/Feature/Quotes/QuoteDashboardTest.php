@@ -33,6 +33,12 @@ class QuoteDashboardTest extends TestCase
         $this->get('/dashboard/quotes')->assertOk();
 
         Livewire::test(ListQuotes::class)
+            ->mountAction('createQuote')
+            ->assertActionDataSet(function (array $data): void {
+                $this->assertCount(1, $data['items']);
+                $this->assertGreaterThan(0, $data['days_until_due']);
+            })
+            ->unmountAction()
             ->callAction('createQuote', [
                 'customer' => $customer->id, 'items' => [['price' => $price->id, 'quantity' => 2]], 'collection_method' => 'charge_automatically',
                 'expires_at' => now()->addDays(10)->toDateTimeString(), 'header' => 'Offer',

@@ -95,6 +95,7 @@ The scheduler runs:
 | `billing:checkout:expire` | every minute | expire lapsed Checkout Sessions, prune old portal sessions |
 | `billing:payments:reconcile` | every 10 minutes | ask payment gateways about connection payments still open (a verify that timed out, a customer who never came back) and cancel those unresolved after 48 h |
 | `billing:prune` | hourly | delete idempotency keys older than 24h and old request logs |
+| `billing:sandbox:reset` | hourly | delete the test-mode data of accounts whose sandbox reset is due, keeping keys, webhooks and settings (see `docs/features/sandbox.md`) |
 | `billing:webhooks:prune` | daily | prune old events and delivery attempts (30 days) |
 | `queue:prune-failed --hours=168` | daily | drop failed queue jobs older than 7 days |
 | `billing:sync-entitlements` | daily | repair customers' active entitlements (see `docs/features/entitlements.md`) |
@@ -182,6 +183,10 @@ owner, admin, developer, viewer.
 - `rk_` keys are restricted per resource (`read` / `write`); a route without a declared scope is closed to them.
 - Test mode has test clocks (`/v1/test_helpers/test_clocks`) to simulate time; they are not available in live mode.
   Meter events for a clock customer are stamped and checked (35 days back, 5 minutes ahead) in the clock's time.
+- Test mode is a safe sandbox: payments go to a built-in simulator (test card numbers approve or decline them) or to
+  a gateway's official sandbox, never to a live gateway; customer emails only reach the account's team.
+- Test mode is each account's sandbox: its data is deleted on a schedule (`SANDBOX_RESET`, default monthly; each
+  account can choose in Settings > Sandbox) while keys, webhooks and settings are kept. See `docs/features/sandbox.md`.
 - Send the key as `Authorization: Bearer sk_test_...`.
 
 ```bash
@@ -211,6 +216,10 @@ Everything lives in `config/billing.php`; these environment variables override i
 | `TRUSTED_PROXIES` | | proxy IPs/CIDRs in front of the app (comma separated, or `*`); needed for real client IPs and HTTPS detection |
 | `BILLING_HEALTH_SCHEDULER_STALE_SECONDS` | 300 | `billing:health` fails when the engine has not finished a run for this long |
 | `BILLING_HEALTH_MAX_QUEUE_BACKLOG` | 1000 | `billing:health` fails when a queue holds more jobs |
+| `SANDBOX_RESET` | `monthly` | how often test-mode (sandbox) data is deleted: `never`, `daily`, `weekly`, `monthly` or a number of days |
+| `SANDBOX_RESET_CHOICES` | `never,daily,weekly,monthly` | intervals an account may pick instead of the default |
+| `SANDBOX_REAL_GATEWAYS` | | gateways without an official sandbox (Shaparak banks) that test mode may still call; otherwise their test payments are simulated |
+| `SANDBOX_EMAIL_CUSTOMERS` | `false` | send test-mode customer emails to any address, not only to the account's team |
 
 Renewal, grace and dunning values are per-account settings (`GET/POST /v1/billing_settings` or
 Settings in the dashboard) that default to the `collection` block of `config/billing.php`.

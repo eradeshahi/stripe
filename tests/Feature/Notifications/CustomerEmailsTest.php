@@ -33,6 +33,7 @@ class CustomerEmailsTest extends TestCase
         parent::setUp();
 
         Mail::fake();
+        config(['billing.sandbox.email_customers' => true]);
     }
 
     private function openInvoice(?Customer $customer = null, string $method = 'send_invoice'): array

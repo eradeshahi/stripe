@@ -74,6 +74,7 @@ class PaypalDriver extends AbstractGatewayDriver
                 GatewayCapability::WebhookRegistration,
             ],
             description: 'International PayPal checkout (cards and PayPal balance) through the Orders API; with Vault on, saved PayPal accounts are charged for renewals.',
+            sandbox: true,
         );
     }
 

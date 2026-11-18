@@ -3,6 +3,7 @@
 namespace App\Http\Controllers;
 
 use App\Billing\Enums\InvoiceStatus;
+use App\Billing\Enums\PaymentStatus;
 use App\Billing\Exceptions\BillingException;
 use App\Billing\Payments\Gateways\GatewayResolver;
 use App\Billing\Payments\Gateways\GatewayTarget;
@@ -13,6 +14,7 @@ use App\Billing\Support\Locale;
 use App\Models\Account;
 use App\Models\CreditNote;
 use App\Models\Invoice;
+use App\Models\Payment;
 use App\Models\TaxRate;
 use Barryvdh\DomPDF\Facade\Pdf;
 use Illuminate\Http\RedirectResponse;
@@ -34,16 +36,23 @@ class HostedInvoiceController extends Controller
         private readonly GatewayResolver $gateways,
     ) {}
 
-    public function show(string $token): Response
+    public function show(Request $request, string $token): Response
     {
-        return $this->withInvoice($token, function (Invoice $invoice, Account $account): Response {
+        return $this->withInvoice($token, function (Invoice $invoice, Account $account) use ($request): Response {
             $invoice->load(['lines', 'customer', 'creditNotes' => fn ($q) => $q->where('status', 'issued')]);
 
             $choices = $this->choices($invoice);
+            // Back from a gateway: the stored outcome of that payment of this invoice, never the query string's.
+            $returned = is_string($request->query('payment')) ? Payment::query()->where('invoice_id', $invoice->id)->find($request->query('payment')) : null;
 
             return $this->secure(response(View::make('hosted.invoice', $this->data($invoice, $account) + [
                 'canPay' => $choices !== [],
                 'choices' => $choices,
+                'paymentOutcome' => match ($returned?->status) {
+                    PaymentStatus::Failed => __('Your payment was declined: :reason You can try again.', ['reason' => $returned->failure_message ?: $returned->failure_code]),
+                    PaymentStatus::Canceled => __('The payment was canceled. You can try again.'),
+                    default => null,
+                },
                 'payUrl' => url("/i/{$invoice->hosted_token}/pay"),
                 'pdfUrl' => $invoice->pdfUrl(),
             ])));

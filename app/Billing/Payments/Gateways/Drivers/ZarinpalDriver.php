@@ -55,6 +55,7 @@ class ZarinpalDriver extends AbstractGatewayDriver
             minimumAmounts: ['irr' => 10000, 'irt' => 1000],
             capabilities: [GatewayCapability::Redirect, GatewayCapability::ReturnVerify, GatewayCapability::Refunds],
             description: __('Online payment with Shetab cards through the Zarinpal gateway.'),
+            sandbox: true,
         );
     }
 

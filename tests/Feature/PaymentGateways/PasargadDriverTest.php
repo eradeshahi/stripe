@@ -42,6 +42,8 @@ class PasargadDriverTest extends TestCase
     {
         parent::setUp();
 
+        config(['billing.sandbox.real_gateways' => ['pasargad']]); // a bank-issued test terminal, not the simulator
+
         $this->travelTo('2026-11-07 10:00:00');
         Http::fake([
             self::TEST.'/token/getToken' => fn () => Http::response($this->auth),

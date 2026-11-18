@@ -43,6 +43,9 @@ scheduler (`billing:advance` every minute). Dashboard: Filament (fallback: Livew
 - A request-scoped `BillingContext` (account + livemode) is resolved by the auth middleware (API) or the session
   (dashboard). The `BelongsToAccount` trait adds a global scope and fills `account_id`/`livemode` on create.
 - Test mode and live mode are fully separate data sets. Test-mode events can only reach test-mode endpoints.
+- Test mode is each account's sandbox and is wiped on a schedule by `SandboxReset`, which finds the tables to empty from
+  their `account_id` + `livemode` columns. A new tenant table is wiped with no change; a new *setup* table that must
+  survive a reset goes in `billing.sandbox.keep`. See [features/sandbox.md](features/sandbox.md).
 
 ### 2.2 API conventions
 - Base path `/v1`, bearer auth, JSON or form bodies.

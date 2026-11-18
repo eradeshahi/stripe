@@ -4,13 +4,21 @@ namespace App\Http\Rules;
 
 use App\Billing\Exceptions\BillingException;
 use Closure;
+use Filament\Schemas\Components\StateCasts\KeyValueStateCast;
 use Illuminate\Contracts\Validation\ValidationRule;
 
 /** Stripe metadata limits: 50 keys, key <= 40 chars, string value <= 500 chars. */
 class Metadata implements ValidationRule
 {
+    /** @param  bool  $keyValueRows  validate a dashboard KeyValue field, whose live state is a list of key/value rows */
+    public function __construct(private bool $keyValueRows = false) {}
+
     public function validate(string $attribute, mixed $value, Closure $fail): void
     {
+        if ($this->keyValueRows && is_array($value)) {
+            $value = (new KeyValueStateCast)->get($value);
+        }
+
         if (! is_array($value) || array_is_list($value) && $value !== []) {
             $fail('The :attribute must be a set of key-value pairs.');
 

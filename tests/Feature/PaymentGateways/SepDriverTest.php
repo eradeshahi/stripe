@@ -49,6 +49,8 @@ class SepDriverTest extends TestCase
     {
         parent::setUp();
 
+        config(['billing.sandbox.real_gateways' => ['sep']]); // a bank-issued test terminal, not the simulator
+
         Http::fake([
             self::TEST.'/onlinepg/onlinepg' => fn () => Http::response($this->tokenBody ?? ['status' => 1, 'token' => 'tok_sep_'.++$this->tokens]),
             self::TEST.'/verifyTxnRandomSessionkey/ipg/VerifyTransaction' => fn () => Http::response($this->verifyBody, $this->bankStatus),
@@ -259,7 +261,8 @@ class SepDriverTest extends TestCase
     {
         Http::fake();
 
-        $this->postJson('/v1/payments', ['invoice' => $this->invoice()->id], $this->apiHeaders())->assertStatus(400)->assertJsonPath('error.code', 'payment_gateway_unavailable');
+        // Test mode falls back to the sandbox simulator, which never contacts a bank.
+        $this->postJson('/v1/payments', ['invoice' => $this->invoice()->id], $this->apiHeaders())->assertOk()->assertJsonPath('provider', 'sandbox');
         Http::assertNothingSent();
     }
 }

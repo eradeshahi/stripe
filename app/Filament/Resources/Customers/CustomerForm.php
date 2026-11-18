@@ -36,7 +36,7 @@ final class CustomerForm
                 Select::make('address.country')->label('Country (ISO code)')->options(fn () => Countries::names())->searchable(),
             ]),
             Textarea::make('invoice_settings.footer')->label('Invoice footer')->maxLength(5000)->columnSpanFull(),
-            KeyValue::make('metadata')->rule(new Metadata)->columnSpanFull(),
+            KeyValue::make('metadata')->rule(new Metadata(keyValueRows: true))->columnSpanFull(),
         ];
     }
 

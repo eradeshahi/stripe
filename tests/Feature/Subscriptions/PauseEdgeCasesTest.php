@@ -248,6 +248,7 @@ class PauseEdgeCasesTest extends TestCase
     public function test_customers_get_no_payment_emails_while_paused_and_the_resume_invoice_after(): void
     {
         Mail::fake();
+        config(['billing.sandbox.email_customers' => true]); // checks email content, not the test-mode recipient rule
         $subscription = $this->paidSubscription();
         $this->tick('+1 month +1 hour'); // renewal finalized and requested
         $before = Mail::sent(CustomerNotificationMail::class)->count();

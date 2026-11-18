@@ -6,6 +6,8 @@ use App\Billing\Payments\Gateways\CredentialField;
 use App\Billing\Payments\Gateways\GatewayCapability;
 use App\Billing\Payments\Gateways\GatewayDefinition;
 use App\Billing\Payments\Gateways\GatewayRegistry;
+use App\Billing\Payments\Providers\SandboxProvider;
+use App\Billing\Support\BillingContext;
 use App\Filament\Concerns\AuthorizesByRole;
 use App\Filament\Concerns\TranslatesResourceLabels;
 use App\Filament\Resources\PaymentGateways\Pages\ManagePaymentGateways;
@@ -75,9 +77,12 @@ class PaymentGatewayResource extends Resource
     /** @return list<TextInput> one input per credential; secrets are password inputs */
     public static function credentialInputs(GatewayDefinition $definition, string $prefix, bool $editing): array
     {
-        return array_map(function (CredentialField $field) use ($prefix, $editing) {
+        $simulated = ! app(BillingContext::class)->livemode() && SandboxProvider::simulates($definition);
+
+        return array_map(function (CredentialField $field) use ($prefix, $editing, $simulated) {
             $input = TextInput::make("{$prefix}.{$field->name}")->label($field->label)->maxLength(4096)
-                ->required($field->required && ! $editing)->helperText($editing ? __('Leave empty to keep the current value.') : $field->help);
+                ->required($field->required && ! $editing && ! $simulated)
+                ->helperText($editing ? __('Leave empty to keep the current value.') : ($simulated ? __('Optional in test mode: test payments of this gateway are simulated and never reach it.') : $field->help));
 
             return $field->secret ? $input->password()->autocomplete('new-password') : $input;
         }, $definition->credentials);
@@ -122,6 +127,10 @@ class PaymentGatewayResource extends Resource
                     ->formatStateUsing(fn (string $state) => app(GatewayRegistry::class)->definition($state)?->label ?? __('Driver not installed')),
                 IconColumn::make('active')->boolean(),
                 IconColumn::make('is_default')->label('Default')->boolean(),
+                TextColumn::make('test_payments')->label('Test payments')->badge()
+                    ->visible(fn () => ! app(BillingContext::class)->livemode())
+                    ->state(fn (PaymentGateway $r) => $r->definition() && SandboxProvider::simulates($r->definition()) ? __('Simulated') : __('Gateway sandbox'))
+                    ->color(fn (string $state) => $state === __('Simulated') ? 'warning' : 'info'),
                 TextColumn::make('currencies')->badge()->placeholder(__('All'))->formatStateUsing(fn ($state) => strtoupper((string) $state)),
                 TextColumn::make('webhook_url')->label('Webhook URL')->copyable()->placeholder('-')
                     ->state(fn (PaymentGateway $r) => $r->definition()?->supports(GatewayCapability::Webhook) ? $r->webhookUrl() : null),

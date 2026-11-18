@@ -21,6 +21,7 @@ use App\Models\Payment;
 use App\Models\PaymentMethod;
 use App\Models\Refund;
 use App\Models\Subscription;
+use App\Models\User;
 use Closure;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Mail;
@@ -126,6 +127,9 @@ class CustomerNotifier
     {
         $locale = Locale::forCustomer($customer, $account);
 
+        // Test mode is a sandbox: like Stripe, it only emails the account's own team, never a real customer.
+        $suppressed = ! $livemode && ! config('billing.sandbox.email_customers') && ! $this->isTeamAddress($account, (string) $customer->email);
+
         $claimed = DB::table('customer_notifications')->insertOrIgnore([
             'event_id' => $key,
             'account_id' => $account->id,
@@ -133,10 +137,11 @@ class CustomerNotifier
             'type' => $type,
             'customer_id' => $customer->id,
             'recipient' => $customer->email,
+            'suppressed' => $suppressed,
             'created_at' => now(),
         ]);
 
-        if (! $claimed) {
+        if (! $claimed || $suppressed) {
             return;
         }
 
@@ -147,6 +152,14 @@ class CustomerNotifier
 
             throw $e;
         }
+    }
+
+    private function isTeamAddress(Account $account, string $email): bool
+    {
+        return User::query()
+            ->where(fn ($q) => $q->where('account_id', $account->id)->orWhereIn('id', DB::table('account_user')->where('account_id', $account->id)->select('user_id')))
+            ->whereRaw('lower(email) = ?', [strtolower($email)])
+            ->exists();
     }
 
     /** @return array{0: Customer, 1: Closure(): CustomerNotificationMail}|null */

@@ -6,6 +6,7 @@ use App\Billing\Payments\Gateways\GatewayConnection;
 use App\Billing\Payments\Gateways\GatewayDriver;
 use App\Billing\Payments\Providers\ExternalGatewayProvider;
 use App\Billing\Payments\Providers\FakeProvider;
+use App\Billing\Payments\Providers\SandboxProvider;
 use App\Billing\Support\BillingContext;
 use Illuminate\Support\Manager;
 use InvalidArgumentException;
@@ -24,10 +25,18 @@ class PaymentManager extends Manager
     /** @return list<string> */
     public function available(): array
     {
-        return array_values(array_filter(
+        return array_values(array_unique([...array_filter(
             array_keys($this->config->get('billing.payments.providers', [])),
             fn (string $name) => $name !== 'fake' || ! $this->container->isProduction(),
-        ));
+        ), SandboxProvider::KEY]));
+    }
+
+    /** The provider a mode falls back to: in test mode the simulator whenever the configured default cannot collect. */
+    public function defaultFor(bool $livemode): string
+    {
+        $default = $this->getDefaultDriver();
+
+        return ! $livemode && ! $this->usable($default, false) ? SandboxProvider::KEY : $default;
     }
 
     /**
@@ -38,8 +47,12 @@ class PaymentManager extends Manager
      */
     public function driver($driver = null, ?bool $livemode = null): GatewayDriver
     {
-        $driver ??= $this->getDefaultDriver();
         $livemode ??= $this->container->make(BillingContext::class)->livemode();
+        $driver ??= $this->defaultFor($livemode);
+
+        if ($driver === SandboxProvider::KEY) {
+            return new SandboxProvider(new GatewayConnection(SandboxProvider::KEY, $livemode, []));
+        }
 
         if ($driver === 'fake') {
             abort_if($this->container->isProduction(), 404);
@@ -59,7 +72,17 @@ class PaymentManager extends Manager
     /** Whether the provider can take payments in that mode: `fake` outside production, `external` once its endpoint is set. */
     public function configured(?string $name = null, ?bool $livemode = null): bool
     {
-        $name ??= $this->getDefaultDriver();
+        $livemode ??= $this->container->make(BillingContext::class)->livemode();
+
+        return $this->usable($name ?? $this->defaultFor($livemode), $livemode);
+    }
+
+    /** `sandbox` in test mode only, `fake` outside production, `external` once its endpoint is set for the mode. */
+    private function usable(string $name, bool $livemode): bool
+    {
+        if ($name === SandboxProvider::KEY) {
+            return ! $livemode;
+        }
 
         if (! in_array($name, $this->available(), true)) {
             return false;

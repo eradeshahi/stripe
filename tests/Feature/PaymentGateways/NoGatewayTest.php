@@ -7,6 +7,7 @@ use App\Billing\Enums\SubscriptionStatus;
 use App\Billing\Enums\UserRole;
 use App\Billing\Services\BillingEngine;
 use App\Billing\Services\InvoiceService;
+use App\Billing\Support\BillingContext;
 use App\Models\Event;
 use App\Models\Invoice;
 use App\Models\Payment;
@@ -62,10 +63,12 @@ class NoGatewayTest extends TestCase
         $this->assertSame(SubscriptionStatus::Active, $subscription->refresh()->status);
     }
 
+    /** Live mode: test mode always has the sandbox simulator (tests/Feature/Sandbox). */
     public function test_customer_facing_entry_points_explain_how_to_pay_instead_of_offering_a_gateway(): void
     {
+        app(BillingContext::class)->activate($this->billingAccount(), true);
         $invoice = Invoice::query()->where('subscription_id', $this->makeSubscription()->id)->firstOrFail();
-        $headers = $this->apiHeaders();
+        $headers = $this->apiHeaders(true);
 
         $this->postJson('/v1/payments', ['invoice' => $invoice->id], $headers)->assertStatus(400)->assertJsonPath('error.code', 'payment_gateway_unavailable');
         $this->postJson('/v1/payments', ['invoice' => $invoice->id, 'payment_gateway' => 'pgw_missing'], $headers)
@@ -94,8 +97,9 @@ class NoGatewayTest extends TestCase
     {
         $this->actingAs(User::create([
             'name' => 'Owner', 'email' => 'owner@example.com', 'password' => 'secret-pass',
-            'account_id' => $this->billingAccount()->id, 'role' => UserRole::Owner,
+            'account_id' => $this->billingAccount()->id, 'role' => UserRole::Owner, 'dashboard_livemode' => true,
         ]));
+        app(BillingContext::class)->activate($this->billingAccount(), true);
 
         $this->get('/dashboard')->assertOk()->assertSee('data-notice="no-payment-gateway"', false);
 

@@ -27,6 +27,7 @@ class HostedCreditNoteTest extends TestCase
     public function test_page_resolves_through_the_token_with_security_headers_and_links(): void
     {
         Mail::fake();
+        config(['billing.sandbox.email_customers' => true]); // checks email content, not the test-mode recipient rule
         [$note, $invoiceId] = $this->creditNote();
 
         $page = $this->get("/cn/{$note->hosted_token}")->assertOk()

@@ -38,6 +38,7 @@ class AcmeDriver extends AbstractGatewayDriver
             currencies: ['usd', 'irr'],
             minimumAmounts: ['irr' => 10000],
             capabilities: array_values(array_filter(GatewayCapability::cases(), fn (GatewayCapability $c) => ! in_array($c, [GatewayCapability::WebhookRegistration, GatewayCapability::Setup], true))),
+            sandbox: true,
         );
     }
 

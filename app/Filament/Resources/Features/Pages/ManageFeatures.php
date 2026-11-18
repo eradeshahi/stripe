@@ -25,7 +25,7 @@ class ManageFeatures extends ManageRecords
                 ->schema([
                     TextInput::make('name')->required()->maxLength(80)->helperText(__('Shown in the dashboard.')),
                     TextInput::make('lookup_key')->required()->maxLength(80)->helperText(__('Your code checks this key. Cannot be changed later.')),
-                    KeyValue::make('metadata')->rule(new Metadata),
+                    KeyValue::make('metadata')->rule(new Metadata(keyValueRows: true)),
                 ])
                 ->action(fn (array $data, Action $action) => ServiceCall::run($action, fn () => app(FeatureService::class)->create([
                     'name' => $data['name'],

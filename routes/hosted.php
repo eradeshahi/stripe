@@ -5,6 +5,7 @@ use App\Http\Controllers\HostedQuoteController;
 use App\Http\Controllers\PaymentLinkController;
 use App\Http\Controllers\PortalController;
 use App\Http\Controllers\PricingTableController;
+use App\Http\Controllers\SandboxCheckoutController;
 use App\Http\Controllers\SetupReturnController;
 use Illuminate\Foundation\Http\Middleware\PreventRequestForgery;
 use Illuminate\Session\Middleware\StartSession;
@@ -17,6 +18,10 @@ Route::middleware('throttle:60,1')->group(function (): void {
     Route::get('/c/pay/{token}', [HostedCheckoutController::class, 'show']);
     Route::post('/c/pay/{token}', [HostedCheckoutController::class, 'submit']);
     Route::get('/c/setup/{token}', SetupReturnController::class)->name('checkout.setup.return');
+
+    // The sandbox payment simulator (test mode only): approve or decline a payment with a test card.
+    Route::get('/sandbox/pay/{token}', [SandboxCheckoutController::class, 'show']);
+    Route::post('/sandbox/pay/{token}', [SandboxCheckoutController::class, 'decide']);
 
     Route::get('/q/{token}', [HostedQuoteController::class, 'show']);
     Route::post('/q/{token}/accept', [HostedQuoteController::class, 'accept']);

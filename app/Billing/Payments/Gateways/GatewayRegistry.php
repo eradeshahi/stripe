@@ -2,6 +2,7 @@
 
 namespace App\Billing\Payments\Gateways;
 
+use App\Billing\Payments\Providers\SandboxProvider;
 use InvalidArgumentException;
 
 /** Installed drivers: config('billing.payments.drivers') maps a key to a GatewayDriver class. */
@@ -41,6 +42,11 @@ class GatewayRegistry
 
         if ($class::definition()->key !== $connection->driver) {
             throw new InvalidArgumentException("Driver [{$class}] must be registered under its definition key.");
+        }
+
+        // A test-mode connection of a gateway without a sandbox never reaches the gateway.
+        if (! $connection->livemode && SandboxProvider::simulates($class::definition())) {
+            return new SandboxProvider($connection);
         }
 
         return app()->makeWith($class, ['connection' => $connection]);

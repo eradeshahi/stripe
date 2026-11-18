@@ -39,7 +39,7 @@ final class QuoteActions
             ->visible(fn () => BillingActions::canWrite())
             ->modalHeading(__('Create quote'))->modalWidth('3xl')
             ->schema(fn () => self::schema(null))
-            ->fillForm(fn () => ['collection_method' => 'charge_automatically', 'expires_at' => now()->addDays(30)])
+            ->fillForm(fn () => self::createDefaults())
             ->action(function (array $data, Action $action): void {
                 $quote = null;
                 $done = BillingActions::run('quote.created', function () use ($data, &$quote): Quote {
@@ -160,6 +160,21 @@ final class QuoteActions
     }
 
     /** @return array<string, mixed> */
+    /**
+     * Field defaults are skipped once a form is filled, so the create form fills them itself.
+     *
+     * @return array<string, mixed>
+     */
+    public static function createDefaults(): array
+    {
+        return [
+            'items' => [['price' => null, 'quantity' => 1]],
+            'collection_method' => 'charge_automatically',
+            'days_until_due' => (int) config('billing.default_days_until_due', 7),
+            'expires_at' => now()->addDays(30),
+        ];
+    }
+
     private static function formState(Quote $quote): array
     {
         $discount = $quote->discounts[0] ?? null;

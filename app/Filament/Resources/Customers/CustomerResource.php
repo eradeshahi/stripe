@@ -62,7 +62,7 @@ class CustomerResource extends Resource
     {
         return $table
             ->defaultSort('created_at', 'desc')
-            ->searchPlaceholder(__('Search name, email, id or email:"a@b.com"'))
+            ->searchPlaceholder(__("Search name, email, id or email:'a@b.com'"))
             ->columns([
                 TextColumn::make('name')->placeholder('-')->searchable(),
                 TextColumn::make('email')->placeholder('-')->searchable()->copyable(),

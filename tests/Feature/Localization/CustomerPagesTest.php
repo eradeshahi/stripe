@@ -73,6 +73,7 @@ class CustomerPagesTest extends TestCase
     public function test_customer_email_subject_and_body_use_the_customer_language(): void
     {
         Mail::fake();
+        config(['billing.sandbox.email_customers' => true]); // checks email content, not the test-mode recipient rule
 
         $invoice = $this->finalizedInvoice($this->makeCustomer(['preferred_locales' => ['fa']]));
 

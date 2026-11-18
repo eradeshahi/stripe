@@ -80,6 +80,7 @@ class StripeDriver extends AbstractGatewayDriver
                 GatewayCapability::WebhookRegistration, GatewayCapability::Setup,
             ],
             description: 'Cards and wallets through Stripe Checkout; saved cards are charged for renewals.',
+            sandbox: true,
         );
     }
 

@@ -40,6 +40,8 @@ class MellatDriverTest extends TestCase
     {
         parent::setUp();
 
+        config(['billing.sandbox.real_gateways' => ['mellat']]); // a bank-issued test terminal, not the simulator
+
         $this->travelTo('2026-11-07 10:00:00');
         Http::fake([self::TEST => function (HttpRequest $request) {
             [$operation] = self::soapCall($request);
