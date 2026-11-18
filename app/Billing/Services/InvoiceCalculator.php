@@ -14,6 +14,12 @@ use App\Models\TaxRate;
  */
 class InvoiceCalculator
 {
+    /**
+     * Stamped on every invoice at finalization. Bump it in any change that makes the same inputs produce other
+     * amounts (rounding, proration, usage aggregation, the discount/credit/tax order), so older invoices stay explainable.
+     */
+    public const VERSION = 1;
+
     public function __construct(private readonly DiscountService $discounts) {}
 
     /**

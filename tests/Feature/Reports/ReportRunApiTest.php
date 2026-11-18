@@ -141,15 +141,21 @@ class ReportRunApiTest extends ReportsTestCase
         $this->get($path, $this->restrictedHeaders(['report_runs' => 'read']))->assertOk();
         $this->get($path)->assertUnauthorized();
         $this->get($path, ['Authorization' => 'Bearer sk_test_nonsense'])->assertUnauthorized();
-        $this->get($path, $this->apiHeaders(account: $rival))->assertForbidden();
-        $this->get($path, $this->apiHeaders(true))->assertForbidden();
+        $this->get($path, $this->apiHeaders(account: $rival))->assertNotFound();
+        $this->get('/files/report_runs/frr_'.str_repeat('0', 26), $this->apiHeaders(account: $rival))->assertNotFound();
+        $this->get('/files/report_runs/frr_'.str_repeat('0', 26))->assertUnauthorized();
         $this->get($path, $this->restrictedHeaders(['customers' => 'read']))->assertForbidden();
         $this->get($path.'?signature=forged')->assertForbidden()->assertJsonPath('error.code', 'invalid_signature');
         $this->get($path, $this->apiHeaders())->assertHeader('Cache-Control', 'no-store, private');
 
         $url = $run['result']['url'];
         $this->get($url)->assertOk();
-        $this->get(str_replace($run['id'], 'frr_'.str_repeat('0', 26), $url))->assertNotFound();
+        $this->get(str_replace($run['id'], 'frr_'.str_repeat('0', 26), $url))->assertForbidden();
+
+        $headers = $this->apiHeaders();
+        $this->billingAccount()->update(['suspended_at' => now()]);
+        $this->get($path, $headers)->assertForbidden()->assertJsonPath('error.code', 'account_suspended');
+        $this->billingAccount()->update(['suspended_at' => null]);
 
         $this->travel(59)->minutes();
         $this->get($url)->assertOk();

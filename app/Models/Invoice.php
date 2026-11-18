@@ -26,6 +26,7 @@ class Invoice extends Model
             'status' => InvoiceStatus::class,
             'billing_reason' => BillingReason::class,
             'collection_method' => CollectionMethod::class,
+            'calculation_version' => 'integer',
             'period_start' => 'immutable_datetime',
             'period_end' => 'immutable_datetime',
             'subtotal' => 'integer',

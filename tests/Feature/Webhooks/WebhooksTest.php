@@ -293,6 +293,29 @@ class WebhooksTest extends TestCase
         $this->assertSame(3, WebhookDelivery::query()->where('event_id', $paid->id)->count());
     }
 
+    public function test_prune_keeps_report_events_for_the_report_window_but_drops_their_deliveries(): void
+    {
+        Http::fake(['*' => Http::response('ok')]);
+        $this->endpoint();
+        $plain = $this->emit('customer.created');
+        $report = $this->emit('customer.subscription.created');
+        $failed = $this->emit('invoice.payment_failed');
+        $this->assertSame(3, WebhookDelivery::query()->count());
+
+        $this->travel(31)->days();
+        $this->artisan('billing:webhooks:prune')->assertSuccessful();
+
+        $this->assertNull(Event::query()->find($plain->id));
+        $this->assertNotNull(Event::query()->find($report->id));
+        $this->assertNotNull(Event::query()->find($failed->id));
+        $this->assertSame(0, WebhookDelivery::query()->count());
+
+        $this->travel(370)->days();
+        $this->artisan('billing:webhooks:prune')->assertSuccessful();
+
+        $this->assertSame(0, Event::query()->count());
+    }
+
     public function test_real_transport_sends_a_request_without_option_errors(): void
     {
         config(['billing.webhooks.connect_timeout' => 1, 'billing.webhooks.timeout' => 1]);

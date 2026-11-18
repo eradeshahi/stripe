@@ -34,6 +34,7 @@ class InvoiceItemResource extends JsonResource
                 'start' => $this->period_start?->getTimestamp(),
                 'end' => $this->period_end?->getTimestamp(),
             ],
+            'usage' => $this->usage,
             'metadata' => (object) ($this->metadata ?? []),
         ];
     }

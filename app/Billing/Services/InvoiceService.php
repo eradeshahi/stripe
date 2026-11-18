@@ -409,6 +409,7 @@ class InvoiceService
                     : null,
                 'effective_at' => $invoice->effective_at ?? now(),
                 'finalized_at' => now(),
+                'calculation_version' => InvoiceCalculator::VERSION,
                 'hosted_token' => rtrim(strtr(base64_encode(random_bytes(48)), '+/', '-_'), '='),
             ]);
 
@@ -812,7 +813,8 @@ class InvoiceService
             }
 
             if ($arrears && $price->isMetered()) {
-                $usage = $item->usageBetween($arrears->start, $arrears->end);
+                $explained = app(UsageAggregator::class)->explain($item, $arrears->start, $arrears->end);
+                $usage = $explained['quantity'];
                 $amount = $price->amountForQuantity($usage, $subscription->currency);
 
                 if ($usage > 0 || $amount > 0 || $keepEmptyUsage) {
@@ -823,6 +825,7 @@ class InvoiceService
                         'amount' => $amount,
                         'period_start' => $arrears->start,
                         'period_end' => $arrears->end,
+                        'usage' => $explained,
                     ];
                 }
             }
@@ -877,7 +880,8 @@ class InvoiceService
                     return;
                 }
 
-                $usage = $item->usageBetween($line->period_start, $line->period_end);
+                $explained = app(UsageAggregator::class)->explain($item, $line->period_start, $line->period_end);
+                $usage = $explained['quantity'];
                 $amount = $item->price->amountForQuantity($usage, $invoice->currency);
 
                 if ($usage === 0 && $amount === 0) {
@@ -891,6 +895,7 @@ class InvoiceService
                     'quantity' => $usage,
                     'unit_amount' => $usage > 0 ? (int) round($amount / $usage) : $amount,
                     'amount' => $amount,
+                    'usage' => $explained,
                 ]);
             });
     }
@@ -922,6 +927,7 @@ class InvoiceService
             'tax_rate_ids' => $item->tax_rate_ids,
             'period_start' => $item->period_start,
             'period_end' => $item->period_end,
+            'usage' => $item->usage,
         ];
     }
 

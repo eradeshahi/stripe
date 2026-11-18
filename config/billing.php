@@ -128,6 +128,8 @@ return [
         'max_response_bytes' => 1048576,
         'stored_response_bytes' => 2000,
         'event_retention_days' => 30,
+        // Subscription and payment-failure events feed the 12-month reports, so they outlive the others.
+        'report_event_retention_days' => (int) env('BILLING_REPORT_EVENT_RETENTION_DAYS', 400),
         'max_endpoints' => 16,
         // Owners, admins and developers are told once per failing streak after this long (0 = only when it is disabled).
         'failing_notice_after_hours' => 24,

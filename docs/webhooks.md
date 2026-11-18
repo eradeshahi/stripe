@@ -346,5 +346,7 @@ deploy the new secret without downtime. Rotating again replaces the pending old 
 ## Operations
 
 - Scheduler: `billing:webhooks:dispatch-due` (every minute) queues retries that are due; `billing:webhooks:prune` (daily)
-  deletes events and deliveries older than 30 days.
+  deletes events and deliveries older than 30 days, except the events report history is replayed from
+  (`customer.subscription.created/updated/deleted/paused/resumed`, `invoice.payment_failed`), which are kept for
+  `BILLING_REPORT_EVENT_RETENTION_DAYS` (400) without their deliveries. They stay listed in `GET /v1/events`.
 - Local development only: set `BILLING_WEBHOOK_ALLOW_PRIVATE=true` to let **test-mode** endpoints point at `http://localhost`.

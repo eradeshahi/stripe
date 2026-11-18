@@ -19,30 +19,64 @@ class UsageAggregator
 
     public function quantityFor(SubscriptionItem $item, CarbonImmutable $start, CarbonImmutable $end): int
     {
+        return $this->explain($item, $start, $end)['quantity'];
+    }
+
+    /**
+     * The billed quantity with where it came from, stored on usage lines so an invoice can be explained later:
+     * the events counted are those in [start, end) received by computed_at and not cancelled at that time.
+     *
+     * @return array{source: string, meter: ?string, aggregation: string, start: int, end: int, events: int, value: string, quantity: int, billed_on_item: ?string, computed_at: int}
+     */
+    public function explain(SubscriptionItem $item, CarbonImmutable $start, CarbonImmutable $end): array
+    {
         $price = $item->price;
 
         // Usage up to usage_from was settled elsewhere (a replaced item, a threshold invoice).
         $start = $item->usage_from && $item->usage_from->greaterThan($start) ? $item->usage_from : $start;
 
+        $details = [
+            'source' => $price->meter_id ? 'meter' : 'usage_records',
+            'meter' => $price->meter_id,
+            'aggregation' => $price->aggregate_usage ?? 'sum',
+            'start' => $start->getTimestamp(),
+            'end' => $end->getTimestamp(),
+            'events' => 0,
+            'value' => '0',
+            'quantity' => 0,
+            'billed_on_item' => null,
+            'computed_at' => now()->getTimestamp(),
+        ];
+
         if (! $price->meter_id) {
-            return $this->legacyQuantity($item, $start, $end);
+            $quantity = $this->legacyQuantity($item, $start, $end, $count);
+
+            return array_replace($details, ['events' => $count, 'value' => (string) $quantity, 'quantity' => $quantity]);
         }
 
         $meter = BillingMeter::query()->find($price->meter_id);
 
-        // Usage is not bound to a subscription, so a customer's events bill on their earliest item only.
-        if (! $meter || $this->hasEarlierItemOnMeter($item, $price->meter_id)) {
-            return 0;
+        if (! $meter) {
+            return $details;
         }
 
-        $total = $this->aggregate($meter, $item->subscription->customer_id, $start, $end);
+        $details['aggregation'] = $meter->aggregation;
+
+        // Usage is not bound to a subscription, so a customer's events bill on their earliest item only.
+        if ($earlier = $this->earlierItemOnMeter($item, $price->meter_id)) {
+            return array_replace($details, ['billed_on_item' => $earlier]);
+        }
+
+        $total = $this->aggregate($meter, $item->subscription->customer_id, $start, $end, $count);
 
         // The invoice clamps the cycle total, never individual events.
-        return bccomp($total, '0', self::SCALE) <= 0 ? 0 : (int) bcadd(bcadd($total, '0.5', self::SCALE), '0', 0);
+        $quantity = bccomp($total, '0', self::SCALE) <= 0 ? 0 : (int) bcadd(bcadd($total, '0.5', self::SCALE), '0', 0);
+
+        return array_replace($details, ['events' => $count, 'value' => $total, 'quantity' => $quantity]);
     }
 
     /** Raw aggregate for [$start, $end) as a decimal string; may be negative for sum meters. */
-    public function aggregate(BillingMeter $meter, string $customerId, CarbonImmutable $start, CarbonImmutable $end): string
+    public function aggregate(BillingMeter $meter, string $customerId, CarbonImmutable $start, CarbonImmutable $end, ?int &$count = null): string
     {
         $events = MeterEvent::query()
             ->where('billing_meter_id', $meter->id)
@@ -51,8 +85,10 @@ class UsageAggregator
             ->where('timestamp', '>=', $start)
             ->where('timestamp', '<', $end);
 
+        $count = (clone $events)->count();
+
         return match ($meter->aggregation) {
-            'count' => (string) $events->count(),
+            'count' => (string) $count,
             'last' => $this->decimal($events->orderByDesc('timestamp')->orderByDesc('id')->value('value') ?? 0),
             default => $this->decimal($events->sum('value')),
         };
@@ -96,8 +132,9 @@ class UsageAggregator
      * up, a "set" replacing what came before; sum adds those up, max takes the largest, last_during_period the latest in
      * the period and last_ever the latest before its end, from any earlier period (as in Stripe).
      */
-    public function legacyQuantity(SubscriptionItem $item, CarbonImmutable $start, CarbonImmutable $end): int
+    public function legacyQuantity(SubscriptionItem $item, CarbonImmutable $start, CarbonImmutable $end, ?int &$count = null): int
     {
+        $count = 0;
         $mode = $item->price->aggregate_usage ?? 'sum';
         $records = $item->usageRecords()->where('timestamp', '<', $end);
 
@@ -118,6 +155,7 @@ class UsageAggregator
         $byTimestamp = [];
 
         foreach ($records->orderBy('timestamp')->orderBy('id')->get(['quantity', 'action', 'timestamp']) as $record) {
+            $count++;
             $at = $record->timestamp->getTimestamp();
             $byTimestamp[$at] = $record->action === 'set' ? $record->quantity : ($byTimestamp[$at] ?? 0) + $record->quantity;
         }
@@ -136,7 +174,7 @@ class UsageAggregator
             : number_format((float) $value, self::SCALE, '.', '');
     }
 
-    private function hasEarlierItemOnMeter(SubscriptionItem $item, string $meterId): bool
+    private function earlierItemOnMeter(SubscriptionItem $item, string $meterId): ?string
     {
         $statuses = array_map(fn (SubscriptionStatus $status) => $status->value, SubscriptionStatus::billable());
 
@@ -146,13 +184,15 @@ class UsageAggregator
             ->whereIn('status', $statuses)
             ->pluck('id');
 
-        return $subscriptionIds->isNotEmpty() && SubscriptionItem::query()
+        return $subscriptionIds->isEmpty() ? null : SubscriptionItem::query()
             ->where('id', '!=', $item->id)
             ->whereIn('subscription_id', $subscriptionIds)
             ->whereHas('price', fn ($q) => $q->where('meter_id', $meterId))
             ->where(fn ($q) => $q
                 ->where('created_at', '<', $item->created_at)
                 ->orWhere(fn ($q) => $q->where('created_at', $item->created_at)->where('id', '<', $item->id)))
-            ->exists();
+            ->orderBy('created_at')
+            ->orderBy('id')
+            ->value('id');
     }
 }

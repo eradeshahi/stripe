@@ -267,6 +267,15 @@ Create/update fields: `customer`, `collection_method`, `auto_advance`, `currency
 `default_tax_rates[]`, `discounts[]`, `effective_at`, `automatically_finalizes_at`, `number`, `metadata`;
 create only: `subscription`, `pending_invoice_items_behavior` (`include|exclude`).
 
+**Explaining an invoice.** Every line carries its period, quantity, `unit_amount`, `discount_amounts`,
+`pretax_credit_amounts` and `taxes`. Metered lines (and the pending invoice item a removed metered item leaves) also
+carry `usage`: `source` (`meter` or `usage_records`), `meter`, `aggregation`, `start`, `end`, `events` (how many were
+counted), `value` (the raw aggregate), `quantity`, `billed_on_item` and `computed_at`. The events counted are those
+timestamped in `[start, end)` that were received by `computed_at` and not cancelled at that time, so a later late or
+cancelled event can be told apart from the billed usage. `calculation_version` on the invoice names the calculation
+rules it was finalized with (null on drafts and on invoices finalized before versioning); the code bumps
+`InvoiceCalculator::VERSION` whenever the same inputs would produce other amounts.
+
 **Pay** body: `payment_reference` (your charge id, max 255), `amount` (minor units; defaults to the amount due,
 a smaller amount is a partial payment), `paid_at` (unix), `paid_out_of_band` (boolean, payment happened outside the
 merchant's usual flow). Marks the invoice `paid` and, for a subscription invoice, returns it to `active` when nothing

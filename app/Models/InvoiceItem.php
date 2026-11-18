@@ -28,6 +28,7 @@ class InvoiceItem extends Model
             'discountable' => 'boolean',
             'discount_ids' => 'array',
             'tax_rate_ids' => 'array',
+            'usage' => 'array',
             'period_start' => 'immutable_datetime',
             'period_end' => 'immutable_datetime',
             'metadata' => 'array',

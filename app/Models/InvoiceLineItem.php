@@ -31,6 +31,7 @@ class InvoiceLineItem extends Model
             'tax_rate_ids' => 'array',
             'taxes' => 'array',
             'pretax_credit_amounts' => 'array',
+            'usage' => 'array',
             'period_start' => 'immutable_datetime',
             'period_end' => 'immutable_datetime',
             'metadata' => 'array',

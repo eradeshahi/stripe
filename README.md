@@ -96,7 +96,7 @@ The scheduler runs:
 | `billing:payments:reconcile` | every 10 minutes | ask payment gateways about connection payments still open (a verify that timed out, a customer who never came back) and cancel those unresolved after 48 h |
 | `billing:prune` | hourly | delete idempotency keys older than 24h and old request logs |
 | `billing:sandbox:reset` | hourly | delete the test-mode data of accounts whose sandbox reset is due, keeping keys, webhooks and settings (see `docs/features/sandbox.md`) |
-| `billing:webhooks:prune` | daily | prune old events and delivery attempts (30 days) |
+| `billing:webhooks:prune` | daily | prune old events and delivery attempts (30 days; report events 400 days) |
 | `queue:prune-failed --hours=168` | daily | drop failed queue jobs older than 7 days |
 | `billing:sync-entitlements` | daily | repair customers' active entitlements (see `docs/features/entitlements.md`) |
 | `billing:emails:expiring-cards` | daily, 09:00 | email customers whose subscription card expires at the end of next month (see [Customer emails](#customer-emails)) |

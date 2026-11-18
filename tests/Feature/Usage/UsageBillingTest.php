@@ -121,6 +121,38 @@ class UsageBillingTest extends TestCase
         $this->assertFalse((bool) $draft->auto_advance);
     }
 
+    public function test_renewal_usage_line_records_its_origin_and_the_invoice_its_calculation_version(): void
+    {
+        $meter = $this->meter();
+        $item = $this->meteredItem($meter);
+        $subscription = $item->subscription;
+        $this->send($meter, $subscription->customer, 4, ['identifier' => 'a']);
+        $this->send($meter, $subscription->customer, 3, ['identifier' => 'b']);
+        $this->send($meter, $subscription->customer, 9, ['identifier' => 'c']);
+        $this->postJson('/v1/billing/meter_event_adjustments', [
+            'event_name' => $meter->event_name, 'type' => 'cancel', 'cancel' => ['identifier' => 'c'],
+        ], $this->apiHeaders())->assertOk();
+
+        $this->travelTo($subscription->current_period_end->addMinute());
+        app(BillingEngine::class)->run();
+        $this->travel(2)->hours();
+        app(BillingEngine::class)->run();
+
+        $invoice = Invoice::query()->where('subscription_id', $subscription->id)->where('status', InvoiceStatus::Open)->sole();
+        $json = $this->getJson("/v1/invoices/{$invoice->id}", $this->apiHeaders())->assertOk()
+            ->assertJsonPath('calculation_version', 1)
+            ->json();
+        $line = collect($json['lines']['data'])->firstWhere('subscription_item', $item->id);
+
+        $this->assertSame(7, $line['quantity']);
+        $this->assertSame([
+            'source' => 'meter', 'meter' => $meter->id, 'aggregation' => 'sum',
+            'start' => $subscription->current_period_start->getTimestamp(), 'end' => $subscription->current_period_end->getTimestamp(),
+            'events' => 2, 'value' => '7.00000000', 'quantity' => 7, 'billed_on_item' => null,
+        ], collect($line['usage'])->except('computed_at')->all());
+        $this->assertGreaterThanOrEqual($subscription->current_period_end->getTimestamp(), $line['usage']['computed_at']);
+    }
+
     public function test_identifier_dedupes_and_timestamp_window_is_enforced(): void
     {
         $meter = $this->meter();

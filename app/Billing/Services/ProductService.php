@@ -33,7 +33,7 @@ class ProductService
         ])->validate();
 
         // The primary key is global: when another tenant already holds the requested id, fall back to a generated one
-        // instead of revealing that it is taken. The same account's other mode is rejected above.
+        // rather than refuse (the generated id still shows the requested one is taken). The same account's other mode is rejected above.
         $id = isset($data['id']) && ! Product::withoutGlobalScopes()->whereKey($data['id'])->exists() ? $data['id'] : null;
 
         return DB::transaction(function () use ($data, $id): Product {

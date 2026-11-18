@@ -155,9 +155,11 @@ account and mode, as a queued job; Filament then sends a database notification w
 ## Limits
 
 - **Event-based history is only as old as the events.** MRR movements, subscriptions by status and failed attempts are
-  replayed from events, and `billing:webhooks:prune` deletes events after `billing.webhooks.event_retention_days`
-  (30). Beyond that window those figures are incomplete (the overview's MRR trend has the same limit). Revenue, top
-  customers, dunning outcomes and the itemized reports read tables and are not affected. A longer window, or
-  monthly snapshot rows written by the scheduler, is the fix when long history matters.
+  replayed from the subscription and `invoice.payment_failed` events, which `billing:webhooks:prune` keeps for
+  `billing.webhooks.report_event_retention_days` (400, `BILLING_REPORT_EVENT_RETENTION_DAYS`) while other events go
+  after 30 days. So the 12-month reports are complete once the platform has run a year; history from before an
+  upgrade that predates this rule is only as old as the 30 days kept then. Revenue, top customers, dunning outcomes and
+  the itemized reports read tables and are not affected. Monthly snapshot rows would make history independent of
+  events and are not built.
 - Reports read live rows with PHP-side grouping (streamed with cursors), which is fine for the volumes a
   single account has but is not an analytics store.

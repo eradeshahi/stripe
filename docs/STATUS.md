@@ -311,5 +311,46 @@ The dashboard (`/dashboard`) follows OWASP ASVS L2 / NIST 800-63B; full list and
    Settings > Payment gateways.
 9. **Onboarding**: decide whether self-service signup is open (`BILLING_SIGNUP_ENABLED`, off in production by
    default) and grant the operators `/platform` with `billing:platform-admin` (they must enroll 2FA there).
-10. **Report history**: keep subscription and payment-failure events longer than 30 days (or add monthly snapshots)
-    if the 12-month reports must be complete.
+10. **Report history**: done for events: subscription and `invoice.payment_failed` events are kept 400 days
+    (`BILLING_REPORT_EVENT_RETENTION_DAYS`), other events 30. Monthly snapshot rows are not built.
+
+## Pilot plan and feature freeze (decided 2026-11-19)
+
+After three outside reviews the platform moves from building features to proving the ones it has. Until the pilot
+passes, only bug fixes, security, stability, a legal requirement that blocks a pilot customer, and work on the list
+below are accepted. The tax authority's e-invoicing system (سامانه مودیان) may get a design document during the
+freeze, not an implementation, unless a pilot customer needs it to start.
+
+| Step | Work | State |
+|---|---|---|
+| 1 | Sandbox runs of Zarinpal, Saman and Mellat with real test credentials ([checklist](features/payment-gateways.md#before-going-live-sandbox-checks-per-gateway)), including verify timeouts, a lost callback after a successful payment, repeated callbacks, amount mismatches and a return after the session expired | waiting for credentials |
+| 2 | Review of every tenant scope bypass (`withoutGlobalScopes`, raw queries) | done, see below |
+| 3 | Usage origin on metered lines (`usage` on invoice lines and invoice items) | done |
+| 4 | `calculation_version` on finalized invoices (`InvoiceCalculator::VERSION`) | done |
+| 5 | Pilot with one or two real merchants | after 1 |
+| 6 | Monthly financial snapshots, if 400 days of events prove too short | after 5 |
+| 7 | Design of a separate e-invoicing module fed by internal domain events, with per-account taxpayer credentials and its own legal status beside the payment and invoice statuses | design only |
+| 8 | Settlement reconciliation (bank or Shaparak reports), only if pilot merchants ask; first find which gateways give settlement data by API and which only as files | not started |
+
+Pilot pass/fail criteria:
+
+| Criterion | Check | Pass |
+|---|---|---|
+| Payment integrity | daily comparison of each gateway's report with `payments`, for payments older than the 48-hour reconciliation window | no successful payment missing or mismatched |
+| Tenant isolation | the step 2 review plus tests for every public token page | no cross-account or cross-mode read or write |
+| Invoice auditability | every finalized invoice's total rebuilt from its lines (`usage`, discounts, credits, taxes) | no unexplained difference |
+| Webhooks, renewals, recovery | already covered by `CrashProbeTest`, `tests/Feature/Concurrency` and the downtime probes; in the pilot watched through `billing:health` and an alert when `billing:advance` stops | no lost event, no duplicate invoice, overdue work completed after a restart |
+
+**Tenant scope review (step 2).** All 55 `withoutGlobalScopes` sites and the raw queries in `app/` were read. None
+reads or writes across accounts or modes. Public pages find their row by a random token or its hash, then switch to
+that row's account and mode before anything else. Jobs take the context from the row they load. Webhook delivery
+re-checks that delivery, event and endpoint share an account and mode. With no context, a scoped query matches nothing.
+Fixed: the report CSV download (`/files/report_runs/{id}`) looked the run up before checking the key, so an unknown id
+and a real one answered differently, and it skipped the suspension and live-access check every API route makes; it now
+authenticates first and answers 404 alike. Left as hardening, none cross-tenant:
+- Invoice, credit note and quote `hosted_token`s are stored in plaintext; checkout and portal tokens are hashed.
+- Credit note links never expire.
+- The signed POST-redirect link (`/pay/redirect/{payment}`) has no expiry.
+- Hosted pages do not check account suspension.
+- A custom product `id` taken by another account falls back to a generated id, which still shows that the id exists
+  elsewhere, because product ids are a global key.

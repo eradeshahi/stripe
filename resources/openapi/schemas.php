@@ -135,6 +135,22 @@ return [
             ],
         ],
     ],
+    'UsageOrigin' => [
+        'type' => ['object', 'null'],
+        'description' => 'Where the quantity of a metered line came from (null on other lines). The events counted are those with a timestamp in [start, end) that were received by computed_at and not cancelled at that time.',
+        'properties' => [
+            'source' => ['type' => 'string', 'enum' => ['meter', 'usage_records']],
+            'meter' => ['type' => ['string', 'null'], 'description' => 'Billing meter id; null for legacy usage records.'],
+            'aggregation' => ['type' => 'string', 'description' => 'The meter formula (sum, count, last) or the price aggregate_usage for usage records.'],
+            'start' => ['type' => 'integer', 'format' => 'unix-time'],
+            'end' => ['type' => 'integer', 'format' => 'unix-time'],
+            'events' => ['type' => 'integer', 'description' => 'Meter events or usage records counted.'],
+            'value' => ['type' => 'string', 'description' => 'The raw aggregate as a decimal string (may be negative for sum meters; the quantity is clamped at 0 and rounded).'],
+            'quantity' => ['type' => 'integer'],
+            'billed_on_item' => ['type' => ['string', 'null'], 'description' => 'Set when the customer\'s usage on this meter bills on an earlier subscription item, so this line counts none.'],
+            'computed_at' => ['type' => 'integer', 'format' => 'unix-time'],
+        ],
+    ],
     'DiscountParam' => [
         'type' => 'object',
         'properties' => [
@@ -1456,6 +1472,7 @@ return [
                 ],
             ],
             'period' => ['$ref' => '#/components/schemas/Period'],
+            'usage' => ['$ref' => '#/components/schemas/UsageOrigin'],
             'metadata' => ['$ref' => '#/components/schemas/Metadata'],
         ],
         'required' => ['id', 'object', 'amount'],
@@ -1759,6 +1776,10 @@ return [
             'payment_request' => [
                 '$ref' => '#/components/schemas/PaymentRequest',
                 'description' => 'Only on invoice.payment_requested events.',
+            ],
+            'calculation_version' => [
+                'type' => ['integer', 'null'],
+                'description' => 'Version of the invoice calculation rules the amounts were finalized with; null on drafts and on invoices finalized before versioning.',
             ],
         ],
         'required' => ['id', 'object', 'status', 'currency', 'amount_due', 'amount_remaining'],
@@ -2171,6 +2192,7 @@ return [
                 'items' => ['type' => 'string'],
             ],
             'period' => ['$ref' => '#/components/schemas/Period'],
+            'usage' => ['$ref' => '#/components/schemas/UsageOrigin'],
             'metadata' => ['$ref' => '#/components/schemas/Metadata'],
         ],
         'required' => ['id', 'object', 'amount', 'currency'],
@@ -4786,7 +4808,7 @@ return [
             'payment_gateway' => [
                 'type' => 'string',
                 'maxLength' => 40,
-                'description' => "Not a Stripe parameter. Setup mode only: the connection (pgw_...) to save the card at. Default: the connection that already knows the customer, else the one of their default payment method, else the default or only connection that can (Stripe). 400 payment_gateway_unavailable when none can.",
+                'description' => 'Not a Stripe parameter. Setup mode only: the connection (pgw_...) to save the card at. Default: the connection that already knows the customer, else the one of their default payment method, else the default or only connection that can (Stripe). 400 payment_gateway_unavailable when none can.',
             ],
             'customer_creation' => [
                 'type' => 'string',

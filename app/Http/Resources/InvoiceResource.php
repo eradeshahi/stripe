@@ -45,6 +45,7 @@ class InvoiceResource extends JsonResource
             'next_payment_attempt' => $this->next_payment_attempt?->getTimestamp(),
             'due_date' => $this->due_date?->getTimestamp(),
             'effective_at' => $this->effective_at?->getTimestamp(),
+            'calculation_version' => $this->calculation_version,
             'customer_email' => $this->customer_email ?? $customer?->email,
             'customer_name' => $this->customer_name ?? $customer?->name,
             'customer_phone' => $this->customer_phone,

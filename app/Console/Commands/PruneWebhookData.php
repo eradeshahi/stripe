@@ -2,7 +2,9 @@
 
 namespace App\Console\Commands;
 
+use App\Billing\Services\MetricsService;
 use App\Models\Event;
+use App\Models\WebhookDelivery;
 use App\Models\WebhookEndpoint;
 use Illuminate\Console\Attributes\Description;
 use Illuminate\Console\Attributes\Signature;
@@ -14,9 +16,23 @@ class PruneWebhookData extends Command
 {
     public function handle(): int
     {
+        $cutoff = now()->subDays((int) config('billing.webhooks.event_retention_days'));
+
+        // Report history (MRR movements, subscriptions by status, failed attempts) is replayed from these types.
+        $reportTypes = [...MetricsService::SUBSCRIPTION_EVENTS, 'invoice.payment_failed'];
+
         $events = Event::withoutGlobalScopes()
-            ->where('created_at', '<', now()->subDays((int) config('billing.webhooks.event_retention_days')))
+            ->where('created_at', '<', $cutoff)
+            ->whereNotIn('type', $reportTypes)
             ->delete();
+
+        $events += Event::withoutGlobalScopes()
+            ->where('created_at', '<', now()->subDays((int) config('billing.webhooks.report_event_retention_days')))
+            ->whereIn('type', $reportTypes)
+            ->delete();
+
+        // The report events kept longer do not keep their delivery history.
+        WebhookDelivery::withoutGlobalScopes()->where('created_at', '<', $cutoff)->delete();
 
         WebhookEndpoint::withoutGlobalScopes()
             ->whereNotNull('previous_secret')

@@ -1120,7 +1120,8 @@ class SubscriptionService
     private function removeItem(Subscription $subscription, SubscriptionItem $item, bool $clearUsage): void
     {
         if ($item->price->isMetered() && ! $clearUsage && $subscription->status !== SubscriptionStatus::Trialing) {
-            $usage = $item->usageBetween($subscription->current_period_start, CarbonImmutable::now());
+            $explained = app(UsageAggregator::class)->explain($item, $subscription->current_period_start, CarbonImmutable::now());
+            $usage = $explained['quantity'];
             $amount = $usage > 0 ? $item->price->amountForQuantity($usage, $subscription->currency) : 0;
 
             if ($amount > 0) {
@@ -1136,6 +1137,7 @@ class SubscriptionService
                     'currency' => $subscription->currency,
                     'period_start' => $subscription->current_period_start,
                     'period_end' => CarbonImmutable::now(),
+                    'usage' => $explained,
                 ]);
             }
         }
