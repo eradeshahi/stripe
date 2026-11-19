@@ -163,6 +163,8 @@ class SepDriverTest extends TestCase
         $this->fakeVerify($this->verified(self::AMOUNT + 1), ['ResultCode' => -1, 'Success' => false]);
         $this->post($return, $this->postBack($second));
         $this->assertSame('amount_mismatch_not_reversed', $second->fresh()->failure_code);
+        $this->assertNotNull($second->fresh()->requires_refund_at);
+        $this->assertTrue($second->fresh()->isRefundable());
     }
 
     public function test_an_unreachable_bank_or_an_already_verified_transaction_leaves_the_payment_open(): void

@@ -121,7 +121,7 @@ class BillingThresholdService
 
         foreach ($subscription->items as $item) {
             if ($item->price->isMetered()) {
-                $total = Amount::check($total + $item->price->amountForQuantity($item->usageBetween($subscription->current_period_start, $cut)));
+                $total = Amount::check($total + $item->price->amountForQuantity($item->usageBetween($subscription->current_period_start, $cut), $subscription->currency));
             }
         }
 
@@ -131,7 +131,8 @@ class BillingThresholdService
     private function invoice(Subscription $subscription, CarbonImmutable $cut): Invoice
     {
         $metered = $subscription->items->filter(fn ($item) => $item->price->isMetered());
-        $start = $subscription->current_period_start->max($metered->map(fn ($item) => $item->usage_from)->filter()->max() ?? $subscription->current_period_start);
+        // The usage_from of each item is applied when its usage is read; a later start here would drop the usage of the others.
+        $start = $subscription->current_period_start;
         // A scheduled cancellation would need its own credit for a new period, so it keeps the period as it is.
         $reset = ($subscription->billing_thresholds['reset_billing_cycle_anchor'] ?? false)
             && ! $subscription->cancel_at_period_end && $subscription->cancel_at === null;

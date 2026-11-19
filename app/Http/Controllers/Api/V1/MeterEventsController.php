@@ -18,7 +18,7 @@ class MeterEventsController extends Controller
     {
         $data = $request->validate([
             'event_name' => ['required', 'string', 'max:100'],
-            'payload' => ['required', 'array'],
+            'payload' => ['required', 'array', 'max:20'],
             'identifier' => ['nullable', 'string', 'max:100'],
             'timestamp' => ['nullable', 'integer', 'min:0'],
         ]);
@@ -26,6 +26,10 @@ class MeterEventsController extends Controller
         $payload = [];
 
         foreach ($data['payload'] as $key => $value) {
+            if (strlen((string) $key) > 100 || (is_string($value) && strlen($value) > 500)) {
+                throw BillingException::invalid("The payload entry ':key' is too long (key 100, value 500 characters).", "payload[{$key}]", replace: ['key' => substr((string) $key, 0, 100)]);
+            }
+
             if (! is_scalar($value) && $value !== null) {
                 throw BillingException::invalid("The payload value for ':key' must be a string.", "payload[{$key}]", replace: ['key' => $key]);
             }

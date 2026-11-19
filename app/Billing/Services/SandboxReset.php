@@ -6,6 +6,7 @@ use App\Billing\Support\BillingContext;
 use App\Models\Account;
 use App\Models\BillingPortalConfiguration;
 use Carbon\CarbonImmutable;
+use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
@@ -43,7 +44,9 @@ final class SandboxReset
             return null;
         }
 
-        $base = CarbonImmutable::instance($account->sandbox_reset_at ?? $account->created_at ?? now());
+        // The schedule counts from the last reset, or from when the schedule last changed (or the feature arrived),
+        // so choosing an interval never makes a reset due at once.
+        $base = CarbonImmutable::instance(max($account->sandbox_reset_at, $account->sandbox_schedule_from, $account->created_at) ?? now());
 
         return match ($interval) {
             'daily' => $base->addDay(),
@@ -55,7 +58,8 @@ final class SandboxReset
 
     public function isDue(Account $account): bool
     {
-        return ($next = $this->nextResetAt($account)) !== null && $next->lessThanOrEqualTo(now());
+        // The check runs hourly: due from the start of that hour, or a daily reset would come every 25 hours.
+        return ($next = $this->nextResetAt($account)) !== null && $next->startOfHour()->lessThanOrEqualTo(now());
     }
 
     /**
@@ -66,12 +70,24 @@ final class SandboxReset
      */
     public function reset(Account $account): ?array
     {
-        return Cache::lock("sandbox-reset:{$account->id}", 1800)->get(function () use ($account): array {
+        $result = Cache::lock("sandbox-reset:{$account->id}", 1800)->get(function () use ($account): array {
             $this->deleteFiles($account);
             $deleted = [];
 
-            foreach (self::tables() as ['table' => $table, 'id' => $hasId]) {
-                $deleted[$table] = $this->purge($table, $hasId, (string) $account->id);
+            // A test-mode write landing mid-reset can add a child of a table already emptied, and its parent then
+            // refuses to go: the pass is repeated, deletes being idempotent.
+            for ($attempt = 1; ; $attempt++) {
+                try {
+                    foreach (self::tables() as ['table' => $table, 'id' => $hasId]) {
+                        $deleted[$table] = ($deleted[$table] ?? 0) + $this->purge($table, $hasId, (string) $account->id);
+                    }
+
+                    break;
+                } catch (QueryException $e) {
+                    if ($attempt === 3) {
+                        throw $e;
+                    }
+                }
             }
 
             $this->context->runAs($account, false, function (): void {
@@ -86,6 +102,9 @@ final class SandboxReset
 
             return $deleted;
         });
+
+        // An unavailable lock answers false, not the callback's value.
+        return is_array($result) ? $result : null;
     }
 
     /**
@@ -170,7 +189,7 @@ final class SandboxReset
         $deleted = 0;
 
         while (($ids = $rows()->limit(self::CHUNK)->pluck('id')->all()) !== []) {
-            $deleted += DB::table($table)->whereIn('id', $ids)->delete();
+            $deleted += $rows()->whereIn('id', $ids)->delete();
         }
 
         return $deleted;

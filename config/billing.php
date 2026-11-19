@@ -30,6 +30,8 @@ return [
     'rate_limit' => [
         'test_per_second' => (int) env('BILLING_RATE_LIMIT_TEST', 100),
         'live_per_second' => (int) env('BILLING_RATE_LIMIT_LIVE', 100),
+        // Requests with no key or an unknown one, per IP.
+        'unauthenticated_per_minute' => (int) env('BILLING_RATE_LIMIT_UNAUTHENTICATED', 60),
     ],
 
     'request_log_retention_days' => 30,

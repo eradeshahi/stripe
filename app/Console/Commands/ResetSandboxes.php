@@ -7,6 +7,7 @@ use App\Models\Account;
 use Illuminate\Console\Attributes\Description;
 use Illuminate\Console\Attributes\Signature;
 use Illuminate\Console\Command;
+use Throwable;
 
 #[Signature('billing:sandbox:reset {--account= : Reset this account now, whatever its schedule}')]
 #[Description('Delete the test-mode (sandbox) data of every account whose reset is due; setup is kept')]
@@ -29,8 +30,14 @@ class ResetSandboxes extends Command
         $count = 0;
 
         Account::query()->lazyById(100)->each(function (Account $account) use ($sandbox, &$count): void {
-            if ($sandbox->isDue($account) && $this->resetOne($sandbox, $account)) {
-                $count++;
+            // One account's failure must not keep the accounts after it from their reset.
+            try {
+                if ($sandbox->isDue($account) && $this->resetOne($sandbox, $account)) {
+                    $count++;
+                }
+            } catch (Throwable $e) {
+                report($e);
+                $this->error("{$account->id}: reset failed.");
             }
         });
 

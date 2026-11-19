@@ -174,7 +174,7 @@ class RefundRecorder
     /** Money billing never kept: an unkept mismatch, a succeeded payment that paid no invoice, or its over-collected part (payment.requires_refund). */
     private function flagIfUnkept(Payment $payment): void
     {
-        $unkept = $payment->isUnkeptMismatch()
+        $unkept = $payment->isUnkeptMismatch() || $payment->isHeldUnreversed()
             || ($payment->status === PaymentStatus::Succeeded && ($payment->overCollectedAmount() > 0 || ! $payment->reachedLedger()));
 
         if ($payment->requires_refund_at === null && $unkept && $payment->refunded_amount < $payment->refundDue()) {

@@ -35,7 +35,7 @@ class AssignRequestId
     {
         $id = $request->attributes->get('billing.request_id');
 
-        if (! $id) {
+        if (! $id || $request->attributes->get('billing.skip_log')) {
             return;
         }
 

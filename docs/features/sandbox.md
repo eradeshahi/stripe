@@ -49,8 +49,12 @@ columns, except the tables in `billing.sandbox.keep`:
 1. the account's own choice (Settings > Sandbox), when the platform still offers it in `billing.sandbox.choices`;
 2. otherwise the platform default `billing.sandbox.reset`.
 
-Values: `never`, `daily`, `weekly`, `monthly`, or a number of days (for example `10`). The next reset is the last
-reset (`accounts.sandbox_reset_at`) plus the interval; an account that was never reset counts from its creation.
+Values: `never`, `daily`, `weekly`, `monthly`, or a number of days (for example `10`). The next reset is the interval
+after the latest of: the last reset (`accounts.sandbox_reset_at`), the last change of the account's schedule
+(`accounts.sandbox_schedule_from`, also set for every account when the feature was deployed) and the account's
+creation. So choosing an interval, or deploying the feature, never makes a reset due at once. A reset is due from the
+start of its hour, so a daily reset comes every 24 hours. One account's failed reset is reported and does not keep the
+accounts after it from theirs; a test-mode write landing mid-reset makes the reset repeat its pass.
 `monthly` keeps the day of the month where possible (31 Jan + 1 month = 28/29 Feb).
 
 | Variable | Default | Meaning |

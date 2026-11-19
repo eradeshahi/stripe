@@ -8,7 +8,7 @@ Route::middleware('billing.scope:quotes,read')->group(function (): void {
     Route::get('quotes/{quote}', [QuotesController::class, 'show']);
     Route::get('quotes/{quote}/line_items', [QuotesController::class, 'lineItems']);
     Route::get('quotes/{quote}/computed_upfront_line_items', [QuotesController::class, 'computedUpfrontLineItems']);
-    Route::get('quotes/{quote}/pdf', [QuotesController::class, 'pdf']);
+    Route::get('quotes/{quote}/pdf', [QuotesController::class, 'pdf'])->middleware('billing.limit:quote_pdf,60');
 });
 
 Route::middleware('billing.scope:quotes,write')->group(function (): void {

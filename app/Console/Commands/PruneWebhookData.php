@@ -27,7 +27,7 @@ class PruneWebhookData extends Command
             ->delete();
 
         $events += Event::withoutGlobalScopes()
-            ->where('created_at', '<', now()->subDays((int) config('billing.webhooks.report_event_retention_days')))
+            ->where('created_at', '<', now()->subDays(max((int) config('billing.webhooks.report_event_retention_days'), (int) config('billing.webhooks.event_retention_days'))))
             ->whereIn('type', $reportTypes)
             ->delete();
 

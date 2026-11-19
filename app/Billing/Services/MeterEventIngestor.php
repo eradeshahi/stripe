@@ -93,6 +93,9 @@ class MeterEventIngestor
             return DB::transaction(function () use ($meter, $name, $identifier, $input, $customerId, $value, $timestamp, $bucket) {
                 // Pre-aggregated meters keep only the latest event per customer per window.
                 if ($bucket) {
+                    // One writer per customer: two events of one window arriving together would both stay active.
+                    Customer::query()->whereKey($customerId)->lockForUpdate()->first();
+
                     MeterEvent::query()
                         ->where('billing_meter_id', $meter->id)
                         ->where('customer_id', $customerId)

@@ -78,7 +78,7 @@ final class TeamInvitations
             }
 
             if (User::query()->where('email', $invitation->email)->exists()) {
-                throw ValidationException::withMessages(['token' => 'An account with this email already exists. Ask the owner to add it directly.']);
+                throw ValidationException::withMessages(['token' => 'An account with this email already exists. Sign in and open the invitation link again.']);
             }
 
             $user = User::create([
@@ -90,6 +90,33 @@ final class TeamInvitations
             app(SecurityLog::class)->record('invitation_accepted', $user, ['role' => $invitation->role->value]);
 
             return $user;
+        });
+    }
+
+    /** Whether the invited email already has a login: that person accepts while signed in (join) instead of registering. */
+    public function hasLogin(TeamInvitation $invitation): bool
+    {
+        return User::query()->where('email', $invitation->email)->exists();
+    }
+
+    /** An existing user accepts an invitation sent to their own email, signed in as themselves. */
+    public function join(#[SensitiveParameter] string $token, User $user): void
+    {
+        DB::transaction(function () use ($token, $user): void {
+            $invitation = TeamInvitation::query()->pending()->where('token_hash', TeamInvitation::hashToken($token))->lockForUpdate()->first();
+
+            if ($invitation === null || ! $this->inviterStillOwner($invitation) || Str::lower($user->email) !== Str::lower($invitation->email)) {
+                throw ValidationException::withMessages(['token' => 'This invitation is invalid or has expired.']);
+            }
+
+            if ($user->roleIn($invitation->account_id) === null) {
+                $user->account_id === null
+                    ? $user->forceFill(['account_id' => $invitation->account_id, 'role' => $invitation->role])->save()
+                    : $user->memberships()->attach($invitation->account_id, ['role' => $invitation->role->value]);
+            }
+
+            $invitation->forceFill(['accepted_at' => now()])->save();
+            app(SecurityLog::class)->record('invitation_accepted', $user, ['role' => $invitation->role->value, 'account' => $invitation->account_id]);
         });
     }
 }

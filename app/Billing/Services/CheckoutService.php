@@ -525,6 +525,10 @@ class CheckoutService
             $session->update(['payment_status' => 'paid']);
             $this->events->record('checkout.session.async_payment_succeeded', $session);
         } else {
+            // The buyer never paid (the invoice was voided, e.g. when the subscription expired incomplete): the place
+            // this session took under the limit of its payment link is given back.
+            $session->payment_link_id && PaymentLink::query()->whereKey($session->payment_link_id)
+                ->where('completed_sessions_count', '>', 0)->decrement('completed_sessions_count');
             $this->events->record('checkout.session.async_payment_failed', $session);
         }
     }
@@ -754,8 +758,9 @@ class CheckoutService
     {
         $link = $session->payment_link_id ? PaymentLink::query()->lockForUpdate()->find($session->payment_link_id) : null;
 
-        if ($link?->limitReached()) {
-            throw new BillingException($link->inactive_message ?: __('This payment link is no longer available.'), status: 410, errorCode: 'payment_link_limit_reached');
+        // A link deactivated after this session was opened no longer sells either.
+        if ($link && ! $link->accepting()) {
+            throw new BillingException($link->inactive_message ?: __('This payment link is no longer available.'), status: 410, errorCode: $link->limitReached() ? 'payment_link_limit_reached' : 'payment_link_inactive');
         }
 
         return $link;
@@ -840,7 +845,7 @@ class CheckoutService
 
         $data = Validator::make($input, [
             'email' => [$session->customer_email ? 'nullable' : 'required', 'email', 'max:800'],
-            'name' => ['nullable', 'string', 'max:255'],
+            'name' => ['nullable', 'string', 'max:255', 'not_regex:/\p{C}/u'],
         ])->validate();
 
         return $this->customers->create(array_filter([

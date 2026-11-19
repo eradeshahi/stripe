@@ -107,7 +107,10 @@ class PaypalDriver extends AbstractGatewayDriver
         $link = collect((array) $response->json('links'))->first(fn ($l) => in_array($l['rel'] ?? null, ['payer-action', 'approve'], true));
         $approve = $link['href'] ?? null;
 
-        if (! $response->successful() || ! is_string($response->json('id')) || ! is_string($approve)) {
+        // The customer is only ever sent to PayPal itself, whatever the answer names.
+        $host = is_string($approve) ? strtolower((string) parse_url($approve, PHP_URL_HOST)) : '';
+
+        if (! $response->successful() || ! is_string($response->json('id')) || ! ($host === 'paypal.com' || str_ends_with($host, '.paypal.com'))) {
             return PaymentResult::failed('gateway_error', 'PayPal refused to create the order.');
         }
 

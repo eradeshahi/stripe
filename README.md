@@ -200,6 +200,7 @@ Everything lives in `config/billing.php`; these environment variables override i
 | Variable | Default | Meaning |
 |---|---|---|
 | `BILLING_RATE_LIMIT_TEST` / `BILLING_RATE_LIMIT_LIVE` | 100 | requests per second per API key (429 + `Retry-After`) |
+| `BILLING_RATE_LIMIT_UNAUTHENTICATED` | 60 | `/v1` requests per minute per IP with no key or an unknown one; past it they get 429 and are not logged |
 | `BILLING_INVOICE_PREFIX` | `INV` | default invoice number prefix |
 | `BILLING_DAYS_UNTIL_DUE` | 7 | default `days_until_due` for `send_invoice` |
 | `BILLING_PAYMENT_PROVIDER` | `external` | default payment provider driver (`external`, `fake`) |

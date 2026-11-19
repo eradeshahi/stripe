@@ -16,7 +16,8 @@ use Illuminate\View\Middleware\ShareErrorsFromSession;
 // tenant context always comes from the stored session row, never from the request.
 Route::middleware('throttle:60,1')->group(function (): void {
     Route::get('/c/pay/{token}', [HostedCheckoutController::class, 'show']);
-    Route::post('/c/pay/{token}', [HostedCheckoutController::class, 'submit']);
+    // Submitting creates a customer, an invoice and an email, and tries a promotion code: far fewer per IP than views.
+    Route::post('/c/pay/{token}', [HostedCheckoutController::class, 'submit'])->middleware('throttle:10,1,checkout-submit');
     Route::get('/c/setup/{token}', SetupReturnController::class)->name('checkout.setup.return');
 
     // The sandbox payment simulator (test mode only): approve or decline a payment with a test card.

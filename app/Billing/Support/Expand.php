@@ -31,6 +31,8 @@ final class Expand
         'promotion' => 'promotion_codes',
         'applies_to' => 'products',
         'test_clock' => 'test_clocks',
+        'payment_method' => 'payment_methods',
+        'feature' => 'entitlements',
     ];
 
     /**

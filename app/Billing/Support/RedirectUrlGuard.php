@@ -19,11 +19,12 @@ final class RedirectUrlGuard
             return null;
         }
 
-        $parts = strlen($url) <= 2048 && ! preg_match('/[\s\x00-\x1f]/', $url) ? parse_url(str_replace(['{', '}'], '', $url)) : false;
+        // Browsers read a backslash as a slash, parse_url() as part of the host: "https://evil.com\.shop.example.com".
+        $parts = strlen($url) <= 2048 && ! preg_match('/[\s\x00-\x1f\\\\]/', $url) ? parse_url(str_replace(['{', '}'], '', $url)) : false;
         $scheme = strtolower($parts['scheme'] ?? '');
         $host = strtolower(trim($parts['host'] ?? '', '[]'));
 
-        if (! $parts || ! in_array($scheme, ['http', 'https'], true) || $host === '' || isset($parts['user']) || isset($parts['pass'])) {
+        if (! $parts || ! in_array($scheme, ['http', 'https'], true) || ! preg_match('/^[a-z0-9.:-]+$/', $host) || isset($parts['user']) || isset($parts['pass'])) {
             throw BillingException::invalid('Not a valid URL: :param.', $param, replace: ['param' => $param]);
         }
 

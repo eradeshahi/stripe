@@ -99,6 +99,10 @@ class PaymentResource extends Resource
             ]);
         }
 
+        if ($r->isHeldUnreversed()) {
+            return __('The bank confirmed this payment but refused to reverse it after it was rejected here, so the money is still at the bank. Refund it in the bank panel and record the refund here.');
+        }
+
         if (! $r->isUnkeptMismatch()) {
             return __('This payment was collected for an invoice that no longer needs it. Refund it at the gateway and record the refund here.');
         }

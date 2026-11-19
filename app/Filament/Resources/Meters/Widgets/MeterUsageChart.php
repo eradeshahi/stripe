@@ -19,6 +19,9 @@ use Illuminate\Database\Eloquent\Model;
 /** Daily event summaries of one meter, for all customers together or for a single one. */
 class MeterUsageChart extends ChartWidget
 {
+    // No polling: a chart refreshing every 5 seconds would count as activity and defeat the idle timeout.
+    protected ?string $pollingInterval = null;
+
     use HasFiltersSchema;
 
     public function getHeading(): string|Htmlable|null

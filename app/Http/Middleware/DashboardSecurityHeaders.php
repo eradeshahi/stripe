@@ -25,6 +25,8 @@ class DashboardSecurityHeaders
         $response->headers->set('X-Frame-Options', 'DENY');
         $response->headers->set('Content-Security-Policy', "frame-ancestors 'none'");
         $response->headers->set('X-Content-Type-Options', 'nosniff');
+        // Pages can carry a key or secret shown once: never kept by the browser or a proxy.
+        $response->headers->set('Cache-Control', 'no-store, private');
         $response->headers->set('Referrer-Policy', $request->routeIs(...self::TOKEN_PAGES) ? 'no-referrer' : 'same-origin');
 
         return $response;

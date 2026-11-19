@@ -179,6 +179,8 @@ class MellatDriverTest extends TestCase
         $this->answers = ['bpSettleRequest' => '46', 'bpReversalRequest' => '48'];
         $this->post($return, $this->postBack($second));
         $this->assertSame('settle_failed_not_reversed', $second->fresh()->failure_code);
+        $this->assertNotNull($second->fresh()->requires_refund_at);
+        $this->assertTrue($second->fresh()->isRefundable());
         $this->assertSame(InvoiceStatus::Open, $invoice->fresh()->status);
     }
 

@@ -40,8 +40,27 @@ class BillingHealth extends Command
     {
         $store = config('cache.default');
 
-        return config("cache.stores.{$store}.driver") === 'array'
+        $warnings = config("cache.stores.{$store}.driver") === 'array'
             ? ["Cache store '{$store}' is per-process: the scheduler check cannot see billing:advance runs from other processes. Use a shared store (database or redis)."]
             : [];
+
+        return app()->isProduction() ? [...$warnings, ...$this->productionWarnings()] : $warnings;
+    }
+
+    /**
+     * Settings that are fine on a laptop and unsafe on a live server.
+     *
+     * @return list<string>
+     */
+    private function productionWarnings(): array
+    {
+        return array_keys(array_filter([
+            'APP_DEBUG is on: error pages show stack traces, queries and environment values. Set APP_DEBUG=false.' => (bool) config('app.debug'),
+            'APP_URL is not https: emailed links, hosted pages and signed URLs are built on it.' => ! str_starts_with((string) config('app.url'), 'https://'),
+            'SESSION_SECURE_COOKIE is off: the dashboard session cookie can travel over plain http.' => ! config('session.secure'),
+            'The mailer only logs or drops mail: password resets, unlock links, invitations and security alerts are not delivered.' => in_array(config('mail.default'), ['log', 'array'], true),
+            'QUEUE_CONNECTION is sync: webhooks and emails run inside the request that caused them.' => config('queue.default') === 'sync',
+            'BILLING_WEBHOOK_ALLOW_PRIVATE is on: that switch is for local development.' => (bool) config('billing.webhooks.allow_private_in_test'),
+        ]));
     }
 }

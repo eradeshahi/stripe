@@ -201,6 +201,12 @@ class SubscriptionService
             if ($invoice) {
                 $subscription->update(['latest_invoice_id' => $invoice->id]);
                 $this->events->amend($event, ['latest_invoice' => $invoice->id]);
+
+                // An invoice settled at finalization (free price, full discount, customer balance) was not the
+                // latest invoice of the subscription yet, so paying it could not activate the subscription.
+                if ($invoice->refresh()->status === InvoiceStatus::Paid) {
+                    $this->lifecycle->recover($subscription);
+                }
             }
 
             $subscription->refresh();
@@ -304,7 +310,8 @@ class SubscriptionService
 
                 $next = new Period($now, $newInterval[0]->add($now, $newInterval[1]));
                 $attributes += ['billing_cycle_anchor' => $now, 'billing_cycle_anchor_config' => null, 'current_period_start' => $next->start, 'current_period_end' => $next->end];
-                $draft = ['advance' => $next, 'arrears' => $oldPeriod];
+                // Usage up to now: the new period starts now, and an event stamped after it belongs there.
+                $draft = ['advance' => $next, 'arrears' => new Period($oldPeriod->start, $now->max($oldPeriod->start))];
             } elseif ($prorating && ! isset($trialAttributes)) {
                 $this->prorations->changes($subscription, $oldLines, $newLines, $at, oldAmounts: $oldAmounts);
             }
@@ -631,6 +638,7 @@ class SubscriptionService
             $this->lifecycle->transition($subscription, SubscriptionStatus::Paused, [
                 'paused_at' => $now, 'pause_resumes_at' => $resumesAt, 'pause_proration_behavior' => $behavior,
             ]);
+            $subscription->items->each(fn (SubscriptionItem $item) => app(UsageAggregator::class)->handOver($item, $now));
             $this->lifecycle->syncCollectionFreeze($subscription);
             $this->events->record('customer.subscription.paused', $subscription);
         });
@@ -1142,6 +1150,7 @@ class SubscriptionService
             }
         }
 
+        app(UsageAggregator::class)->handOver($item, CarbonImmutable::now());
         $item->delete();
     }
 

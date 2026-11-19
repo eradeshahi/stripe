@@ -415,13 +415,13 @@ class PortalService
         ];
 
         $rules = [
-            'name' => ['nullable', 'string', 'max:256'],
+            'name' => ['nullable', 'string', 'max:256', 'not_regex:/\p{C}/u'],
             'email' => ['sometimes', 'required', 'string', 'max:512', 'regex:/^[^@\s]+@[^@\s]+$/'],
             'phone' => ['nullable', 'string', 'max:20'],
             'address' => ['nullable', 'array'],
             ...$address('address'),
             'shipping' => ['nullable', 'array'],
-            'shipping.name' => ['nullable', 'string', 'max:256'],
+            'shipping.name' => ['nullable', 'string', 'max:256', 'not_regex:/\p{C}/u'],
             'shipping.phone' => ['nullable', 'string', 'max:20'],
             ...$address('shipping.address'),
             'tax_id' => ['nullable', 'array'],

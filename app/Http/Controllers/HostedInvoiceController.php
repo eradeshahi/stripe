@@ -65,7 +65,7 @@ class HostedInvoiceController extends Controller
             $invoice->load(['lines', 'customer', 'creditNotes' => fn ($q) => $q->where('status', 'issued')]);
             $name = $invoice->number ?? $invoice->id;
 
-            return $this->secure(Pdf::loadView('hosted.pdf-invoice', $this->data($invoice, $account))->download("invoice-{$name}.pdf"));
+            return $this->secure(Pdf::loadView('hosted.pdf-invoice', $this->data($invoice, $account))->download('invoice-'.self::fileName($name).'.pdf'));
         });
     }
 
@@ -107,9 +107,15 @@ class HostedInvoiceController extends Controller
         ]))));
     }
 
+    /** Invoice numbers may hold a slash or other characters a download file name cannot. */
+    public static function fileName(string $number): string
+    {
+        return trim((string) preg_replace('/[^A-Za-z0-9._-]+/', '-', $number), '-') ?: 'document';
+    }
+
     public function creditNotePdf(string $token): Response
     {
-        return $this->withNote($token, fn (CreditNote $note, Account $account): Response => $this->secure(Pdf::loadView('hosted.pdf-credit-note', $this->noteData($note, $account))->download('credit-note-'.($note->number ?? $note->id).'.pdf')));
+        return $this->withNote($token, fn (CreditNote $note, Account $account): Response => $this->secure(Pdf::loadView('hosted.pdf-credit-note', $this->noteData($note, $account))->download('credit-note-'.self::fileName((string) ($note->number ?? $note->id)).'.pdf')));
     }
 
     /** @param  callable(CreditNote, Account): mixed  $callback */

@@ -354,3 +354,47 @@ authenticates first and answers 404 alike. Left as hardening, none cross-tenant:
 - Hosted pages do not check account suspension.
 - A custom product `id` taken by another account falls back to a generated id, which still shows that the id exists
   elsewhere, because product ids are a global key.
+
+## Pre-pilot review (2026-11-19)
+
+Six read-only reviews (sandbox, API surface, payment seam, customer-facing pages, dashboard, billing core), each
+finding checked against the code before it was fixed. No cross-tenant access, injection, XSS, CSRF or mass assignment
+was found. `composer audit` reported 10 advisories in `symfony/*` and `laravel/framework`; the packages were updated
+and it now reports none (`npm audit` too). Regression tests: `tests/Feature/Probe/EngineReviewProbeTest.php`,
+`ApiReviewProbeTest.php`, and additions to the sandbox, team, login and bank driver tests.
+
+Fixed, most severe first:
+
+| Area | Defect | Fix |
+|---|---|---|
+| Payments | Two returns of one Parsian or Mellat payment could run side by side: the genuine one settled the invoice while a tampered copy made the driver ask the bank for a reversal | one verification per payment at a time (`payment-verify` lock in `handleReturn` and `reconcile`); the second finds the payment final |
+| Subscriptions | A first invoice settled at finalization (free price, 100% coupon, customer balance) left the subscription `incomplete`, and it expired after 23 hours | `create()` recovers the subscription when its first invoice is already paid |
+| Team | An owner could attach any existing user of another account without consent, then read their sign-in events and lift their login lock | existing users also get an invitation and join only by accepting while signed in as themselves; only the user's home account can unlock |
+| Renewal | More than 250 pending invoice items stopped a subscription's renewal for good | the renewal takes as many pending items as fit, oldest first |
+| Usage | Usage billed by one subscription was billed again by the customer's next subscription on the same meter once the first ended, paused or lost the item | the next item takes over from that moment (`UsageAggregator::handOver`) |
+| Usage | A deferred renewal was repriced at the item's current price; a subscription ending during the deferral left its renewal draft unbilled; an anchor reset billed an event stamped after it twice | the line keeps its drafted price; `end()` issues the waiting draft; arrears end at the reset |
+| Thresholds | The threshold was compared in the price's default currency, and a threshold invoice dropped the usage of items other than a swapped one | subscription currency; arrears start at the period start |
+| Payments | Money a bank kept after refusing a reversal was treated as a plain decline | flagged `requires_refund_at`, refundable, no dunning attempt |
+| Payments | A gateway refund retried after an unanswered attempt could be issued twice once the webhook mirrored the first | the retry returns the mirrored refund |
+| Sandbox | One failing account stopped every later reset; a held lock was a 500; deploying the feature or picking an interval reset old accounts within the hour; test payments could reach the live external endpoint on a server not named `production` | per-account isolation and retry; null on a held lock; `sandbox_schedule_from`; test mode never falls back to live credentials outside local and testing |
+| API | Requests without a valid key were unthrottled and each wrote a request log row; report runs, PDFs and test deliveries had only the per-key limit; `expand[]=payment_method` skipped the `payment_methods` scope; a restricted key could replay another key's idempotent response | per-IP cap before any lookup (`BILLING_RATE_LIMIT_UNAUTHENTICATED`); `billing.limit` per account and mode; scope added; restricted keys replay only their own requests |
+| Checkout | A customer name with line breaks injected markdown blocks into merchant-branded email; a backslash passed a wildcard redirect allow-list; a deactivated payment link still completed open sessions; unpaid submissions used up a link's limit | names are single-line at input and in mail; backslash refused; `accepting()` checked at completion; the place is given back when the invoice is voided |
+| Dashboard | Chart widgets polled every 5 seconds, so the idle timeout never fired; every role could read the audit log; the platform panel skipped the forced password change; a CSV column allowed formula injection | polling off; audit log for owners and admins; shared enforcement; column escaped |
+| Operations | `billing:health` said nothing about unsafe production settings; the nginx sample ran any `.php` under `public/` | production warnings (debug, http `APP_URL`, insecure cookie, log mailer, sync queue); only `index.php` runs |
+
+Left open, none of them a cross-tenant or money-loss defect:
+
+- Checkout: an unpaid one-time session keeps its place under a payment link's limit until its invoice is voided, and
+  a promotion code redemption used by an unpaid submission is not returned. Submissions are capped at 10 a minute per IP.
+- A portal link and the login unlock link act on a plain GET (a mail scanner that opens links uses them up); signup
+  tells whether an email is registered.
+- Hosted pages send `frame-ancestors` only, not a full CSP; no trusted-hosts list is set (emails are built on
+  `APP_URL` in queue workers, so keep `QUEUE_CONNECTION` off `sync`).
+- The Filament export download route runs outside the dashboard's idle-timeout middleware; CSV exports, email changes
+  and entering live mode are not in the audit log.
+- SEP: the verify answer is not tied to the payment by a unique `RefNum` claim, and the amount field it reads must be
+  confirmed in the bank's sandbox (step 1 of the pilot plan).
+- Test mode: any request may name a `test_clock`, which also moves signed-link expiry inside that request.
+- Editing the quantity of a usage invoice item the system created reprices it and leaves its `usage` record stale.
+- Sandbox: a dashboard "reset now" runs inside the request, and eight small tables it empties have no index on
+  `account_id`; `billing:webhooks:prune` deletes in single statements.

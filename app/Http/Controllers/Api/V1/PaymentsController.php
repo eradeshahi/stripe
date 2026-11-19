@@ -9,6 +9,7 @@ use App\Billing\Services\PaymentService;
 use App\Billing\Support\BillingContext;
 use App\Billing\Support\Expand;
 use App\Billing\Support\Page;
+use App\Billing\Support\RedirectUrlGuard;
 use App\Http\Controllers\Controller;
 use App\Http\Resources\PaymentResource;
 use App\Http\Rules\Metadata;
@@ -75,7 +76,7 @@ class PaymentsController extends Controller
         $payment = $this->payments->start(
             Invoice::query()->findOrFail($data['invoice']),
             $data['provider'] ?? null,
-            array_filter(['return_url' => $data['return_url'] ?? null, 'payment_gateway' => $data['payment_gateway'] ?? null]),
+            array_filter(['return_url' => app(RedirectUrlGuard::class)->assert($data['return_url'] ?? null, 'return_url'), 'payment_gateway' => $data['payment_gateway'] ?? null]),
         );
 
         if (isset($data['metadata']) && $payment->metadata === null) {

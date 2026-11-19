@@ -43,11 +43,17 @@ class Payment extends Model
             && array_key_exists('reported_amount', $this->provider_details ?? []);
     }
 
-    /** What the gateway holds for this payment: its amount once succeeded, the reported amount of an unkept mismatch, else nothing. */
+    /** The bank confirmed the money and then refused the reversal the driver asked for: it is still at the bank (PaymentService::holdUnreversed). */
+    public function isHeldUnreversed(): bool
+    {
+        return $this->status === PaymentStatus::Failed && str_ends_with((string) $this->failure_code, '_not_reversed');
+    }
+
+    /** What the gateway holds for this payment: its amount once succeeded or held unreversed, the reported amount of an unkept mismatch, else nothing. */
     public function collectedAmount(): int
     {
         return match (true) {
-            $this->status === PaymentStatus::Succeeded => $this->amount,
+            $this->status === PaymentStatus::Succeeded, $this->isHeldUnreversed() => $this->amount,
             $this->isUnkeptMismatch() => (int) ($this->provider_details['reported_amount'] ?? $this->amount),
             default => 0,
         };
@@ -75,7 +81,7 @@ class Payment extends Model
     /** Refunds can be recorded or issued only for money the gateway holds. */
     public function isRefundable(): bool
     {
-        return $this->status === PaymentStatus::Succeeded || $this->isUnkeptMismatch();
+        return $this->status === PaymentStatus::Succeeded || $this->isUnkeptMismatch() || $this->isHeldUnreversed();
     }
 
     /**

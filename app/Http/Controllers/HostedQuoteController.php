@@ -58,7 +58,7 @@ class HostedQuoteController extends Controller
             $quote->load(['lineItems', 'customer']);
 
             return $this->secure(Pdf::loadView('hosted.pdf-quote', ['quote' => $quote, 'account' => $account, 'testMode' => ! $quote->livemode])
-                ->download("quote-{$quote->number}.pdf"));
+                ->download('quote-'.HostedInvoiceController::fileName((string) $quote->number).'.pdf'));
         });
     }
 

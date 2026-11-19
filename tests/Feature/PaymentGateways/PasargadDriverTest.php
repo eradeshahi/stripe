@@ -171,6 +171,8 @@ class PasargadDriverTest extends TestCase
         $this->reverse = ['resultCode' => 13100, 'resultMsg' => 'refused'];
         $this->back($second, $return);
         $this->assertSame('amount_mismatch_not_reversed', $second->fresh()->failure_code);
+        $this->assertNotNull($second->fresh()->requires_refund_at);
+        $this->assertTrue($second->fresh()->isRefundable());
         $this->assertSame(InvoiceStatus::Open, $invoice->fresh()->status);
     }
 

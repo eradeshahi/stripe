@@ -142,9 +142,11 @@ class SandboxSettingsPage extends Page
                 $settings['sandbox_reset'] = $interval;
             }
 
-            $account->forceFill(['settings' => $settings])->save();
+            $changed = $before !== ($settings['sandbox_reset'] ?? null);
+            // A new schedule counts from now: picking "daily" is not a way to reset at once without the password.
+            $account->forceFill(['settings' => $settings] + ($changed ? ['sandbox_schedule_from' => now()] : []))->save();
 
-            if ($before !== ($settings['sandbox_reset'] ?? null)) {
+            if ($changed) {
                 app(AuditLogger::class)->record('sandbox.schedule_changed', $account, ['interval' => $before], ['interval' => $settings['sandbox_reset'] ?? null]);
             }
         });

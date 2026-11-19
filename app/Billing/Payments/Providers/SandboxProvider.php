@@ -78,6 +78,7 @@ final class SandboxProvider extends AbstractGatewayDriver
     /** The simulated checkout stored what the tester chose; nothing here comes from the browser. */
     public function verifyReturn(Payment $payment, Request $request): PaymentResult
     {
+        $this->assertTestMode();
         $choice = (array) ($payment->provider_details['sandbox'] ?? []);
         $reference = $this->reference($payment);
         $card = (string) ($choice['card'] ?? '');

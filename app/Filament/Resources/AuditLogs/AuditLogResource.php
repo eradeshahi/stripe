@@ -14,6 +14,7 @@ use Filament\Schemas\Schema;
 use Filament\Support\Icons\Heroicon;
 use Filament\Tables\Columns\TextColumn;
 use Filament\Tables\Table;
+use Illuminate\Support\Facades\Gate;
 use UnitEnum;
 
 class AuditLogResource extends Resource
@@ -21,6 +22,12 @@ class AuditLogResource extends Resource
     use TranslatesResourceLabels;
 
     protected static ?string $model = AuditLog::class;
+
+    /** Before/after values, member emails, IPs and sign-in events: for the people who manage the account. */
+    public static function canAccess(): bool
+    {
+        return Gate::allows('settings.write');
+    }
 
     protected static string|BackedEnum|null $navigationIcon = Heroicon::OutlinedClipboardDocumentList;
 

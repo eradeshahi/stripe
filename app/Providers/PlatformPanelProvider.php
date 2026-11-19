@@ -5,6 +5,7 @@ namespace App\Providers;
 use App\Filament\Auth\Login;
 use App\Filament\Platform\Pages\PlatformDashboard;
 use App\Http\Middleware\DashboardSecurityHeaders;
+use App\Http\Middleware\EnforceDashboardSecurity;
 use App\Http\Middleware\EnforceSessionTimeouts;
 use Filament\Auth\MultiFactor\App\AppAuthentication;
 use Filament\Http\Middleware\Authenticate;
@@ -59,6 +60,6 @@ class PlatformPanelProvider extends PanelProvider
                 DisableBladeIconComponents::class,
                 DispatchServingFilamentEvent::class,
             ])
-            ->authMiddleware([EnforceSessionTimeouts::class, Authenticate::class], isPersistent: true);
+            ->authMiddleware([EnforceSessionTimeouts::class, Authenticate::class, EnforceDashboardSecurity::class], isPersistent: true);
     }
 }

@@ -16,7 +16,7 @@ use Symfony\Component\HttpFoundation\Response;
  */
 class EnforceDashboardSecurity
 {
-    private const ALWAYS_ALLOWED = ['filament.dashboard.auth.logout'];
+    private const ALWAYS_ALLOWED = ['filament.dashboard.auth.logout', 'filament.platform.auth.logout'];
 
     public function handle(Request $request, Closure $next): Response
     {
@@ -30,7 +30,12 @@ class EnforceDashboardSecurity
         $setUp = 'filament.dashboard.auth.multi-factor-authentication.set-up-required';
 
         if ($user->must_change_password && ! $request->routeIs($profile)) {
-            return redirect()->to(Filament::getProfileUrl());
+            return redirect()->to(Filament::getPanel('dashboard')->getProfileUrl());
+        }
+
+        // The platform panel enforces MFA through its own Filament setting; it shares only the forced password change.
+        if (Filament::getCurrentPanel()?->getId() !== 'dashboard') {
+            return $next($request);
         }
 
         // A self-service signup confirms its email first (Filament's verification prompt), then sets up MFA.

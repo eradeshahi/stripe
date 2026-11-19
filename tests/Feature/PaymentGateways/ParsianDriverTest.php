@@ -10,6 +10,7 @@ use App\Models\Invoice;
 use App\Models\Payment;
 use App\Models\PaymentGateway;
 use Illuminate\Http\Client\Request as HttpRequest;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
 use Tests\Support\Gateways\FakesSoap;
@@ -162,6 +163,22 @@ class ParsianDriverTest extends TestCase
         $this->assertSame(PaymentStatus::RequiresAction, $payment->fresh()->status);
     }
 
+    public function test_a_return_waits_for_the_verification_already_running_and_asks_the_bank_nothing(): void
+    {
+        $this->gateway();
+        [$payment, $return] = $this->start($this->invoice());
+        config(['billing.payments.verify_lock_wait' => 0]);
+
+        // Another return of this payment is being verified: a tampered second one must not reach the bank beside it.
+        $lock = Cache::lock("payment-verify:{$payment->id}", 60);
+        $this->assertTrue($lock->get());
+        $this->post($return, $this->postBack($payment, ['Amount' => '1']));
+        $lock->release();
+
+        $this->assertSame(['SalePaymentRequest'], $this->operations());
+        $this->assertSame(PaymentStatus::RequiresAction, $payment->fresh()->status);
+    }
+
     public function test_an_amount_that_differs_from_the_invoice_is_reversed_and_never_pays_it(): void
     {
         $this->gateway();
@@ -177,6 +194,8 @@ class ParsianDriverTest extends TestCase
         $this->status['ReversalRequest'] = '-1';
         $this->post($return, $this->postBack($second, ['Amount' => '260000']));
         $this->assertSame('amount_mismatch_not_reversed', $second->fresh()->failure_code);
+        $this->assertNotNull($second->fresh()->requires_refund_at);
+        $this->assertTrue($second->fresh()->isRefundable());
         $this->assertSame(InvoiceStatus::Open, $invoice->fresh()->status);
     }
 

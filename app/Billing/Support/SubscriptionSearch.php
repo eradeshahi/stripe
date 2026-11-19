@@ -85,7 +85,7 @@ final class SubscriptionSearch
 
         [, $negated, $field, $operator, $raw] = $m;
         $isNull = $raw === 'null';
-        $value = $isNull ? null : (in_array($raw[0], ["'", '"'], true) ? stripcslashes(substr($raw, 1, -1)) : $raw);
+        $value = $isNull ? null : (in_array($raw[0], ["'", '"'], true) ? preg_replace('/\\\\(.)/s', '$1', substr($raw, 1, -1)) : $raw);
 
         $apply = function (Builder $q) use ($field, $operator, $value, $isNull): void {
             if (str_starts_with($field, 'metadata[')) {

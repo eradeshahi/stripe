@@ -53,7 +53,8 @@ class TeamManager
     }
 
     /**
-     * An existing user gets access at once; a new email gets a single-use invitation link and chooses a password.
+     * Every new member gets a single-use invitation link. A new email chooses a password there; someone who already
+     * has a login joins only by accepting while signed in, so no owner can pull another account's user into theirs.
      *
      * @return array{user: ?User, invitation: ?TeamInvitation}
      */
@@ -68,26 +69,10 @@ class TeamManager
             throw ValidationException::withMessages(['email' => __('This user is already a member of the account.')]);
         }
 
-        if ($existing === null) {
-            $invitation = $this->invitations->invite($this->context->account(), $email, $role, Auth::user());
-            $this->audit->record('team_member.invited', $invitation, null, ['email' => $email, 'role' => $role->value]);
+        $invitation = $this->invitations->invite($this->context->account(), $email, $role, Auth::user());
+        $this->audit->record('team_member.invited', $invitation, null, ['email' => $email, 'role' => $role->value]);
 
-            return ['user' => null, 'invitation' => $invitation];
-        }
-
-        DB::transaction(function () use ($existing, $role): void {
-            if ($existing->account_id === null) {
-                $existing->forceFill(['account_id' => $this->context->accountId(), 'role' => $role])->save();
-            } else {
-                $existing->memberships()->attach($this->context->accountId(), ['role' => $role->value]);
-            }
-        });
-
-        $this->audit->record('team_member.added', $existing, null, [
-            'email' => $existing->email, 'role' => $role->value, 'new_user' => false,
-        ]);
-
-        return ['user' => $existing, 'invitation' => null];
+        return ['user' => null, 'invitation' => $invitation];
     }
 
     /** Owners can lift a lock caused by failed sign-ins. */
@@ -97,6 +82,11 @@ class TeamManager
 
         if ($this->roleOf($user) === null) {
             throw ValidationException::withMessages(['user' => __('This user is not a member of the account.')]);
+        }
+
+        // The lock protects the login itself: only the account the user belongs to first may lift it.
+        if ($user->account_id !== $this->context->accountId()) {
+            throw ValidationException::withMessages(['user' => __('Only the owner of this member\'s own account can unlock their login.')]);
         }
 
         app(AccountLock::class)->unlock($user, 'owner');

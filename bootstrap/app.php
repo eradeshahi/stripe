@@ -7,6 +7,7 @@ use App\Http\Middleware\AssignRequestId;
 use App\Http\Middleware\AuthenticateApiKey;
 use App\Http\Middleware\EnforceKeyScope;
 use App\Http\Middleware\Idempotency;
+use App\Http\Middleware\LimitPerAccount;
 use App\Http\Middleware\RateLimitApiKey;
 use App\Http\Middleware\RejectMalformedInput;
 use Illuminate\Foundation\Application;
@@ -41,6 +42,7 @@ return Application::configure(basePath: dirname(__DIR__))
             'billing.ratelimit' => RateLimitApiKey::class,
             'billing.idempotency' => Idempotency::class,
             'billing.scope' => EnforceKeyScope::class,
+            'billing.limit' => LimitPerAccount::class,
         ]);
 
         // The tenant context must exist before route-model binding resolves any model.

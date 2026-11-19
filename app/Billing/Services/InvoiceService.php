@@ -95,9 +95,11 @@ class InvoiceService
                 $invoice->update(['automatically_finalizes_at' => now()->addHour(), 'discount_ids' => $this->discountsFor($invoice)->pluck('id')->all()]);
             }
 
+            // Only as many pending items as fit, oldest first: more than MAX_LINES would refuse the invoice and stop
+            // the renewal for good. The rest stay pending for the next invoice.
             $claimed = $this->addLines($invoice, [
                 ...$lines,
-                ...$this->pendingLines($invoice->customer_id, $invoice->subscription_id, $invoice->currency),
+                ...$this->pendingLines($invoice->customer_id, $invoice->subscription_id, $invoice->currency, self::MAX_LINES - count($lines)),
             ]);
             $this->recalculate($invoice);
             $this->events->record('invoice.created', $invoice);
@@ -167,7 +169,7 @@ class InvoiceService
                 'metadata' => $data['metadata'] ?? null,
             ]);
 
-            $claimed = $include ? $this->addLines($invoice, $this->pendingLines($customer->id, $subscription?->id, $currency)) : [];
+            $claimed = $include ? $this->addLines($invoice, $this->pendingLines($customer->id, $subscription?->id, $currency, self::MAX_LINES)) : [];
 
             if (array_key_exists('discounts', $data)) {
                 $this->setDiscounts($invoice, $data['discounts']);
@@ -880,6 +882,11 @@ class InvoiceService
                     return;
                 }
 
+                // The closed period bills at the price the line was drafted with, not one the item changed to since.
+                if ($line->price_id && $line->price_id !== $item->price_id && ($drafted = Price::query()->with('product')->find($line->price_id))?->isMetered()) {
+                    $item->setRelation('price', $drafted);
+                }
+
                 $explained = app(UsageAggregator::class)->explain($item, $line->period_start, $line->period_end);
                 $usage = $explained['quantity'];
                 $amount = $item->price->amountForQuantity($usage, $invoice->currency);
@@ -905,9 +912,9 @@ class InvoiceService
      *
      * @return list<array<string, mixed>>
      */
-    public function pendingLines(string $customerId, ?string $subscriptionId, string $currency): array
+    public function pendingLines(string $customerId, ?string $subscriptionId, string $currency, ?int $limit = null): array
     {
-        return $this->sweepable($customerId, $subscriptionId, $currency)->get()->map(fn (InvoiceItem $item) => $this->lineFromItem($item))->all();
+        return $this->sweepable($customerId, $subscriptionId, $currency)->when($limit !== null, fn (Builder $q) => $q->limit(max(0, (int) $limit)))->get()->map(fn (InvoiceItem $item) => $this->lineFromItem($item))->all();
     }
 
     /** @return array<string, mixed> */

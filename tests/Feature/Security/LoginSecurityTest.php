@@ -3,8 +3,10 @@
 namespace Tests\Feature\Security;
 
 use App\Billing\Enums\UserRole;
+use App\Billing\Support\BillingContext;
 use App\Filament\Auth\Login;
 use App\Filament\Pages\TeamSettingsPage;
+use App\Filament\Support\TeamManager;
 use App\Models\AuditLog;
 use App\Models\SecurityEvent;
 use App\Models\User;
@@ -13,6 +15,7 @@ use App\Notifications\Security\SecurityAlert;
 use App\Security\LoginThrottle;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Notification;
+use Illuminate\Validation\ValidationException;
 use Livewire\Livewire;
 use Tests\TestCase;
 
@@ -128,6 +131,26 @@ class LoginSecurityTest extends TestCase
         $this->assertTrue($this->user->fresh()->isLocked(), 'the link only lifts the lock it was sent for');
 
         $this->get(str_replace('lock=', 'lock=1', $url))->assertForbidden();
+    }
+
+    public function test_the_owner_of_another_account_the_user_joined_cannot_lift_the_lock(): void
+    {
+        $elsewhere = $this->createAccount('Elsewhere');
+        $this->user->memberships()->attach($elsewhere->id, ['role' => UserRole::Viewer->value]);
+        $this->user->forceFill(['locked_at' => now(), 'failed_login_attempts' => 10])->saveQuietly();
+        $owner = User::create([
+            'name' => 'Other owner', 'email' => 'other-owner@example.com', 'password' => 'owner-password-1',
+            'account_id' => $elsewhere->id, 'role' => UserRole::Owner,
+        ]);
+        $this->strictDashboardSecurity = false;
+        $this->actingAs($owner);
+
+        try {
+            app(BillingContext::class)->runAs($elsewhere, false, fn () => app(TeamManager::class)->unlock($this->user));
+            $this->fail('The lock was lifted.');
+        } catch (ValidationException) {
+            $this->assertTrue($this->user->fresh()->isLocked());
+        }
     }
 
     public function test_an_owner_can_unlock_a_member(): void

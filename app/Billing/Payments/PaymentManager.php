@@ -41,7 +41,7 @@ class PaymentManager extends Manager
 
     /**
      * Drivers are mode-aware: live credentials sit at the provider's top level, test credentials under its
-     * `test` key. In production a test-mode request never falls back to the live credentials.
+     * `test` key. Outside a developer's machine a test-mode request never falls back to the live credentials.
      *
      * @param  string|null  $driver
      */
@@ -108,8 +108,10 @@ class PaymentManager extends Manager
             return $config;
         }
 
-        return $this->container->isProduction()
-            ? $test + ['endpoint' => null, 'token' => null, 'webhook_secret' => null] + $config
-            : $test + $config;
+        // Only a developer's machine may reuse the one configured endpoint for test mode: a server named "staging"
+        // or "prod" must never send test payments to the live endpoint.
+        return $this->container->environment('local', 'testing')
+            ? $test + $config
+            : $test + ['endpoint' => null, 'token' => null, 'webhook_secret' => null] + $config;
     }
 }

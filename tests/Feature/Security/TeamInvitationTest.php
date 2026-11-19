@@ -58,6 +58,33 @@ class TeamInvitationTest extends TestCase
         $this->get('/dashboard/invitations/'.$this->token)->assertOk()->assertSee('invalid, already used or expired');
     }
 
+    public function test_someone_with_a_login_joins_only_by_accepting_while_signed_in_as_themselves(): void
+    {
+        $account = $this->billingAccount();
+        $invitee = User::create([
+            'name' => 'Elsewhere', 'email' => 'new@example.com', 'password' => 'secret-pass',
+            'account_id' => $this->createAccount('Elsewhere')->id, 'role' => UserRole::Owner,
+        ]);
+        $stranger = User::create([
+            'name' => 'Stranger', 'email' => 'stranger@example.com', 'password' => 'secret-pass',
+            'account_id' => $this->createAccount('Third')->id, 'role' => UserRole::Owner,
+        ]);
+
+        // Not signed in: no password form for an existing login, and nothing to submit.
+        Livewire::test(AcceptInvitation::class, ['token' => $this->token])->assertSee('You already have a login')->call('join')->assertForbidden();
+        $this->accept()->assertForbidden();
+
+        // Holding the link is not enough for someone else.
+        $this->actingAs($stranger);
+        Livewire::test(AcceptInvitation::class, ['token' => $this->token])->call('join')->assertForbidden();
+        $this->assertNull($invitee->fresh()->roleIn($account->id));
+
+        $this->actingAs($invitee);
+        Livewire::test(AcceptInvitation::class, ['token' => $this->token])->call('join')->assertRedirect();
+        $this->assertSame(UserRole::Admin, $invitee->fresh()->roleIn($account->id));
+        $this->assertNotNull(TeamInvitation::query()->value('accepted_at'));
+    }
+
     public function test_the_invitation_expires_after_72_hours(): void
     {
         $this->travel(73)->hours();

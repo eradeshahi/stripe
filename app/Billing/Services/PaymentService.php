@@ -26,6 +26,8 @@ use App\Models\PaymentMethod;
 use App\Models\ProviderCallback;
 use App\Models\Refund;
 use App\Models\Subscription;
+use Carbon\CarbonImmutable;
+use Illuminate\Contracts\Cache\LockTimeoutException;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\UniqueConstraintViolationException;
@@ -302,7 +304,7 @@ class PaymentService
             throw BillingException::missing('No such payment.');
         }
 
-        return $this->context->runAs($account, (bool) $found->livemode, function () use ($found, $request): Payment {
+        return $this->context->runAs($account, (bool) $found->livemode, fn () => $this->serialized($found->id, function () use ($found, $request): Payment {
             $payment = Payment::query()->findOrFail($found->id);
             $target = $this->gateways->forStoredPayment($payment);
 
@@ -331,7 +333,23 @@ class PaymentService
             }
 
             return $this->apply($payment, $result);
-        });
+        }));
+    }
+
+    /**
+     * One verification of a payment at a time. A second return (or a reconciliation) running beside the first would
+     * ask the bank again after the first one settled, and a driver may then reverse or capture on its answer; waiting
+     * here, it finds the payment final instead.
+     *
+     * @param  callable(): Payment  $verify
+     */
+    private function serialized(string $paymentId, callable $verify): Payment
+    {
+        try {
+            return Cache::lock("payment-verify:{$paymentId}", 120)->block((int) config('billing.payments.verify_lock_wait', 15), $verify);
+        } catch (LockTimeoutException) {
+            return Payment::query()->findOrFail($paymentId);
+        }
     }
 
     /**
@@ -349,7 +367,7 @@ class PaymentService
             return $found;
         }
 
-        return $this->context->runAs($account, (bool) $found->livemode, function () use ($found): Payment {
+        return $this->context->runAs($account, (bool) $found->livemode, fn () => $this->serialized($found->id, function () use ($found): Payment {
             $payment = Payment::query()->find($found->id);
             $invoice = $payment ? Invoice::query()->find($payment->invoice_id) : null;
 
@@ -374,7 +392,7 @@ class PaymentService
             }
 
             return $this->apply($payment, $result);
-        });
+        }));
     }
 
     /**
@@ -429,6 +447,22 @@ class PaymentService
                 throw new BillingException('Refund amount must be between 1 and the refundable amount (:refundable).', param: 'amount', errorCode: 'amount_too_large', replace: ['refundable' => $refundable]);
             }
 
+            // An earlier attempt for this amount ended without an answer and the gateway has since reported a refund of
+            // that amount (mirrored from its webhook): that is the refund asked for, not a reason to issue another.
+            $unanswered = "payment-refund-unanswered:{$payment->id}:{$amount}";
+
+            if (($since = Cache::get($unanswered)) !== null) {
+                $mirrored = Refund::query()->where('payment_id', $payment->id)->where('amount', $amount)
+                    ->where('issued_via', Refund::VIA_MIRRORED)->whereIn('status', [RefundStatus::Pending, RefundStatus::Succeeded])
+                    ->where('created_at', '>=', CarbonImmutable::createFromTimestamp((int) $since))->oldest('id')->first();
+
+                if ($mirrored) {
+                    Cache::forget($unanswered);
+
+                    return $mirrored;
+                }
+            }
+
             try {
                 $result = $target->driver->refund($payment, $amount, $data['reason'] ?? null);
             } catch (BillingException $e) {
@@ -436,6 +470,13 @@ class PaymentService
             } catch (Throwable $e) {
                 report($e);
                 $result = null;
+            }
+
+            // No refund id came back (a timeout, a 5xx): the gateway may still have created it.
+            if ($result === null || blank($result->reference)) {
+                Cache::add($unanswered, now()->getTimestamp(), now()->addDay());
+            } else {
+                Cache::forget($unanswered);
             }
 
             // A refund the gateway created but failed is kept, so the next attempt gets a new idempotency key.
@@ -521,6 +562,10 @@ class PaymentService
                 $result->reference && $payment->provider_reference === null && $payment->update(['provider_reference' => $result->reference]);
 
                 return $payment;
+            }
+
+            if ($result->status === PaymentStatus::Failed && str_ends_with((string) $result->failureCode, '_not_reversed')) {
+                return $this->holdUnreversed($payment, $result);
             }
 
             if ($result->status === PaymentStatus::Succeeded && $this->amountMismatch($payment, $result)) {
@@ -628,6 +673,27 @@ class PaymentService
             'failure_code' => 'amount_mismatch',
             'failure_message' => 'The gateway reported another amount than the payment and nothing was refunded: refund it at the gateway.',
             'provider_details' => array_merge($payment->provider_details ?? [], ['reported_amount' => $result->amount, 'reported_currency' => $result->currency]),
+            'requires_refund_at' => now(),
+        ]);
+
+        $this->events->record('payment.failed', $payment);
+        $this->events->record('payment.requires_refund', $payment);
+
+        return $payment;
+    }
+
+    /**
+     * The bank confirmed the money, the driver refused it (another amount, a failed settle) and the bank then refused
+     * the reversal: the money is still there. Not a decline, so no dunning attempt; a human refunds it at the bank.
+     */
+    private function holdUnreversed(Payment $payment, PaymentResult $result): Payment
+    {
+        $payment->update([
+            'status' => PaymentStatus::Failed,
+            'provider_reference' => $result->reference ?? $payment->provider_reference,
+            'failure_code' => $result->failureCode,
+            'failure_message' => $result->failureMessage,
+            'provider_details' => $result->details ? array_merge($payment->provider_details ?? [], $result->details) : $payment->provider_details,
             'requires_refund_at' => now(),
         ]);
 

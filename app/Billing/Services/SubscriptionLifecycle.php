@@ -2,12 +2,16 @@
 
 namespace App\Billing\Services;
 
+use App\Billing\Enums\BillingReason;
 use App\Billing\Enums\CollectionMethod;
 use App\Billing\Enums\InvoiceStatus;
 use App\Billing\Enums\SubscriptionStatus;
+use App\Billing\Exceptions\BillingException;
 use App\Models\BillingSettings;
 use App\Models\Event;
+use App\Models\Invoice;
 use App\Models\Subscription;
+use App\Models\SubscriptionItem;
 use App\Models\SubscriptionSchedule;
 use Carbon\CarbonImmutable;
 
@@ -149,6 +153,18 @@ class SubscriptionLifecycle
      */
     public function end(Subscription $subscription, CarbonImmutable $at, array $attributes = [], ?string $keepCollecting = null): void
     {
+        // A renewal draft waiting for late meter events bills a period that already ended: issue it before collection
+        // stops, or its usage and claimed pending items would never be billed.
+        $subscription->invoices()->where('status', InvoiceStatus::Draft)->where('billing_reason', BillingReason::SubscriptionCycle)
+            ->where('auto_advance', true)->whereNotNull('automatically_finalizes_at')->get()
+            ->each(function (Invoice $renewal) use ($subscription): void {
+                try {
+                    app(InvoiceService::class)->finalizeForSubscription($subscription, $renewal);
+                } catch (BillingException $e) {
+                    report($e);
+                }
+            });
+
         $this->transition($subscription, SubscriptionStatus::Canceled, [
             'ended_at' => $at,
             'canceled_at' => $subscription->canceled_at ?? now(),
@@ -157,6 +173,7 @@ class SubscriptionLifecycle
 
         $this->stopCollection($subscription, $keepCollecting);
         $this->endSchedule($subscription);
+        $subscription->items()->with('price')->get()->each(fn (SubscriptionItem $item) => app(UsageAggregator::class)->handOver($item, $at));
     }
 
     /** A managed subscription that ends outside its schedule (DELETE, dunning, customer deletion) cancels the schedule. */

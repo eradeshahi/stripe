@@ -33,7 +33,13 @@ class SandboxCheckoutController extends Controller
             'open' => $payment->status === PaymentStatus::RequiresAction,
             'cards' => SandboxProvider::CARDS,
             'token' => $token,
-        ])->header('X-Robots-Tag', 'noindex')));
+        ])->withHeaders([
+            'X-Robots-Tag' => 'noindex, nofollow',
+            'Cache-Control' => 'no-store, private',
+            'Referrer-Policy' => 'no-referrer',
+            'X-Frame-Options' => 'DENY',
+            'Content-Security-Policy' => "frame-ancestors 'none'",
+        ])));
     }
 
     public function decide(Request $request, string $token): RedirectResponse

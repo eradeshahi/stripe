@@ -9,6 +9,7 @@ use App\Models\Account;
 use App\Models\BillingPortalConfiguration;
 use App\Models\ReportRun;
 use App\Models\User;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
 use Livewire\Livewire;
@@ -104,6 +105,11 @@ class SandboxResetTest extends TestCase
         config(['billing.sandbox.reset' => '10']);
         $account->refresh()->forceFill(['settings' => []])->save();
         $this->assertEquals($account->sandbox_reset_at->addDays(10), $sandbox->nextResetAt($account));
+
+        $lock = Cache::lock("sandbox-reset:{$account->id}", 60);
+        $this->assertTrue($lock->get());
+        $this->assertNull($sandbox->reset($account));
+        $lock->release();
     }
 
     public function test_owner_sets_the_schedule_and_resets_from_the_dashboard(): void
@@ -120,6 +126,11 @@ class SandboxResetTest extends TestCase
 
         Livewire::test(SandboxSettingsPage::class)->fillForm(['interval' => 'weekly'])->call('save')->assertHasNoFormErrors();
         $this->assertSame('weekly', $this->billingAccount()->fresh()->settings['sandbox_reset']);
+
+        // An old account that picks a schedule is not due at once: the interval counts from the change.
+        $this->billingAccount()->forceFill(['created_at' => now()->subYear(), 'sandbox_schedule_from' => null, 'settings' => []])->save();
+        Livewire::test(SandboxSettingsPage::class)->fillForm(['interval' => 'weekly'])->call('save')->assertHasNoFormErrors();
+        $this->assertFalse(app(SandboxReset::class)->isDue($this->billingAccount()->fresh()));
 
         Livewire::test(SandboxSettingsPage::class)->callAction('resetNow')->assertNotified();
         $this->assertSame(0, $this->rows('customers', $this->billingAccount(), false));

@@ -14,6 +14,8 @@ use Filament\Schemas\Components\Form;
 use Filament\Schemas\Components\Text;
 use Filament\Schemas\Schema;
 use Illuminate\Contracts\Support\Htmlable;
+use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
 use Livewire\Attributes\Locked;
 
@@ -34,10 +36,16 @@ class AcceptInvitation extends SimplePage
     /** @var array<string, mixed>|null */
     public ?array $data = [];
 
+    /** The invited email already has a login: that user joins while signed in instead of choosing a password. */
+    #[Locked]
+    public bool $existing = false;
+
     public function mount(string $token): void
     {
         $this->token = $token;
-        $this->email = app(TeamInvitations::class)->find($token)?->email;
+        $invitation = app(TeamInvitations::class)->find($token);
+        $this->email = $invitation?->email;
+        $this->existing = $invitation !== null && app(TeamInvitations::class)->hasLogin($invitation);
         $this->form->fill();
     }
 
@@ -48,7 +56,11 @@ class AcceptInvitation extends SimplePage
 
     public function getSubheading(): string|Htmlable|null
     {
-        return $this->email ? __('Choose a password for :email.', ['email' => $this->email]) : null;
+        return match (true) {
+            $this->email === null => null,
+            $this->existing => __('This invitation is for :email.', ['email' => $this->email]),
+            default => __('Choose a password for :email.', ['email' => $this->email]),
+        };
     }
 
     public function form(Schema $schema): Schema
@@ -70,6 +82,15 @@ class AcceptInvitation extends SimplePage
             ]);
         }
 
+        if ($this->existing) {
+            return $schema->components($this->signedInAsInvitee()
+                ? [Actions::make([Action::make('join')->label('Join the team')->action('join')])->fullWidth()]
+                : [
+                    Text::make(__('You already have a login. Sign in with this email, then open the invitation link again to join.')),
+                    Actions::make([Action::make('login')->label('Sign in')->url(filament()->getLoginUrl())])->fullWidth(),
+                ]);
+        }
+
         return $schema->components([
             Form::make([EmbeddedSchema::make('form')])->id('form')->livewireSubmitHandler('accept')->footer([
                 Actions::make([Action::make('accept')->label('Create my account')->submit('accept')])->fullWidth(),
@@ -77,8 +98,32 @@ class AcceptInvitation extends SimplePage
         ]);
     }
 
+    private function signedInAsInvitee(): bool
+    {
+        return $this->email !== null && Str::lower((string) Auth::user()?->email) === Str::lower($this->email);
+    }
+
+    public function join(): void
+    {
+        abort_unless($this->existing && $this->signedInAsInvitee(), 403);
+
+        try {
+            app(TeamInvitations::class)->join($this->token, Auth::user());
+        } catch (ValidationException $e) {
+            Notification::make()->danger()->title(__('This invitation link is invalid, already used or expired. Ask the account owner for a new one.'))->send();
+
+            return;
+        }
+
+        Notification::make()->success()->title(__('You joined the team'))->body(__('Switch to the account from the account menu.'))->send();
+
+        $this->redirect(filament()->getUrl());
+    }
+
     public function accept(): void
     {
+        abort_if($this->existing, 403);
+
         $state = $this->form->getState();
 
         try {

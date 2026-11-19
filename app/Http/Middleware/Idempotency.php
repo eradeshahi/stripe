@@ -3,6 +3,7 @@
 namespace App\Http\Middleware;
 
 use App\Billing\Exceptions\BillingException;
+use App\Billing\Support\BillingContext;
 use App\Models\IdempotencyKey;
 use Closure;
 use Illuminate\Database\UniqueConstraintViolationException;
@@ -103,7 +104,12 @@ class Idempotency
         $params = $request->all();
         $this->sortKeys($params);
 
-        return hash('sha256', $request->method().' /'.$request->path().' '.json_encode($params));
+        // A restricted key only replays its own requests: a replay skips the controller, and with it the check that
+        // the key may read what the first caller expanded.
+        $key = app(BillingContext::class)->apiKey();
+        $owner = $key?->isRestricted() ? ' restricted:'.$key->getKey() : '';
+
+        return hash('sha256', $request->method().' /'.$request->path().' '.json_encode($params).$owner);
     }
 
     private function sortKeys(array &$value): void

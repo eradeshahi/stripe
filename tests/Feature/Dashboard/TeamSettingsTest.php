@@ -75,9 +75,14 @@ class TeamSettingsTest extends TestCase
             'account_id' => $this->createAccount('Elsewhere')->id, 'role' => UserRole::Owner,
         ]);
 
+        // Someone with a login elsewhere is invited like anyone else: nothing is attached until they accept.
         Livewire::test(TeamSettingsPage::class)
             ->callAction('addMember', ['email' => 'other@example.com', 'role' => 'developer'])
-            ->assertNotified('Member added')
+            ->assertNotified('Invitation sent');
+        $this->assertNull($other->fresh()->roleIn($this->billingAccount()->id));
+        $other->memberships()->attach($this->billingAccount()->id, ['role' => UserRole::Developer->value]);
+
+        Livewire::test(TeamSettingsPage::class)
             ->assertCanSeeTableRecords([$owner, $other])
             ->callTableAction('changeRole', $other, ['role' => 'admin'])
             ->assertTableActionHidden('changeRole', $owner)
@@ -92,7 +97,7 @@ class TeamSettingsTest extends TestCase
         $this->assertNull($other->fresh()->roleIn($this->billingAccount()->id));
         $this->assertNotNull($other->fresh()->account_id);
         $this->assertSame(
-            ['team_member.added', 'team_member.role_changed', 'team_member.removed'],
+            ['team_member.invited', 'team_member.role_changed', 'team_member.removed'],
             AuditLog::query()->oldest('created_at')->pluck('action')->all(),
         );
     }

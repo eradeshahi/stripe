@@ -85,13 +85,17 @@ class UsageAggregator
             ->where('timestamp', '>=', $start)
             ->where('timestamp', '<', $end);
 
-        $count = (clone $events)->count();
+        if ($meter->aggregation === 'last') {
+            $count = (clone $events)->count();
 
-        return match ($meter->aggregation) {
-            'count' => (string) $count,
-            'last' => $this->decimal($events->orderByDesc('timestamp')->orderByDesc('id')->value('value') ?? 0),
-            default => $this->decimal($events->sum('value')),
-        };
+            return $this->decimal($events->orderByDesc('timestamp')->orderByDesc('id')->value('value') ?? 0);
+        }
+
+        // One range scan for both figures: this runs on every ingested event of a threshold customer.
+        $totals = $events->toBase()->selectRaw('count(*) as events, sum(value) as total')->first();
+        $count = (int) ($totals->events ?? 0);
+
+        return $meter->aggregation === 'count' ? (string) $count : $this->decimal($totals->total ?? 0);
     }
 
     /**
@@ -172,6 +176,37 @@ class UsageAggregator
         return is_string($value) && is_numeric($value) && ! str_contains(strtolower($value), 'e')
             ? bcadd($value, '0', self::SCALE)
             : number_format((float) $value, self::SCALE, '.', '');
+    }
+
+    /**
+     * The item stops billing its meter (its subscription ended or paused, or it was removed). The next item of the
+     * customer on that meter becomes the one that bills, from this moment, so usage this item billed is not billed again.
+     */
+    public function handOver(SubscriptionItem $item, CarbonImmutable $at): void
+    {
+        $meterId = $item->price?->meter_id;
+
+        if (! $meterId || $this->earlierItemOnMeter($item, $meterId)) {
+            return;
+        }
+
+        $statuses = array_map(fn (SubscriptionStatus $status) => $status->value, SubscriptionStatus::billable());
+        $subscriptionIds = Subscription::query()
+            ->where('customer_id', $item->subscription->customer_id)
+            ->whereKeyNot($item->subscription_id)
+            ->whereIn('status', $statuses)
+            ->pluck('id');
+
+        $next = $subscriptionIds->isEmpty() ? null : SubscriptionItem::query()
+            ->whereIn('subscription_id', $subscriptionIds)
+            ->whereHas('price', fn ($q) => $q->where('meter_id', $meterId))
+            ->orderBy('created_at')
+            ->orderBy('id')
+            ->first();
+
+        if ($next && (! $next->usage_from || $next->usage_from->lessThan($at))) {
+            $next->update(['usage_from' => $at]);
+        }
     }
 
     private function earlierItemOnMeter(SubscriptionItem $item, string $meterId): ?string

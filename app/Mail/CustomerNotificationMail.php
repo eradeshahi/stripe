@@ -47,7 +47,14 @@ class CustomerNotificationMail extends Mailable
 
     public function content(): Content
     {
-        return new Content(markdown: 'mail.customer.'.$this->template, with: ['business' => $this->business, ...$this->data]);
+        $data = $this->data;
+
+        // The customer's name is typed by the customer (checkout, portal): on one line it cannot start a markdown block.
+        if (is_string($data['name'] ?? null)) {
+            $data['name'] = trim((string) preg_replace('/[\s\p{C}]+/u', ' ', $data['name']));
+        }
+
+        return new Content(markdown: 'mail.customer.'.$this->template, with: ['business' => $this->business, ...$data]);
     }
 
     /** The layout components cannot see the template's data, so the branding is shared for this render only. */

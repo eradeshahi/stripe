@@ -22,7 +22,10 @@ Route::middleware('billing.scope:webhook_endpoints,write')->group(function (): v
     Route::post('webhook_endpoints/{webhookEndpoint}', [WebhookEndpointsController::class, 'update']);
     Route::delete('webhook_endpoints/{webhookEndpoint}', [WebhookEndpointsController::class, 'destroy']);
     Route::post('webhook_endpoints/{webhookEndpoint}/rotate_secret', [WebhookEndpointsController::class, 'rotateSecret']);
-    Route::post('webhook_endpoints/{webhookEndpoint}/test', [WebhookEndpointsController::class, 'test']);
-    Route::post('webhook_deliveries/{webhookDelivery}/resend', [WebhookDeliveriesController::class, 'resend']);
-    Route::post('events/{event}/resend', [EventsController::class, 'resend']);
+    // Each of these sends a request to a merchant-chosen URL: capped so the platform cannot be used to flood one.
+    Route::middleware('billing.limit:webhook_sends,30')->group(function (): void {
+        Route::post('webhook_endpoints/{webhookEndpoint}/test', [WebhookEndpointsController::class, 'test']);
+        Route::post('webhook_deliveries/{webhookDelivery}/resend', [WebhookDeliveriesController::class, 'resend']);
+        Route::post('events/{event}/resend', [EventsController::class, 'resend']);
+    });
 });

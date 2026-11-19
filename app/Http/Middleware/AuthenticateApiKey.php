@@ -7,6 +7,7 @@ use App\Billing\Support\AccountAccess;
 use App\Billing\Support\BillingContext;
 use App\Models\ApiKey;
 use Closure;
+use Illuminate\Cache\RateLimiter;
 use Illuminate\Http\Request;
 use Symfony\Component\HttpFoundation\Response;
 
@@ -18,7 +19,20 @@ class AuthenticateApiKey
     {
         $token = $request->bearerToken() ?? ($request->getUser() ?: null);
 
+        // Requests without a valid key have no per-key limit: they are capped per IP before any lookup, and past the
+        // cap they are not logged either, so a flood cannot fill the request log.
+        $failures = 'billing:authfail:'.$request->ip();
+        $limiter = app(RateLimiter::class);
+
+        if ($limiter->tooManyAttempts($failures, (int) config('billing.rate_limit.unauthenticated_per_minute', 60))) {
+            $request->attributes->set('billing.skip_log', true);
+
+            throw BillingException::rateLimited(max(1, $limiter->availableIn($failures)));
+        }
+
         if (! $token) {
+            $limiter->hit($failures, 60);
+
             throw BillingException::unauthenticated(
                 'You did not provide an API key. Send it as "Authorization: Bearer sk_test_...".',
                 'api_key_missing',
@@ -28,6 +42,8 @@ class AuthenticateApiKey
         $key = preg_match('/^(sk|rk)_(test|live)_[A-Za-z0-9]{16,}$/', $token) ? ApiKey::findByToken($token) : null;
 
         if (! $key) {
+            $limiter->hit($failures, 60);
+
             throw BillingException::unauthenticated('Invalid API Key provided: :key', replace: ['key' => $this->mask($token)]);
         }
 

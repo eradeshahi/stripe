@@ -146,6 +146,10 @@ class DunningService
                     'escalate' => $this->escalate($invoice, $subscription, $settings),
                     'final' => $this->giveUp($invoice, $subscription, $settings),
                 };
+
+                if ($step === 'final') {
+                    break;
+                }
             }
 
             return $requested;
