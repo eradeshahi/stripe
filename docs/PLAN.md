@@ -94,7 +94,10 @@ At `current_period_end` the engine:
 7. A payment report at any point → invoice `paid`, subscription back to `active` if nothing else is overdue.
 
 All of these are per-account billing settings (dashboard + `GET/POST /v1/billing_settings`), defaulting to the
-values in `config/billing.php`.
+values in `config/billing.php`. A `billing.dunning_policy` on the subscription, else on its customer, replaces the
+whole schedule (`DunningPolicies::settingsFor()`; never read `BillingSettings::current()` for collection values).
+`access_cutoff_days` (optional) sets `access_suspended_at` on a `past_due` subscription that many days after dunning
+starts: entitlements end, status and requests do not; recovery clears it. See [decisions/0005](decisions/0005-collection-schedule-per-customer.md).
 
 ### 2.6 Outbound webhook security (nobody can hijack or mis-route events)
 1. **Signing**: `Billing-Signature: t=<ts>,v1=<hmac_sha256("<ts>.<body>", whsec)>`; receivers reject when

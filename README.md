@@ -11,6 +11,156 @@ hosted invoice, Checkout) go through a payment gateway the merchant connected (d
 PayPal; more are one class each: [docs/features/payment-gateways.md](docs/features/payment-gateways.md)); without one,
 billing keeps working on the merchant's reports.
 
+## Why this exists
+
+Subscription billing is mostly sold as part of a payment processor. That couples four things that should be separate:
+deciding what a customer owes, collecting the money, the record of how an amount was reached, and the timeline of a
+subscription. Most of the pain teams report with Stripe Billing comes from that coupling, and since 2024 the market has
+moved further towards it: Stripe acquired Metronome, Adyen acquired Orb, and Kong acquired OpenMeter. Stripe now
+documents most of these limits itself.
+
+This engine takes the other position. It speaks the Stripe Billing API you already know (customers, prices,
+subscriptions, invoices, test clocks), keeps all billing state in your own database, and never touches money. It
+decides what is owed and when, asks *your* collector to collect through signed `invoice.payment_requested` webhooks
+(any gateway, a bank transfer, or your accounts-receivable team), and records what you report back.
+
+Each problem below is stated as Stripe's documentation described it in November 2026, then the design that answers
+it, what that design guarantees, and the test or command that proves the guarantee. The reasoning behind each design,
+including the alternatives that were rejected and what each choice costs, is in [docs/decisions](docs/decisions/README.md).
+
+### 1. Billing is locked to the processor that collects
+
+**Problem.** Payments collected outside Stripe lose Smart Retries, recovery emails and the hosted invoice page, and
+still pay the 0.7% Billing fee. Stripe exports card data only to a PCI Level 1 processor and has no export of
+subscriptions, so moving processors means rebuilding every subscription.
+
+**Design.** Billing and money meet at one seam, `GatewayDriver`. A gateway is a driver; having none is a normal state.
+The renewal timeline emits `invoice.payment_requested`, whoever collects answers with `POST /v1/invoices/{id}/pay`
+(full, partial or out of band) or `/payment_failed`, and billing reacts the same way in every case.
+
+**Guarantee.** Switching or adding a processor changes a driver, not your subscriptions, invoices or history.
+
+**Proof.** `tests/Feature/PaymentGateways/NoGatewayTest.php` (billing with no gateway at all), the per-driver tests in
+`tests/Feature/PaymentGateways`, and [docs/integration-guide.md](docs/integration-guide.md).
+
+### 2. Dunning assumes the processor charges the card
+
+**Problem.** A custom retry schedule allows three retries, there is no grace window separate from retries, Smart
+Retries do not apply to money collected elsewhere, and a true pause is unavailable for invoice-billed subscriptions.
+Retry and final-action settings are set at the account level, and the subscription status is the only access signal,
+so "enterprise customers get a month, self-serve customers three days" or "cut access on day 3, keep collecting until
+day 21" is logic every team writes in its own application.
+
+**Design.** One timeline per invoice, independent of who collects: an immediate payment request, requests every few
+hours during a grace window, `past_due` when it ends, requests on configurable retry days, then a final action
+(`cancel`, `unpaid` or `keep_past_due`). Every deadline is computed from `current_period_end`, never from when the
+scheduler happened to run. `POST /pause` freezes the whole timeline (grace, dunning, repeating coupons, schedule
+phases, trial end) and credits the unused time, for invoice-billed subscriptions too.
+
+The schedule is an object, `billing.dunning_policy`, assigned to a subscription or a customer (precedence:
+subscription, customer, account settings) and validated as a whole. Losing access is a separate deadline,
+`access_cutoff_days`: at the cutoff the subscription gets `access_suspended_at` and loses its entitlements while its
+status stays `past_due` and payment requests continue; a payment that clears the overdue invoices restores access in
+the same transaction. Every payment request names the policy it follows.
+
+**Guarantee.** A late or stopped scheduler changes when work happens, not what it decides: deadlines stay anchored and
+skipped attempts are counted. Patience is per customer, and access never depends on how many retries are left.
+
+**Proof.** `tests/Feature/Renewal/RenewalTest.php` and `tests/Feature/Probe/RenewalProbeTest.php` cover renewals
+processed late and catch-up past dunning deadlines, `tests/Feature/Subscriptions/PauseEdgeCasesTest.php` the pause
+rules, `tests/Feature/Renewal/DunningPolicyTest.php` policy precedence and the access cutoff;
+[docs/STATUS.md](docs/STATUS.md) records the runs with one minute, three days and twenty days of downtime.
+
+### 3. An invoice cannot be explained or reproduced later
+
+**Problem.** Proration discounts are itemized only by opt-in since September 2025, older subscriptions follow other
+proration rules than new ones, and an immutable export of the usage behind an invoice is still on Stripe's roadmap.
+When a customer disputes an amount, the record of how it was reached is not kept.
+
+**Design.** Amounts are integers in minor units. Every invoice line stores its discount, credit and tax shares. A
+metered line stores where its quantity came from (`usage`: meter, aggregation, window, events counted, raw value and
+`computed_at`). Every finalized invoice stores the `calculation_version` of the rules that produced it.
+
+**Guarantee.** A finalized invoice can be recomputed from what it stored. `php artisan billing:invoices:verify`
+replays the money math of every line and total with the same calculator, recounts the usage of every metered line from
+the meter events as they stood at `computed_at`, and reports any difference.
+
+**Proof.** `tests/Feature/Invoices/InvoiceVerifyTest.php` replays invoices with discounts, inclusive and exclusive
+tax, a proration, a one-off item and metered usage without a difference, and catches a tampered line.
+
+### 4. Usage that arrives late is silently lost
+
+**Problem.** Meter events are accepted up to 35 days back, but usage that arrives after its invoice is finalized
+appears on no invoice. Nothing tells you it happened.
+
+**Design.** `billing:usage:reconcile` (hourly) recounts every finalized metered line whose meter received or cancelled
+an event after the line was counted. The difference becomes a `billing.usage_correction` with a
+`billing.usage_correction.created` event. By default (`late_usage=invoice_next`) it goes to the customer's next
+invoice as a pending item, positive for late usage and negative for a cancelled event. With `late_usage=record` it is
+only recorded. Each line is locked while it is recounted and corrected once per change.
+
+**Guarantee.** No usage is dropped without a trace: every difference is either billed or listed in
+`GET /v1/billing/usage_corrections`.
+
+**Proof.** `tests/Feature/Usage/UsageCorrectionsTest.php` covers late usage, its cancellation, the `record` setting and
+usage of a later period.
+
+### 5. Your application and the processor drift apart
+
+**Problem.** Webhook order is not guaranteed and payloads can be stale, so integrations mirror the processor's state
+into their own database and reconcile it; a widely shared guide to doing that has over 6,000 GitHub stars, and in 2026
+Stripe took over a sync engine built for the purpose. A test clock holds three customers.
+
+**Design.** The engine is the source of truth for billing state. Every event is written in the same database
+transaction as the change it describes and delivered at least once, signed, with rotation and SSRF protection. Every
+event carries `object_version`, a counter per object raised in that transaction, so a receiver keeps the highest
+version it has seen and drops anything older. Test clocks hold 100 customers by default
+(`BILLING_TEST_CLOCK_MAX_CUSTOMERS`).
+
+**Guarantee.** No state change without its event and no event without its state change, and per object the event
+order is the commit order.
+
+**Proof.** `tests/Feature/Probe/CrashProbeTest.php`, the MySQL concurrency tests in `tests/Feature/Concurrency`,
+`tests/Feature/Webhooks/WebhooksTest.php` and `tests/Feature/Probe/WebhookSecurityProbeTest.php`.
+
+### 6. There is no way out, and "compatible" is rarely tested
+
+**Problem.** Stripe has no export of subscriptions, so leaving means recreating every subscription by hand, usually
+in a hurry. Billing tools that call themselves Stripe-compatible are seldom tested with the client libraries merchants
+actually run.
+
+**Design.** `php artisan billing:import:stripe {account} [--live] [--dry-run]` copies products (keeping their ids),
+prices, customers with their balances, and active or trialing subscriptions. It only reads from Stripe, records every
+imported object so a re-run imports only what is new, refuses a key or object of the other mode, and copies each
+subscription with its current period and no invoice, so this engine bills from the period end and nothing is billed
+twice. What it cannot copy faithfully (metered prices, discounts, tax rates) it skips with a reason instead of
+approximating. A dry run performs the whole import in a transaction and rolls it back. Compatibility is tested with
+`stripe/stripe-php` itself.
+
+**Guarantee.** Moving is incremental and reversible until the first renewal here: the source account is never
+written to, and each subscription changes owner at its own period end.
+
+**Proof.** `tests/Feature/Import/StripeImportTest.php` (pagination, skips, dry run, re-run, mode safety, and the first
+renewal after cutover with the carried-over credit) and `tests/Feature/Sdk/StripeSdkCompatibilityTest.php` (a
+subscription lifecycle, idempotency keys, `paid_out_of_band`, auto-pagination, error types, and Stripe's webhook
+verifier accepting this engine's signatures).
+
+### Check the claims yourself
+
+```bash
+php artisan test --filter='DunningPolicyTest|UsageCorrectionsTest|InvoiceVerifyTest|StripeImportTest|StripeSdkCompatibilityTest|CrashProbeTest|RenewalProbeTest'
+php artisan billing:invoices:verify --days=35   # replay recent finalized invoices; non-zero exit on any difference
+php artisan billing:import:stripe <account> --dry-run   # with STRIPE_IMPORT_KEY set to a test-mode read-only key
+```
+
+### What it is not, yet
+
+Not a payment processor, a tax service, or a metering platform for hundreds of thousands of events per second. The
+gateway drivers are tested against simulated responses only and still need runs in each gateway's sandbox. The Stripe
+import leaves subscriptions with discounts or tax, metered prices and invoice history to be moved by hand, and only the
+PHP library is tested for compatibility. No license has been chosen. See [docs/STATUS.md](docs/STATUS.md) for what is
+verified and what is open.
+
 Project status, verification and open decisions: [docs/STATUS.md](docs/STATUS.md).
 
 Docs: [docs/integration-guide.md](docs/integration-guide.md) (merchant integration, step by step),
@@ -93,6 +243,8 @@ The scheduler runs:
 | `billing:advance` | every minute | roll periods, renewal invoices, trial end, cancellations, schedules, grace/past_due, dunning, incomplete expiry |
 | `billing:webhooks:dispatch-due` | every minute | queue webhook deliveries whose retry time has come |
 | `billing:checkout:expire` | every minute | expire lapsed Checkout Sessions, prune old portal sessions |
+| `billing:usage:reconcile` | hourly | recount finalized metered lines whose usage changed afterwards and record or invoice the difference (`late_usage`) |
+| `billing:invoices:verify` | on demand | replay finalized invoices (money math and metered usage) and list every difference; exits non-zero on one |
 | `billing:payments:reconcile` | every 10 minutes | ask payment gateways about connection payments still open (a verify that timed out, a customer who never came back) and cancel those unresolved after 48 h |
 | `billing:prune` | hourly | delete idempotency keys older than 24h and old request logs |
 | `billing:sandbox:reset` | hourly | delete the test-mode data of accounts whose sandbox reset is due, keeping keys, webhooks and settings (see `docs/features/sandbox.md`) |
@@ -221,6 +373,8 @@ Everything lives in `config/billing.php`; these environment variables override i
 | `SANDBOX_RESET_CHOICES` | `never,daily,weekly,monthly` | intervals an account may pick instead of the default |
 | `SANDBOX_REAL_GATEWAYS` | | gateways without an official sandbox (Shaparak banks) that test mode may still call; otherwise their test payments are simulated |
 | `SANDBOX_EMAIL_CUSTOMERS` | `false` | send test-mode customer emails to any address, not only to the account's team |
+| `BILLING_TEST_CLOCK_MAX_CUSTOMERS` | 100 | customers one test clock can hold |
+| `STRIPE_IMPORT_KEY` | | Stripe key `billing:import:stripe` reads from (a restricted read-only key is enough); asked for when unset |
 
 Renewal, grace and dunning values are per-account settings (`GET/POST /v1/billing_settings` or
 Settings in the dashboard) that default to the `collection` block of `config/billing.php`.
@@ -248,6 +402,15 @@ Because the platform cannot see money, the merchant reports payments and the pla
    subscription to `active` when nothing else is overdue. Coming back from `unpaid`, the held drafts are finalized and
    requested again (after `pause_collection` ends, if it is set), and the stopped invoices that were not yet overdue get
    requests again. Drafts kept by `pause_collection=keep_as_draft` are not released.
+
+**Access cutoff.** With `access_cutoff_days` set (billing settings or a dunning policy, below `dunning_max_days`), a
+`past_due` subscription loses its entitlements that many days after dunning starts while requests continue: it gets
+`access_suspended_at` (the cutoff time, not the time the engine ran), and its status stays `past_due`. Step 7 clears it.
+
+**Dunning policies.** Steps 2 to 6 use the subscription's `dunning_policy`, else its customer's, else the billing
+settings. A policy (`POST /v1/billing/dunning_policies`) holds the whole schedule: `renewal_grace_hours`,
+`payment_request_interval_hours`, `dunning_retry_days`, `dunning_max_days`, `final_action`, `mark_uncollectible` and
+`access_cutoff_days`. Each payment request carries `dunning_policy` and `access_cutoff_at`.
 
 ### Pausing
 

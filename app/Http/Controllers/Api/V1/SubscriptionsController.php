@@ -17,7 +17,9 @@ use App\Http\Controllers\Api\V1\Concerns\RejectsUnknownParameters;
 use App\Http\Controllers\Controller;
 use App\Http\Resources\SubscriptionResource;
 use App\Http\Rules\Metadata;
+use App\Http\Rules\TenantExists;
 use App\Models\Customer;
+use App\Models\DunningPolicy;
 use App\Models\Subscription;
 use Carbon\CarbonImmutable;
 use Illuminate\Database\Eloquent\Builder;
@@ -37,14 +39,14 @@ class SubscriptionsController extends Controller
         'customer', 'items', 'collection_method', 'days_until_due', 'payment_behavior', 'proration_behavior', 'billing_cycle_anchor', 'billing_cycle_anchor_config',
         'backdate_start_date', 'cancel_at', 'cancel_at_period_end', 'trial_end', 'trial_period_days', 'trial_settings',
         'default_payment_method', 'default_tax_rates', 'description', 'coupon', 'promotion_code', 'discounts', 'add_invoice_items',
-        'pause_collection', 'billing_thresholds', 'metadata', 'currency', 'automatic_tax',
+        'pause_collection', 'billing_thresholds', 'metadata', 'currency', 'automatic_tax', 'dunning_policy',
     ];
 
     private const UPDATE_FIELDS = [
         'items', 'collection_method', 'days_until_due', 'payment_behavior', 'proration_behavior', 'proration_date', 'billing_cycle_anchor',
         'cancel_at', 'cancel_at_period_end', 'cancellation_details', 'trial_end', 'trial_settings', 'default_payment_method',
         'default_tax_rates', 'description', 'coupon', 'promotion_code', 'discounts', 'add_invoice_items', 'pause_collection', 'billing_thresholds', 'metadata',
-        'automatic_tax',
+        'automatic_tax', 'dunning_policy',
     ];
 
     private const IGNORED = ['off_session', 'payment_settings', 'expand'];
@@ -252,6 +254,7 @@ class SubscriptionsController extends Controller
     {
         return [
             'description' => ['nullable', 'string', 'max:500'],
+            'dunning_policy' => ['nullable', 'string', new TenantExists(DunningPolicy::class)],
             'default_payment_method' => ['nullable', 'string', 'max:255'],
             'default_tax_rates' => ['nullable', 'array', 'max:5'],
             'default_tax_rates.*' => ['string'],

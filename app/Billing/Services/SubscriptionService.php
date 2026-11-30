@@ -39,7 +39,7 @@ class SubscriptionService
     private const MAX_TRIAL_DAYS = 730;
 
     /** Keys an `incomplete` subscription may still change. */
-    private const INCOMPLETE_EDITABLE = ['metadata', 'description', 'default_payment_method', 'cancellation_details'];
+    private const INCOMPLETE_EDITABLE = ['metadata', 'description', 'default_payment_method', 'cancellation_details', 'dunning_policy'];
 
     public function __construct(
         private readonly InvoiceService $invoices,
@@ -166,6 +166,7 @@ class SubscriptionService
                 'default_tax_rates' => $taxRates ?: null,
                 'automatic_tax_enabled' => $automaticTax,
                 'description' => $options['description'] ?? null,
+                'dunning_policy' => $options['dunning_policy'] ?? null,
                 'metadata' => $options['metadata'] ?? null,
                 'billing_thresholds' => BillingThresholdService::normalize($options['billing_thresholds'] ?? null),
                 'incomplete_expires_at' => null,
@@ -1366,7 +1367,7 @@ class SubscriptionService
     {
         $attributes = [];
 
-        foreach (['description', 'default_payment_method'] as $key) {
+        foreach (['description', 'default_payment_method', 'dunning_policy'] as $key) {
             if (array_key_exists($key, $params)) {
                 $attributes[$key] = $params[$key];
             }

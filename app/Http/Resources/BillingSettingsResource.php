@@ -20,10 +20,12 @@ class BillingSettingsResource extends JsonResource
             'dunning_max_days' => $this->dunning_max_days,
             'final_action' => $this->final_action,
             'mark_uncollectible' => $this->mark_uncollectible,
+            'access_cutoff_days' => $this->access_cutoff_days,
             'incomplete_expiry_hours' => $this->incomplete_expiry_hours,
             'invoice_prefix' => $this->invoice_prefix,
             'customer_emails' => $this->customerEmails(),
             'renewal_reminder_days' => $this->renewal_reminder_days,
+            'late_usage' => $this->lateUsage(),
         ];
     }
 }

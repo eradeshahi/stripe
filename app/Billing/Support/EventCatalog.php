@@ -29,6 +29,8 @@ final class EventCatalog
         'invoiceitem.created', 'invoiceitem.updated', 'invoiceitem.deleted',
         'credit_note.created', 'credit_note.updated', 'credit_note.voided',
         'billing.meter.created', 'billing.meter.updated', 'billing.meter.deactivated', 'billing.meter.reactivated',
+        'billing.usage_correction.created',
+        'billing.dunning_policy.created', 'billing.dunning_policy.updated', 'billing.dunning_policy.deleted',
         'billing.credit_grant.created', 'billing.credit_grant.updated', 'billing.credit_balance_transaction.created',
         'payment.succeeded', 'payment.failed', 'payment.requires_action', 'payment.requires_refund', 'payment.refunded',
         'refund.created', 'refund.updated', 'refund.failed',

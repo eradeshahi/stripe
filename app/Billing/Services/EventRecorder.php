@@ -11,6 +11,7 @@ use App\Models\WebhookDelivery;
 use App\Models\WebhookEndpoint;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 
 /**
@@ -101,6 +102,7 @@ class EventRecorder
         $event = Event::create([
             'type' => $type,
             'object_id' => $objectId,
+            'object_version' => $this->nextObjectVersion($objectId),
             'data' => $snapshot,
             'previous_attributes' => $previous ?: null,
             'account_id' => $accountId,
@@ -118,6 +120,19 @@ class EventRecorder
         }
 
         return $event;
+    }
+
+    /**
+     * The object's counter, raised in the transaction of the change: the row lock it takes orders the events of one
+     * object as their transactions commit, so a higher version is always the newer state. insertOrIgnore, not a caught
+     * unique violation, because a failed statement aborts the surrounding PostgreSQL transaction.
+     */
+    private function nextObjectVersion(string $objectId): int
+    {
+        DB::table('event_object_versions')->insertOrIgnore(['object_id' => $objectId, 'version' => 0]);
+        DB::table('event_object_versions')->where('object_id', $objectId)->increment('version');
+
+        return (int) DB::table('event_object_versions')->where('object_id', $objectId)->value('version');
     }
 
     public function schedule(Event $event, WebhookEndpoint $endpoint, string $trigger): WebhookDelivery

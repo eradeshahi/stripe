@@ -118,7 +118,8 @@ The hosted checkout page and the customer portal also run at the frozen time of 
 
 ## Customers
 
-Scopes: `customers`. Object `customer` (`cus_`).
+Scopes: `customers`. Object `customer` (`cus_`). Beyond Stripe: `dunning_policy` (create and update; empty to unset),
+used by the customer's subscriptions that have none of their own.
 
 | Method and path | Description |
 |---|---|
@@ -345,7 +346,8 @@ and the invoice do not change. See [features/payment-gateways.md](features/payme
 ## Subscriptions
 
 Scopes: `subscriptions`. Object `subscription` (`sub_`). Status: `incomplete`, `incomplete_expired`, `trialing`,
-`active`, `past_due`, `unpaid`, `canceled`, `paused`.
+`active`, `past_due`, `unpaid`, `canceled`, `paused`. Beyond Stripe: `dunning_policy` (create and update; empty to
+unset) and `access_suspended_at` (read only, see [Billing settings](#billing-settings)).
 
 | Method and path | Description |
 |---|---|
@@ -446,6 +448,18 @@ Scope: `billing_meter_events` (write).
 | `POST /v1/billing/meter_events` | Record usage: `event_name` (required, matches a meter), `payload` (required; string values, includes the customer id under the meter's `customer_mapping` key and the value under `value_settings`), `identifier` (idempotency key per event, max 100), `timestamp` (unix, defaults to now). |
 | `POST /v1/billing/meter_event_adjustments` | Cancel a recorded event: `event_name`, `type=cancel`, `cancel[identifier]`. |
 
+## Usage corrections
+
+Not in Stripe. Scope: `billing_meters` (read). When an event arrives or is cancelled after the invoice that billed its
+window was finalized, `billing:usage:reconcile` records the difference as a `billing.usage_correction` and, with the
+billing setting `late_usage=invoice_next` (default), adds it to the customer's next invoice as a pending item
+(`status=invoiced`, `invoice_item`); with `late_usage=record` it is only recorded (`status=recorded`).
+
+| Method and path | Description |
+|---|---|
+| `GET /v1/billing/usage_corrections` | List, newest first. Filters: `customer`, `invoice`, `status` (`invoiced` or `recorded`). |
+| `GET /v1/billing/usage_corrections/{id}` | Retrieve: `invoice`, `invoice_line_item`, `meter`, `period`, `quantity_before`, `quantity_after`, `amount`. |
+
 ## Meter event summaries
 
 `GET /v1/billing/meters/{id}/event_summaries` (scope `billing_meters` read): `customer` (required),
@@ -541,10 +555,27 @@ Scope: `billing_settings`. One settings object per account and mode.
 | `dunning_max_days` | 14 | 1-90, not below the last retry day |
 | `final_action` | `cancel` | `cancel`, `unpaid`, `keep_past_due` |
 | `mark_uncollectible` | false | also mark the invoice `uncollectible` at the final action |
+| `access_cutoff_days` | null | 0-90, below `dunning_max_days`; days after dunning starts when a `past_due` subscription loses its entitlements (`access_suspended_at`) while requests continue; null = never |
 | `incomplete_expiry_hours` | 23 | 1-72 |
 | `invoice_prefix` | null | up to 12 characters, letters, digits, dashes; null numbers invoices `INV-000001`, ... |
 | `customer_emails` | on, except `invoice.payment_requested` null and the opt-in `invoice.upcoming`, `payment_method.card_expiring`, `refund.succeeded` false | map of `invoice.finalized`, `invoice.payment_requested`, `invoice.payment_failed`, `invoice.paid`, `credit_note.created`, `customer.subscription.trial_will_end`, `customer.subscription.deleted`, `invoice.upcoming` (renewal reminder), `payment_method.card_expiring` (expiring card), `refund.succeeded` (refund receipt) to a boolean; for payment requests null = only `send_invoice` invoices, true = all, false = never. See README "Customer emails" |
 | `renewal_reminder_days` | 7 | 3, 7, 15 or 30; days before a renewal the `invoice.upcoming` customer email goes out |
+
+### Dunning policies
+
+Not in Stripe. Scope: `billing_settings`. Object `billing.dunning_policy` (`dunp_`): `name`, `metadata` and the
+collection fields above (`renewal_grace_hours`, `payment_request_interval_hours`, `dunning_retry_days`,
+`dunning_max_days`, `final_action`, `mark_uncollectible`, `access_cutoff_days`), validated with the same rules. Fields
+left out on create take the account settings. Assign one with `dunning_policy` on a subscription or a customer;
+precedence is subscription, customer, account settings. Events: `billing.dunning_policy.created`, `.updated`, `.deleted`.
+
+| Method and path | Description |
+|---|---|
+| `GET /v1/billing/dunning_policies` | List, newest first. |
+| `POST /v1/billing/dunning_policies` | Create (`name` required). |
+| `GET /v1/billing/dunning_policies/{id}` | Retrieve. |
+| `POST /v1/billing/dunning_policies/{id}` | Update. Invoices in collection keep their grace end and dunning start; later steps follow the new values. |
+| `DELETE /v1/billing/dunning_policies/{id}` | Delete; 409 while a customer or subscription uses it. |
 
 ## Events
 

@@ -27,6 +27,11 @@ return [
         'lag_minutes' => 15,
     ],
 
+    'test_clocks' => [
+        // Customers per clock; every advance runs the engine for all of them, so this bounds one advance's work.
+        'max_customers' => (int) env('BILLING_TEST_CLOCK_MAX_CUSTOMERS', 100),
+    ],
+
     'rate_limit' => [
         'test_per_second' => (int) env('BILLING_RATE_LIMIT_TEST', 100),
         'live_per_second' => (int) env('BILLING_RATE_LIMIT_LIVE', 100),
@@ -47,6 +52,11 @@ return [
     'default_days_until_due' => (int) env('BILLING_DAYS_UNTIL_DUE', 7),
 
     // Per-account defaults for GET/POST /v1/billing_settings (renewal grace, payment requests, dunning).
+    // billing:import:stripe reads the key from here, else asks for it. A restricted read-only key is enough.
+    'import' => [
+        'stripe_key' => env('STRIPE_IMPORT_KEY'),
+    ],
+
     'collection' => [
         'renewal_grace_hours' => 24,
         'payment_request_interval_hours' => 6,
@@ -55,7 +65,11 @@ return [
         // cancel | unpaid | keep_past_due
         'final_action' => 'cancel',
         'mark_uncollectible' => false,
+        // Days after dunning starts when a past_due subscription loses access while requests continue (null = never).
+        'access_cutoff_days' => null,
         'incomplete_expiry_hours' => 23,
+        // Usage that changes after its invoice was finalized: invoice_next (the difference goes on the next invoice) or record.
+        'late_usage' => 'invoice_next',
         // invoice.upcoming goes out this many days before a renewal (charge_automatically only).
         'upcoming_invoice_days' => 7,
         // invoice.will_be_due goes out this many days before an open send_invoice invoice's due date (0 = never).
@@ -174,7 +188,7 @@ return [
         // Test-mode tables that survive a reset. Every other table with account_id + livemode is emptied.
         'keep' => [
             'api_keys', 'audit_logs', 'webhook_endpoints', 'payment_gateways', 'billing_portal_configurations',
-            'billing_settings', 'tax_settings', 'tax_registrations', 'tax_rules',
+            'billing_settings', 'dunning_policies', 'tax_settings', 'tax_registrations', 'tax_rules',
         ],
     ],
 

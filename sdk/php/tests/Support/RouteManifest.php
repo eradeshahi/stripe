@@ -234,6 +234,13 @@ final class RouteManifest
             ['GET', '/v1/billing/credit_balance_summary', fn ($c) => $c->billing->creditBalanceSummary->retrieve(['customer' => 'cus_1'])],
             ['GET', '/v1/billing/credit_balance_transactions', fn ($c) => $c->billing->creditBalanceTransactions->all(['customer' => 'cus_1'])],
             ['GET', '/v1/billing/credit_balance_transactions/cbtxn_1', fn ($c) => $c->billing->creditBalanceTransactions->retrieve('cbtxn_1')],
+            ['GET', '/v1/billing/usage_corrections', fn ($c) => $c->billing->usageCorrections->all(['customer' => 'cus_1'])],
+            ['GET', '/v1/billing/usage_corrections/uscor_1', fn ($c) => $c->billing->usageCorrections->retrieve('uscor_1')],
+            ['GET', '/v1/billing/dunning_policies', fn ($c) => $c->billing->dunningPolicies->all()],
+            ['GET', '/v1/billing/dunning_policies/dunp_1', fn ($c) => $c->billing->dunningPolicies->retrieve('dunp_1')],
+            ['POST', '/v1/billing/dunning_policies', fn ($c) => $c->billing->dunningPolicies->create(['name' => 'Enterprise'])],
+            ['POST', '/v1/billing/dunning_policies/dunp_1', fn ($c) => $c->billing->dunningPolicies->update('dunp_1', ['access_cutoff_days' => 3])],
+            ['DELETE', '/v1/billing/dunning_policies/dunp_1', fn ($c) => $c->billing->dunningPolicies->delete('dunp_1')],
 
             // tax
             ['GET', '/v1/tax/settings', fn ($c) => $c->tax->settings->retrieve()],

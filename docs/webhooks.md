@@ -116,7 +116,9 @@ app.post('/billing/webhooks', express.raw({ type: 'application/json' }), (req, r
 
 - Return a `2xx` quickly (10 second limit), do the real work afterwards. Redirects (3xx) count as failures: register the final URL.
 - Delivery is at-least-once. Deduplicate on `event.id`.
-- Order is not guaranteed and `created` has one-second resolution. Fetch the object from the API when order matters.
+- Order is not guaranteed and `created` has one-second resolution. Every event carries `object_version` (not in
+  Stripe): a counter per `data.object.id`, raised in the transaction that made the change, so it follows commit order.
+  Store the highest version you applied per object and ignore an event with a lower one; no refetch needed.
 - Reply `2xx` to event types you do not handle.
 - Keep your server clock in sync (NTP); skew beyond 5 minutes fails verification.
 - Optionally allowlist the egress IPs shown in the dashboard (`billing.webhooks.egress_ips`) in addition to verifying signatures.
@@ -268,6 +270,8 @@ after the grace window and requests continue on the dunning schedule. Reporting 
 | `phase` | `grace` (subscription still `active`), `dunning` (after `past_due`) or `incomplete` (first invoice of an `incomplete` subscription). |
 | `requested_at` / `next_request_at` | Unix times of this request and of the next scheduled one (`null` when none follows). |
 | `deadline_at` | End of the current phase: grace end, or dunning end after `dunning_max_days`. |
+| `access_cutoff_at` | When the subscription loses (or lost) access while requests continue, or `null` when no cutoff applies. |
+| `dunning_policy` | Id of the dunning policy this schedule comes from, or `null` for the account settings. |
 | `retryable` | `false` after a hard decline (for example a stolen or closed card), so you can stop retrying the same instrument. |
 | `last_payment_error` | `{code, message}` of the last reported failure, or `null`. |
 | `amount_due`, `amount_remaining`, `currency` | Amounts in minor units. |

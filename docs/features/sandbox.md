@@ -29,7 +29,7 @@ columns, except the tables in `billing.sandbox.keep`:
 
 | Kept (setup) | Deleted (data) |
 |---|---|
-| `api_keys`, `webhook_endpoints`, `payment_gateways`, `billing_portal_configurations`, `billing_settings`, `tax_settings`, `tax_registrations`, `tax_rules`, `audit_logs` | customers, catalog (products, prices, features, coupons, promotion codes, tax rates), subscriptions and schedules, invoices, credit notes, quotes, payments and refunds, payment methods, checkout and portal sessions, payment links and pricing tables, meters and usage, entitlements, test clocks, events and webhook deliveries, request logs, idempotency keys, report runs and exports (with their CSV files), numbering sequences |
+| `api_keys`, `webhook_endpoints`, `payment_gateways`, `billing_portal_configurations`, `billing_settings`, `dunning_policies`, `tax_settings`, `tax_registrations`, `tax_rules`, `audit_logs` | customers, catalog (products, prices, features, coupons, promotion codes, tax rates), subscriptions and schedules, invoices, credit notes, quotes, payments and refunds, payment methods, checkout and portal sessions, payment links and pricing tables, meters and usage, entitlements, test clocks, events and webhook deliveries, request logs, idempotency keys, report runs and exports (with their CSV files), numbering sequences |
 
 - Live data and other accounts are never touched; users, team and the account's own settings and branding live
   outside test mode and stay as they are.

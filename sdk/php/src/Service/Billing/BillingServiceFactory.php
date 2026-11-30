@@ -11,6 +11,8 @@ use BillingPlatform\Sdk\Service\AbstractServiceFactory;
  * @property-read CreditGrantService $creditGrants
  * @property-read CreditBalanceSummaryService $creditBalanceSummary
  * @property-read CreditBalanceTransactionService $creditBalanceTransactions
+ * @property-read UsageCorrectionService $usageCorrections
+ * @property-read DunningPolicyService $dunningPolicies
  */
 class BillingServiceFactory extends AbstractServiceFactory
 {
@@ -21,5 +23,7 @@ class BillingServiceFactory extends AbstractServiceFactory
         'creditGrants' => CreditGrantService::class,
         'creditBalanceSummary' => CreditBalanceSummaryService::class,
         'creditBalanceTransactions' => CreditBalanceTransactionService::class,
+        'usageCorrections' => UsageCorrectionService::class,
+        'dunningPolicies' => DunningPolicyService::class,
     ];
 }

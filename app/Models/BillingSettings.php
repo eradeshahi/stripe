@@ -19,6 +19,11 @@ class BillingSettings extends Model
 
     public const FINAL_ACTIONS = ['cancel', 'unpaid', 'keep_past_due'];
 
+    /** Usage that changes after an invoice is finalized: billed on the next invoice, or only recorded (UsageReconciler). */
+    public const LATE_USAGE_INVOICE = 'invoice_next';
+
+    public const LATE_USAGE_RECORD = 'record';
+
     /** Days before a renewal the reminder goes out (Stripe's choices). */
     public const RENEWAL_REMINDER_DAYS = [3, 7, 15, 30];
 
@@ -46,6 +51,7 @@ class BillingSettings extends Model
             'dunning_retry_days' => 'array',
             'dunning_max_days' => 'integer',
             'mark_uncollectible' => 'boolean',
+            'access_cutoff_days' => 'integer',
             'incomplete_expiry_hours' => 'integer',
             'renewal_reminder_days' => 'integer',
             'customer_emails' => 'array',
@@ -62,6 +68,11 @@ class BillingSettings extends Model
     public static function current(): self
     {
         return self::query()->first() ?? new self(self::defaults());
+    }
+
+    public function lateUsage(): string
+    {
+        return $this->late_usage ?? (string) config('billing.collection.late_usage');
     }
 
     /** @return array<string, bool|null> */

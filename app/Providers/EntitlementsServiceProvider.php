@@ -15,7 +15,7 @@ class EntitlementsServiceProvider extends ServiceProvider
         $sync = fn (EntitlementService $service, Subscription $s) => $service->syncAfterCommit($s->customer_id, $s->account_id, (bool) $s->livemode);
 
         Subscription::created(fn (Subscription $s) => EntitlementService::grantsAccess($s->status) && $sync(app(EntitlementService::class), $s));
-        Subscription::updated(fn (Subscription $s) => $s->wasChanged(['status', 'customer_id']) && $sync(app(EntitlementService::class), $s));
+        Subscription::updated(fn (Subscription $s) => $s->wasChanged(['status', 'customer_id', 'access_suspended_at']) && $sync(app(EntitlementService::class), $s));
         Subscription::deleted(fn (Subscription $s) => $sync(app(EntitlementService::class), $s));
 
         $item = function (SubscriptionItem $item) use ($sync): void {

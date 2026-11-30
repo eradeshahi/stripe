@@ -42,6 +42,8 @@ class Event extends Model
                 'previous_attributes' => $this->rawJson('previous_attributes'),
             ], fn ($value) => $value !== null),
             'livemode' => (bool) $this->livemode,
+            // Not in Stripe: rises with every event about data.object.id, so an older one arriving late can be dropped.
+            'object_version' => $this->object_version === null ? null : (int) $this->object_version,
             'request' => ['id' => $this->request_id, 'idempotency_key' => $this->idempotency_key],
             'type' => $this->type,
         ];

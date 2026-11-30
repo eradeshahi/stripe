@@ -446,6 +446,157 @@ paths:
         '404': {$ref: '#/components/responses/NotFound'}
         '409': {$ref: '#/components/responses/Conflict'}
         '429': {$ref: '#/components/responses/TooManyRequests'}
+  /v1/billing/dunning_policies:
+    get:
+      tags: [Billing settings]
+      summary: List dunning policies
+      operationId: getBillingDunningPolicies
+      description: |-
+        Not in Stripe. Newest first.
+
+        Restricted keys need scope `billing_settings:read`.
+      x-required-scope: 'billing_settings:read'
+      parameters:
+        - {$ref: '#/components/parameters/Limit'}
+        - {$ref: '#/components/parameters/StartingAfter'}
+        - {$ref: '#/components/parameters/EndingBefore'}
+        - {$ref: '#/components/parameters/Created'}
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - {$ref: '#/components/schemas/ListObject'}
+                  - type: object
+                    properties:
+                      data:
+                        type: array
+                        items: {$ref: '#/components/schemas/DunningPolicy'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+    post:
+      tags: [Billing settings]
+      summary: Create a dunning policy
+      operationId: postBillingDunningPolicies
+      description: |-
+        Not in Stripe. A collection schedule to assign with `dunning_policy` on a subscription or customer. Precedence: subscription, then customer, then the account billing settings.
+
+        Restricted keys need scope `billing_settings:write`.
+      x-required-scope: 'billing_settings:write'
+      parameters:
+        - {$ref: '#/components/parameters/IdempotencyKey'}
+      requestBody:
+        required: true
+        content:
+          application/x-www-form-urlencoded:
+            schema: {$ref: '#/components/schemas/DunningPolicyCreateParams'}
+          application/json:
+            schema: {$ref: '#/components/schemas/DunningPolicyCreateParams'}
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/DunningPolicy'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+  '/v1/billing/dunning_policies/{dunningPolicy}':
+    delete:
+      tags: [Billing settings]
+      summary: Delete a dunning policy
+      operationId: deleteBillingDunningPoliciesDunningPolicy
+      description: |-
+        Fails with 409 while a customer or subscription still uses it.
+
+        Restricted keys need scope `billing_settings:write`.
+      x-required-scope: 'billing_settings:write'
+      parameters:
+        - name: dunningPolicy
+          in: path
+          required: true
+          schema: {type: string}
+        - {$ref: '#/components/parameters/IdempotencyKey'}
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - {$ref: '#/components/schemas/DeletedObject'}
+                  - type: object
+                    properties:
+                      object:
+                        type: string
+                        enum: [billing.dunning_policy]
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+    get:
+      tags: [Billing settings]
+      summary: Retrieve a dunning policy
+      operationId: getBillingDunningPoliciesDunningPolicy
+      description: 'Restricted keys need scope `billing_settings:read`.'
+      x-required-scope: 'billing_settings:read'
+      parameters:
+        - name: dunningPolicy
+          in: path
+          required: true
+          schema: {type: string}
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/DunningPolicy'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+    post:
+      tags: [Billing settings]
+      summary: Update a dunning policy
+      operationId: postBillingDunningPoliciesDunningPolicy
+      description: 'Restricted keys need scope `billing_settings:write`.'
+      x-required-scope: 'billing_settings:write'
+      parameters:
+        - name: dunningPolicy
+          in: path
+          required: true
+          schema: {type: string}
+        - {$ref: '#/components/parameters/IdempotencyKey'}
+      requestBody:
+        required: true
+        content:
+          application/x-www-form-urlencoded:
+            schema: {$ref: '#/components/schemas/DunningPolicyUpdateParams'}
+          application/json:
+            schema: {$ref: '#/components/schemas/DunningPolicyUpdateParams'}
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/DunningPolicy'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
   /v1/billing/meter_event_adjustments:
     post:
       tags: [Meter events]
@@ -724,6 +875,71 @@ paths:
         '403': {$ref: '#/components/responses/Forbidden'}
         '404': {$ref: '#/components/responses/NotFound'}
         '409': {$ref: '#/components/responses/Conflict'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+  /v1/billing/usage_corrections:
+    get:
+      tags: [Usage Corrections]
+      summary: Index
+      operationId: getBillingUsageCorrections
+      description: 'Restricted keys need scope `billing_meters:read`.'
+      x-required-scope: 'billing_meters:read'
+      parameters:
+        - {$ref: '#/components/parameters/Limit'}
+        - {$ref: '#/components/parameters/StartingAfter'}
+        - {$ref: '#/components/parameters/EndingBefore'}
+        - {$ref: '#/components/parameters/Created'}
+        - name: customer
+          in: query
+          required: false
+          schema: {type: string}
+        - name: invoice
+          in: query
+          required: false
+          schema: {type: string}
+        - name: status
+          in: query
+          required: false
+          schema: {type: string}
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - {$ref: '#/components/schemas/ListObject'}
+                  - type: object
+                    properties:
+                      data:
+                        type: array
+                        items: {$ref: '#/components/schemas/UsageCorrection'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+  '/v1/billing/usage_corrections/{usageCorrection}':
+    get:
+      tags: [Usage Corrections]
+      summary: Show
+      operationId: getBillingUsageCorrectionsUsageCorrection
+      description: 'Restricted keys need scope `billing_meters:read`.'
+      x-required-scope: 'billing_meters:read'
+      parameters:
+        - name: usageCorrection
+          in: path
+          required: true
+          schema: {type: string}
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/UsageCorrection'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
         '429': {$ref: '#/components/responses/TooManyRequests'}
   /v1/billing_portal/configurations:
     get:
@@ -7710,6 +7926,9 @@ components:
           enum: [none, exempt, reverse, null]
         invoice_prefix:
           type: [string, 'null']
+        dunning_policy:
+          type: [string, 'null']
+          description: 'Not in Stripe. Dunning policy for this customer''s subscriptions that have none of their own.'
         next_invoice_sequence:
           type: [integer, 'null']
         invoice_settings:
@@ -7781,6 +8000,7 @@ components:
           type: string
           pattern: '^[A-Z0-9]{1,12}$'
           description: 'Unique per account. Stored for Stripe parity only: invoice numbers use the account-wide prefix and sequence.'
+        dunning_policy: {type: string, description: 'Not in Stripe. A dunning policy id; empty to unset.'}
         next_invoice_sequence:
           type: integer
           minimum: 1
@@ -7839,6 +8059,7 @@ components:
           type: string
           pattern: '^[A-Z0-9]{1,12}$'
           description: 'Unique per account. Stored for Stripe parity only: invoice numbers use the account-wide prefix and sequence.'
+        dunning_policy: {type: string, description: 'Not in Stripe. A dunning policy id; empty to unset.'}
         next_invoice_sequence:
           type: integer
           minimum: 1
@@ -7941,6 +8162,123 @@ components:
           properties:
             currency: {type: string, description: Lowercase ISO 4217 code., example: usd}
             value: {type: integer, description: Smallest currency unit.}
+    DunningPolicy:
+      type: object
+      description: 'Not in Stripe. A collection schedule for a subscription (its dunning_policy) or a customer (applies to all their subscriptions without one); otherwise the account billing settings apply.'
+      properties:
+        id: {type: string, example: dunp_01hx...}
+        object:
+          type: string
+          enum: [billing.dunning_policy]
+        livemode: {type: boolean}
+        created: {type: integer, format: unix-time}
+        name: {type: string}
+        renewal_grace_hours: {type: integer, minimum: 0, maximum: 168}
+        payment_request_interval_hours: {type: integer, minimum: 1, maximum: 48}
+        dunning_retry_days:
+          type: array
+          items: {type: integer, minimum: 1, maximum: 60}
+          maxItems: 8
+          description: Strictly ascending days after the grace window.
+        dunning_max_days: {type: integer, minimum: 1, maximum: 90}
+        final_action:
+          type: string
+          enum: [cancel, unpaid, keep_past_due]
+        mark_uncollectible: {type: boolean}
+        access_cutoff_days:
+          type: [integer, 'null']
+          minimum: 0
+          maximum: 90
+          description: 'Days after dunning starts when the subscription loses entitlements while payment requests continue (status stays past_due, access_suspended_at is set). Below dunning_max_days; null = access lasts until the final action.'
+        metadata:
+          type: object
+          additionalProperties: {type: string}
+      required: [id, object, name]
+    DunningPolicyCreateParams:
+      type: object
+      description: Fields left out take the account billing settings at the time of creation.
+      properties:
+        name: {type: string, maxLength: 100}
+        renewal_grace_hours: {type: integer, minimum: 0, maximum: 168}
+        payment_request_interval_hours: {type: integer, minimum: 1, maximum: 48}
+        dunning_retry_days:
+          type: array
+          items: {type: integer, minimum: 1, maximum: 60}
+          maxItems: 8
+          description: Strictly ascending days after the grace window.
+        dunning_max_days: {type: integer, minimum: 1, maximum: 90}
+        final_action:
+          type: string
+          enum: [cancel, unpaid, keep_past_due]
+        mark_uncollectible: {type: boolean}
+        access_cutoff_days:
+          type: [integer, 'null']
+          minimum: 0
+          maximum: 90
+          description: 'Days after dunning starts when the subscription loses entitlements while payment requests continue (status stays past_due, access_suspended_at is set). Below dunning_max_days; null = access lasts until the final action.'
+        metadata:
+          type: object
+          additionalProperties: {type: string}
+      required: [name]
+    DunningPolicyUpdateParams:
+      type: object
+      description: 'Only the fields you send change. Invoices already in collection keep their grace end and dunning start; later steps follow the new schedule.'
+      properties:
+        name: {type: string, maxLength: 100}
+        renewal_grace_hours: {type: integer, minimum: 0, maximum: 168}
+        payment_request_interval_hours: {type: integer, minimum: 1, maximum: 48}
+        dunning_retry_days:
+          type: array
+          items: {type: integer, minimum: 1, maximum: 60}
+          maxItems: 8
+          description: Strictly ascending days after the grace window.
+        dunning_max_days: {type: integer, minimum: 1, maximum: 90}
+        final_action:
+          type: string
+          enum: [cancel, unpaid, keep_past_due]
+        mark_uncollectible: {type: boolean}
+        access_cutoff_days:
+          type: [integer, 'null']
+          minimum: 0
+          maximum: 90
+          description: 'Days after dunning starts when the subscription loses entitlements while payment requests continue (status stays past_due, access_suspended_at is set). Below dunning_max_days; null = access lasts until the final action.'
+        metadata:
+          type: object
+          additionalProperties: {type: string}
+    UsageCorrection:
+      type: object
+      description: 'Not in Stripe. A finalized metered line whose usage changed afterwards, found by billing:usage:reconcile.'
+      properties:
+        id: {type: string, example: uscor_01hx...}
+        object:
+          type: string
+          enum: [billing.usage_correction]
+        livemode: {type: boolean}
+        created: {type: integer, format: unix-time}
+        customer: {type: string}
+        subscription:
+          type: [string, 'null']
+        invoice: {type: string, description: The finalized invoice whose line changed.}
+        invoice_line_item: {type: string}
+        meter: {type: string}
+        price:
+          type: [string, 'null']
+        period: {$ref: '#/components/schemas/Period'}
+        quantity_before:
+          type: integer
+          description: 'What the line stood at: its quantity, or the previous correction.'
+        quantity_after: {type: integer}
+        amount:
+          type: integer
+          description: 'Price of quantity_after minus price of quantity_before; negative for a credit.'
+        currency: {type: string}
+        status:
+          type: string
+          enum: [invoiced, recorded]
+        invoice_item:
+          type: [string, 'null']
+          description: The pending item that puts the difference on the next invoice (invoiced only).
+      required: [id, object, amount]
     CreditBalanceTransaction:
       type: object
       properties:
@@ -9561,6 +9899,13 @@ components:
           description: Id, or the full Invoice object when expanded.
         schedule:
           type: [string, 'null']
+        dunning_policy:
+          type: [string, 'null']
+          description: 'Not in Stripe. The dunning policy of this subscription; null uses the customer''s, then the account settings.'
+        access_suspended_at:
+          type: [integer, 'null']
+          format: unix-time
+          description: 'Not in Stripe. Set when a past_due subscription reached its access cutoff: entitlements end while payment requests go on. Cleared when it is back in good standing.'
         test_clock:
           type: [string, 'null']
         billing_mode:
@@ -9641,6 +9986,9 @@ components:
           maxItems: 5
           description: Tax rate ids (txr_).
         description: {type: string, maxLength: 500}
+        dunning_policy:
+          type: string
+          description: 'Not in Stripe. A dunning policy id for this subscription; empty to fall back to the customer policy, then the account settings.'
         coupon: {type: string}
         promotion_code: {type: string}
         discounts:
@@ -9761,6 +10109,9 @@ components:
           maxItems: 5
           description: Tax rate ids (txr_).
         description: {type: string, maxLength: 500}
+        dunning_policy:
+          type: string
+          description: 'Not in Stripe. A dunning policy id for this subscription; empty to fall back to the customer policy, then the account settings.'
         coupon: {type: string}
         promotion_code: {type: string}
         discounts:
@@ -10634,6 +10985,12 @@ components:
           enum: [cancel, unpaid, keep_past_due]
           default: cancel
         mark_uncollectible: {type: boolean, default: false}
+        access_cutoff_days:
+          type: [integer, 'null']
+          minimum: 0
+          maximum: 90
+          default: null
+          description: 'Days after dunning starts when a past_due subscription loses entitlements while payment requests continue. Below dunning_max_days; null = never.'
         incomplete_expiry_hours: {type: integer, minimum: 1, maximum: 72, default: 23}
         invoice_prefix: {type: string, maxLength: 12, default: INV}
         customer_emails:
@@ -10665,6 +11022,11 @@ components:
           enum: [3, 7, 15, 30]
           default: 7
           description: Days before a renewal that the invoice.upcoming customer email is sent.
+        late_usage:
+          type: string
+          enum: [invoice_next, record]
+          default: invoice_next
+          description: 'Usage that changes after its invoice was finalized (late or cancelled meter events): its difference goes on the next invoice, or is only recorded. Either way a billing.usage_correction is created.'
     BillingSettingsUpdateParams:
       type: object
       properties:
@@ -10682,6 +11044,12 @@ components:
           enum: [cancel, unpaid, keep_past_due]
           default: cancel
         mark_uncollectible: {type: boolean, default: false}
+        access_cutoff_days:
+          type: [integer, 'null']
+          minimum: 0
+          maximum: 90
+          default: null
+          description: 'Days after dunning starts when a past_due subscription loses entitlements while payment requests continue. Below dunning_max_days; null = never.'
         incomplete_expiry_hours: {type: integer, minimum: 1, maximum: 72, default: 23}
         invoice_prefix: {type: string, maxLength: 12, default: INV}
         customer_emails:
@@ -10713,6 +11081,10 @@ components:
           enum: [3, 7, 15, 30]
           default: 7
           description: Days before a renewal that the invoice.upcoming customer email is sent.
+        late_usage:
+          type: string
+          enum: [invoice_next, record]
+          default: invoice_next
       description: Only the fields you send change.
     Feature:
       type: object
@@ -10809,6 +11181,9 @@ components:
             previous_attributes: {type: object, description: 'Old values of changed fields on *.updated events.'}
           required: [object]
         livemode: {type: boolean}
+        object_version:
+          type: [integer, 'null']
+          description: 'Not in Stripe. Rises by one with every event about data.object.id, in commit order: keep the highest seen per object and drop an event with a lower one.'
         pending_webhooks: {type: integer}
         request:
           type: object

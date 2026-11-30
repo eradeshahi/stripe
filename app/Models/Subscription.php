@@ -53,6 +53,7 @@ class Subscription extends Model
             'automatic_tax_enabled' => 'boolean',
             'pending_update' => 'array',
             'pending_update_expires_at' => 'immutable_datetime',
+            'access_suspended_at' => 'immutable_datetime',
         ];
     }
 

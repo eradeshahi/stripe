@@ -2269,5 +2269,6 @@
     "\"Cancel payment\" acts as a customer who gives up at the gateway. A card approved here is saved for renewals when the merchant collects automatically.": "«انصراف از پرداخت» مانند مشتری‌ای عمل می‌کند که در درگاه منصرف می‌شود. کارتی که اینجا تأیید شود برای تمدیدها ذخیره می‌شود، اگر برداشت خودکار باشد.",
     "Use one of the test card numbers listed below. Real cards are never accepted in test mode.": "از یکی از شماره کارت‌های آزمایشی زیر استفاده کنید. کارت واقعی در حالت آزمایشی هرگز پذیرفته نمی‌شود.",
     "Your payment was declined: :reason You can try again.": "پرداخت شما رد شد: :reason می‌توانید دوباره تلاش کنید.",
-    "The payment was canceled. You can try again.": "پرداخت لغو شد. می‌توانید دوباره تلاش کنید."
+    "The payment was canceled. You can try again.": "پرداخت لغو شد. می‌توانید دوباره تلاش کنید.",
+    "This dunning policy is still assigned to a customer or subscription; unassign it first.": "این سیاست پیگیری پرداخت هنوز به یک مشتری یا اشتراک اختصاص دارد؛ ابتدا آن را بردارید."
 }

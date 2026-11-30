@@ -32,6 +32,7 @@ class CustomerResource extends JsonResource
             'delinquent' => $this->delinquent,
             'tax_exempt' => $this->tax_exempt,
             'invoice_prefix' => $this->invoice_prefix,
+            'dunning_policy' => $this->dunning_policy,
             'next_invoice_sequence' => $this->next_invoice_sequence,
             'invoice_settings' => $this->invoiceSettings(),
             'test_clock' => Expand::value($request, 'test_clock', $this->test_clock_id, $this->testClock, TestClockResource::class),

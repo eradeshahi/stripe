@@ -58,6 +58,7 @@ class Invoice extends Model
             'grace_ends_at' => 'immutable_datetime',
             'dunning_started_at' => 'immutable_datetime',
             'dunning_ended_at' => 'immutable_datetime',
+            'access_cutoff_at' => 'immutable_datetime',
             'automatically_finalizes_at' => 'immutable_datetime',
             'effective_at' => 'immutable_datetime',
             'paid_out_of_band' => 'boolean',

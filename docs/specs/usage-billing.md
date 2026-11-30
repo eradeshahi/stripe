@@ -120,7 +120,8 @@ Params: `event_name` (required), `type` (required, only `cancel`), `cancel[ident
 Response: `{object, livemode, status:"pending"|"complete", event_name, type, cancel:{identifier}}` (Stripe returns `pending`
 then completes async; there is no id in the public object). Rules:
 - Only events received within the last 24 hours can be cancelled (Stripe fails it asynchronously; we return 400 `meter_event_adjustment_expired` synchronously).
-- Cancelling usage already included in a finalized invoice does NOT change that invoice and issues no correction.
+- Cancelling usage already included in a finalized invoice does NOT change that invoice. Stripe issues no correction;
+  this engine does (see 5.2: `billing:usage:reconcile`).
 - Cancel is idempotent; cancelled events are excluded from all aggregations and summaries.
 - Alternative correction path: send an event with a negative value (works for `sum`; meaningless for `count`/`last`).
 - KEEP (P1): cancel type only, synchronous completion (`status:"complete"`).
@@ -190,7 +191,13 @@ Usage must be reported before the invoice for its service period is finalized.
   during that window and timestamped inside the period is included. Configurable up to 72h; do not set longer than the service period.
 - Only subscription-cycle invoices (and schedule phase-transition invoices that change metered items) pick up grace-window usage.
   Threshold/manual/upcoming invoices use only usage that existed at creation time.
-- Late event after finalization: accepted, appears in meter event summaries, but is **not** added to the finalized invoice or to the next one.
+- Late event after finalization: accepted and in meter event summaries, never added to the finalized invoice. Stripe drops it.
+  This engine differs on purpose: `billing:usage:reconcile` (hourly) recounts every finalized metered line whose meter
+  received or cancelled an event after the line was counted (`usage.computed_at`), and records the difference as a
+  `billing.usage_correction` (`billing.usage_correction.created` event, `GET /v1/billing/usage_corrections`). With
+  `late_usage=invoice_next` (default billing setting) it becomes a pending invoice item for the next invoice, positive
+  for late usage and negative for a cancelled event; with `late_usage=record` it is only recorded. Lines are locked
+  while recounted and corrected once per change; lines older than the 35-day event window are not looked at.
   (Stripe does not carry forward usage with a timestamp before the next period.) Event timestamped after draft creation but within next period goes to the next invoice.
 - Mid-period price change on the item cancels grace-window re-aggregation (usage reported in grace appears nowhere).
 - `invoice.created` webhook failures can delay auto-finalization of auto-collection invoices up to 72h.

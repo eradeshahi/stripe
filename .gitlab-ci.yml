@@ -16,7 +16,7 @@ default:
     - apt-get update -qq && apt-get install -y -qq git unzip > /dev/null
     - curl -sSLf -o /usr/local/bin/install-php-extensions https://github.com/mlocati/docker-php-extension-installer/releases/latest/download/install-php-extensions
     - chmod +x /usr/local/bin/install-php-extensions
-    - install-php-extensions @composer pdo_sqlite pdo_mysql pdo_pgsql bcmath intl zip > /dev/null
+    - install-php-extensions @composer pdo_sqlite pdo_mysql pdo_pgsql bcmath gd intl zip > /dev/null
     - echo "memory_limit=1G" > /usr/local/etc/php/conf.d/zz-memory.ini
     - COMPOSER_CACHE_DIR=.cache/composer composer install --no-interaction --prefer-dist --no-progress
     - cp .env.example .env && php artisan key:generate

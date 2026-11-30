@@ -78,6 +78,7 @@ class TestClocksTest extends TestCase
         $this->getJson("/v1/customers?test_clock={$clock}", $headers)->assertJsonCount(1, 'data');
 
         $this->postJson('/v1/customers', ['test_clock' => 'clock_missing'], $headers)->assertStatus(400)->assertJsonPath('error.code', 'resource_missing')->assertJsonPath('error.param', 'test_clock');
+        config(['billing.test_clocks.max_customers' => 3]);
         foreach (range(1, 2) as $_) {
             $this->postJson('/v1/customers', ['test_clock' => $clock], $headers)->assertOk();
         }

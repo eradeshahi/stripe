@@ -293,6 +293,21 @@ class WebhooksTest extends TestCase
         $this->assertSame(3, WebhookDelivery::query()->where('event_id', $paid->id)->count());
     }
 
+    public function test_every_event_carries_a_version_that_rises_per_object(): void
+    {
+        $customer = $this->makeCustomer();
+        $other = $this->makeCustomer(['email' => 'other@example.com']);
+        $recorder = app(EventRecorder::class);
+
+        $first = $recorder->record('customer.updated', $customer);
+        $second = $recorder->record('customer.updated', $customer);
+        $elsewhere = $recorder->record('customer.updated', $other);
+
+        $this->assertSame(1, $second->payload()['object_version'] - $first->payload()['object_version']);
+        $this->assertSame($first->payload()['object_version'], $elsewhere->payload()['object_version'], 'each object counts on its own');
+        $this->getJson("/v1/events/{$second->id}", $this->apiHeaders())->assertJsonPath('object_version', $second->object_version);
+    }
+
     public function test_prune_keeps_report_events_for_the_report_window_but_drops_their_deliveries(): void
     {
         Http::fake(['*' => Http::response('ok')]);

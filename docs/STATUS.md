@@ -398,3 +398,41 @@ Left open, none of them a cross-tenant or money-loss defect:
 - Editing the quantity of a usage invoice item the system created reprices it and leaves its `usage` record stale.
 - Sandbox: a dashboard "reset now" runs inside the request, and eight small tables it empties have no index on
   `account_id`; `billing:webhooks:prune` deletes in single statements.
+
+## Positioning work (2026-11-30)
+
+Research into Stripe Billing's documented limits (report in `reports/`, Persian) led to four engine changes, each with
+tests, described in the README section "Why this exists":
+
+- **Late and cancelled usage is never dropped.** `billing:usage:reconcile` (hourly) recounts finalized metered lines
+  whose meter received or cancelled an event after they were counted, records a `billing.usage_correction`
+  (`GET /v1/billing/usage_corrections`, `billing.usage_correction.created`) and, by default, bills the difference on the
+  next invoice (`late_usage`: `invoice_next` or `record`). Tests: `tests/Feature/Usage/UsageCorrectionsTest.php`.
+- **Invoices can be replayed.** `billing:invoices:verify` recomputes the money math of finalized invoices with the same
+  calculator and recounts metered usage as it stood at `usage.computed_at`. Invoices with automatic tax or older
+  `calculation_version`s are skipped, not replayed. Tests: `tests/Feature/Invoices/InvoiceVerifyTest.php`.
+- **Events carry `object_version`**, a per-object counter raised in the transaction of the change, so receivers can
+  drop out-of-order events without refetching. Test: `tests/Feature/Webhooks/WebhooksTest.php`.
+- **Test clocks hold 100 customers by default** (`BILLING_TEST_CLOCK_MAX_CUSTOMERS`; Stripe allows 3).
+
+Second round, same day:
+
+- **Dunning policies** (`billing.dunning_policy`, `/v1/billing/dunning_policies`): a whole collection schedule per
+  subscription or customer, precedence subscription, customer, account. Payment requests name their policy.
+- **Access cutoff** (`access_cutoff_days`): a `past_due` subscription loses entitlements on a deadline of its own
+  (`access_suspended_at`) while requests continue; recovery restores it. Test: `tests/Feature/Renewal/DunningPolicyTest.php`.
+- **Stripe import** (`billing:import:stripe`): read only on Stripe, idempotent, mode-checked, no double billing at
+  cutover, skips with reasons, dry run by rollback. Test: `tests/Feature/Import/StripeImportTest.php`.
+- **Compatibility with Stripe's own PHP library** (`stripe/stripe-php`, dev dependency). Test:
+  `tests/Feature/Sdk/StripeSdkCompatibilityTest.php`.
+- **Design records** in [decisions/](decisions/README.md): problem, decision, rejected alternatives and costs.
+- **Dependencies:** 25 advisories published 21-28 November (Filament authorization and XSS, Symfony routing and
+  mailer TLS, league/csv) cleared by updating Filament to 5.12.3, Symfony to 8.2, Laravel to 13.44.1 and league/csv to
+  9.30; `composer audit` is clean.
+
+Still open for that positioning: real sandbox runs of the gateway drivers, the import of discounted, taxed and metered
+subscriptions, compatibility tests in languages other than PHP, dunning policies in the dashboard (API only), and a
+license.
+
+CI note: the GitLab pipelines since 2026-11-12 did not run (`ci_quota_exceeded`), so the MySQL and PostgreSQL results
+above predate the last three rounds of changes.

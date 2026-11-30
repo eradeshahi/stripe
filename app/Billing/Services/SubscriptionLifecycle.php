@@ -54,10 +54,14 @@ class SubscriptionLifecycle
         }
 
         $wasUnpaid = $subscription->status === SubscriptionStatus::Unpaid;
+        $suspended = $subscription->access_suspended_at;
 
-        $this->transition($subscription, $subscription->trial_end?->isFuture()
-            ? SubscriptionStatus::Trialing
-            : SubscriptionStatus::Active);
+        $this->transition(
+            $subscription,
+            $subscription->trial_end?->isFuture() ? SubscriptionStatus::Trialing : SubscriptionStatus::Active,
+            $suspended ? ['access_suspended_at' => null] : [],
+            $suspended ? ['access_suspended_at' => $suspended->getTimestamp()] : [],
+        );
 
         if ($wasUnpaid) {
             $this->resumeCollection($subscription);
@@ -141,6 +145,7 @@ class SubscriptionLifecycle
                     'collection_paused_at' => null,
                     'grace_ends_at' => $shift($invoice->grace_ends_at),
                     'dunning_started_at' => $shift($invoice->dunning_started_at),
+                    'access_cutoff_at' => $shift($invoice->access_cutoff_at),
                     'next_payment_request_at' => $shift($invoice->next_payment_request_at),
                     'next_payment_attempt' => $shift($invoice->next_payment_attempt),
                     'due_date' => $shift($invoice->due_date),
@@ -206,7 +211,7 @@ class SubscriptionLifecycle
             return;
         }
 
-        $action = ($settings ?? BillingSettings::current())->final_action;
+        $action = ($settings ?? app(DunningPolicies::class)->settingsFor($subscription))->final_action;
 
         // A paused subscription bills nothing, so it stays paused; resume() brings it back unpaid (overdueStatus()).
         if ($action === 'unpaid' && $subscription->status !== SubscriptionStatus::Paused) {
@@ -222,7 +227,7 @@ class SubscriptionLifecycle
     {
         $gaveUp = $subscription->invoices()->where('status', InvoiceStatus::Open)->whereNotNull('dunning_ended_at')->exists();
 
-        return $gaveUp && BillingSettings::current()->final_action === 'unpaid' ? SubscriptionStatus::Unpaid : SubscriptionStatus::PastDue;
+        return $gaveUp && app(DunningPolicies::class)->settingsFor($subscription)->final_action === 'unpaid' ? SubscriptionStatus::Unpaid : SubscriptionStatus::PastDue;
     }
 
     /**

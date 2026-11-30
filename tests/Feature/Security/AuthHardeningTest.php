@@ -90,8 +90,10 @@ class AuthHardeningTest extends TestCase
             ->call('save')
             ->assertHasNoFormErrors();
 
-        Notification::assertSentTo($this->user, NoticeOfEmailChangeRequest::class,
-            fn ($n) => str_starts_with($n->blockVerificationUrl, 'https://billing.example.test/'));
+        // Filament 5.12+ mails the notice on demand to the current address instead of notifying the user model.
+        Notification::assertSentOnDemand(NoticeOfEmailChangeRequest::class,
+            fn ($n, $channels, $notifiable) => $notifiable->routes['mail'] === $this->user->email
+                && str_starts_with($n->blockVerificationUrl, 'https://billing.example.test/'));
         Notification::assertSentOnDemand(VerifyEmailChange::class, fn ($n) => str_starts_with($n->url, 'https://billing.example.test/'));
     }
 

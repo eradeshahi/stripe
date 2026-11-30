@@ -69,19 +69,29 @@ class UsageAggregator
 
         $total = $this->aggregate($meter, $item->subscription->customer_id, $start, $end, $count);
 
-        // The invoice clamps the cycle total, never individual events.
-        $quantity = bccomp($total, '0', self::SCALE) <= 0 ? 0 : (int) bcadd(bcadd($total, '0.5', self::SCALE), '0', 0);
-
-        return array_replace($details, ['events' => $count, 'value' => $total, 'quantity' => $quantity]);
+        return array_replace($details, ['events' => $count, 'value' => $total, 'quantity' => $this->quantityOf($total)]);
     }
 
-    /** Raw aggregate for [$start, $end) as a decimal string; may be negative for sum meters. */
-    public function aggregate(BillingMeter $meter, string $customerId, CarbonImmutable $start, CarbonImmutable $end, ?int &$count = null): string
+    /** The invoice clamps the cycle total, never individual events, and bills whole units. */
+    public function quantityOf(string $total): int
+    {
+        return bccomp($total, '0', self::SCALE) <= 0 ? 0 : (int) bcadd(bcadd($total, '0.5', self::SCALE), '0', 0);
+    }
+
+    /**
+     * Raw aggregate for [$start, $end) as a decimal string; may be negative for sum meters. With $asOf, the data as it
+     * stood then: events received by that moment and not yet cancelled at it (how a finalized line is replayed).
+     */
+    public function aggregate(BillingMeter $meter, string $customerId, CarbonImmutable $start, CarbonImmutable $end, ?int &$count = null, ?CarbonImmutable $asOf = null): string
     {
         $events = MeterEvent::query()
             ->where('billing_meter_id', $meter->id)
             ->where('customer_id', $customerId)
-            ->whereNull('cancelled_at')
+            ->when(
+                $asOf,
+                fn ($q) => $q->where('created_at', '<=', $asOf)->where(fn ($q) => $q->whereNull('cancelled_at')->orWhere('cancelled_at', '>', $asOf)),
+                fn ($q) => $q->whereNull('cancelled_at'),
+            )
             ->where('timestamp', '>=', $start)
             ->where('timestamp', '<', $end);
 

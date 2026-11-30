@@ -10,7 +10,7 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  PHP_EXTENSIONS: pdo_sqlite, pdo_mysql, pdo_pgsql, bcmath, curl, intl, mbstring, openssl, zip
+  PHP_EXTENSIONS: pdo_sqlite, pdo_mysql, pdo_pgsql, bcmath, curl, gd, intl, mbstring, openssl, zip
 
 jobs:
   sqlite:

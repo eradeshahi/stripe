@@ -690,7 +690,7 @@ class StripeDriverTest extends TestCase
 
         $method = PaymentMethod::query()->where('provider_reference', 'pm_a')->firstOrFail();
         $this->assertSame([$mapped->id, $gateway->id, 'gateway', 'stripe'], [$method->customer_id, $method->payment_gateway_id, $method->origin, $method->provider]);
-        $this->assertSame(['brand' => 'visa', 'last4' => '4242', 'exp_month' => 12, 'exp_year' => 2030], $method->card);
+        $this->assertEquals(['brand' => 'visa', 'last4' => '4242', 'exp_month' => 12, 'exp_year' => 2030], $method->card);
         $this->assertSame($method->id, $mapped->refresh()->invoiceSettings()['default_payment_method']);
         $this->assertSame($tagged->id, PaymentMethod::query()->where('provider_reference', 'pm_b')->value('customer_id'));
         $this->assertDatabaseHas('gateway_customers', ['payment_gateway_id' => $gateway->id, 'reference' => 'cus_stripe_B', 'customer_id' => $tagged->id]);

@@ -3,6 +3,7 @@
 use App\Http\Controllers\Api\V1\BillingMetersController;
 use App\Http\Controllers\Api\V1\MeterEventsController;
 use App\Http\Controllers\Api\V1\MeterEventSummariesController;
+use App\Http\Controllers\Api\V1\UsageCorrectionsController;
 use App\Http\Controllers\Api\V1\UsageRecordsController;
 use Illuminate\Support\Facades\Route;
 
@@ -10,6 +11,8 @@ Route::middleware('billing.scope:billing_meters,read')->group(function (): void 
     Route::get('billing/meters', [BillingMetersController::class, 'index']);
     Route::get('billing/meters/{meter}', [BillingMetersController::class, 'show']);
     Route::get('billing/meters/{meter}/event_summaries', [MeterEventSummariesController::class, 'index']);
+    Route::get('billing/usage_corrections', [UsageCorrectionsController::class, 'index']);
+    Route::get('billing/usage_corrections/{usageCorrection}', [UsageCorrectionsController::class, 'show']);
 });
 
 Route::middleware('billing.scope:billing_meters,write')->group(function (): void {

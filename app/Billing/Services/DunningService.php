@@ -21,7 +21,9 @@ use Illuminate\Support\Facades\DB;
  *   grace      re-request every payment_request_interval_hours
  *   escalate   grace over and still unpaid: subscription past_due, invoice.overdue, dunning_started_at set
  *   dunning    re-request on dunning_retry_days after dunning_started_at
+ *   cutoff     access_cutoff_days after dunning_started_at (optional): access ends, requests go on
  *   final      dunning_max_days after dunning_started_at: final action, optional uncollectible
+ * The schedule is the subscription's dunning policy, else its customer's, else the account's (DunningPolicies).
  * send_invoice invoices skip the requests and use their due date as the end of "grace".
  */
 class DunningService
@@ -35,6 +37,7 @@ class DunningService
         private readonly InvoiceService $invoices,
         private readonly SubscriptionLifecycle $lifecycle,
         private readonly EventRecorder $events,
+        private readonly DunningPolicies $policies,
     ) {}
 
     /**
@@ -65,8 +68,9 @@ class DunningService
             }
 
             $now = CarbonImmutable::now();
-            $invoice->forceFill(['grace_ends_at' => $invoice->grace_ends_at ?? $now, 'dunning_started_at' => $now]);
-            $this->schedule($invoice, $this->nextRequestAfter($invoice, $now, BillingSettings::current()));
+            $settings = $this->policies->settingsFor($subscription);
+            $invoice->forceFill(['grace_ends_at' => $invoice->grace_ends_at ?? $now, 'dunning_started_at' => $now, 'access_cutoff_at' => $this->cutoffAfter($now, $settings)]);
+            $this->schedule($invoice, $this->nextRequestAfter($invoice, $now, $settings));
             $this->markPastDue($subscription);
         });
     }
@@ -108,7 +112,8 @@ class DunningService
     public function dueInvoiceIds(): Collection
     {
         $now = CarbonImmutable::now();
-        $finalCutoff = $now->subDays(BillingSettings::current()->dunning_max_days);
+        $finalCutoff = $now->subDays($this->policies->shortestMaxDays());
+        $keepingAccess = Subscription::query()->where('status', SubscriptionStatus::PastDue)->whereNull('access_suspended_at')->select('id');
 
         return Invoice::query()
             ->where('status', InvoiceStatus::Open)
@@ -117,7 +122,8 @@ class DunningService
             ->where(fn ($q) => $q->whereNull('grace_ends_at')
                 ->orWhere('next_payment_request_at', '<=', $now)
                 ->orWhere(fn ($q) => $q->whereNull('dunning_started_at')->where('grace_ends_at', '<=', $now))
-                ->orWhere('dunning_started_at', '<=', $finalCutoff))
+                ->orWhere('dunning_started_at', '<=', $finalCutoff)
+                ->orWhere(fn ($q) => $q->where('access_cutoff_at', '<=', $now)->whereIn('subscription_id', $keepingAccess)))
             ->pluck('id');
     }
 
@@ -136,7 +142,7 @@ class DunningService
                 return false;
             }
 
-            $settings = BillingSettings::current();
+            $settings = $this->policies->settingsFor($subscription);
             $requested = false;
 
             for ($i = 0; $i < 25 && ($step = $this->nextStep($invoice, $subscription, $settings)) !== null; $i++) {
@@ -144,6 +150,7 @@ class DunningService
                     'start' => $requested = $this->start($invoice, $subscription, $settings, $renewedAt) || $requested,
                     'request' => $requested = $this->request($invoice, $subscription, $settings) || $requested,
                     'escalate' => $this->escalate($invoice, $subscription, $settings),
+                    'cutoff' => $this->cutOffAccess($invoice, $subscription),
                     'final' => $this->giveUp($invoice, $subscription, $settings),
                 };
 
@@ -198,7 +205,7 @@ class DunningService
      */
     public function finishDueBy(Subscription $subscription, CarbonImmutable $moment): void
     {
-        $maxDays = BillingSettings::current()->dunning_max_days;
+        $maxDays = $this->policies->settingsFor($subscription)->dunning_max_days;
 
         $subscription->invoices()
             ->where('status', InvoiceStatus::Open)
@@ -241,6 +248,10 @@ class DunningService
             // Past the deadline there is no point in asking once more.
             if ($due['final']->lessThanOrEqualTo($now)) {
                 return 'final';
+            }
+
+            if ($invoice->access_cutoff_at !== null && $subscription?->status === SubscriptionStatus::PastDue && $subscription->access_suspended_at === null) {
+                $due['cutoff'] = $invoice->access_cutoff_at;
             }
         } elseif ($subscription?->status !== SubscriptionStatus::Incomplete && ! $subscription?->awaitsPendingUpdatePayment($invoice)) {
             $due['escalate'] = $invoice->grace_ends_at;
@@ -343,7 +354,11 @@ class DunningService
             $skipped++;
         }
 
-        $invoice->forceFill(['dunning_started_at' => $since, 'payment_request_count' => $invoice->payment_request_count + $skipped]);
+        $invoice->forceFill([
+            'dunning_started_at' => $since,
+            'access_cutoff_at' => $this->cutoffAfter($since, $settings),
+            'payment_request_count' => $invoice->payment_request_count + $skipped,
+        ]);
         $this->schedule($invoice, $this->nextRequestAfter($invoice, $since, $settings));
 
         if ($subscription) {
@@ -352,6 +367,20 @@ class DunningService
 
         $this->invoices->setDelinquent($invoice, true);
         $this->events->record('invoice.overdue', $invoice);
+    }
+
+    /**
+     * Access ends while collection goes on (status stays past_due, so Stripe-shaped clients see no change). Anchored
+     * to the dunning timeline, not to when this run happened; a payment that clears every overdue invoice restores it.
+     */
+    private function cutOffAccess(Invoice $invoice, Subscription $subscription): void
+    {
+        $this->lifecycle->transition($subscription, $subscription->status, ['access_suspended_at' => $invoice->access_cutoff_at], ['access_suspended_at' => null]);
+    }
+
+    private function cutoffAfter(CarbonImmutable $dunningStart, BillingSettings $settings): ?CarbonImmutable
+    {
+        return $settings->access_cutoff_days === null ? null : $dunningStart->addDays($settings->access_cutoff_days);
     }
 
     private function giveUp(Invoice $invoice, ?Subscription $subscription, BillingSettings $settings): void
@@ -407,10 +436,11 @@ class DunningService
         $this->schedule($invoice, $next);
         $invoice->update(['payment_request_count' => $attempt]);
 
+        $settings = $this->policies->settingsFor($subscription);
         $incomplete = $subscription?->status === SubscriptionStatus::Incomplete;
         $dunning = $invoice->dunning_started_at !== null;
         $deadline = $dunning
-            ? $invoice->dunning_started_at->addDays(BillingSettings::current()->dunning_max_days)
+            ? $invoice->dunning_started_at->addDays($settings->dunning_max_days)
             : $invoice->grace_ends_at;
 
         $lastError = $invoice->last_payment_error
@@ -425,6 +455,8 @@ class DunningService
                 'requested_at' => $now->getTimestamp(),
                 'next_request_at' => $next?->getTimestamp(),
                 'deadline_at' => $deadline->getTimestamp(),
+                'access_cutoff_at' => $invoice->access_cutoff_at?->getTimestamp(),
+                'dunning_policy' => $settings->getAttributes()['dunning_policy'] ?? null,
                 'retryable' => ! in_array($lastError['code'] ?? null, self::HARD_DECLINES, true),
                 'last_payment_error' => $lastError,
                 'amount_due' => $invoice->amount_due,

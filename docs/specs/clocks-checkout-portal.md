@@ -374,7 +374,7 @@ Customer-authenticated actions are recorded in the audit log with actor `portal:
   time; `Billing-Signature` timestamp `t` is always real wall time (replay window uses wall time).
 - 30-day auto-delete via scheduled command `billing:purge-clocks`; delete cascade removes customers + dependents
   (soft-delete not needed; test data only).
-- Limits implemented: 3 customers/clock, 3 subscriptions+schedules per customer, forward-only, two-interval cap.
+- Limits implemented: customers per clock from `billing.test_clocks.max_customers` (default 100, Stripe: 3), 3 subscriptions+schedules per customer, forward-only, two-interval cap.
   Existing-customer attach and rate limits skipped.
 - List filtering via `test_clock` param on customers/subscriptions/invoices/payments/events lists.
 

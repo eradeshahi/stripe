@@ -19,8 +19,6 @@ use Throwable;
 
 class TestClockService
 {
-    public const MAX_CUSTOMERS = 3;
-
     private const MAX_STEPS = 500;
 
     // Mirrors BillingEngine's trial_will_end lead time.
@@ -59,8 +57,11 @@ class TestClockService
 
         $clock = TestClock::query()->find($id) ?? throw BillingException::noSuch("No such test clock: ':id'", 'test_clock', replace: ['id' => $id]);
 
-        if ($clock->customers()->count() >= self::MAX_CUSTOMERS) {
-            throw new BillingException('A test clock can have at most :max customers.', param: 'test_clock', errorCode: 'test_clock_limit_exceeded', replace: ['max' => self::MAX_CUSTOMERS]);
+        // Stripe allows 3; one clock running a whole cohort (trials, renewals, dunning) is the point of having them.
+        $max = max(1, (int) config('billing.test_clocks.max_customers'));
+
+        if ($clock->customers()->count() >= $max) {
+            throw new BillingException('A test clock can have at most :max customers.', param: 'test_clock', errorCode: 'test_clock_limit_exceeded', replace: ['max' => $max]);
         }
 
         return $clock;
@@ -210,7 +211,7 @@ class TestClockService
             });
 
         Invoice::query()->whereIn('customer_id', $customerIds)->whereIn('status', [InvoiceStatus::Draft, InvoiceStatus::Open])->get()
-            ->each(function (Invoice $invoice) use (&$moments, $settings, $clock): void {
+            ->each(function (Invoice $invoice) use (&$moments, $clock): void {
                 if ($invoice->status === InvoiceStatus::Draft) {
                     $invoice->auto_advance && $moments[] = $invoice->automatically_finalizes_at;
 
@@ -226,9 +227,11 @@ class TestClockService
                     $moments[] = $clock->frozen_time;
                 }
 
+                $schedule = app(DunningPolicies::class)->settingsFor($invoice->subscription_id ? Subscription::query()->find($invoice->subscription_id) : null);
                 $moments[] = $invoice->next_payment_request_at;
+                $moments[] = $invoice->access_cutoff_at;
                 $moments[] = $invoice->dunning_started_at
-                    ? $invoice->dunning_started_at->addDays($settings->dunning_max_days)
+                    ? $invoice->dunning_started_at->addDays($schedule->dunning_max_days)
                     : $invoice->grace_ends_at;
             });
 

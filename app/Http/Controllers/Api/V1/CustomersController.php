@@ -13,7 +13,9 @@ use App\Http\Controllers\Controller;
 use App\Http\Resources\CustomerResource;
 use App\Http\Rules\CountryCode;
 use App\Http\Rules\Metadata;
+use App\Http\Rules\TenantExists;
 use App\Models\Customer;
+use App\Models\DunningPolicy;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Validation\Rule;
@@ -24,7 +26,7 @@ class CustomersController extends Controller
 
     private const FIELDS = [
         'name', 'email', 'phone', 'description', 'individual_name', 'business_name', 'external_id', 'address', 'shipping',
-        'preferred_locales', 'tax_exempt', 'invoice_prefix', 'next_invoice_sequence', 'invoice_settings', 'metadata',
+        'preferred_locales', 'tax_exempt', 'invoice_prefix', 'next_invoice_sequence', 'invoice_settings', 'metadata', 'dunning_policy',
     ];
 
     private const IGNORED = ['payment_method', 'source', 'marketing_attributions', 'tax'];
@@ -149,6 +151,7 @@ class CustomersController extends Controller
             'preferred_locales' => ['nullable', 'array', 'max:10'],
             'preferred_locales.*' => ['string', 'max:20'],
             'metadata' => ['nullable', new Metadata],
+            'dunning_policy' => ['nullable', 'string', new TenantExists(DunningPolicy::class)],
             'invoice_prefix' => ['nullable', 'regex:/^[A-Z0-9]{1,12}$/', function (string $attribute, mixed $value, \Closure $fail) use ($customer): void {
                 $taken = Customer::withTrashed()->where('invoice_prefix', $value)->when($customer, fn ($q) => $q->whereKeyNot($customer->id))->exists();
                 $taken && $fail('The invoice prefix is already in use.');

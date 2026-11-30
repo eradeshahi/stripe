@@ -25,7 +25,10 @@ use Throwable;
  */
 class EntitlementService
 {
-    /** Subscription statuses that keep access. past_due stays entitled while dunning runs; unpaid, paused, incomplete and ended lose it. */
+    /**
+     * Subscription statuses that keep access. past_due stays entitled while dunning runs until its access cutoff
+     * (access_suspended_at); unpaid, paused, incomplete and ended lose it.
+     */
     public const ACCESS_STATUSES = [SubscriptionStatus::Active, SubscriptionStatus::Trialing, SubscriptionStatus::PastDue];
 
     public const EVENT = 'entitlements.active_entitlement_summary.updated';
@@ -40,7 +43,7 @@ class EntitlementService
     /** @return list<string> */
     public function entitledFeatureIds(Customer $customer): array
     {
-        $subscriptions = Subscription::query()->where('customer_id', $customer->id)->whereIn('status', $this->accessStatuses())->select('id');
+        $subscriptions = Subscription::query()->where('customer_id', $customer->id)->whereIn('status', $this->accessStatuses())->whereNull('access_suspended_at')->select('id');
 
         return $this->featuresOfSubscriptions($subscriptions)->where('active', true)->pluck('id')->all();
     }
@@ -89,7 +92,7 @@ class EntitlementService
 
         $products = ProductFeature::query()->where('feature_id', $feature->id)->select('product_id');
         $items = SubscriptionItem::query()->whereIn('price_id', Price::query()->whereIn('product_id', $products)->select('id'))->select('subscription_id');
-        $candidates = Subscription::query()->whereIn('status', $this->accessStatuses())->whereIn('id', $items)->pluck('customer_id');
+        $candidates = Subscription::query()->whereIn('status', $this->accessStatuses())->whereNull('access_suspended_at')->whereIn('id', $items)->pluck('customer_id');
 
         $holders->merge($candidates)->unique()->chunk(200)->each(
             fn ($ids) => Customer::withTrashed()->whereIn('id', $ids)->get()->each(fn (Customer $customer) => $this->sync($customer)),
