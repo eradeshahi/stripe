@@ -431,8 +431,8 @@ Second round, same day:
   9.30; `composer audit` is clean.
 
 Still open for that positioning: real sandbox runs of the gateway drivers, the import of discounted, taxed and metered
-subscriptions, compatibility tests in languages other than PHP, dunning policies in the dashboard (API only), and a
-license.
+subscriptions, compatibility tests in languages other than PHP, and dunning policies in the dashboard (API only).
+License: MIT (`LICENSE`, also in `sdk/php`).
 
 CI note: the GitLab pipelines since 2026-11-12 did not run (`ci_quota_exceeded`), so the MySQL and PostgreSQL results
 above predate the last three rounds of changes.

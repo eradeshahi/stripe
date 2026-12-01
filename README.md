@@ -158,8 +158,7 @@ php artisan billing:import:stripe <account> --dry-run   # with STRIPE_IMPORT_KEY
 Not a payment processor, a tax service, or a metering platform for hundreds of thousands of events per second. The
 gateway drivers are tested against simulated responses only and still need runs in each gateway's sandbox. The Stripe
 import leaves subscriptions with discounts or tax, metered prices and invoice history to be moved by hand, and only the
-PHP library is tested for compatibility. No license has been chosen. See [docs/STATUS.md](docs/STATUS.md) for what is
-verified and what is open.
+PHP library is tested for compatibility. See [docs/STATUS.md](docs/STATUS.md) for what is verified and what is open.
 
 Project status, verification and open decisions: [docs/STATUS.md](docs/STATUS.md).
 
@@ -638,3 +637,7 @@ vendor/bin/phpunit -c sdk/php/phpunit.xml    # PHP SDK unit suite
 ```
 
 Time-based behavior is tested with `$this->travelTo()`. Tests use an in-memory SQLite database.
+
+## License
+
+MIT, for the platform and the PHP SDK (`sdk/php`). See [LICENSE](LICENSE).

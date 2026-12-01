@@ -2,7 +2,7 @@
     "name": "billing-platform/sdk-php",
     "description": "PHP SDK for the Billing Platform API (Stripe Billing-style, no money movement).",
     "type": "library",
-    "license": "proprietary",
+    "license": "MIT",
     "keywords": ["billing", "subscriptions", "invoices", "webhooks", "sdk"],
     "require": {
         "php": ">=8.2",
