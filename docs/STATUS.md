@@ -401,7 +401,7 @@ Left open, none of them a cross-tenant or money-loss defect:
 
 ## Positioning work (2026-11-30)
 
-Research into Stripe Billing's documented limits (report in `reports/`, Persian) led to four engine changes, each with
+Research into Stripe Billing's documented limits led to four engine changes, each with
 tests, described in the README section "Why this exists":
 
 - **Late and cancelled usage is never dropped.** `billing:usage:reconcile` (hourly) recounts finalized metered lines

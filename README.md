@@ -13,6 +13,9 @@ billing keeps working on the merchant's reports.
 
 ## Why this exists
 
+The purpose of this project is to take the gaps that teams keep running into with processor-owned subscription
+billing, and close each one with an engineering design whose guarantee can be checked, not just claimed.
+
 Subscription billing is mostly sold as part of a payment processor. That couples four things that should be separate:
 deciding what a customer owes, collecting the money, the record of how an amount was reached, and the timeline of a
 subscription. Most of the pain teams report with Stripe Billing comes from that coupling, and since 2024 the market has
@@ -159,6 +162,16 @@ Not a payment processor, a tax service, or a metering platform for hundreds of t
 gateway drivers are tested against simulated responses only and still need runs in each gateway's sandbox. The Stripe
 import leaves subscriptions with discounts or tax, metered prices and invoice history to be moved by hand, and only the
 PHP library is tested for compatibility. See [docs/STATUS.md](docs/STATUS.md) for what is verified and what is open.
+
+### How it was built
+
+The problems were chosen from research into what teams report about processor-owned billing, checked against the
+vendors' own documentation. The architecture, the rules the code follows ([docs/PLAN.md](docs/PLAN.md)) and every
+design decision, with the alternatives that were rejected ([docs/decisions](docs/decisions/README.md)), were made by
+the author. The implementation was AI-assisted and accepted only once it was verified: over 1,000 feature tests,
+concurrency tests on MySQL, crash and downtime probes, invoice replay, and a compatibility suite that drives the API
+with Stripe's own client library. The engineering here is in choosing the problems, deciding the design, and proving
+that the result does what the README says.
 
 Project status, verification and open decisions: [docs/STATUS.md](docs/STATUS.md).
 
